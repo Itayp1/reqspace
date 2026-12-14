@@ -18,6 +18,12 @@ main{padding:32px 40px 80px;max-width:1100px;min-width:0}
 header h1{margin:0 0 4px;font-size:24px}
 .meta{color:var(--muted);font-size:12px}
 .desc{white-space:pre-wrap;margin:8px 0 0}
+.md{white-space:normal;line-height:1.6;overflow-wrap:anywhere}.md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
+.md h1,.md h2,.md h3,.md h4{margin:14px 0 6px;line-height:1.3}.md h1{font-size:20px}.md h2{font-size:17px}.md h3{font-size:15px}.md h4{font-size:14px;text-transform:none;letter-spacing:0;color:var(--text)}
+.md p{margin:0 0 8px}.md ul,.md ol{margin:0 0 8px;padding-left:22px}
+.md code{background:var(--hover);padding:1px 4px;border-radius:4px}.md pre{margin:0 0 8px;max-height:none}.md pre code{background:none;padding:0}
+.md a{color:var(--primary-strong);text-decoration:underline}
+.md table{width:auto;margin:0 0 8px;display:block;overflow-x:auto}.md th,.md td{border:1px solid var(--border);word-break:normal}.md .al-center{text-align:center}.md .al-right{text-align:right}
 h2.folder{font-size:16px;margin:32px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--border)}
 .m{font:600 11px var(--mono);min-width:52px;display:inline-block}
 .m-GET{color:var(--get)}.m-POST{color:var(--post)}.m-PUT{color:var(--put)}.m-PATCH{color:var(--patch)}.m-DELETE{color:var(--delete)}.m-HEAD,.m-OPTIONS{color:var(--muted)}

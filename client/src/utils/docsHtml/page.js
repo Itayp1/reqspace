@@ -1,5 +1,6 @@
 // Runtime of the downloaded documentation file (DOCS-HTML). Plain browser JS, no imports: it runs from file://
-// on a machine without reqspace. Everything is drawn with textContent, so nothing in the data becomes markup.
+// on a machine without reqspace. Everything is drawn with textContent, so nothing in the data becomes markup, except
+// `descriptionHtml`: a description the app drew with its safe Markdown renderer and sanitised (DOMPurify) at export.
 (function () {
   var data = JSON.parse(document.getElementById('docs-data').textContent);
   var storeKey = 'reqspace-docs:' + data.collection.name;
@@ -19,6 +20,15 @@
       (Array.isArray(c) ? c : [c]).forEach(function (x) { if (x != null && x !== false) el.append(x); });
     }
     return el;
+  }
+
+  // A description: the drawn Markdown when the export has it, else the plain text.
+  function desc(o, testId) {
+    if (!o || !o.description) return null;
+    if (!o.descriptionHtml) return h('p', { class: 'desc', dir: 'auto', 'data-testid': testId, text: o.description });
+    var d = h('div', { class: 'desc md', dir: 'auto', 'data-testid': testId });
+    d.innerHTML = o.descriptionHtml;
+    return d;
   }
 
   // ---- variables -------------------------------------------------------------------------------------------
@@ -213,7 +223,7 @@
 
   function requestPanel(r, id) {
     var p = r.body || { mode: 'none' }, a = r.auth || {}, parts = [];
-    if (r.description) parts.push(h('p', { class: 'desc', text: r.description }));
+    if (r.description) parts.push(desc(r, 'doc-request-description'));
     parts.push(h('div', { class: 'urlbox', text: (r.method || 'GET') + ' ' + (r.url || '') }));
     var params = enabled(r.params);
     if (params.length) parts.push(h('h4', { text: 'Query parameters' }), kvTable(params.map(function (x) { return [x.key, x.value || '', x.description || '']; }), ['Name', 'Value', 'Description']));
@@ -244,7 +254,7 @@
 
   main.append(h('header', null, h('h1', { text: data.collection.name }),
     h('div', { class: 'meta', text: 'API documentation · exported ' + new Date(data.exportedAt).toLocaleString() + (data.environmentName ? ' · environment: ' + data.environmentName : '') }),
-    data.collection.description ? h('p', { class: 'desc', text: data.collection.description }) : null));
+    desc(data.collection, 'doc-description')));
 
   // Placeholders the Try it forms need but the export did not list (a removed bearer token becomes {{token}}).
   var listed = {};
@@ -283,7 +293,7 @@
     var path = []; for (var p = f; p; p = p.parent == null ? null : data.folders.find(function (x) { return x.key === p.parent; })) path.unshift(p.name);
     nav.append(h('div', { class: 'group', text: path.join(' / ') }));
     main.append(h('h2', { class: 'folder', 'data-testid': 'doc-folder-' + f.name, text: path.join(' / ') }));
-    if (f.description) main.append(h('p', { class: 'desc', 'data-testid': 'doc-folder-description', text: f.description }));
+    if (f.description) main.append(desc(f, 'doc-folder-description'));
     data.requests.filter(function (r) { return r.folder === key; }).sort(byOrder).forEach(add);
     data.folders.filter(function (x) { return x.parent === key; }).sort(byOrder).forEach(function (x) { folder(x.key, depth + 1); });
   }

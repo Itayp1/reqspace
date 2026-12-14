@@ -1,5 +1,6 @@
 import { test, expect } from '../fixtures';
-import { registerUser, treeNode, startNewRequest, createCollectionUi, expandNode } from '../helpers';
+import { registerUser, treeNode, startNewRequest, createCollectionUi, expandNode, apiAs, expectToast, selectWorkspace } from '../helpers';
+import { makeUser, makeWorkspace } from '../workspaces-rbac-share/invite-helpers';
 import { mockServer, scene, fileVar } from '../scene';
 
 // UX pass on the request editor screens (QA-08, QA-50, QA-57, script snippets, a11y names).
@@ -614,5 +615,151 @@ test.describe('[FILE-VARS] file intake in the request editor', () => {
     await page.getByTestId('same-file-use-0').click();
     await expect(page.getByTestId('file-var-chip')).toHaveText('{{contract}}');
     await expect(page.getByTestId('file-var-from')).toHaveText('From the variable, in Global');
+  });
+});
+
+// DESCRIPTIONS (docs/plans/descriptions-spec.md): the request's Description tab and the summary next to the breadcrumb.
+test.describe('[DESCRIPTIONS] request description', () => {
+  const idOf = (o: any): string => o.id ?? o._id;
+
+  /** A user with a collection holding one saved request, opened in the editor. */
+  async function openSavedRequest(page: import('@playwright/test').Page, prefix: string, description = '') {
+    const email = await registerUser(page, prefix);
+    const api = await apiAs(email);
+    const ws = (await (await api.get('/api/workspaces')).json()).find((w: any) => w.isPersonal);
+    const col = await (await api.post(`/api/workspaces/${idOf(ws)}/collections`, { data: { name: 'Orders API' } })).json();
+    const req = await (await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Create order', method: 'POST', url: 'https://acme.test/orders', description } })).json();
+    await page.reload();
+    await expandNode(page, 'Orders API');
+    await treeNode(page, 'Create order').click();
+    await expect(page.getByTestId('request-url-input')).toHaveValue('https://acme.test/orders');
+    return { email, api, id: idOf(req), colId: idOf(col) };
+  }
+  const stored = async (page: import('@playwright/test').Page, id: string) => (await (await page.request.get(`/api/requests/${id}`)).json()).description;
+
+  test('an editor writes Markdown in the Description tab, saves it with Cmd/Ctrl+S, previews it and sees its first line next to the breadcrumb', async ({ page }) => {
+    const { id } = await openSavedRequest(page, 'descw');
+    // The tab sits between Tests and Comments.
+    const names = await page.getByRole('tablist', { name: 'Request sections' }).getByRole('tab').allInnerTexts();
+    expect(names.map((n) => n.replace(/[●\d\s]+$/, '').trim()).slice(5, 8)).toEqual(['Tests', 'Description', 'Comments']);
+    // Empty: the breadcrumb offers a way in, which opens the tab in Write.
+    await expect(page.getByTestId('desc-summary')).toHaveCount(0);
+    await page.getByTestId('desc-add').click();
+    await expect(page.getByTestId('rtab-Description')).toHaveAttribute('aria-selected', 'true');
+    const input = page.getByTestId('desc-input');
+    await expect(input).toBeVisible();
+    await expect(input).toHaveAttribute('placeholder', 'Add a description so people know what this request does.');
+    await expect(page.getByTestId('desc-editor')).toContainText('Shown in the docs and on shared links.');
+    await expect(page.getByTestId('desc-editor')).toContainText('Formatting:');
+    await input.fill('# Create an order\nReturns **201** with the new order.\n\n- `customer` is the id\n- see [the docs](https://acme.test/docs)\n\n{{baseUrl}} stays as typed');
+    // Typing never flips the editor to Preview; the tab is unsaved like any other field.
+    await expect(input).toBeVisible();
+    await expect(page.getByTestId('dirty-indicator')).toBeVisible();
+    await page.keyboard.press('Control+s');
+    await expect.poll(() => stored(page, id)).toContain('# Create an order');
+    await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
+
+    await page.getByTestId('desc-preview-tab').click();
+    const drawn = page.getByTestId('desc-preview').getByTestId('desc-rendered');
+    await expect(drawn.locator('h1')).toHaveText('Create an order');
+    await expect(drawn.locator('strong')).toHaveText('201');
+    await expect(drawn.locator('li code')).toHaveText('customer');
+    const link = drawn.getByRole('link', { name: 'the docs' });
+    await expect(link).toHaveAttribute('href', 'https://acme.test/docs');
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer nofollow');
+    await expect(drawn).toContainText('{{baseUrl}} stays as typed');
+
+    // The summary: first readable line without the Markdown marks; a click brings the tab back.
+    await expect(page.getByTestId('desc-summary')).toHaveText('Create an order');
+    await page.getByTestId('req-tab-body').click();
+    await page.getByTestId('desc-summary').click();
+    await expect(page.getByTestId('rtab-Description')).toHaveAttribute('aria-selected', 'true');
+    // Reopened later, a request with a description opens the tab in Preview.
+    await page.reload();
+    await treeNode(page, 'Create order').click();
+    await page.getByTestId('rtab-Description').click();
+    await expect(page.getByTestId('desc-rendered').locator('h1')).toHaveText('Create an order');
+  });
+
+  test('raw HTML and javascript: links in a description are shown as text, never run', async ({ page }) => {
+    await openSavedRequest(page, 'descx', '<img src=x onerror="window.__xss=1"> [click](javascript:window.__xss=2) ![pixel](https://tracker.test/p.gif)');
+    await page.getByTestId('rtab-Description').click();
+    const drawn = page.getByTestId('desc-rendered');
+    await expect(drawn).toContainText('<img src=x onerror="window.__xss=1">');
+    await expect(drawn.locator('img')).toHaveCount(0);
+    await expect(drawn.getByRole('link', { name: 'click' })).toHaveCount(0);
+    await expect(drawn.getByRole('link', { name: 'pixel' })).toHaveAttribute('href', 'https://tracker.test/p.gif');
+    expect(await page.evaluate(() => (window as any).__xss)).toBeUndefined();
+  });
+
+  test('over 100,000 characters the counter turns red and Save keeps nothing, bringing the Description tab to the front', async ({ page }) => {
+    const { id } = await openSavedRequest(page, 'desclong', 'Short one.');
+    await page.getByTestId('rtab-Description').click();
+    await page.getByTestId('desc-write').click();
+    const input = page.getByTestId('desc-input');
+    await expect(page.getByTestId('desc-count')).toHaveText('');
+    await input.fill('a'.repeat(90_000));
+    await expect(page.getByTestId('desc-count')).toHaveText('90,000 / 100,000');
+    await input.fill('a'.repeat(100_001));
+    await expect(page.getByTestId('desc-count')).toHaveText('Too long: 100,001 / 100,000. Shorten it to save.');
+    // Another field changed too: one save, one result, nothing is stored.
+    await page.getByTestId('req-tab-body').click();
+    await page.getByTestId('request-url-input').click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('/x');
+    await page.getByTestId('request-save-btn').click();
+    await expectToast(page, 'error', 'The description is longer than 100,000 characters.');
+    await expect(page.getByTestId('toast-error').filter({ hasText: 'Not saved' })).toBeVisible();
+    await expect(page.getByTestId('rtab-Description')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('dirty-indicator')).toBeVisible();
+    const after = await (await page.request.get(`/api/requests/${id}`)).json();
+    expect(after.description).toBe('Short one.');
+    expect(after.url).toBe('https://acme.test/orders');
+  });
+
+  test('a viewer sees the drawn description only, or "No description yet.", and no Add a description', async ({ page }) => {
+    const owner = await makeUser('descvo');
+    const viewerEmail = await registerUser(page, 'descvv');
+    const wsId = await makeWorkspace(owner.ctx);
+    expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).status()).toBe(201);
+    const col = await (await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Viewer Docs' } })).json();
+    await owner.ctx.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Described', method: 'GET', url: 'https://acme.test/a', description: '## What it does\nReturns **one** order.' } });
+    await owner.ctx.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Bare', method: 'GET', url: 'https://acme.test/b' } });
+    await page.reload();
+    await selectWorkspace(page, wsId);
+    await expandNode(page, 'Viewer Docs');
+
+    await treeNode(page, 'Described').click();
+    await expect(page.getByTestId('desc-summary')).toHaveText('What it does');
+    await page.getByTestId('desc-summary').click();
+    await expect(page.getByTestId('desc-readonly').locator('h2')).toHaveText('What it does');
+    await expect(page.getByTestId('desc-readonly').locator('strong')).toHaveText('one');
+    await expect(page.getByTestId('desc-write')).toHaveCount(0);
+    await expect(page.getByTestId('desc-input')).toHaveCount(0);
+
+    await treeNode(page, 'Bare').click();
+    await expect(page.getByTestId('desc-add')).toHaveCount(0);
+    await expect(page.getByTestId('desc-summary')).toHaveCount(0);
+    await page.getByTestId('rtab-Description').click();
+    await expect(page.getByTestId('desc-empty')).toHaveText('No description yet.');
+    await expect(page.getByTestId('desc-editor')).toHaveCount(0);
+  });
+
+  test('a teammate\'s saved description updates an open tab with no unsaved changes, and shows the conflict banner over unsaved ones', async ({ page }) => {
+    // `api` is another session of the same account (another device): its save is a newer version for this tab.
+    const { api: other, id } = await openSavedRequest(page, 'desclive', 'First version.');
+    await page.getByTestId('rtab-Description').click();
+    await expect(page.getByTestId('desc-rendered')).toHaveText('First version.');
+    expect((await other.put(`/api/requests/${id}`, { data: { description: 'Second **version**.' } })).ok()).toBeTruthy();
+    await expect(page.getByTestId('desc-rendered').locator('strong')).toHaveText('version');
+    await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
+
+    // Now with unsaved edits in this tab: the newer version waits behind the conflict banner.
+    await page.getByTestId('desc-write').click();
+    await page.getByTestId('desc-input').fill('My local edit.');
+    expect((await other.put(`/api/requests/${id}`, { data: { description: 'Third version.' } })).ok()).toBeTruthy();
+    await expect(page.getByTestId('conflict-banner')).toBeVisible();
+    await expect(page.getByTestId('desc-input')).toHaveValue('My local edit.');
   });
 });

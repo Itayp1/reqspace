@@ -17,7 +17,9 @@ import { revealState } from '../collection/CollectionExplorer';
 import { useConsoleStore } from '../../store/consoleStore';
 import { useCookieStore } from '../../store/cookieStore';
 import { useSettingsStore, useFavoriteIds, toggleFavorite } from '../../store/settingsStore';
-import { Save, Play, Code2, Cookie, Activity, Loader2, ChevronDown, MoreHorizontal, FileCheck2, Star, Replace, Eye } from 'lucide-react';
+import { Save, Play, Code2, Cookie, Activity, Loader2, ChevronDown, MoreHorizontal, FileCheck2, Star, Replace, Eye, FileText, Plus } from 'lucide-react';
+import { descriptionSummary } from '../../utils/markdown';
+import { openRequestDescription, DESCRIPTION_TOO_LONG } from '../common/Description';
 import { VariableInput } from '../common/VariableInput';
 import { AddressWarning, addressBorder, badInField, sentAddressProblem, type AddressProblem } from './AddressWarning';
 import api from '../../api/axios';
@@ -534,8 +536,14 @@ export function UrlBar() {
     if (st.activeTabId === tabId) st.updateActiveRequest({ isDirty: true });
   };
   const reportSaveFailure = (err: any, tabId?: string) => {
-    console.error('Failed to update request', err);
     markTabDirty(tabId);
+    if (err?.response?.data?.code === 'DESCRIPTION_TOO_LONG') {
+      // Nothing of this save is stored (one save, one result): say why and show the description. Not a fault.
+      useToastStore.getState().addToast('error', DESCRIPTION_TOO_LONG, undefined, 'Not saved');
+      if (tabId && useRequestStore.getState().activeTabId === tabId) openRequestDescription();
+      return;
+    }
+    console.error('Failed to update request', err);
     const status = err?.response?.status;
     if (status === 403) {
       // Permission was downgraded: the axios interceptor already toasted the
@@ -755,7 +763,7 @@ export function UrlBar() {
   return (
     <>
       {/* Request Name + Unsaved Indicator */}
-      <div className="flex items-center gap-1.5 px-4 pt-2 pb-1 bg-background border-b border-border min-w-0">
+      <div className="flex items-center gap-1.5 px-4 pt-2 pb-1 bg-background border-b border-border min-w-0 max-sm:flex-wrap">
         {crumbs.length > 0 && (
           <nav aria-label="Breadcrumb" data-testid="request-breadcrumb" className="min-w-0">
             <ol className="flex items-center gap-1.5 min-w-0 text-sm text-text-muted">
@@ -803,6 +811,21 @@ export function UrlBar() {
         {isUnsaved && !isRenamingTitle && (
           <span className="text-xs text-text-muted shrink-0 max-sm:hidden">{activeRequest.collectionId ? 'Unsaved changes' : 'Unsaved'}</span>
         )}
+        {(activeRequest.tabType ?? 'request') === 'request' && (() => {
+          // Descriptions: the first readable line next to the breadcrumb (opens the Description tab), or a way in for an editor.
+          const summary = descriptionSummary(activeRequest.description);
+          const canEditDesc = (canEditActive && !activeRequest.lostAccess) || !activeRequest._id;
+          if (!summary && !canEditDesc) return null;
+          return (
+            <button type="button" data-testid={summary ? 'desc-summary' : 'desc-add'}
+              onClick={() => openRequestDescription(activeRequest.tabId, !summary)}
+              title={summary ? 'Open the description' : undefined}
+              className={`flex items-center gap-1.5 min-w-0 max-w-[46%] ml-2 px-1.5 py-0.5 rounded text-sm hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary max-sm:max-w-full max-sm:ml-0 max-sm:basis-full max-sm:order-last ${summary ? 'text-text-muted hover:text-text' : 'text-primary-strong dark:text-primary'}`}>
+              {summary ? <FileText size={14} aria-hidden="true" className="shrink-0" /> : <Plus size={14} aria-hidden="true" className="shrink-0" />}
+              <span dir="auto" className="truncate">{summary || 'Add a description'}</span>
+            </button>
+          );
+        })()}
         {canFavorite && (
           <button type="button" data-testid="request-favorite-btn" aria-pressed={isFavorite}
             title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}

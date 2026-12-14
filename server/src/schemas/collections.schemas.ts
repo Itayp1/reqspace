@@ -11,6 +11,14 @@ export const requestAuthSchema = z.object({
   oauth2: z.record(z.string(), z.any()).optional()
 }).strict();
 
+// Descriptions (docs/plans/descriptions-spec.md): an edit from the app or the API may set at most this many characters.
+// Imported descriptions are kept whole, and a save that resends an unchanged longer one is not an edit of it.
+export const DESCRIPTION_LIMIT = 100_000;
+export const DESCRIPTION_TOO_LONG = 'The description is longer than 100,000 characters.';
+/** True when `next` would store a description over the limit that differs from the stored one. */
+export const descriptionTooLong = (next: unknown, stored?: string | null) =>
+  typeof next === 'string' && next.length > DESCRIPTION_LIMIT && next !== (stored ?? '');
+
 export const createCollectionSchema = z.object({
   name: z.string().trim().min(1),
   description: z.string().optional(),

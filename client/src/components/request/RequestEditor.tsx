@@ -25,6 +25,7 @@ import { useIsGuest } from '../../utils/guestMode';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useRefreshBanner } from '../collection/WsdlRefreshDialog';
 import { useCanEditCollection } from '../../utils/collectionAccess';
+import { DescriptionEditor, requestDescriptionMode, type DescriptionMode } from '../common/Description';
 
 const TABS = [
   'Params',
@@ -33,6 +34,7 @@ const TABS = [
   'Body',
   'Pre-request Script',
   'Tests',
+  'Description',
   'Comments',
   'Settings',
 ] as const;
@@ -164,6 +166,8 @@ function BulkEditLink({ tab }: { tab: TabType }) {
 export function RequestEditor() {
   const { activeRequest, updateActiveRequest } = useRequestStore();
   const [activeTab, setActiveTab] = useState<TabType>('Params');
+  // Description: Write / Preview, remembered per tab while it stays open (re-render on a switch).
+  const [, setDescModeTick] = useState(0);
   const globalSettings = useSettingsStore((s) => s.settings);
   const isGuest = useIsGuest();
   // Collection access: the access on this request's collection (a workspace viewer may have Can edit on it, and back).
@@ -195,6 +199,12 @@ export function RequestEditor() {
   const hasBody = activeRequest.body?.mode && activeRequest.body.mode !== 'none';
   const hasPreScript = !!activeRequest.preRequestScript?.trim();
   const hasTests = !!activeRequest.testScript?.trim();
+  const description = activeRequest.description ?? '';
+  const hasDescription = !!description.trim();
+  const descKey = activeRequest.tabId ?? '';
+  // Opens in Preview when there is text, in Write when empty; then stays as chosen (typing never flips it).
+  const descMode: DescriptionMode = requestDescriptionMode.get(descKey) ?? (hasDescription ? 'preview' : 'write');
+  if (activeTab === 'Description' && descKey && !requestDescriptionMode.has(descKey)) requestDescriptionMode.set(descKey, descMode);
 
   const tabBadge = (tab: TabType): string | null => {
     if (tab === 'Params' && activeParamCount > 0) return String(activeParamCount);
@@ -203,6 +213,7 @@ export function RequestEditor() {
     if (tab === 'Body' && hasBody) return '●';
     if (tab === 'Pre-request Script' && hasPreScript) return '●';
     if (tab === 'Tests' && hasTests) return '●';
+    if (tab === 'Description' && hasDescription) return '●';
     return null;
   };
 
@@ -227,7 +238,7 @@ export function RequestEditor() {
       {/* Tabs */}
       <div className="flex flex-wrap bg-background">
         <Tabs ariaLabel="Request sections" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} className="px-4 flex-1 min-w-0"
-          items={TABS.map((tab) => ({ id: tab, label: tab, badge: tabBadge(tab) || undefined, testId: `req-tab-${tab.toLowerCase().replace(/\s+/g, '-')}` }))} />
+          items={TABS.map((tab) => ({ id: tab, label: tab, badge: tabBadge(tab) || undefined, testId: tab === 'Description' ? 'rtab-Description' : `req-tab-${tab.toLowerCase().replace(/\s+/g, '-')}` }))} />
         <BulkEditLink tab={activeTab} />
       </div>
 
@@ -313,6 +324,20 @@ export function RequestEditor() {
             <ScriptEditor
               value={activeRequest.testScript || ''}
               onChange={(val) => updateActiveRequest({ testScript: val })}
+            />
+          </div>
+        )}
+
+        {activeTab === 'Description' && (
+          <div className="h-full flex flex-col">
+            <DescriptionEditor
+              kind="request"
+              testBase="desc"
+              editable={canEdit}
+              value={description}
+              onChange={(val) => updateActiveRequest({ description: val })}
+              mode={descMode}
+              onMode={(m) => { requestDescriptionMode.set(descKey, m); setDescModeTick((n) => n + 1); }}
             />
           </div>
         )}

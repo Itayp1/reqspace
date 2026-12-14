@@ -1325,11 +1325,11 @@ test.describe('Collection documentation and Copy to Workspace (UI)', () => {
     await expect(page.getByTestId('doc-request-Outside')).toHaveCount(0);
   });
 
-  test('[EXPLORE-R3-DESC] the documentation preview and the downloaded file show collection, folder and request descriptions with their line breaks', async ({ page }) => {
+  test('[EXPLORE-R3-DESC] [DESCRIPTIONS] the documentation preview and the downloaded file draw collection, folder and request descriptions as Markdown, line breaks kept', async ({ page }) => {
     const { api, wsId } = await seedTreeUser(page, 'docsdesc');
     const col = await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'DocsDesc', description: 'Collection line 1\nCollection line 2' } })).json();
     const folder = await (await api.post(`/api/collections/${idOf(col)}/folders`, { data: { name: 'Orders', description: 'Folder line A\nFolder line B' } })).json();
-    const getOrder = await (await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Get order', method: 'GET', url: 'https://o.test/orders/1', folderId: idOf(folder), description: 'Request line 1\nRequest line 2' } })).json();
+    const getOrder = await (await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Get order', method: 'GET', url: 'https://o.test/orders/1', folderId: idOf(folder), description: 'Request line 1\n**Request line 2**\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n<img src=x onerror="window.__xss=1">' } })).json();
     // EXPLORE-R3-NOTIME: an example with no time (0, e.g. imported) shows none in the file, not "0 ms".
     expect((await api.post(`/api/requests/${idOf(getOrder)}/snapshots`, { data: { name: 'Imported', request: { method: 'GET', url: 'https://o.test/orders/1' },
       response: { status: 200, statusText: 'OK', headers: {}, body: '{}', responseTime: 0, size: 2 } } })).status()).toBe(201);
@@ -1339,7 +1339,11 @@ test.describe('Collection documentation and Copy to Workspace (UI)', () => {
     const modal = page.getByTestId('documentation-modal');
     expect(await modal.getByTestId('doc-description').innerText()).toBe('Collection line 1\nCollection line 2');
     expect(await modal.getByTestId('doc-folder-Orders').getByTestId('doc-folder-description').innerText()).toBe('Folder line A\nFolder line B');
-    expect(await modal.getByTestId('doc-request-Get order').getByTestId('doc-request-description').innerText()).toBe('Request line 1\nRequest line 2');
+    const reqDesc = modal.getByTestId('doc-request-Get order').getByTestId('doc-request-description');
+    await expect(reqDesc.locator('p').first()).toHaveText('Request line 1Request line 2');
+    await expect(reqDesc.locator('strong')).toHaveText('Request line 2');
+    await expect(reqDesc.locator('table td')).toHaveText(['1', '2']);
+    await expect(reqDesc.locator('img')).toHaveCount(0);
     const [download] = await Promise.all([page.waitForEvent('download'), modal.getByTestId('docs-download-html-btn').click()]);
     const file = test.info().outputPath('desc-docs.html');
     await download.saveAs(file);
@@ -1349,6 +1353,13 @@ test.describe('Collection documentation and Copy to Workspace (UI)', () => {
     await panel.locator('summary').click();
     await expect(panel.getByTestId('doc-examples')).toContainText('Imported');
     await expect(panel.getByTestId('doc-examples')).not.toContainText(' ms');
+    // The file draws the same Markdown: the HTML was sanitised when it was made, nothing in it runs.
+    const fileDesc = panel.getByTestId('doc-request-description');
+    await expect(fileDesc.locator('strong')).toHaveText('Request line 2');
+    await expect(fileDesc.locator('table td')).toHaveText(['1', '2']);
+    await expect(fileDesc.locator('img')).toHaveCount(0);
+    await expect(fileDesc).toContainText('<img src=x onerror="window.__xss=1">');
+    expect(await page.evaluate(() => (window as any).__xss)).toBeUndefined();
   });
 
   test('[EXPLORE-R3-DOCSENV] the documentation preview shows the URLs with the chosen environment\'s values, a secret masked', async ({ page }) => {

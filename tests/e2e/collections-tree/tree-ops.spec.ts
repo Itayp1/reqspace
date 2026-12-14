@@ -901,3 +901,128 @@ test('[FOLDER-CYCLE] moving two folders into each other at the same moment keeps
     expect(moves.map(r => r.status()).sort()).toEqual([200, 400]);
   }
 });
+
+// DESCRIPTIONS (docs/plans/descriptions-spec.md): Description is the first tab of Edit settings, which opens on it.
+test.describe('[DESCRIPTIONS] collection and folder description in Edit settings', () => {
+  const idOf = (o: any): string => o.id ?? o._id;
+  async function seedDocs(page: Page) {
+    await registerUser(page, 'grpdesc');
+    const ws = (await (await page.request.get('/api/workspaces')).json()).find((w: any) => w.isPersonal);
+    const col = await (await page.request.post(`/api/workspaces/${idOf(ws)}/collections`, { data: { name: 'Orders API' } })).json();
+    const folder = await (await page.request.post(`/api/collections/${idOf(col)}/folders`, { data: { name: 'Payments' } })).json();
+    await page.reload();
+    await expect(page.getByTestId('node-Orders API')).toBeVisible();
+    return { wsId: idOf(ws), colId: idOf(col), folderId: idOf(folder) };
+  }
+  const collectionDescription = async (page: Page, wsId: string, colId: string) =>
+    (await (await page.request.get(`/api/workspaces/${wsId}/collections`)).json()).find((c: any) => idOf(c) === colId)?.description ?? '';
+  const folderDescription = async (page: Page, colId: string, folderId: string) =>
+    (await (await page.request.get(`/api/collections/${colId}/folders`)).json()).find((f: any) => idOf(f) === folderId)?.description ?? '';
+
+  test('Edit settings opens on Description; a collection description is written, previewed and saved with Save or Cmd/Ctrl+S', async ({ page }) => {
+    const { wsId, colId } = await seedDocs(page);
+    await openNodeMenu(page, 'Orders API');
+    await page.getByTestId('action-menu-edit-settings').click();
+    const dialog = page.getByRole('dialog', { name: 'Edit collection Orders API' });
+    // Description first, before Variables.
+    const first = dialog.locator('[data-testid="group-tab-Description"], [data-testid="group-edit-variables-tab"]').first();
+    await expect(first).toHaveAttribute('data-testid', 'group-tab-Description');
+    const input = dialog.getByTestId('group-desc-input');
+    await expect(input).toBeVisible(); // empty: opens in Write
+    await expect(input).toHaveAttribute('placeholder', 'Add a description so people know what this collection is for.');
+    await expect(dialog.getByTestId('group-unsaved')).toHaveCount(0);
+    await input.fill('# Orders API\n\n1. Pick the `dev` environment.\n2. Fill in `token`.\n\n| Code | Meaning |\n|---|:---:|\n| 201 | Created |');
+    await expect(dialog.getByTestId('group-unsaved')).toHaveText('Unsaved changes');
+    await dialog.getByTestId('group-desc-preview-tab').click();
+    const drawn = dialog.getByTestId('group-desc-preview');
+    await expect(drawn.locator('h1')).toHaveText('Orders API');
+    await expect(drawn.locator('ol li')).toHaveCount(2);
+    await expect(drawn.locator('table th').nth(1)).toHaveText('Meaning');
+    await dialog.getByTestId('group-edit-save-btn').click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => collectionDescription(page, wsId, colId)).toContain('# Orders API');
+
+    // Opened again: Preview (there is text); Cmd/Ctrl+S saves the dialog.
+    await openNodeMenu(page, 'Orders API');
+    await page.getByTestId('action-menu-edit-settings').click();
+    await expect(dialog.getByTestId('group-desc-preview').locator('h1')).toHaveText('Orders API');
+    await dialog.getByTestId('group-desc-write').click();
+    await dialog.getByTestId('group-desc-input').fill('Short intro.');
+    await page.keyboard.press('Control+s');
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => collectionDescription(page, wsId, colId)).toBe('Short intro.');
+  });
+
+  test('closing a folder\'s Edit settings with unsaved changes asks Discard changes?; Keep editing keeps the text, Discard drops it', async ({ page }) => {
+    const { colId, folderId } = await seedDocs(page);
+    await expandNode(page, 'Orders API');
+    await openNodeMenu(page, 'Payments');
+    await page.getByTestId('action-menu-edit-settings').click();
+    const dialog = page.getByRole('dialog', { name: 'Edit folder Payments' });
+    await expect(dialog.getByTestId('group-desc-input')).toHaveAttribute('placeholder', 'Add a description so people know what this folder is for.');
+    // Nothing changed: it closes at once.
+    await dialog.getByTestId('group-edit-cancel').click();
+    await expect(dialog).toHaveCount(0);
+
+    await openNodeMenu(page, 'Payments');
+    await page.getByTestId('action-menu-edit-settings').click();
+    await dialog.getByTestId('group-desc-input').fill('All payment calls.');
+    const ask = page.getByTestId('discard-dialog');
+    for (const close of [
+      () => dialog.getByTestId('group-edit-cancel').click(),
+      () => dialog.getByRole('button', { name: 'Close' }).click(),
+      () => page.keyboard.press('Escape'),
+    ]) {
+      await close();
+      await expect(ask).toContainText('Discard changes?');
+      await expect(ask).toContainText('Your changes to Payments are not saved.');
+      await ask.getByTestId('discard-keep').click();
+      await expect(ask).toHaveCount(0);
+      await expect(dialog.getByTestId('group-desc-input')).toHaveValue('All payment calls.');
+    }
+    // Escape on the question is Keep editing too.
+    await dialog.getByTestId('group-edit-cancel').click();
+    await page.keyboard.press('Escape');
+    await expect(ask).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+    await dialog.getByTestId('group-edit-cancel').click();
+    await ask.getByTestId('discard-confirm').click();
+    await expect(dialog).toHaveCount(0);
+    expect(await folderDescription(page, colId, folderId)).toBe('');
+  });
+
+  test('View Documentation shows "No description yet." and Add a description to an editor, which opens Edit settings on Description', async ({ page }) => {
+    const { colId, folderId } = await seedDocs(page);
+    await openNodeMenu(page, 'Orders API');
+    await page.getByTestId('action-menu-view-documentation').click();
+    const docs = page.getByTestId('documentation-modal');
+    await expect(docs.getByTestId(`docs-empty-${colId}`)).toContainText('No description yet.');
+    await expect(docs.getByTestId(`docs-empty-${folderId}`)).toContainText('No description yet.');
+    await docs.getByTestId(`docs-add-${folderId}`).click();
+    await expect(docs).toHaveCount(0);
+    const dialog = page.getByRole('dialog', { name: 'Edit folder Payments' });
+    await dialog.getByTestId('group-desc-input').fill('Refunds and **charges**.');
+    await dialog.getByTestId('group-edit-save-btn').click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => folderDescription(page, colId, folderId)).toBe('Refunds and **charges**.');
+    await openNodeMenu(page, 'Orders API');
+    await page.getByTestId('action-menu-view-documentation').click();
+    await expect(docs.getByTestId('doc-folder-Payments').getByTestId('doc-folder-description').locator('strong')).toHaveText('charges');
+    await expect(docs.getByTestId(`docs-empty-${folderId}`)).toHaveCount(0);
+  });
+
+  test('over 100,000 characters Edit settings does not save, says why and shows the Description tab', async ({ page }) => {
+    const { wsId, colId } = await seedDocs(page);
+    await openNodeMenu(page, 'Orders API');
+    await page.getByTestId('action-menu-edit-settings').click();
+    const dialog = page.getByRole('dialog', { name: 'Edit collection Orders API' });
+    await dialog.getByTestId('group-desc-input').fill('a'.repeat(100_001));
+    await expect(dialog.getByTestId('group-desc-count')).toHaveText('Too long: 100,001 / 100,000. Shorten it to save.');
+    await dialog.getByTestId('group-edit-variables-tab').click();
+    await dialog.getByTestId('group-edit-save-btn').click();
+    await expect(page.getByTestId('toast-error').filter({ hasText: 'The description is longer than 100,000 characters.' })).toBeVisible();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByTestId('group-desc-input')).toBeVisible(); // back on the Description tab
+    expect(await collectionDescription(page, wsId, colId)).toBe('');
+  });
+});

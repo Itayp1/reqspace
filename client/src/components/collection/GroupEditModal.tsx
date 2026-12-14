@@ -12,13 +12,16 @@ import { useCollectionSchemas, type StoredSchema } from './SoapOperationPicker';
 import { useWsdlRefresh } from './WsdlRefreshDialog';
 import { useToastStore } from '../../store/toastStore';
 import { useCanEditCollection } from '../../utils/collectionAccess';
+import { DescriptionEditor, DESCRIPTION_TOO_LONG, type DescriptionMode } from '../common/Description';
+import { DESCRIPTION_LIMIT } from '../../utils/markdown';
+import ConfirmModal from '../common/ConfirmModal';
 
 interface GroupEditModalProps {
   type: 'collection' | 'folder';
   id: string;
   name: string;
-  /** Open on this tab (the Body tab's "Open WSDL source"). */
-  initialTab?: 'wsdl';
+  /** Open on this tab (the Body tab's "Open WSDL source"); else Description. */
+  initialTab?: 'wsdl' | 'description';
   onClose: () => void;
 }
 
@@ -33,7 +36,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
     : allFolders.find(f => f._id === id);
 
   const tabsFade = useScrollFade();
-  const [activeTab, setActiveTab] = useState<'variables' | 'auth' | 'prerequest' | 'test' | 'wsdl'>(initialTab ?? (type === 'collection' ? 'variables' : 'auth'));
+  const [activeTab, setActiveTab] = useState<'description' | 'variables' | 'auth' | 'prerequest' | 'test' | 'wsdl'>(initialTab ?? 'description');
   const wsdls = useCollectionSchemas((s) => (type === 'collection' ? s.byCollection[id] : undefined));
   useEffect(() => { if (type === 'collection') void useCollectionSchemas.getState().load(id); }, [type, id]);
   const [variables, setVariables] = useState<any[]>(type === 'collection' && item ? (item as any).variables || [] : []);
@@ -45,13 +48,27 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
   const [auth, setAuth] = useState<RequestAuth>(
     ((item as any)?.auth as RequestAuth) || { type: type === 'folder' ? 'inherit' : 'none' }
   );
+  const savedDescription = (item as { description?: string | null } | undefined)?.description ?? '';
+  const [description, setDescription] = useState<string>(savedDescription);
+  const [descMode, setDescMode] = useState<DescriptionMode>(savedDescription.trim() ? 'preview' : 'write');
   const [loading, setLoading] = useState(false);
+  const [askDiscard, setAskDiscard] = useState(false);
+
+  // What the dialog opened with: anything different is an unsaved change (Unsaved changes, Discard changes?).
+  const snapshot = () => JSON.stringify([description, variables, auth, preRequestScript, testScript]);
+  const initial = useRef<string | null>(null);
+  if (initial.current === null) initial.current = snapshot();
+  const dirty = snapshot() !== initial.current;
+  const requestClose = () => { if (dirty) setAskDiscard(true); else onClose(); };
+  const requestCloseRef = useRef(requestClose);
+  requestCloseRef.current = requestClose;
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
+    // The Discard changes? dialog handles its own Escape first (Keep editing).
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); requestCloseRef.current(); } };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, []);
 
   const handleSaveRef = useRef<() => void>(() => {});
   useSaveShortcut(() => { if (!loading) handleSaveRef.current(); });
@@ -67,7 +84,15 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
   const handleAddVar = () => setVariables([...variables, { key: '', value: '', enabled: true }]);
   const handleRemoveVar = (index: number) => setVariables(variables.filter((_, i) => i !== index));
 
+  const descriptionChanged = description !== savedDescription;
+  const tooLong = () => {
+    useToastStore.getState().addToast('error', DESCRIPTION_TOO_LONG, undefined, 'Not saved');
+    setActiveTab('description');
+  };
+
   const handleSave = async () => {
+    // An imported description longer than the limit is kept; only a changed one has to fit.
+    if (descriptionChanged && description.length > DESCRIPTION_LIMIT) { tooLong(); return; }
     setLoading(true);
     try {
       const payload: any = {
@@ -75,17 +100,19 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
         preRequestScript,
         testScript
       };
+      if (descriptionChanged) payload.description = description;
       
       if (type === 'collection') {
         payload.variables = variables.filter(v => v.key.trim() !== '');
         const res = await api.put(`/collections/${id}`, payload);
-        setCollections(collections.map(c => c._id === id ? { ...c, variables: res.data.variables, auth: res.data.auth, preRequestScript: res.data.preRequestScript, testScript: res.data.testScript } : c));
+        setCollections(collections.map(c => c._id === id ? { ...c, description: res.data.description, variables: res.data.variables, auth: res.data.auth, preRequestScript: res.data.preRequestScript, testScript: res.data.testScript } : c));
       } else {
         const res = await api.put(`/folders/${id}`, payload);
         applyFolderUpserted(res.data);
       }
       onClose();
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.response?.data?.code === 'DESCRIPTION_TOO_LONG') { tooLong(); return; }
       console.error('Failed to save', err);
     } finally {
       setLoading(false);
@@ -94,16 +121,24 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
   handleSaveRef.current = handleSave;
 
   return (
-    <ModalOverlay onClick={onClose}>
+    <>
+    <ModalOverlay onClick={requestClose}>
       <div role="dialog" aria-modal="true" aria-label={`Edit ${type} ${name}`} className="bg-background text-text border border-border rounded-lg shadow-2xl w-full max-w-3xl flex flex-col h-[70vh] overflow-hidden" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border">
           <div>
             <h2 className="text-base font-semibold truncate" title={name}>Edit {type === 'collection' ? 'Collection' : 'Folder'} — {name}</h2>
           </div>
-          <button aria-label="Close" onClick={onClose} className="p-1 pointer-coarse:p-2.5 rounded text-text-muted hover:text-text hover:bg-surface outline-none focus-visible:ring-2 focus-visible:ring-primary/40"><X size={16} aria-hidden="true" /></button>
+          <button aria-label="Close" onClick={requestClose} className="p-1 pointer-coarse:p-2.5 rounded text-text-muted hover:text-text hover:bg-surface outline-none focus-visible:ring-2 focus-visible:ring-primary/40"><X size={16} aria-hidden="true" /></button>
         </div>
 
         <div {...tabsFade} className="flex border-b border-border px-4 pt-2 overflow-x-auto scrollbar-hide">
+          <button
+            data-testid="group-tab-Description"
+            className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${activeTab === 'description' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
+            onClick={() => setActiveTab('description')}
+          >
+            Description{description.trim() ? <span className="ml-1.5 text-text-muted" aria-hidden="true">●</span> : null}
+          </button>
           {type === 'collection' && (
             <button
               data-testid="group-edit-variables-tab"
@@ -146,6 +181,18 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 flex flex-col min-h-0 bg-surface">
+          {activeTab === 'description' && (
+            <DescriptionEditor
+              kind={type}
+              testBase="group-desc"
+              editable
+              value={description}
+              onChange={setDescription}
+              mode={descMode}
+              onMode={setDescMode}
+            />
+          )}
+
           {activeTab === 'variables' && type === 'collection' && (
             <div className="flex-1 overflow-y-auto border border-border rounded bg-background">
               <table className="w-full text-left border-collapse text-xs">
@@ -226,11 +273,12 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
           // UX P3: what this tab changes (URL, refresh) applies at once: nothing to save here.
           <div className="px-5 py-3 border-t border-border flex items-center justify-end gap-2 shrink-0">
             <span className="mr-auto text-xs text-text-muted">Changes on this tab apply at once.</span>
-            <button data-testid="group-edit-close-btn" onClick={onClose} className="px-4 py-2 text-sm text-text border border-border hover:bg-surface rounded transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Done</button>
+            <button data-testid="group-edit-close-btn" onClick={requestClose} className="px-4 py-2 text-sm text-text border border-border hover:bg-surface rounded transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Done</button>
           </div>
         ) : (
-        <div className="px-5 py-3 border-t border-border flex justify-end gap-2 shrink-0">
-          <button onClick={onClose} className="px-4 py-2 text-sm text-text hover:bg-surface rounded transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Cancel</button>
+        <div className="px-5 py-3 border-t border-border flex items-center justify-end gap-2 shrink-0">
+          {dirty && <span data-testid="group-unsaved" className="mr-auto text-xs text-text-muted">Unsaved changes</span>}
+          <button data-testid="group-edit-cancel" onClick={requestClose} className="px-4 py-2 text-sm text-text hover:bg-surface rounded transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Cancel</button>
           <button data-testid="group-edit-save-btn" onClick={handleSave} disabled={loading} className="px-4 py-2 text-sm bg-primary-strong hover:bg-primary-strong-hover text-white rounded font-medium disabled:opacity-50 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background">
             {loading ? 'Saving…' : 'Save'}
           </button>
@@ -238,6 +286,21 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
         )}
       </div>
     </ModalOverlay>
+      {askDiscard && (
+        <ConfirmModal
+          testId="discard-dialog"
+          title="Discard changes?"
+          message={<>Your changes to <bdi className="font-semibold text-text">{name}</bdi> are not saved.</>}
+          cancelLabel="Keep editing"
+          confirmLabel="Discard"
+          cancelTestId="discard-keep"
+          confirmTestId="discard-confirm"
+          enterConfirms={false}
+          onCancel={() => setAskDiscard(false)}
+          onConfirm={() => { setAskDiscard(false); onClose(); }}
+        />
+      )}
+    </>
   );
 };
 
