@@ -207,10 +207,12 @@ describe('EXPLORE-R3-CLOSED-TOAST: a teammate deletes a folder with open tabs in
     apiGet.mockReset();
     apiGet.mockRejectedValue({ response: { status: 404 } });
     useCollectionStore.getState().applyFolderDeleted('f1');
-    for (let i = 0; i < 5; i++) await flush();
-    expect(useRequestStore.getState().tabs.map((x) => x._id)).toEqual(['d']);
-    const closed = useToastStore.getState().toasts.filter((x) => /closed/.test(x.message));
-    expect(closed.map((x) => x.message)).toEqual(['2 tabs were closed because their requests were deleted: “Req a”, “Req b”']);
+    // Wait for the work, not a fixed number of ticks: under a loaded full run 5 ticks were sometimes not enough.
+    await vi.waitFor(() => {
+      expect(useRequestStore.getState().tabs.map((x) => x._id)).toEqual(['d']);
+      const closed = useToastStore.getState().toasts.filter((x) => /closed/.test(x.message));
+      expect(closed.map((x) => x.message)).toEqual(['2 tabs were closed because their requests were deleted: “Req a”, “Req b”']);
+    });
   });
 });
 
