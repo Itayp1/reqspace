@@ -76,6 +76,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   const [results, setResults] = useState<RunResult[]>([]);
   const [delayText, setDelayText] = useState('0');
   const [iterationsText, setIterationsText] = useState('1');
+  const [bail, setBail] = useState(false); // Stop on first failure
   const [dataArray, setDataArray] = useState<Record<string, any>[]>([]);
   const [dataFileName, setDataFileName] = useState('');
   const [dataFileError, setDataFileError] = useState('');
@@ -287,6 +288,12 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             }
             return item;
           }));
+          if (bail && !testPassed) {
+            // The rest show "Not run (stopped)", as after Stop.
+            stopRequestedRef.current = true;
+            setIsRunning(false);
+            return;
+          }
 
           if (nextReqName === null) {
             break; // Stop iteration
@@ -322,6 +329,11 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             }
             return item;
           }));
+          if (bail) {
+            stopRequestedRef.current = true;
+            setIsRunning(false);
+            return;
+          }
         }
 
         // `i` already points before the next request here, also after setNextRequest.
@@ -417,6 +429,18 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               </span>
             )}
           </div>
+
+          <label className="flex items-center gap-2 text-text-muted" title="When a request fails, the run stops; the rest are not run">
+            <input
+              type="checkbox"
+              className="accent-primary"
+              data-testid="collection-runner-bail"
+              checked={bail}
+              disabled={isRunning}
+              onChange={e => setBail(e.target.checked)}
+            />
+            Stop on first failure
+          </label>
 
           <div className="flex items-center gap-2">
             <span className="text-text-muted">Data file:</span>

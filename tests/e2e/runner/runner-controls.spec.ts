@@ -303,6 +303,34 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await expect(run).toBeEnabled();
       await expect(page.getByTestId('collection-runner-delay-error')).toHaveCount(0);
     });
+
+    test('[RUNNER-BAIL] Stop on first failure ends the run at the first failed request', async ({ page }) => {
+      const u = await newUser('bail');
+      await mkCollection(u.ctx, u.wsId, 'RunCol', [
+        { name: 'A', url: 'http://runner-test.local/a' }, { name: 'B', url: 'http://runner-test.local/b' }, { name: 'C', url: 'http://runner-test.local/c' }]);
+      const hits: string[] = [];
+      await page.route('http://runner-test.local/*', async (r) => {
+        const path = new URL(r.request().url()).pathname;
+        hits.push(path);
+        await r.fulfill({ status: path === '/b' ? 401 : 200, body: 'ok' });
+      });
+      await loginAndOpenRunner(page, u.email, 'RunCol');
+      const bail = page.getByTestId('collection-runner-bail');
+      await expect(bail).not.toBeChecked();
+      await bail.check();
+      await page.getByTestId('collection-runner-run-btn').click();
+      const rows = page.getByTestId('collection-runner-row');
+      await expect(rows.nth(1)).toContainText('401');
+      await expect(page.getByTestId('collection-runner-run-btn')).toBeVisible();
+      await expect(rows.nth(2)).toContainText('Not run (stopped)');
+      expect(hits).toEqual(['/a', '/b']);
+      // Off again: the whole collection runs.
+      await page.getByTestId('collection-runner-reset-btn').click();
+      await bail.uncheck();
+      await page.getByTestId('collection-runner-run-btn').click();
+      await expect(rows.nth(2)).toContainText('200');
+      expect(hits).toEqual(['/a', '/b', '/a', '/b', '/c']);
+    });
   });
 
 });

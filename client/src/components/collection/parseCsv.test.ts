@@ -3,6 +3,7 @@ import { compareVersions, listedVersions, parseChangelog, unseenVersions, whatsN
 import { looksImportable } from '../../utils/importable';
 import { parseCsv } from '../../utils/dataFile';
 import { jumpIndex, reportFileName, requestPassed, toHtml, toJUnit, inTreeOrder, type RunReport } from '../../utils/runReport';
+import { runCollection } from '../../cli/run';
 
 describe('parseCsv', () => {
   it('handles quoted commas, escaped quotes, CRLF, BOM, blank lines and Hebrew', () => {
@@ -67,6 +68,32 @@ describe('run reports', () => {
     expect([requestPassed(500, []), requestPassed(500, [{ name: 't', passed: true }]), requestPassed(200, [], [{ name: 'Script Execution', passed: false }])]).toEqual([false, true, false]);
     const list = [{ name: 'a', _id: '1' }, { name: 'b', _id: '2' }];
     expect([jumpIndex(list, 0, 'b'), jumpIndex(list, 1, '1'), jumpIndex(list, 1, 'nope'), jumpIndex(list, 1, undefined)]).toEqual([0, -1, 1, 1]);
+  });
+});
+
+describe('RUNNER-BAIL: the command-line run with --bail', () => {
+  const req = (name: string) => ({ kind: 'request' as const, name, method: 'GET', url: `http://x.test/${name}`, params: [], headers: [], auth: { type: 'none' } as any, body: { mode: 'none' }, preRequestScript: '', testScript: '', description: '', settings: {}, examples: [] });
+  const run = async (bail: boolean) => {
+    const sent: string[] = [];
+    const results = await runCollection({
+      collection: { name: 'C', description: '', variables: [], auth: { type: 'none' } as any, preRequestScript: '', testScript: '', items: ['a', 'b', 'c'].map(req) },
+      global: [], environment: [], profile: [], data: [], iterations: 2, delayMs: 0, bail,
+      settings: { followRedirects: true, verifySsl: true, timeout: 0 },
+    }, {
+      send: async (r) => { sent.push(r.url); return { status: r.url.endsWith('/b') ? 500 : 200, statusText: '', headers: {}, body: '', size: 0, time: 0 } as any; },
+      createWorker: () => { throw new Error('no scripts'); },
+      log: () => {},
+      onResult: () => {},
+    });
+    return { sent, results };
+  };
+  it('stops at the first failed request; the rest are not run', async () => {
+    const { sent, results } = await run(true);
+    expect(sent.map((u) => u.slice(-1))).toEqual(['a', 'b']);
+    expect(results.map((r) => r.passed)).toEqual([true, false, undefined]);
+  });
+  it('without it, every request of every iteration runs', async () => {
+    expect((await run(false)).sent).toHaveLength(6);
   });
 });
 

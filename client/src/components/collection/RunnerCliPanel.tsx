@@ -35,7 +35,7 @@ export const RunnerCliPanel: React.FC<{ id: string; collectionId: string; collec
         <code data-testid="collection-runner-cli-command" dir="ltr" className="flex-1 min-w-0 break-all rounded border border-border bg-background p-2 font-mono text-text">{COMMAND}</code>
         <button type="button" className={button} onClick={() => void copy()}>Copy</button>
       </div>
-      <p className="text-text-muted">The exit code is 0 when every request passes and 1 when any fails.</p>
+      <p className="text-text-muted">The exit code is 0 when every request passes and 1 when any fails. Add <code dir="ltr" className="font-mono">--bail</code> to stop at the first failed request.</p>
       <a href={DOCS_URL} target="_blank" rel="noopener noreferrer" className="inline-block underline text-primary-strong dark:text-primary">Command-line runner docs</a>
     </div>
   );
