@@ -1,0 +1,159 @@
+import { SqlCollection, SqlUser } from '../db/sql-models';
+import { readWorkspaceMembers } from '../db/workspaceMembersSync';
+import { getUserWorkspaceRole } from '../middleware/rbac';
+import { superAdminCache } from './cache';
+import { io } from '../index';
+
+/**
+ * Collection access (docs/plans/collection-access-spec.md).
+ *
+ * Each collection has "Who can open it" (`access`: everyone in the workspace, or only the people in its list) and a
+ * list of people (`roles`: [{ userId | email, role: 'viewer' | 'editor' }]). One rule:
+ *   workspace owner (or super admin) -> full access; a person in the list -> the access shown there (up or down);
+ *   a limited member -> none; a collection open only to the list -> none; else the workspace role.
+ * Every route that reads or writes a collection's content goes through `effectiveRole`; every live event about a
+ * collection's content goes through `emitToCollection`, so a person who cannot open it never receives it.
+ */
+export type CollectionRole = 'viewer' | 'editor' | 'owner';
+export type AccessEntry = { userId?: string; email?: string; role: 'viewer' | 'editor' };
+export type AccessCollection = { _id?: string; id?: string; workspaceId: string; name?: string; access?: string | null; roles?: unknown };
+
+const RANK: Record<CollectionRole, number> = { viewer: 1, editor: 2, owner: 3 };
+export const atLeast = (role: CollectionRole | null | undefined, min: CollectionRole) => !!role && RANK[role] >= RANK[min];
+
+/** The people list of a collection, normalized (old rows may hold a JSON string, or role 'owner' from before v1). */
+export function peopleOf(c: { roles?: unknown } | null | undefined): AccessEntry[] {
+  let list: unknown = c?.roles;
+  if (typeof list === 'string') { try { list = JSON.parse(list || '[]'); } catch { list = []; } }
+  if (!Array.isArray(list)) return [];
+  const out: AccessEntry[] = [];
+  for (const e of list) {
+    if (!e || typeof e !== 'object') continue;
+    const role = e.role === 'editor' || e.role === 'owner' ? 'editor' : 'viewer';
+    if (e.userId) out.push({ userId: String(e.userId), role });
+    else if (typeof e.email === 'string' && e.email) out.push({ email: e.email.toLowerCase(), role });
+  }
+  return out;
+}
+
+export const isListed = (c: { access?: string | null } | null | undefined) => c?.access === 'listed';
+
+/** The access a user with workspace role `wsRole` has on collection `c`, or null when they cannot open it. */
+export function effectiveRole(userId: string, wsRole: string | null | undefined, c: AccessCollection, isSuperAdmin = false): CollectionRole | null {
+  if (isSuperAdmin) return 'owner';
+  if (!wsRole) return null;
+  if (wsRole === 'owner') return 'owner';
+  const entry = peopleOf(c).find((e) => e.userId === String(userId));
+  if (entry) return entry.role;
+  if (wsRole === 'limited' || isListed(c)) return null;
+  return wsRole === 'editor' ? 'editor' : 'viewer';
+}
+
+/** The caller's access on a collection (workspace role read through the 30 s role cache). */
+export async function roleOnCollection(user: { _id?: any; id?: any; isSuperAdmin?: boolean } | undefined, c: AccessCollection | null): Promise<CollectionRole | null> {
+  if (!user || !c) return null;
+  if (user.isSuperAdmin) return 'owner';
+  const userId = String(user._id ?? user.id);
+  return effectiveRole(userId, await getUserWorkspaceRole(userId, c.workspaceId), c);
+}
+
+/** The access columns of one collection (no variables, scripts or auth). */
+export async function accessRow(collectionId: string | null | undefined): Promise<AccessCollection | null> {
+  if (!collectionId) return null;
+  const c = await SqlCollection.findByPk(collectionId, { attributes: ['id', 'workspaceId', 'name', 'access', 'roles'], raw: true }) as any;
+  return c ? { ...c, _id: c.id } : null;
+}
+
+/** A collection as clients get it: the people list stays on the server (GET /collections/:id/access shows it). */
+export function forClient<T extends { roles?: unknown }>(c: T, myRole?: CollectionRole | null): Omit<T, 'roles'> & { myRole?: CollectionRole } {
+  const { roles: _roles, ...rest } = c;
+  return (myRole ? { ...rest, myRole } : rest) as any;
+}
+
+/**
+ * What the user can open in a workspace: `all` (owner, super admin) or the ids, each with the user's access, plus the
+ * names of every collection (for "No access to <collection>" in History).
+ */
+export async function visibleCollections(user: { _id?: any; id?: any; isSuperAdmin?: boolean }, workspaceId: string) {
+  const userId = String(user._id ?? user.id);
+  const wsRole = user.isSuperAdmin ? 'owner' : await getUserWorkspaceRole(userId, workspaceId);
+  const rows = await SqlCollection.findAll({ where: { workspaceId }, attributes: ['id', 'workspaceId', 'name', 'access', 'roles'], raw: true }) as any[];
+  const roles = new Map<string, CollectionRole>();
+  const names = new Map<string, string>();
+  for (const c of rows) {
+    names.set(String(c.id), c.name);
+    const r = effectiveRole(userId, wsRole, c, !!user.isSuperAdmin);
+    if (r) roles.set(String(c.id), r);
+  }
+  return { roles, names, can: (collectionId: string | null | undefined) => !!collectionId && roles.has(String(collectionId)) };
+}
+
+async function isSuperAdmin(userId: string): Promise<boolean> {
+  const cached = superAdminCache.get(userId);
+  if (cached !== undefined) return cached;
+  const u = await SqlUser.findByPk(userId, { attributes: ['isSuperAdmin'], raw: true }) as any;
+  const v = !!u?.isSuperAdmin;
+  superAdminCache.set(userId, v);
+  return v;
+}
+
+type Room = { emit: (event: string, data: unknown) => void };
+const nowhere: Room = { emit: () => {} };
+
+/**
+ * The sockets of a workspace room that may receive events about collection `c`. A collection open to everyone goes to
+ * the room minus the limited members not in its list; a collection open only to the list goes to the sockets of the
+ * people who can open it (and super admins), so a public workspace's visitors never receive it either.
+ */
+export async function collectionRoom(workspaceId: string, collection: AccessCollection | string | null | undefined): Promise<Room> {
+  if (!workspaceId) return nowhere;
+  const c = typeof collection === 'string' ? await accessRow(collection) : collection;
+  if (!c) return io.to('workspace:' + workspaceId);
+  return roomWhere(workspaceId, (uid, wsRole) => !!effectiveRole(uid, wsRole, c), !isListed(c), true);
+}
+
+/**
+ * The sockets of people who could open `from` and cannot open `to` (an item moved between them): they get a delete
+ * instead of the update, so the item leaves their tree and its content never reaches them.
+ */
+export async function movedAwayRoom(workspaceId: string, from: AccessCollection | null, to: AccessCollection | null): Promise<Room> {
+  if (!from || !to) return nowhere;
+  return roomWhere(workspaceId, (uid, wsRole) => !!effectiveRole(uid, wsRole, from) && !effectiveRole(uid, wsRole, to), false, false);
+}
+
+/**
+ * The sockets in a workspace room whose member passes `test`. `visitors`: sockets of non-members (a public workspace's
+ * visitors, super admins) get it too; otherwise only super admins among them.
+ */
+async function roomWhere(workspaceId: string, test: (userId: string, wsRole: string) => boolean, visitors: boolean, admins: boolean): Promise<Room> {
+  const room = 'workspace:' + workspaceId;
+  const members = (await readWorkspaceMembers([workspaceId])).get(workspaceId) ?? [];
+  if (visitors) {
+    const hidden = members.filter((m) => !test(String(m.userId), m.role)).map((m) => 'user:' + m.userId);
+    return hidden.length ? io.to(room).except(hidden) : io.to(room);
+  }
+  const memberIds = new Set(members.map((m) => String(m.userId)));
+  const allowed = new Set(members.filter((m) => test(String(m.userId), m.role)).map((m) => String(m.userId)));
+  const ids: string[] = [];
+  for (const s of await io.in(room).fetchSockets()) {
+    const uid = s.data?.userId as string | undefined;
+    if (uid && (allowed.has(uid) || (admins && !memberIds.has(uid) && await isSuperAdmin(uid)))) ids.push(s.id);
+  }
+  return ids.length ? io.to(ids) : nowhere;
+}
+
+/** Emits one event about collection `c` to the people who can open it. */
+export async function emitToCollection(workspaceId: string, collection: AccessCollection | string | null | undefined, event: string, data: unknown): Promise<void> {
+  (await collectionRoom(workspaceId, collection)).emit(event, data);
+}
+
+/** Fire-and-forget form for routes: a failed emit never fails the write that caused it. */
+export function emitToCollectionAsync(workspaceId: string, collection: AccessCollection | string | null | undefined, event: string, data: unknown): void {
+  emitToCollection(workspaceId, collection, event, data).catch(() => {});
+}
+
+/** Each member's access on a collection, by user id (null: cannot open it). Owners included. */
+export async function memberAccess(workspaceId: string, c: AccessCollection) {
+  const members = (await readWorkspaceMembers([workspaceId])).get(workspaceId) ?? [];
+  return new Map(members.map((m) => [String(m.userId), { wsRole: m.role, role: effectiveRole(String(m.userId), m.role, c) }]));
+}

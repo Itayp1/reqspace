@@ -1,9 +1,9 @@
 import React from 'react';
-import { useAuthStore } from '../../store/authStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useToastStore } from '../../store/toastStore';
 import { exportCollection } from '../../utils/exportFiles';
 import { startEnvironmentExport } from '../environment/EnvTransfer';
+import { useCanEditCollection } from '../../utils/collectionAccess';
 
 const DOCS_URL = 'https://reqspace-docs.aidigitalservices.org/command-line-runner';
 // The Docker image of this very version ships the command (README, "Command-line runner").
@@ -13,7 +13,7 @@ const button = 'px-3 py-1 rounded border border-border text-text-muted hover:bg-
 
 export const RunnerCliPanel: React.FC<{ id: string; collectionId: string; collectionName: string }> = ({ id, collectionId, collectionName }) => {
   const environment = useEnvironmentStore((s) => s.environments.find((e) => e._id === s.activeEnvironmentId));
-  const canEdit = useAuthStore((s) => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
+  const canEdit = useCanEditCollection(collectionId);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(COMMAND);

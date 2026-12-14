@@ -103,6 +103,29 @@ export function SocketSync() {
     });
     socket.on('collection:created', (data) => useCollectionStore.getState().applyCollectionUpserted(data));
     socket.on('collection:updated', (data) => useCollectionStore.getState().applyCollectionUpserted(data));
+    // Collection access (docs/plans/collection-access-spec.md): a workspace owner changed what this user can do on one collection.
+    socket.on('collection:access_changed', (p: { workspaceId: string; collectionId: string; name: string; role: string | null; before: string | null; by?: string }) => {
+      if (p.workspaceId !== useAuthStore.getState().activeWorkspace?._id) return;
+      const addToast = useToastStore.getState().addToast;
+      const ofIt = (t: { collectionId?: string; tabType?: string } | null) => !!t && t.collectionId === p.collectionId && t.tabType !== 'environment';
+      if (!p.role) {
+        // Clean tabs close; a tab with unsaved changes stays, marked, without Save, until the user closes it.
+        const rs = useRequestStore.getState();
+        for (const t of rs.tabs.filter((x) => ofIt(x) && !x.isDirty)) if (t.tabId) rs.closeTab(t.tabId);
+        const mark = <T extends { collectionId?: string; tabType?: string } | null>(t: T): T => (ofIt(t) ? { ...t, lostAccess: p.name } : t);
+        useRequestStore.setState((st) => ({ tabs: st.tabs.map(mark), activeRequest: mark(st.activeRequest) }));
+        useCollectionStore.setState((st) => ({ collections: st.collections.filter((c) => c._id !== p.collectionId) }));
+        addToast('info', 'A workspace owner changed who can open it.', undefined, `You no longer have access to “${p.name}”`);
+      } else {
+        const unmark = <T extends { collectionId?: string; lostAccess?: string } | null>(t: T): T => (t && t.collectionId === p.collectionId && t.lostAccess ? { ...t, lostAccess: undefined } : t);
+        useRequestStore.setState((st) => ({ tabs: st.tabs.map(unmark), activeRequest: unmark(st.activeRequest) }));
+        if (!p.before) addToast('success', `${p.by || 'A workspace owner'} gave you ${p.role === 'viewer' ? 'view' : 'edit'} access.`, undefined, `“${p.name}” was shared with you`);
+        else if (p.role === 'viewer') addToast('info', 'A workspace owner changed your access.', undefined, `You can now only view “${p.name}”`);
+        else addToast('success', `You can now edit “${p.name}”`);
+      }
+      // The tree brings the collection (or not) with this user's access on it.
+      void useCollectionStore.getState().loadWorkspace(p.workspaceId);
+    });
     // EXPLORE-R3-TRASH-LIVE: an open Recycle bin reloads on a delete or a restore (a restore arrives as fork-synced).
     const trashChanged = () => window.dispatchEvent(new Event('trash-changed'));
     socket.on('collection:deleted', (id) => { useCollectionStore.getState().applyCollectionDeleted(id); trashChanged(); });
@@ -182,6 +205,8 @@ export function SocketSync() {
       if (auth.activeWorkspace?._id === p.workspaceId) {
         auth.setActiveWorkspace(patch(auth.activeWorkspace));
         useToastStore.getState().addToast('info', `Your role in this workspace is now ${p.role}`);
+        // To or from Limited changes which collections this user sees.
+        void useCollectionStore.getState().loadWorkspace(p.workspaceId);
       }
     });
     socket.on('workspace:updated', (p: { _id: string; name: string; description?: string; isPublic?: boolean }) => {

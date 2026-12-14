@@ -73,6 +73,8 @@ export interface ActiveRequest {
   updatedBy?: string | null;
   updatedBySession?: string | null;
   isDirty?: boolean;
+  /** Collection access: the collection this tab came from was taken away (its name); kept only for unsaved changes, no Save. */
+  lostAccess?: string;
   // Connection tabs only (WS / Socket.IO / SSE): settings that must survive a refresh.
   connection?: ConnectionSettings;
   /** Per-request settings: WSDL link, response validation, path variables, connection. */

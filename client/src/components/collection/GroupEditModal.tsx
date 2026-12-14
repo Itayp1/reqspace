@@ -8,10 +8,10 @@ import { ScriptEditor } from '../request/ScriptEditor';
 import { AuthEditor } from '../request/AuthEditor';
 import type { RequestAuth } from '../../store/requestStore';
 import { useSaveShortcut } from '../../hooks/useSaveShortcut';
-import { useAuthStore } from '../../store/authStore';
 import { useCollectionSchemas, type StoredSchema } from './SoapOperationPicker';
 import { useWsdlRefresh } from './WsdlRefreshDialog';
 import { useToastStore } from '../../store/toastStore';
+import { useCanEditCollection } from '../../utils/collectionAccess';
 
 interface GroupEditModalProps {
   type: 'collection' | 'folder';
@@ -245,7 +245,7 @@ const fmtWhen = (iso: string) => new Date(iso).toLocaleString(undefined, { month
 
 /** One stored WSDL: where it comes from, when it was last refreshed, and (for editors) Refresh / Set URL. */
 function WsdlSourceCard({ schema, collectionId }: { schema: StoredSchema; collectionId: string }) {
-  const canEdit = useAuthStore((s) => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
+  const canEdit = useCanEditCollection(collectionId);
   const [editing, setEditing] = useState(false);
   const [url, setUrl] = useState(schema.sourceUrl ?? '');
   const [busy, setBusy] = useState(false);

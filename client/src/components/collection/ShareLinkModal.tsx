@@ -10,14 +10,15 @@ import { useAuthStore } from '../../store/authStore';
 import { apiErrorMessage } from '../../utils/apiError';
 import { ShareLinksTable, type ShareLinkInfo } from '../workspace/MySharedLinksTab';
 import { useCollectionStore } from '../../store/collectionStore';
+import { CollectionPeopleTab } from './CollectionPeopleTab';
 import { hostVariableOf, serverCoverage, withHostVariable } from '../../utils/missingVariables';
 
 interface Props {
   collectionId: string;
   collectionName: string;
   onClose: () => void;
-  /** Chooser: the workspace-wide alternative (invite people to the workspace). */
-  onInviteToWorkspace?: () => void;
+  /** Which tab opens first: People (who in the workspace can open it), or the public link (e.g. from Documentation). */
+  initialSection?: 'people' | 'link';
 }
 
 type Mode = 'none' | 'environment' | 'custom';
@@ -33,8 +34,10 @@ const field = 'w-full p-2 pointer-coarse:min-h-11 border border-border rounded b
 
 function endDate(days: number) { return new Date(Date.now() + days * 86_400_000).toLocaleDateString(undefined, { dateStyle: 'medium' }); }
 
-export function ShareLinkModal({ collectionId, collectionName, onClose, onInviteToWorkspace }: Props) {
+export function ShareLinkModal({ collectionId, collectionName, onClose, initialSection = 'people' }: Props) {
   useEscape(onClose);
+  // Collection access: People (default) | Public link.
+  const [section, setSection] = useState<'people' | 'link'>(initialSection);
   const workspaceId = useAuthStore(s => s.activeWorkspace?._id);
   const [tab, setTab] = useState<'create' | 'active'>('create');
   const [expiresInDays, setExpiresInDays] = useState(7);
@@ -215,7 +218,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
 
   return (
     <ModalOverlay data-testid="share-link-modal" className="max-sm:!p-0 max-sm:!items-stretch">
-      <div role="dialog" aria-modal="true" aria-label={`Share ${collectionName}`} className="bg-background text-text border border-border rounded-lg shadow-2xl w-[560px] max-w-[95vw] max-h-[92dvh] flex flex-col overflow-hidden max-sm:w-full max-sm:max-w-none max-sm:h-dvh max-sm:max-h-none max-sm:rounded-none">
+      <div role="dialog" data-testid="share-dialog" aria-modal="true" aria-label={`Share ${collectionName}`} className="bg-background text-text border border-border rounded-lg shadow-2xl w-[560px] max-w-[95vw] max-h-[92dvh] flex flex-col overflow-hidden max-sm:w-full max-sm:max-w-none max-sm:h-dvh max-sm:max-h-none max-sm:rounded-none">
         <div className="flex items-center justify-between gap-3 p-4 sm:px-6 pb-2">
           <h2 className="text-base font-semibold truncate min-w-0" title={collectionName}>Share “{collectionName}”</h2>
           <button aria-label="Close" onClick={onClose} className="p-1 pointer-coarse:p-3 hover:bg-surface rounded text-text-muted hover:text-text outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
@@ -224,20 +227,19 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
         </div>
 
         <div className="flex-1 overflow-y-auto px-4 sm:px-6 pb-4">
-        {!sharedLink && onInviteToWorkspace && (
-          <div role="group" aria-label="What do you want to share?" data-testid="share-chooser" className="grid gap-2 sm:grid-cols-2 mb-3">
-            <button type="button" data-testid="share-choice-workspace" onClick={onInviteToWorkspace} className="text-left border border-border rounded p-2 pointer-coarse:min-h-11 hover:bg-surface focus-visible:ring-2 focus-visible:ring-primary/40">
-              <span className="block text-sm font-medium">Invite people to the workspace</span>
-              <span className="block text-xs text-text-muted">They sign in and can see every collection in this workspace.</span>
-            </button>
-            <div data-testid="share-choice-link" aria-current="true" className="border border-primary bg-primary/5 rounded p-2">
-              <span className="block text-sm font-medium">Public link to this collection</span>
-              <span className="block text-xs text-text-muted">Read-only page, no sign-in, expires. You choose which values go with it.</span>
-            </div>
-          </div>
+        {!sharedLink && (
+          <Tabs ariaLabel="Share sections" value={section} onChange={(id) => setSection(id as 'people' | 'link')} className="mb-3"
+            items={[
+              { id: 'people', label: 'People', testId: 'share-tab-people', domId: 'share-tab-people', controls: 'share-section' },
+              { id: 'link', label: 'Public link', testId: 'share-tab-link', domId: 'share-tab-link', controls: 'share-section' },
+            ]} />
         )}
 
-        {!sharedLink && (
+        {!sharedLink && section === 'people' && (
+          <div role="tabpanel" id="share-section" aria-labelledby="share-tab-people"><CollectionPeopleTab collectionId={collectionId} /></div>
+        )}
+
+        {!sharedLink && section === 'link' && (
           <Tabs ariaLabel="Share link sections" value={tab} onChange={(id) => setTab(id as 'create' | 'active')} className="mb-3"
             items={[
               { id: 'create', label: 'New link', testId: 'share-tab-create', domId: 'share-tab-create', controls: 'share-panel' },
@@ -245,7 +247,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
             ]} />
         )}
 
-        {!sharedLink && tab === 'create' && (
+        {!sharedLink && section === 'link' && tab === 'create' && (
           <div role="tabpanel" id="share-panel" aria-labelledby="share-tab-create" className="space-y-3">
             <p className="text-sm text-text-muted">
               A read-only page {requireCode ? 'anyone with the link and its code' : 'anyone with the link'} can open without signing in.
@@ -394,7 +396,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
           </div>
         )}
 
-        {!sharedLink && tab === 'active' && (
+        {!sharedLink && section === 'link' && tab === 'active' && (
           <div role="tabpanel" id="share-panel" aria-labelledby="share-tab-active" data-testid="share-link-existing">
             {links.length === 0
               ? <p className="text-sm text-text-muted text-center py-6">No active links for this collection.</p>
@@ -447,7 +449,12 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
         )}
         </div>
 
-        {!sharedLink && tab === 'create' && (
+        {!sharedLink && section === 'people' && (
+          <div className="border-t border-border p-3 sm:px-6 flex justify-end">
+            <button data-testid="share-done" onClick={onClose} className="bg-primary-strong text-white px-4 py-2 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary/90 outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Done</button>
+          </div>
+        )}
+        {!sharedLink && section === 'link' && tab === 'create' && (
           <div className="border-t border-border p-3 sm:px-6 flex items-center justify-end gap-2">
             {error ? <div role="alert" className="text-danger text-sm mr-auto">{error}</div> : <span className="mr-auto text-sm">{seeAll}</span>}
             <button onClick={onClose} className="px-4 py-2 pointer-coarse:min-h-11 hover:bg-surface rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Cancel</button>
@@ -461,7 +468,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
             </button>
           </div>
         )}
-        {!sharedLink && tab === 'active' && (
+        {!sharedLink && section === 'link' && tab === 'active' && (
           <div className="border-t border-border p-3 sm:px-6 flex justify-end">
             <button onClick={onClose} className="px-4 py-2 pointer-coarse:min-h-11 hover:bg-surface rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Close</button>
           </div>

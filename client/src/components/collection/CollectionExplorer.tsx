@@ -25,7 +25,7 @@ import { ForkModal } from './ForkModal';
 import { useContextMenu } from '../common/ContextMenuProvider';
 import { runValidation } from '../../validation/run';
 import {
-  ChevronDown, ChevronRight, Folder as FolderIcon, MoreVertical, Plus, FilePlus, Search, X, AlertTriangle, Star, Settings, GitFork
+  ChevronDown, ChevronRight, Folder as FolderIcon, MoreVertical, Plus, FilePlus, Search, X, AlertTriangle, Star, Settings, GitFork, Lock, Eye
 } from 'lucide-react';
 import { useSampleStore } from '../../store/sampleStore';
 import { SoapOperationPicker, useCollectionSchemas, notInWsdl } from './SoapOperationPicker';
@@ -34,6 +34,7 @@ import { useFindReplace, useCanBulkEdit } from './FindReplaceDialog';
 import { operationLabel, severalServices } from '../../validation';
 import { exportCollection } from '../../utils/exportFiles';
 import { savesInFlight } from '../../store/conflictStore';
+import { canEditCollection, useCanEditCollection } from '../../utils/collectionAccess';
 
 // SAVE-ECHO: a load that started before a save must not put the older text back once the tab looks clean again.
 const outdated = (loaded: { version?: number }, tab: { tabId?: string; version?: number }) =>
@@ -230,17 +231,12 @@ const useProgressive = <T,>(items: T[], first = 100, step = 100): T[] => {
 // Folders on the way to a match stay visible and are forced open.
 const FilterContext = createContext<Set<string> | null>(null);
 
-export const useCanEdit = () => {
-  const activeWorkspace = useAuthStore(s => s.activeWorkspace);
-  const isSuperAdmin = useAuthStore(s => s.user?.isSuperAdmin);
-  return !activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || !!isSuperAdmin;
-};
+/** Can change: the access on this collection (collection access), or with no collection the workspace role. */
+export const useCanEdit = (collectionId?: string) => useCanEditCollection(collectionId);
 
 const openSoapPicker = (collectionId: string, folderId: string | null) =>
   window.dispatchEvent(new CustomEvent('open-soap-picker', { detail: { collectionId, folderId } }));
 
-/** Opens Workspace settings on Members: sharing is per workspace, not per folder. */
-const openMembers = () => window.dispatchEvent(new CustomEvent('open-workspace-members'));
 
 const findReplaceItems = (collectionId: string, folderId: string | null) => [
   { label: 'Find and replace…', testId: 'context-menu-find-replace', onClick: () => useFindReplace.getState().open({ collectionId, folderId, mode: 'text' }) },
@@ -428,7 +424,7 @@ const RequestNodeImpl = ({
   // Selectors, not whole stores: every row used to re-render on any request/collection store change.
   const isActive = useRequestStore(st => st.activeRequest?._id === request._id);
   const { renameRequest } = useCollectionStore.getState();
-  const canEdit = useCanEdit();
+  const canEdit = useCanEdit(request.collectionId);
   const [isRenaming, setIsRenaming] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [dropPos, setDropPos] = useState<'before' | 'after' | null>(null);
@@ -619,7 +615,7 @@ const FolderNodeImpl = ({
   useClearOnDragEnd(isDragOver, useCallback(() => setIsDragOver(false), []));
   const [isDragging, setIsDragging] = useState(false);
   const { showContextMenu } = useContextMenu();
-  const canEdit = useCanEdit();
+  const canEdit = useCanEdit(collectionId);
   const visibleIds = useContext(FilterContext);
   const isOpen = isOpenState || !!visibleIds;
   // Own children only (a whole-store subscription re-rendered every folder on any change); actions are stable.
@@ -844,7 +840,7 @@ const CollectionNodeImpl = ({
   const { showContextMenu } = useContextMenu();
   const { activeWorkspace } = useAuthStore();
   const isGuest = useIsGuest();
-  const canEdit = useCanEdit();
+  const canEdit = useCanEdit(collection._id);
   const visibleIds = useContext(FilterContext);
   // Subscribe to this collection's own children only, so a change elsewhere in the tree does not re-render
   // every collection (the actions are stable references and are read once).
@@ -965,10 +961,11 @@ const CollectionNodeImpl = ({
       const event = new CustomEvent('run-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     }},
-    { label: 'Share…', testId: 'cm-share', icon: isGuest ? lockIcon : undefined, onClick: unlessGuest('share', () => {
+    // Limited members cannot share (no public links, only owners change who has access).
+    ...(activeWorkspace?.myRole === 'limited' ? [] : [{ label: 'Share…', testId: 'cm-share', icon: isGuest ? lockIcon : undefined, onClick: unlessGuest('share', () => {
       const event = new CustomEvent('share-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
-    })},
+    })}]),
     { label: 'View Documentation', onClick: () => {
       const event = new CustomEvent('view-documentation', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
@@ -1021,6 +1018,16 @@ const CollectionNodeImpl = ({
           />
         ) : (
           <span data-testid={`node-${collection.name}`} dir="auto" title={collection.name} className="flex-1 min-w-0 truncate text-left text-sm font-medium text-text">{collection.name}</span>
+        )}
+        {!isRenaming && collection.access === 'listed' && (
+          <span title="Only people in the list can open it" aria-label="Only people in the list can open it" data-testid={`col-lock-${collection._id}`} className="shrink-0 mx-1 inline-flex">
+            <Lock size={12} className="text-text-muted" aria-hidden="true" />
+          </span>
+        )}
+        {!isRenaming && !canEdit && !!activeWorkspace && (
+          <span title="View only: you can open and send, not change" aria-label="View only" data-testid={`col-viewonly-${collection._id}`} className="shrink-0 mx-1 inline-flex">
+            <Eye size={12} className="text-text-muted" aria-hidden="true" />
+          </span>
         )}
         {!isRenaming && isFork && (
           <span title="Fork: syncs automatically from its source" className="shrink-0 mx-1 inline-flex">
@@ -1326,7 +1333,7 @@ export const CollectionExplorer: React.FC = () => {
     collectionName: '',
   });
   const [forkConfig, setForkConfig] = useState<{ isOpen: boolean; collectionId: string; collectionName: string }>({ isOpen: false, collectionId: '', collectionName: '' });
-  const [shareConfig, setShareConfig] = useState<{ isOpen: boolean; collectionId: string; collectionName: string }>({
+  const [shareConfig, setShareConfig] = useState<{ isOpen: boolean; collectionId: string; collectionName: string; section?: 'people' | 'link' }>({
     isOpen: false,
     collectionId: '',
     collectionName: '',
@@ -1373,7 +1380,7 @@ export const CollectionExplorer: React.FC = () => {
     };
     const handleExportCollection = (e: Event) => {
       const ev = e as CustomEvent;
-      void exportCollection(ev.detail.id, ev.detail.name, canEdit);
+      void exportCollection(ev.detail.id, ev.detail.name, canEditCollection(ev.detail.id));
     };
     const handleRunCollection = (e: Event) => {
       const ev = e as CustomEvent;
@@ -1474,7 +1481,7 @@ export const CollectionExplorer: React.FC = () => {
   useEffect(() => {
     const first = [...collections].sort((x, y) => (x.order || 0) - (y.order || 0))[0];
     const onCreateRequest = (e: Event) => {
-      if (!first || !canEdit) return;
+      if (!first || !canEditCollection(first._id)) return;
       (e as CustomEvent).detail.handled = true;
       window.dispatchEvent(new CustomEvent('create-request-in-collection', { detail: { id: first._id } }));
     };
@@ -1591,6 +1598,13 @@ export const CollectionExplorer: React.FC = () => {
             <SectionHeading testId="collections" open={collectionsOpen} onToggle={toggleCollections} label="Collections" count={collections.length} />
           )}
           {hasFavorites && !collectionsOpen ? null : collections.length === 0 && !creatingCollection ? (
+            activeWorkspace?.myRole === 'limited' ? (
+              <div className="text-center mt-8 px-4" data-testid="tree-empty">
+                <FolderIcon size={32} className="mx-auto text-text-muted/50 mb-3" />
+                <p className="text-sm text-text mb-1">No collections yet</p>
+                <p className="text-xs text-text-muted">Collections shared with you show up here. Ask a workspace owner to share one.</p>
+              </div>
+            ) :
             <div className="text-center mt-8 px-4">
               <FolderIcon size={32} className="mx-auto text-text-muted/50 mb-3" />
               <p className="text-xs text-text-muted mb-3">No collections yet.</p>
@@ -1699,7 +1713,7 @@ export const CollectionExplorer: React.FC = () => {
           onClose={() => setDocsConfig({ ...docsConfig, isOpen: false })}
           folderId={docsConfig.folderId}
           folderName={docsConfig.folderName}
-          onShare={canEdit && !docsConfig.folderId ? () => setShareConfig({ isOpen: true, collectionId: docsConfig.collectionId, collectionName: docsConfig.collectionName }) : undefined}
+          onShare={canEditCollection(docsConfig.collectionId) && activeWorkspace?.myRole !== 'limited' && !docsConfig.folderId ? () => setShareConfig({ isOpen: true, collectionId: docsConfig.collectionId, collectionName: docsConfig.collectionName, section: 'link' }) : undefined}
         />
       )}
 
@@ -1714,7 +1728,7 @@ export const CollectionExplorer: React.FC = () => {
         <ShareLinkModal
           collectionId={shareConfig.collectionId}
           collectionName={shareConfig.collectionName}
-          onInviteToWorkspace={() => { setShareConfig({ ...shareConfig, isOpen: false }); openMembers(); }}
+          initialSection={shareConfig.section}
           onClose={() => setShareConfig({ ...shareConfig, isOpen: false })}
         />
       )}

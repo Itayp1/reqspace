@@ -8,7 +8,8 @@ import { Op, literal, fn, col } from 'sequelize';
 import { sealValue } from '../utils/fieldSecrets';
 import { EnvironmentRepository, type IEnvironmentRecord } from '../repositories/EnvironmentRepository';
 import { authenticate, AuthRequest } from '../middleware/auth';
-import { getUserWorkspaceRole } from '../middleware/rbac';
+import { getUserWorkspaceRole, canSave } from '../middleware/rbac';
+import { atLeast, effectiveRole, emitToCollection, forClient, roleOnCollection } from '../utils/collectionAccess';
 import { UserRepository } from '../repositories/UserRepository';
 import { RequestRepository, type IRequestRecord } from '../repositories/RequestRepository';
 import { CollectionRepository } from '../repositories/CollectionRepository';
@@ -559,6 +560,22 @@ async function usedNamesOf(collectionId: string): Promise<string[]> {
   return usedVariableNames((await RequestRepository.findByCollection(collectionId)).map(r => toSafeRequest(r)));
 }
 
+/**
+ * Public links of a collection are made and managed by people with Can edit on it who are full members (not limited);
+ * a collection the caller cannot open is "not found" (collection-access-spec). Returns the workspace role, or sends.
+ */
+async function shareManager(req: AuthRequest, res: Response, collection: SqlCollection): Promise<{ ok: boolean; workspaceRole?: string | null }> {
+  if (req.user!.isSuperAdmin) return { ok: true };
+  const workspaceRole = await getUserWorkspaceRole(String(req.user!._id), String(collection.workspaceId));
+  const role = effectiveRole(String(req.user!._id), workspaceRole, collection as any);
+  if (!role) { res.status(404).json({ message: 'Collection not found' }); return { ok: false }; }
+  if (!atLeast(role, 'editor') || workspaceRole === 'limited') {
+    res.status(403).json({ message: 'Editor role required in this workspace to share a collection' });
+    return { ok: false };
+  }
+  return { ok: true, workspaceRole };
+}
+
 router.post('/collection/:id', authenticate, validate(schemas.createShareSchema), async (req: AuthRequest, res: Response) => {
   const { expiresInDays, label, showName, variables, accessCode: codeOpt } = req.body as z.infer<typeof schemas.createShareSchema>;
 
@@ -567,12 +584,7 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
     return res.status(404).json({ message: 'Collection not found' });
   }
 
-  if (!req.user!.isSuperAdmin) {
-    const role = await getUserWorkspaceRole(String(req.user!._id), String(collection.workspaceId));
-    if (!role || role === 'viewer') {
-      return res.status(403).json({ message: 'Editor role required in this workspace to share a collection' });
-    }
-  }
+  if (!(await shareManager(req, res, collection)).ok) return;
 
   const userId = String(req.user!._id);
   const now = new Date();
@@ -702,13 +714,9 @@ router.get('/collection/:id/links', authenticate, async (req: AuthRequest, res: 
   if (!collection) {
     return res.status(404).json({ message: 'Collection not found' });
   }
-  let workspaceRole: string | null | undefined;
-  if (!req.user!.isSuperAdmin) {
-    workspaceRole = await getUserWorkspaceRole(String(req.user!._id), String(collection.workspaceId));
-    if (!workspaceRole || workspaceRole === 'viewer') {
-      return res.status(403).json({ message: 'Editor role required in this workspace to manage share links' });
-    }
-  }
+  const manager = await shareManager(req, res, collection);
+  if (!manager.ok) return;
+  const workspaceRole = manager.workspaceRole;
   const links = await SqlSharedLink.findAll({ where: { collectionId: collection.id }, order: [['createdAt', 'DESC']] });
   const now = new Date();
   const creators = new Map<string, { name: string | null; active: boolean }>();
@@ -735,10 +743,7 @@ router.get('/collection/:id/links', authenticate, async (req: AuthRequest, res: 
 router.get('/collection/:id/used-variables', authenticate, async (req: AuthRequest, res: Response) => {
   const collection = await SqlCollection.findByPk(req.params.id);
   if (!collection) return res.status(404).json({ message: 'Collection not found' });
-  if (!req.user!.isSuperAdmin) {
-    const role = await getUserWorkspaceRole(String(req.user!._id), String(collection.workspaceId));
-    if (!role || role === 'viewer') return res.status(403).json({ message: 'Editor role required in this workspace to share a collection' });
-  }
+  if (!(await shareManager(req, res, collection)).ok) return;
   return res.json(await usedNamesOf(String(collection.id)).catch(() => []));
 });
 
@@ -749,7 +754,7 @@ router.get('/collection/:id/docs-export', authenticate, async (req: AuthRequest,
   res.set({ 'Cache-Control': 'no-store' });
   const collection = await SqlCollection.findByPk(req.params.id);
   if (!collection) return res.status(404).json({ message: 'Collection not found' });
-  if (!req.user!.isSuperAdmin && !(await getUserWorkspaceRole(String(req.user!._id), String(collection.workspaceId)))) {
+  if (!(await roleOnCollection(req.user, collection as any))) {
     return res.status(404).json({ message: 'Collection not found' });
   }
   let env: IEnvironmentRecord | null = null;
@@ -814,7 +819,7 @@ router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, a
   const { workspaceId } = req.body;
   if (!req.user!.isSuperAdmin) {
     const role = await getUserWorkspaceRole(String(req.user!._id), String(workspaceId));
-    if (!role || role === 'viewer') {
+    if (!canSave(role)) {
       return res.status(403).json({ message: 'Editor role required in the target workspace' });
     }
   }
@@ -877,7 +882,7 @@ router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, a
     }
   }
   logAudit(userId, 'collection.fork', { targetType: 'Workspace', targetId: String(workspaceId), details: { collectionId: collection._id, name: collection.name, requests: requests.length, via: 'share-link', environments: environments.map(e => e.name) } }).catch(() => {});
-  emitToWorkspace(workspaceId, 'collection:created', collection);
+  await emitToCollection(workspaceId, collection, 'collection:created', forClient(collection));
   return res.json({ collectionId: collection._id, requests: requests.length, environments });
 });
 

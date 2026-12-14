@@ -48,15 +48,14 @@ export const useFindReplace = create<{ scope: FrOpen | null; open: (s: FrOpen) =
   close: () => set({ scope: null }),
 }));
 
-/** D-12: editors only, including the per-collection role that lowers a workspace editor. */
+/** D-12: editors only: Can edit on the collection (collection access), else the workspace role. */
 export function useCanBulkEdit() {
   const ws = useAuthStore((s) => s.activeWorkspace);
   const user = useAuthStore((s) => s.user);
   return (collection?: Collection | null) => {
-    if (user?.isSuperAdmin) return true;
-    if (ws && !['editor', 'owner'].includes(ws.myRole)) return false;
-    const own = (collection as any)?.roles?.find?.((r: any) => String(r.userId) === String(user?.id));
-    return !own || own.role !== 'viewer';
+    if (user?.isSuperAdmin || !ws) return true;
+    // Collection access: the tree sends the caller's access on each collection (it can raise or lower the workspace role).
+    return ['editor', 'owner'].includes(collection?.myRole ?? ws.myRole);
   };
 }
 

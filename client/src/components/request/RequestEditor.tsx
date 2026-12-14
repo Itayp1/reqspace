@@ -5,7 +5,7 @@ import { useFindReplace, useCanBulkEdit, type FrOpen } from '../collection/FindR
 import { formatShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { Tabs } from '../ui/Tabs';
 import { Button } from '../ui/Button';
-import { Plus, DownloadCloud } from 'lucide-react';
+import { Plus, DownloadCloud, Info } from 'lucide-react';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { replayHistoryItem, splitUrl, relTime } from '../history/HistorySidebar';
 import { useRequestStore } from '../../store/requestStore';
@@ -24,6 +24,7 @@ import { LockPanel } from '../common/GuestLock';
 import { useIsGuest } from '../../utils/guestMode';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useRefreshBanner } from '../collection/WsdlRefreshDialog';
+import { useCanEditCollection } from '../../utils/collectionAccess';
 
 const TABS = [
   'Params',
@@ -165,7 +166,8 @@ export function RequestEditor() {
   const [activeTab, setActiveTab] = useState<TabType>('Params');
   const globalSettings = useSettingsStore((s) => s.settings);
   const isGuest = useIsGuest();
-  const canEditWorkspace = useAuthStore((s) => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
+  // Collection access: the access on this request's collection (a workspace viewer may have Can edit on it, and back).
+  const canEditWorkspace = useCanEditCollection(activeRequest?.collectionId) && !activeRequest?.lostAccess;
   // EXPLORE-R3-VIEWER-SCRATCH: an unsaved tab is not in the workspace, so a viewer edits and sends it freely.
   const canEdit = canEditWorkspace || (!!activeRequest && !activeRequest._id);
   // The tree's "Validate against WSDL" and the phone menu open the Body tab first.
@@ -215,6 +217,12 @@ export function RequestEditor() {
 
       <RefreshedBanner tabId={activeRequest?.tabId} />
       <ConflictBanner tabId={activeRequest?.tabId} />
+      {activeRequest?.lostAccess && (
+        <div data-testid="lost-banner" role="alert" className="px-4 py-1.5 text-xs bg-warning-subtle text-text border-b border-warning/30 flex items-center gap-2">
+          <Info size={14} aria-hidden="true" className="shrink-0" />
+          <span>You no longer have access to “{activeRequest.lostAccess}”. Your unsaved changes stay in this tab until you close it.</span>
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="flex flex-wrap bg-background">

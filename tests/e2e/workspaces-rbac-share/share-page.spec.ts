@@ -37,6 +37,7 @@ test.describe('Shared page, viewer fork, fork options', () => {
     await col.hover();
     await col.getByTestId('action-menu-btn').click();
     await page.getByTestId('action-menu-share').click();
+    await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
     await page.getByTestId('share-link-require-code').uncheck();
     await page.getByTestId('share-link-generate-btn').click();
     const link = await page.getByTestId('share-link-result').inputValue();
@@ -88,6 +89,7 @@ test.describe('Shared page, viewer fork, fork options', () => {
     await col.hover();
     await col.getByTestId('action-menu-btn').click();
     await page.getByTestId('action-menu-share').click();
+    await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
     await page.getByTestId('share-link-require-code').uncheck();
     await page.getByTestId('share-link-generate-btn').click();
     const shortId = new URL(await page.getByTestId('share-link-result').inputValue()).pathname.split('/').pop()!;
@@ -127,6 +129,7 @@ test.describe('Shared page, viewer fork, fork options', () => {
     await col.hover();
     await col.getByTestId('action-menu-btn').click();
     await page.getByTestId('action-menu-share').click();
+    await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
     await page.getByTestId('share-link-generate-btn').click();
     const link = await page.getByTestId('share-link-result').inputValue();
     const shortId = new URL(link).pathname.split('/').pop()!;
@@ -160,6 +163,7 @@ test.describe('Shared page, viewer fork, fork options', () => {
 
     await openNodeMenu(page, 'Grouped Collection');
     await page.getByTestId('action-menu-share').click();
+    await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
     await page.getByTestId('share-link-require-code').uncheck();
     await page.getByTestId('share-link-generate-btn').click();
     const shortId = new URL(await page.getByTestId('share-link-result').inputValue()).pathname.split('/').pop()!;
@@ -1170,4 +1174,27 @@ test('[FILE-VARS] the share page shows file variables and file fields as Not sha
     await expect(own).toContainText('· Not shared');
     await expect(page.locator('body')).not.toContainText('salary-2026-private.pdf');
   } finally { await ctx.close(); }
+});
+
+// COLLECTION-ACCESS: public links are separate from People; restricting a collection leaves its link working.
+test('[COLLECTION-ACCESS] a public link keeps working after the collection is restricted, and the restrict dialog says so', async ({ page }) => {
+  const email = await registerUser(page, 'ca_link');
+  const api = await apiAs(email);
+  const ws = ((await (await api.get('/api/workspaces')).json()) as any[])[0];
+  const wsId = ws._id ?? ws.id;
+  const other = await makeUser('ca_link_member');
+  expect((await api.post(`/api/workspaces/${wsId}/members`, { data: { email: other.email, role: 'viewer' } })).ok()).toBeTruthy();
+  const col = (await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Linked API' } })).json())._id;
+  expect((await api.post(`/api/collections/${col}/requests`, { data: { name: 'Get', method: 'GET', url: 'https://x.test/g' } })).ok()).toBeTruthy();
+  const link = await (await api.post(`/api/share/collection/${col}`, { data: { expiresInDays: 7, accessCode: { enabled: false } } })).json();
+  await page.reload();
+  await selectWorkspace(page, wsId);
+  await openNodeMenu(page, 'Linked API');
+  await page.getByTestId('action-menu-share').click();
+  await page.getByTestId('share-general-listed').check();
+  await expect(page.getByTestId('restrict-link-note')).toHaveText('Its public link keeps working. You can turn it off under Public link.');
+  await page.getByTestId('restrict-dialog').getByTestId('confirm-btn').click();
+  await expect(page.getByTestId('share-else-line')).toHaveText('No one else can open it.');
+  const shortId = String(link.url).split('/').pop();
+  expect((await page.request.get(`/api/share/${shortId}`)).ok()).toBeTruthy();
 });

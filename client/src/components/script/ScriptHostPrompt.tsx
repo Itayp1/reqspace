@@ -26,7 +26,7 @@ export function ScriptHostPrompt() {
   }, [q]);
   if (!q) return null;
   const guest = !!user?.isGuest;
-  const canApprove = guest || (!!role && role !== 'viewer') || !!user?.isSuperAdmin;
+  const canApprove = guest || (!!role && ['editor', 'owner'].includes(role)) || !!user?.isSuperAdmin;
   const canAlways = canApprove && !guest;
   return (
     <ModalOverlay z="z-[300]">

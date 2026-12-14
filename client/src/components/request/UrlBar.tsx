@@ -17,7 +17,7 @@ import { revealState } from '../collection/CollectionExplorer';
 import { useConsoleStore } from '../../store/consoleStore';
 import { useCookieStore } from '../../store/cookieStore';
 import { useSettingsStore, useFavoriteIds, toggleFavorite } from '../../store/settingsStore';
-import { Save, Play, Code2, Cookie, Activity, Loader2, ChevronDown, MoreHorizontal, FileCheck2, Star, Replace } from 'lucide-react';
+import { Save, Play, Code2, Cookie, Activity, Loader2, ChevronDown, MoreHorizontal, FileCheck2, Star, Replace, Eye } from 'lucide-react';
 import { VariableInput } from '../common/VariableInput';
 import { AddressWarning, addressBorder, badInField, sentAddressProblem, type AddressProblem } from './AddressWarning';
 import api from '../../api/axios';
@@ -51,6 +51,7 @@ import { findMissingVariables, type MissingVariable } from '../../utils/missingV
 import { MissingVariablesModal } from '../collection/MissingVariablesModal';
 import { isExtensionInstalled, getExtensionTransportWarnings } from '../../transport/extension';
 import { useExtensionStore } from '../../store/extensionStore';
+import { canEditCollection, useCanEditCollection } from '../../utils/collectionAccess';
 
 function ViewerForkModal({ onClose, onCopy }: { onClose: () => void, onCopy: () => void }) {
   return (
@@ -207,6 +208,8 @@ export function UrlBar() {
   const [isViewerForkModalOpen, setIsViewerForkModalOpen] = useState(false);
 
   const isDirty = !!activeRequest?.isDirty;
+  // Collection access: Can view on this request's collection = no Save, read-only URL (like a workspace viewer).
+  const canEditActive = useCanEditCollection(activeRequest?.collectionId);
   const sending = sendingTabs[activeRequest?.tabId ?? ''];
 
   useEffect(() => {
@@ -559,7 +562,7 @@ export function UrlBar() {
   /** Resolves true only when the server has the changes. */
   const handleSaveClick = async (isAutoSave = false, keepTemps = false, savedNote?: string): Promise<boolean> => {
     if (!activeRequest) return false;
-    const canSave = !activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || useAuthStore.getState().user?.isSuperAdmin;
+    const canSave = canEditCollection(activeRequest.collectionId) && !activeRequest.lostAccess;
     if (!canSave) {
       if (!isAutoSave) setIsViewerForkModalOpen(true);
       return false;
@@ -765,6 +768,11 @@ export function UrlBar() {
             </ol>
           </nav>
         )}
+        {crumbs.length > 0 && !canEditActive && !activeRequest.lostAccess && (
+          <span data-testid="crumb-view-only" className="inline-flex items-center gap-1 text-xs text-text-muted shrink-0" title="View only: you can open and send, not change">
+            <Eye size={12} aria-hidden="true" /> View only
+          </span>
+        )}
         {crumbs.length === 0 && !activeRequest.collectionId && (
           <span data-testid="request-breadcrumb-draft" className="text-sm text-text-muted shrink-0">Not saved to a collection /</span>
         )}
@@ -828,7 +836,7 @@ export function UrlBar() {
               aria-label="Request URL"
               multilineOnFocus
               mono
-              readOnly={!!activeRequest._id && !!activeWorkspace && !['editor', 'owner'].includes(activeWorkspace.myRole) && !useAuthStore.getState().user?.isSuperAdmin}
+              readOnly={!!activeRequest._id && !canEditActive}
               value={activeRequest.url}
               onChange={(val) => handleUrlChange(val)}
               onPaste={handleUrlPaste}
@@ -885,7 +893,7 @@ export function UrlBar() {
         </div>
 
         {/* Save Button Group (Only for Editors) */}
-        {(!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || useAuthStore.getState().user?.isSuperAdmin) && (
+        {canEditActive && !activeRequest.lostAccess && (
           <div ref={saveMenuRef} className="relative flex items-stretch">
             <div className={`flex flex-1 items-stretch rounded-md border divide-x transition-colors ${isDirty ? 'border-warning divide-warning' : 'border-border divide-border'}`}>
               <button
