@@ -23,7 +23,7 @@ import { findMissingVariables, type MissingVariable } from '../../utils/missingV
 import { MissingVariablesModal } from './MissingVariablesModal';
 import { RunExportMenu } from './RunExportMenu';
 import { RunnerCliPanel } from './RunnerCliPanel';
-import { MAX_ITERATIONS, parseDataFile, iterationsNote, noDataRowsNote } from '../../utils/dataFile';
+import { MAX_ITERATIONS, parseDataFile, iterationsNote, noDataRowsNote, dataFileProblem } from '../../utils/dataFile';
 import { formatXml } from '../../validation/soap';
 import { capBody, connectionError, failedRows, truncatedNote, formatReport, inTreeOrder, jumpIndex, reportFileName, requestPassed, type ReportKind, type RunDetails, type RunResult, type RunTest } from '../../utils/runReport';
 
@@ -109,8 +109,11 @@ function RunRowDetails({ result }: { result: RunResult }) {
   );
 }
 
+/** The setup of a run, so Rerun failed and a reopened runner show and use the same one. */
+interface LastRun { runList: ApiRequest[]; data: Record<string, any>[]; dataName: string; iterations: number; envId: string }
+
 /** The last finished run per collection, kept until the page reloads so closing and reopening the runner shows it again. */
-interface SavedRun { results: RunResult[]; stopped: boolean; rerunRows: number[] | null; last: { runList: ApiRequest[]; data: Record<string, any>[]; envId: string } | null }
+interface SavedRun { results: RunResult[]; stopped: boolean; rerunRows: number[] | null; last: LastRun | null }
 const savedRuns = new Map<string, SavedRun>();
 
 interface CollectionRunnerModalProps {
@@ -130,7 +133,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   // Starts on the collection's default environment (collection-environment-spec), else the active one.
   const runCollection = useCollectionStore(s => s.collections.find(c => c._id === collectionId));
   const attachedEnvs = attachedEnvironments(runCollection, environments);
-  const [runEnvId, setRunEnvId] = useState(() => attachedEnvironments(useCollectionStore.getState().collections.find(c => c._id === collectionId), useEnvironmentStore.getState().environments)[0]?._id || useEnvironmentStore.getState().activeEnvironmentId || '');
+  const [runEnvId, setRunEnvId] = useState(() => (savedRuns.get(collectionId)?.last?.envId && useEnvironmentStore.getState().environments.some(e => e._id === savedRuns.get(collectionId)!.last!.envId) ? savedRuns.get(collectionId)!.last!.envId : '') || attachedEnvironments(useCollectionStore.getState().collections.find(c => c._id === collectionId), useEnvironmentStore.getState().environments)[0]?._id || useEnvironmentStore.getState().activeEnvironmentId || '');
   const appEnv = useRef<{ app: string | null; run: string | null } | null>(null);
   const applyRunEnv = (envId = runEnvId) => {
     const app = appEnv.current ? appEnv.current.app : useEnvironmentStore.getState().activeEnvironmentId;
@@ -166,10 +169,10 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   const stopRequestedRef = useRef(false);
   const [results, setResults] = useState<RunResult[]>(() => savedRuns.get(collectionId)?.results ?? []);
   const [delayText, setDelayText] = useState('0');
-  const [iterationsText, setIterationsText] = useState('1');
+  const [iterationsText, setIterationsText] = useState(() => String(savedRuns.get(collectionId)?.last?.iterations ?? 1));
   const [bail, setBail] = useState(false); // Stop on first failure
-  const [dataArray, setDataArray] = useState<Record<string, any>[]>([]);
-  const [dataFileName, setDataFileName] = useState('');
+  const [dataArray, setDataArray] = useState<Record<string, any>[]>(() => savedRuns.get(collectionId)?.last?.data ?? []);
+  const [dataFileName, setDataFileName] = useState(() => savedRuns.get(collectionId)?.last?.dataName ?? '');
   const [dataFileError, setDataFileError] = useState('');
   const [dataInputKey, setDataInputKey] = useState(0);
   const [iterationsSetNote, setIterationsSetNote] = useState(''); // a data file replaced the typed iterations
@@ -232,7 +235,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
 
   // Before running: names used by the run that no scope has a record for open the Missing Variables dialog.
   const runAll = async () => {
-    if (runnable.length === 0 || !iterationsValid || !delayValid) return;
+    if (runnable.length === 0 || !iterationsValid || !delayValid || dataFileError) return;
     applyRunEnv();
     let folders: Folder[] = [];
     try {
@@ -270,7 +273,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   };
 
   // What the last run used, so Rerun failed runs those rows the same way (requests, data rows, environment).
-  const lastRunRef = useRef<{ runList: ApiRequest[]; data: Record<string, any>[]; envId: string } | null>(savedRuns.get(collectionId)?.last ?? null);
+  const lastRunRef = useRef<LastRun | null>(savedRuns.get(collectionId)?.last ?? null);
   const [currentRow, setCurrentRow] = useState(-1);
   // The last full run ended early (Stop, Stop on first failure): rows without a result never ran, also during a rerun.
   const [stopped, setStopped] = useState(() => savedRuns.get(collectionId)?.stopped ?? false);
@@ -312,7 +315,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
    * Runs one request into result row `rowIdx`. `halt`: the run ends here (Stop, Stop on first failure, or no
    * extension); otherwise `next` is what setNextRequest asked for.
    */
-  const runOne = async (req: any, iterationData: Record<string, any>, rowIdx: number, ctx: RunCtx): Promise<{ halt: true } | { halt: false; next: string | null | undefined }> => {
+  const runOne = async (req: any, iterationData: Record<string, any>, rowIdx: number, ctx: RunCtx, info: { iteration: number; iterationCount: number }): Promise<{ halt: true } | { halt: false; next: string | null | undefined }> => {
     const { collection, folders, localVariables, abortController } = ctx;
     const startTime = Date.now();
     setCurrentRow(rowIdx);
@@ -327,7 +330,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       let mods: ReturnType<typeof diffRequestMods> = {};
       let preRes: Awaited<ReturnType<typeof runPreRequestScript>>;
       if (scripts.preRequest) {
-        preRes = await runPreRequestScript(scripts.preRequest, collectionId, iterationData, localVariables, orig, abortController.signal);
+        preRes = await runPreRequestScript(scripts.preRequest, collectionId, iterationData, localVariables, orig, abortController.signal, info);
         if (preRes && preRes.nextRequest !== undefined) nextReqName = preRes.nextRequest;
         mods = diffRequestMods(orig, preRes?.requestMods);
       }
@@ -360,7 +363,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         }, collectionId, iterationData, localVariables, {
           ...orig, url: sentUrl, method: reqMethod, headers: sentHeaders,
           body: typeof requestBody === 'string' ? requestBody : undefined,
-        }, abortController.signal);
+        }, abortController.signal, info);
         // Stopped during the script: the row stays without a status, as for a stop mid-request.
         if (stopRequestedRef.current) return { halt: true };
 
@@ -422,7 +425,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
 
   const runLoop = async () => {
     const runList = runnable;
-    lastRunRef.current = { runList, data: dataArray, envId: runEnvId };
+    lastRunRef.current = { runList, data: dataArray, dataName: dataFileName, iterations, envId: runEnvId };
 
     // We will unroll the runs based on iterations
     const allRuns: RunResult[] = [];
@@ -449,7 +452,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       for (let i = 0; i < runList.length; i++) {
         if (stopRequestedRef.current) break;
         // The row of this request in this iteration (setNextRequest jumps `i`).
-        const outcome = await runOne(runList[i], iterationData, iter * runList.length + i, ctx);
+        const outcome = await runOne(runList[i], iterationData, iter * runList.length + i, ctx, { iteration: iter, iterationCount: iterations });
         if (outcome.halt) { setStopped(true); setIsRunning(false); return; }
         if (outcome.next === null) break; // Stop iteration
         i = jumpIndex(runList, i, outcome.next); // will be incremented by loop
@@ -464,13 +467,16 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     setIsRunning(false);
   };
 
-  /** Rerun failed: only the failed rows again, each with its own data row, in the last run's environment. Passed rows keep their results. */
+  /** Rerun failed: only the failed rows again, each with its own data row, with the environment, iterations and data file the form shows. Passed rows keep their results. */
   const rerunFailed = async () => {
     const last = lastRunRef.current;
     if (!last) return;
     const rows = failedRows(results);
+    if (dataFileError || !iterationsValid) return;
     setRerunRows(rows);
-    applyRunEnv(last.envId);
+    // What the form shows is what runs: its environment, iterations and data file.
+    lastRunRef.current = { ...last, data: dataArray, dataName: dataFileName, iterations, envId: runEnvId };
+    applyRunEnv();
     try {
       const ctx = await beginRun();
       for (let n = 0; n < rows.length; n++) {
@@ -482,7 +488,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         // Cleared when its turn comes, so a Stop keeps the old result of the rows not rerun.
         setResults(prev => prev.map((item, idx) => idx !== rowIdx ? item : { requestId: item.requestId, name: item.name, method: item.method, url: item.url, iteration: item.iteration }));
         setOpenRow(o => (o === rowIdx ? null : o));
-        const outcome = await runOne(req, last.data[(row.iteration || 1) - 1] || {}, rowIdx, ctx);
+        const outcome = await runOne(req, dataArray[(row.iteration || 1) - 1] || {}, rowIdx, ctx, { iteration: (row.iteration || 1) - 1, iterationCount: iterations });
         if (outcome.halt) break;
         if (delayMs > 0 && n + 1 < rows.length) await pause(ctx.abortController.signal);
       }
@@ -509,7 +515,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
           <div className="min-w-0">
             <h2 className="flex min-w-0 text-sm font-semibold text-text" title={collectionName}><span className="whitespace-pre">Run “</span><span dir="auto" className="min-w-0 truncate text-left">{collectionName}</span>”</h2>
-            <p className="text-xs text-text-muted mt-0.5">{collectionRequests.length} requests in collection{excludedIds.size > 0 ? ` (${runnable.length} selected)` : ''}</p>
+            <p className="text-xs text-text-muted mt-0.5">{collectionRequests.length} {collectionRequests.length === 1 ? 'request' : 'requests'} in collection{excludedIds.size > 0 ? ` (${runnable.length} selected)` : ''}</p>
           </div>
           <button onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2.5 text-text-muted hover:text-text rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X size={16} aria-hidden="true" /></button>
         </div>
@@ -580,7 +586,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               </span>
             )}
             {iterationsSetNote && <span data-testid="collection-runner-iterations-note" className="text-text-muted">{iterationsSetNote}</span>}
-            {dataFileName && iterationsValid && noDataRowsNote(iterations, dataArray.length) && (
+            {dataFileName && !dataFileError && iterationsValid && noDataRowsNote(iterations, dataArray.length) && (
               <span data-testid="collection-runner-iterations-nodata" className="text-warning">{noDataRowsNote(iterations, dataArray.length)}</span>
             )}
           </div>
@@ -613,7 +619,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                 if (!file) return;
                 setDataFileError('');
                 const reader = new FileReader();
-                reader.onerror = () => setDataFileError('Could not read the data file');
+                reader.onerror = () => { setDataArray([]); setDataFileName(file.name); setDataFileError(dataFileProblem(file.name, new Error('the browser could not open it'))); };
                 reader.onload = () => {
                   try {
                     const rows = parseDataFile(file.name, reader.result as string);
@@ -623,7 +629,11 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                     setIterationsText(String(rows.length));
                   } catch (err: any) {
                     console.error('Error parsing data file', err);
-                    setDataFileError(`Invalid data file: ${err?.message || 'parse error'}`);
+                    // The bad file stays named (with its remove button) and Run waits: it never runs without the data.
+                    setDataArray([]);
+                    setDataFileName(file.name);
+                    setIterationsSetNote('');
+                    setDataFileError(dataFileProblem(file.name, err));
                     setDataInputKey(k => k + 1);
                   }
                 };
@@ -668,7 +678,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             <button
               data-testid="collection-runner-run-btn"
               onClick={runAll}
-              disabled={runnable.length === 0 || !iterationsValid || !delayValid}
+              disabled={runnable.length === 0 || !iterationsValid || !delayValid || !!dataFileError}
               className="h-7 flex items-center gap-1.5 px-4 rounded bg-primary-strong hover:bg-primary-strong-hover text-white font-medium disabled:opacity-50 transition-colors"
             >
               <Play size={13} />
@@ -689,14 +699,24 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               <div className="text-base font-semibold text-success">{passedCount}</div>
             </div>
             <div data-testid="runner-failed" title="A request fails when a test fails. With no tests, it fails on an HTTP status of 400 or more (for example 401), or a network error." className="bg-surface p-2 rounded">
-              <div className="text-danger">Failed</div>
-              <div className="text-base font-semibold text-danger">{failedCount}</div>
+              <div className={failedCount > 0 ? 'text-danger' : 'text-text-muted'}>Failed</div>
+              <div className={`text-base font-semibold ${failedCount > 0 ? 'text-danger' : 'text-text'}`}>{failedCount}</div>
             </div>
             <div className="bg-surface p-2 rounded">
               <div className="text-text-muted">Total Time</div>
               <div className="text-base font-semibold text-text">{totalTime} ms</div>
             </div>
           </div>
+        )}
+
+        {!isRunning && results.length > 0 && lastRunRef.current && (
+          <p data-testid="collection-runner-last-setup" className="px-3 py-1.5 text-xs text-text-muted border-b border-border">
+            {['Last run:', [
+              environments.find(e => e._id === lastRunRef.current!.envId)?.name,
+              `${lastRunRef.current.iterations} ${lastRunRef.current.iterations === 1 ? 'iteration' : 'iterations'}`,
+              lastRunRef.current.dataName,
+            ].filter(Boolean).join(', ')].join(' ')}
+          </p>
         )}
 
         {!isRunning && (stopped || rerunRows) && results.length > 0 && (
@@ -805,7 +825,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           )}
         </div>
 
-        {showCli && <RunnerCliPanel id="collection-runner-cli" collectionId={collectionId} collectionName={collectionName} requests={collectionRequests} envId={runEnvId} dataFile={dataFileName || undefined} iterations={iterationsValid ? iterations : 1} bail={bail} />}
+        {showCli && <RunnerCliPanel id="collection-runner-cli" collectionId={collectionId} collectionName={collectionName} requests={collectionRequests} envId={runEnvId} dataFile={dataFileName && !dataFileError ? dataFileName : undefined} iterations={iterationsValid ? iterations : 1} bail={bail} />}
 
         {/* Footer */}
         <div className="relative sm:static p-3 border-t border-border flex flex-wrap justify-end gap-2">
@@ -823,6 +843,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           {failedCount > 0 && !isRunning && lastRunRef.current && (
             <button
               data-testid="collection-runner-rerun-failed-btn"
+              disabled={!!dataFileError || !iterationsValid}
               onClick={() => void rerunFailed()}
               className="flex items-center gap-1.5 px-4 py-1.5 text-xs rounded border border-border text-text hover:bg-surface"
             >
@@ -855,6 +876,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           missing={missing}
           used={usedNames.current}
           collectionId={collectionId}
+          action="run"
           onCreated={() => { setMissing(null); startRun(); }}
           onRunAnyway={() => { setMissing(null); startRun(); }}
           onCancel={() => { setMissing(null); restoreAppEnv(); }}

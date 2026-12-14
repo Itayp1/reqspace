@@ -21,6 +21,8 @@ interface WorkspaceProps {
   /** Every variable the send/run uses: an environment that lacks one the active environment supplies is not offered as a switch. */
   used?: string[];
   collectionId: string;
+  /** What the dialog leads to: a Send (default) or a Run in the runner. */
+  action?: 'send' | 'run';
   onCreated: () => void;
   onRunAnyway: () => void;
   onCancel: () => void;
@@ -98,7 +100,7 @@ function PublicMissingVariables({ missing, requestName, onSave, onRunAnyway, onC
   );
 }
 
-function WorkspaceMissingVariables({ missing, used = [], collectionId, onCreated, onRunAnyway, onCancel }: WorkspaceProps) {
+function WorkspaceMissingVariables({ missing, used = [], collectionId, action = 'send', onCreated, onRunAnyway, onCancel }: WorkspaceProps) {
   const canWrite = ['editor', 'owner'].includes(useAuthStore(s => s.activeWorkspace?.myRole) || '');
   const activeEnvironmentId = useEnvironmentStore(s => s.activeEnvironmentId);
   const environments = useEnvironmentStore(s => s.environments);
@@ -240,7 +242,7 @@ function WorkspaceMissingVariables({ missing, used = [], collectionId, onCreated
                 </div>}
               </div>
               <Button variant="primary" data-testid={bestLost.length ? 'missing-var-copy-env' : 'missing-var-activate-env'} autoFocus disabled={busy} onClick={() => activate(best.env._id)}
-                className="max-sm:h-11 max-sm:w-full whitespace-normal">{bestLost.length ? `Copy from ${best.env.name} and send` : `Use ${best.env.name} and send`} <ArrowRight size={14} aria-hidden="true" /></Button>
+                className="max-sm:h-11 max-sm:w-full whitespace-normal">{bestLost.length ? `Copy from ${best.env.name} and ${action}` : `Use ${best.env.name} and ${action}`} <ArrowRight size={14} aria-hidden="true" /></Button>
             </div>
           )}
           {others.length > 0 && (
