@@ -1,6 +1,7 @@
 import { sha256Js } from './sha256';
 import { describe, it, expect, vi } from 'vitest';
-import { cleanSettings, cleanBody } from './requestPayload';
+import { cleanSettings, cleanBody, toRequestPayload } from './requestPayload';
+import { renderDescription, markdownToHtml, descriptionSummary } from './markdown';
 import { prepareRequest, type PrepareContext } from './prepareRequest';
 import api from '../api/axios';
 import { filePart, binaryBody, fileProblem } from './fileBody';
@@ -1252,5 +1253,100 @@ describe('EXPLORE-R3-BADHOST', () => {
     const { normalizeRequestUrl } = await import('../transport/url');
     expect(() => normalizeRequestUrl('http://exa mple')).toThrow(expect.objectContaining({ code: 'INVALID_URL' }));
     expect(normalizeRequestUrl('api.example.com/x')).toBe('http://api.example.com/x');
+  });
+});
+
+// DESCRIPTIONS (docs/plans/descriptions-spec.md): the one safe Markdown renderer of descriptions, saved with the request.
+describe('descriptions: the safe Markdown renderer', () => {
+  const html = (md: string) => renderDescription(md);
+  const dom = (md: string) => { const d = document.createElement('div'); d.innerHTML = html(md); return d; };
+
+  it('is saved with the request as typed', () => {
+    expect(toRequestPayload({ name: 'r', description: '# T\n{{token}}' }).description).toBe('# T\n{{token}}');
+  });
+
+  it('draws headings, bold, italic, lists, inline code, code blocks and line breaks', () => {
+    const d = dom('# Orders API\nCreate **orders** and *read* them.\nSecond line\n\n## Steps\n1. Pick `dev`\n2. Fill in\n\n- a\n- b\n\n```\n{ "id": 1 }\n```\n\n##### Small');
+    expect(d.querySelector('h1')!.textContent).toBe('Orders API');
+    expect(d.querySelector('h2')!.textContent).toBe('Steps');
+    expect(d.querySelector('h4')!.textContent).toBe('Small'); // ##### and ###### are drawn as the fourth size
+    expect(d.querySelector('strong')!.textContent).toBe('orders');
+    expect(d.querySelector('em')!.textContent).toBe('read');
+    expect(d.querySelector('p')!.innerHTML).toContain('<br>');
+    expect([...d.querySelectorAll('ol li')].map((li) => li.textContent)).toEqual(['Pick dev', 'Fill in']);
+    expect(d.querySelector('ol code')!.textContent).toBe('dev');
+    expect([...d.querySelectorAll('ul li')].map((li) => li.textContent)).toEqual(['a', 'b']);
+    expect(d.querySelector('pre code')!.textContent).toBe('{ "id": 1 }');
+  });
+
+  it('keeps snake_case words, {{variables}} and the text inside code as typed', () => {
+    const d = dom('Use user_id and {{baseUrl}}/orders with `**not bold**`');
+    expect(d.querySelector('em, strong')).toBeNull();
+    expect(d.textContent).toBe('Use user_id and {{baseUrl}}/orders with **not bold**');
+  });
+
+  it('draws GFM tables with a header row and alignment', () => {
+    const d = dom('| Code | Meaning | Count |\n|:-----|:-------:|------:|\n| 201 | **Created** | 3 |\n| 4\\|5 | Bad | 0 |');
+    expect([...d.querySelectorAll('thead th')].map((th) => th.textContent)).toEqual(['Code', 'Meaning', 'Count']);
+    expect([...d.querySelectorAll('thead th')].map((th) => th.className)).toEqual(['al-left', 'al-center', 'al-right']);
+    expect(d.querySelectorAll('tbody tr')).toHaveLength(2);
+    expect(d.querySelector('tbody td strong')!.textContent).toBe('Created');
+    expect(d.querySelectorAll('tbody tr')[1].querySelector('td')!.textContent).toBe('4|5');
+    // A bar in a sentence is not a table.
+    expect(dom('a | b').querySelector('table')).toBeNull();
+  });
+
+  it('links only http, https and mailto, always in a new tab without the opener or referrer', () => {
+    const d = dom('[docs](https://acme.test/a_b?x=1&y=2) [mail](mailto:team@acme.test) [plain](http://acme.test)');
+    const links = [...d.querySelectorAll('a')];
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['https://acme.test/a_b?x=1&y=2', 'mailto:team@acme.test', 'http://acme.test']);
+    for (const a of links) {
+      expect(a.getAttribute('target')).toBe('_blank');
+      expect(a.getAttribute('rel')).toBe('noopener noreferrer nofollow');
+    }
+  });
+
+  it('shows javascript:, data: and other schemes as plain text, never as a link', () => {
+    for (const url of ['javascript:alert(1)', 'JaVaScRiPt:alert(1)', ' javascript:alert(1)', 'data:text/html;base64,PHNjcmlwdD4=', 'vbscript:x', 'file:///etc/passwd', '&#106;avascript:alert(1)', '//evil.test']) {
+      const d = dom(`[click](${url})`);
+      expect(d.querySelector('a')).toBeNull();
+      expect(d.textContent).toBe('click');
+    }
+  });
+
+  it('shows raw HTML as text and never runs it', () => {
+    for (const payload of ['<script>alert(1)</script>', '<img src=x onerror=alert(1)>', '<a href="javascript:alert(1)">x</a>', '<iframe src="https://evil.test"></iframe>', '<svg onload=alert(1)>', '<style>body{display:none}</style>', '"><b onmouseover=alert(1)>x</b>']) {
+      const d = dom(payload);
+      expect(d.querySelector('script, img, iframe, svg, style, b, [onerror], [onload], [onmouseover]')).toBeNull();
+      expect(d.textContent).toBe(payload);
+    }
+    // Inside a heading, a list, a table cell, a link text and a code block too.
+    const d = dom('# <img src=x onerror=1>\n- <script>x</script>\n\n| <b>h</b> |\n|---|\n| <i>c</i> |\n\n[<img src=x onerror=1>](https://acme.test)\n\n```\n<script>alert(1)</script>\n```');
+    expect(d.querySelector('img, script, b, i')).toBeNull();
+    expect(d.querySelector('pre')!.textContent).toBe('<script>alert(1)</script>');
+  });
+
+  it('shows an image as a link to it, never as a picture that loads', () => {
+    const d = dom('![pixel](https://tracker.test/p.gif) ![x](javascript:alert(1))');
+    expect(d.querySelector('img')).toBeNull();
+    const a = d.querySelector('a')!;
+    expect(a.getAttribute('href')).toBe('https://tracker.test/p.gif');
+    expect(a.textContent).toBe('pixel');
+    expect(d.querySelectorAll('a')).toHaveLength(1);
+  });
+
+  it('quotes in a link address cannot leave the href attribute', () => {
+    const d = dom('[x](https://acme.test/"onmouseover="alert(1))');
+    const a = d.querySelector('a')!;
+    expect(a.getAttribute('onmouseover')).toBeNull();
+    expect(a.getAttribute('href')).toBe('https://acme.test/"onmouseover="alert(1)');
+  });
+
+  it('draws nothing for an empty description; the summary is the first readable line without marks', () => {
+    expect(html('')).toBe('');
+    expect(markdownToHtml(null)).toBe('');
+    expect(descriptionSummary('\n```\ncode\n```\n## **Create** an `order` for [the shop](https://acme.test)')).toBe('Create an order for the shop');
+    expect(descriptionSummary('- uses user_id')).toBe('uses user_id');
+    expect(descriptionSummary('')).toBe('');
   });
 });
