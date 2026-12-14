@@ -2,7 +2,7 @@ import React, { Fragment, startTransition, useState, useRef, useEffect, useMemo,
 import { CopyFollowIcon } from '../share/ShareCopyBar';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { useCollectionStore, findFolder, placePath, treeOpenSaving } from '../../store/collectionStore';
+import { useCollectionStore, findFolder, placePath, treeOpenSaving, unsavedTabsNote } from '../../store/collectionStore';
 import type { Collection, Folder, ApiRequest } from '../../store/collectionStore';
 import { useRequestStore } from '../../store/requestStore';
 import type { ActiveRequest } from '../../store/requestStore';
@@ -813,12 +813,12 @@ const FolderNodeImpl = ({
           <button
             type="button"
             data-testid="add-request-row"
-            className="w-full flex items-center gap-1.5 px-2 py-1 max-sm:py-2.5 pointer-coarse:py-2.5 text-xs text-text-muted hover:text-text cursor-pointer rounded hover:bg-hover mt-0.5"
+            className="w-full flex items-center gap-1.5 px-2 py-1 max-sm:py-2.5 pointer-coarse:py-2.5 text-xs text-text-muted hover:text-text cursor-pointer rounded border border-dashed border-border hover:bg-hover mt-0.5"
             onClick={() => setCreating('request')}
             style={{ display: isLoading || !canEdit || creating || childFolders.length > 0 || childRequests.length > 0 ? 'none' : 'flex' }}
           >
-            <FilePlus size={11} aria-hidden="true" />
-            <span>Add request</span>
+            <Plus size={11} aria-hidden="true" />
+            <span className="italic">Add request</span>
           </button>
         </div>
       )}
@@ -1135,12 +1135,12 @@ const CollectionNodeImpl = ({
           <button
             type="button"
             data-testid="add-request-row"
-            className="w-full flex items-center gap-1.5 px-2 py-1 max-sm:py-2.5 pointer-coarse:py-2.5 text-xs text-text-muted hover:text-text cursor-pointer rounded hover:bg-hover mt-0.5"
+            className="w-full flex items-center gap-1.5 px-2 py-1 max-sm:py-2.5 pointer-coarse:py-2.5 text-xs text-text-muted hover:text-text cursor-pointer rounded border border-dashed border-border hover:bg-hover mt-0.5"
             onClick={() => setCreating('request')}
             style={{ display: isLoading || !canEdit || creating || childFolders.length > 0 || childRequests.length > 0 ? 'none' : 'flex' }}
           >
-            <FilePlus size={11} aria-hidden="true" />
-            <span>Add request</span>
+            <Plus size={11} aria-hidden="true" />
+            <span className="italic">Add request</span>
           </button>
         </div>
       )}
@@ -1366,7 +1366,7 @@ export const CollectionExplorer: React.FC = () => {
         title: 'Delete folder',
         message: useAuthStore.getState().user?.isGuest
           ? <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>" with all its folders and requests? In this browser there is no recycle bin, so this can't be undone.</>
-          : <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>"? It moves to the recycle bin with all its folders and requests.</>,
+          : <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>"? It moves to the recycle bin with all its folders and requests.{unsavedTabsNote(ev.detail.id, useRequestStore.getState().tabs)}</>,
         onConfirm: () => { setConfirmConfig(c => ({ ...c, isOpen: false })); deleteFolder(ev.detail.id); },
       });
     };
@@ -1461,7 +1461,7 @@ export const CollectionExplorer: React.FC = () => {
       title: 'Delete Collection',
       message: useAuthStore.getState().user?.isGuest
         ? <>Delete "<bdi className="font-semibold text-text">{name}</bdi>" with all its folders and requests? In this browser there is no recycle bin, so this can't be undone.</>
-        : <>Delete "<bdi className="font-semibold text-text">{name}</bdi>"? It moves to the recycle bin with all its folders and requests.</>,
+        : <>Delete "<bdi className="font-semibold text-text">{name}</bdi>"? It moves to the recycle bin with all its folders and requests.{unsavedTabsNote(id, useRequestStore.getState().tabs)}</>,
       onConfirm: () => {
         setConfirmConfig(c => ({ ...c, isOpen: false }));
         deleteCollection(id);

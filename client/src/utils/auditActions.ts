@@ -77,3 +77,24 @@ export function changedFieldsText(fields: string[]): string {
   const shown = labels.slice(0, 3).join(', ');
   return labels.length > 3 ? `${shown} and ${labels.length - 3} more` : shown;
 }
+
+/** One activity line: the verb, the quoted name and the extra text after it (Workspace settings, Activity tab). */
+export function activityText(log: { action: string; details?: any }) {
+  const d = log.details || {};
+  const verb = ACTION_TEXT[log.action] ?? log.action.replace(/[._]/g, ' ');
+  const name = d.requestName || d.name || d.email || d.memberName;
+  const fields = Array.isArray(d.fields) && /\.update$/.test(log.action) ? changedFieldsText(d.fields) : '';
+  const list = (v: unknown) => (Array.isArray(v) ? v.join(', ') : typeof v === 'number' ? `${v} environment${v === 1 ? '' : 's'}` : '');
+  const envParts = log.action === 'collection.environments'
+    ? [d.attached?.length ? `attached ${list(d.attached)}` : '', d.detached ? `detached ${list(d.detached)}` : '', d.default ? `default: ${d.default}` : ''].filter(Boolean).join('; ')
+    : '';
+  const moved = log.action === 'request.move' && d.toName ? ` to “${d.toName}”` : '';
+  const shared = log.action === 'share.create' && d.collectionName ? ` for “${d.collectionName}”` : '';
+  const place = log.action === 'request.create' && d.collectionName ? ` in “${d.folderName ? `${d.collectionName} / ${d.folderName}` : d.collectionName}”` : '';
+  const extra = envParts ? ` (${envParts})` : place ? place : moved ? moved : shared ? shared : log.action === 'workspace.member.role_change' && d.oldRole && d.newRole ? ` (${d.oldRole} → ${d.newRole})`
+    : /\.rename$/.test(log.action) && d.from ? ` (was “${d.from}”)`
+    : fields ? ` (${fields})` : '';
+  // ACCESS-ONLY-RAISE: written by the migration that opened every hidden collection; reads as a sentence about the collection.
+  if (log.action === 'collection.access.opened') return { verb: '', name: typeof name === 'string' ? name : '', extra: ' is now open to the whole workspace (collections can no longer be hidden)' };
+  return { verb, name: typeof name === 'string' ? name : '', extra };
+}

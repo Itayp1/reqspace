@@ -52,6 +52,9 @@ test.describe('Tree operations', () => {
     await addViaMenu(page, long, 'new-folder', 'Empty Box');
     await treeNode(page, 'Empty Box').click();
     await expect(page.locator('[data-testid="add-request-row"]:visible')).toHaveCount(1);
+    // R6-GHOST-ADD-ROW: it is an affordance (dashed, italic), not a request row named "Add request".
+    await expect(page.locator('[data-testid="add-request-row"]:visible')).toHaveClass(/border-dashed/);
+    await expect(page.locator('[data-testid="add-request-row"]:visible span')).toHaveClass(/italic/);
     // quick "+" on the folder row opens the inline name input inside it
     await treeNode(page, 'Empty Box').hover();
     await treeNode(page, 'Empty Box').getByTestId('add-request-btn').click();

@@ -6,6 +6,7 @@ const useCollectionStoreCols = (collections: any[]) => useCollectionStore.setSta
 import { useEnvironmentStore } from '../store/environmentStore';
 import { useRequestStore } from '../store/requestStore';
 import { useAuthStore } from '../store/authStore';
+import { useToastStore } from '../store/toastStore';
 import { closeTabsOfGoneEnvironments, collectionsWithoutAttachRight, attachedEnvironments, collectionsOfEnvironment, missingIn, namesOr, scriptSetNames } from './collectionEnvironments';
 
 describe('findMissingVariables', () => {
@@ -337,6 +338,15 @@ describe('COLLECTION-ENV: environments attached to a collection', () => {
     expect(closed).toHaveBeenCalledWith('dev');
     useRequestStore.setState({ closeEnvironmentTab: orig });
   });
+  it('R6-DEMOTE-TOASTS: only environments whose tab was open are toasted, in one toast', () => {
+    useToastStore.setState({ toasts: [] });
+    useRequestStore.setState({ tabs: [{ tabId: 't1', tabType: 'environment', environmentId: 'a' }, { tabId: 't2', tabType: 'environment', environmentId: 'b' }, { tabId: 't3', tabType: 'environment', environmentId: 'c' }] as any });
+    useEnvironmentStore.setState({ environments: [env('keep', [])] });
+    closeTabsOfGoneEnvironments([env('a', []), env('b', []), env('c', []), env('d', []), env('keep', [])]);
+    const toasts = useToastStore.getState().toasts;
+    expect(toasts).toHaveLength(1);
+    expect(`${toasts[0].title} ${toasts[0].message}`).toBe('3 environment tabs were closed: a, b and c They are not attached to a collection shared with you.');
+  });
   it('R5-ENV-ATTACH-HINT: names the collections an editor may only view', () => {
     useAuthStore.setState({ user: { id: 'u' } as any, activeWorkspace: { _id: 'w', myRole: 'editor' } as any });
     const cols = [{ _id: 'a', name: 'A', myRole: 'viewer' }, { _id: 'b', name: 'B', myRole: 'editor' }, { _id: 'c', name: 'C', myRole: 'viewer', environmentIds: ['e1'] }] as any;
@@ -396,5 +406,14 @@ describe('[R5-SHARE-REVOKED-POLL] a revoked link is asked about once', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(useCopyStore.getState().byId.c2?.status).toBe('off');
     vi.unstubAllGlobals();
+  });
+});
+
+describe('R6-ACTIVITY-WORDING', () => {
+  it('names where a request went, which environment was deleted and which collection a link shares', async () => {
+    const { activityText } = await import('./auditActions');
+    expect(activityText({ action: 'request.move', details: { requestName: 'X', toName: 'Folder A' } })).toEqual({ verb: 'moved request', name: 'X', extra: ' to “Folder A”' });
+    expect(activityText({ action: 'environment.delete', details: { name: 'Dev' } })).toMatchObject({ verb: 'deleted an environment', name: 'Dev' });
+    expect(activityText({ action: 'share.create', details: { collectionName: 'Pets' } }).extra).toBe(' for “Pets”');
   });
 });

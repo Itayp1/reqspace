@@ -727,7 +727,7 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
   logAudit(userId, 'share.create', {
     targetType: 'Workspace', targetId: String(collection.workspaceId), ip: req.ip,
     details: {
-      linkId: link.id, collectionId: String(collection.id), expiresAt, label: label || null, envMode: mode,
+      linkId: link.id, collectionId: String(collection.id), collectionName: collection.name, expiresAt, label: label || null, envMode: mode,
       environmentName: env?.name ?? null, keys: stored.map(v => v.key),
       keysWithValue: stored.filter(v => v.value).map(v => v.key), secretKeysWithValue, accessCode: !!accessCode,
       servers: servers?.items.map(x => x.name) ?? [],
