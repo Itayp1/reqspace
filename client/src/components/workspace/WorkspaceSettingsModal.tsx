@@ -362,7 +362,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                   </form>
                   {emailError && <p id="workspace-invite-email-error" data-testid="workspace-invite-email-error" role="alert" className="text-xs text-danger mt-1">{emailError}</p>}
                   {inviteRole === 'owner' && <p className="text-xs text-text-muted mt-1">Owners can invite, remove and change anyone, including other owners.</p>}
-                  <p className="text-xs text-text-muted mt-1">Suggestions show only people you already share a workspace with. Type a full email to invite someone new. Invited people get access the next time they sign in or open reqSpace.</p>
+                  <p className="text-xs text-text-muted mt-1">Suggestions show only people you already share a workspace with. Type a full email to invite someone new. Invited people who are signed in get access right away; anyone else gets it the next time they sign in.</p>
                 </section>
               )}
 

@@ -77,9 +77,10 @@ test.describe('email validation, owner role, revoke', () => {
     const em = page.getByTestId('invite-email');
     expect(await em.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await expect(page.getByText('has no account yet')).toHaveCount(0);
-    // invites stay pending until the invitee's next request, so the help text must not promise immediate access
+    // EXPLORE-R3-INVITE-COPY: a signed-in invitee gets access at once (EXPLORE-R2-INVITE-LIVE); others when they next sign in.
     await expect(page.getByText(/added right away/)).toHaveCount(0);
-    await expect(page.getByText(/get access the next time they sign in/)).toBeVisible();
+    await expect(page.getByText(/get access the next time they sign in or open reqSpace/)).toHaveCount(0);
+    await expect(page.getByText('Invited people who are signed in get access right away; anyone else gets it the next time they sign in.')).toBeVisible();
   });
 
   test('server rejects a malformed email with 400', async () => {
