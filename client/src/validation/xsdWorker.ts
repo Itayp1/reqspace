@@ -21,7 +21,7 @@ export interface XsdRun { valid: boolean; errors: { rawMessage: string }[]; stde
  */
 export function classifyXmllintExit(exitCode: number, stderr: string): { schemaError: string } | { parseError: { line?: number; message: string } } | { failure: string } {
   const text = String(stderr ?? '').trim();
-  if (/Schemas parser error|failed to compile|Failed to parse the XML resource/i.test(text)) return { schemaError: text.split('\n')[0] };
+  if (/Schemas parser error|failed to compile|Failed to parse the XML resource/i.test(text)) return { schemaError: text.split('\n').find((l) => /Schemas parser error|failed to compile|Failed to parse the XML resource/i.test(l)) ?? text.split('\n')[0] };
   const p = /^[^:\n]*\.xml:(\d+): parser error : (.*)$/m.exec(text);
   if (p) return { parseError: { line: Number(p[1]), message: p[2].trim() } };
   return { failure: (text || String(exitCode)).split('\n')[0] };
@@ -71,7 +71,7 @@ export function splitXmllintErrors(stderr: string): { rawMessage: string }[] {
   const out: string[] = [];
   for (const l of String(stderr).split('\n')) {
     if (/ (validates|fails to validate)$/.test(l)) continue;
-    if (/^[^\s:]+:\d+: /.test(l) || !out.length) { if (l.trim()) out.push(l); } else out[out.length - 1] += '\n' + l;
+    if (/^[^\s:]+:\d+: /.test(l) || /^warning\s*:/.test(l) || !out.length) { if (l.trim()) out.push(l); } else out[out.length - 1] += '\n' + l;
   }
   return out.map((m) => ({ rawMessage: m.replace(/\s+$/, '') }));
 }

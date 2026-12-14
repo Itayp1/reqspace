@@ -1486,6 +1486,28 @@ describe('R5-SOAP-RECURSIVE-SAMPLE: a cut sample is not reported as a pile of er
   });
 });
 
+describe('R6-SOAP-RAW-ERRORS: Validate speaks plain sentences, not raw libxml / browser parser text', () => {
+  it('drops the browser parser\'s "Below is a rendering..." sentence', () => {
+    const t = 'This page contains the following errors:error on line 3 at column 5: Opening and ending tag mismatch: a line 1 and b\nBelow is a rendering of the page up to the first error.';
+    expect(parseXmlParserError(t).message).toBe('Opening and ending tag mismatch: a line 1 and b');
+    const t2 = 'error on line 3 at column 5: Premature end of data in tag a line 1Below is a rendering of the page up to the first error.';
+    expect(parseXmlParserError(t2).message).toBe('Premature end of data in tag a line 1');
+  });
+  it('one plain line per schema that could not be loaded; real validation errors stay', () => {
+    const stderr = [
+      'warning: failed to load external entity "http://x.test/a.xsd"',
+      "inline-1.xsd:2: element import: Schemas parser warning : Element '{http://www.w3.org/2001/XMLSchema}import': Failed to locate a schema at location 'http://x.test/a.xsd'. Skipping the import.",
+      "p.xml:3: Schemas validity error : Element 'a': This element is not expected.",
+      'warning: failed to load external entity "http://x.test/a.xsd"',
+      'p.xml fails to validate',
+    ].join('\n');
+    const out = parseLibxmlErrors(splitXmllintErrors(stderr));
+    expect(out.map((i) => i.message)).toEqual(['Could not load the schema http://x.test/a.xsd, so elements from it are not checked.', 'Element a is not expected here']);
+    expect(out[0].severity).toBe('warning');
+    expect(out[1].severity).toBe('error');
+  });
+});
+
 describe('R5-SOAP-VALIDATE-LINES: an error never points at a line the body does not have', () => {
   it('drops a line (and column) past the end of the body, keeps the others', () => {
     const body = '<a>\n  <b/>\n</a>';
