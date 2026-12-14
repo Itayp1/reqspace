@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest';
 import { compareVersions, listedVersions, parseChangelog, unseenVersions, whatsNewOnOpen } from '../../utils/changelog';
 import { looksImportable } from '../../utils/importable';
 import { parseCsv, iterationsNote, noDataRowsNote } from '../../utils/dataFile';
+import { askScriptHost, takeBlockedHosts, useScriptHostStore } from '../../store/scriptHostStore';
 import { environmentFileName } from '../../utils/collectionEnvironments';
 import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, truncatedNote, runnerCommand, newmanCommand, newmanGaps, newmanUntested, connectionError, type RunReport } from '../../utils/runReport';
 import { runCollection } from '../../cli/run';
@@ -146,6 +147,16 @@ describe('NEWMAN: the exported files run under Newman, Postman\'s command-line r
     expect(connectionError(new Error('Network Error'), 'https://api.example.com/a')).toBe('Could not connect to api.example.com');
     expect(connectionError(new Error('Request timed out'), 'http://localhost:3999/')).toBe('Request timed out');
     expect(connectionError(new TypeError('Failed to fetch'), '')).toBe('Failed to fetch');
+  });
+
+  it('R5-RUN-SENDREQUEST-BLOCKED: a script call the runner blocks is remembered and the log says how to allow it', async () => {
+    useScriptHostStore.setState({ hosts: [], prompts: false });
+    takeBlockedHosts();
+    expect(await askScriptHost('http://192.168.1.5:8080/x')).toBe(false);
+    expect(await askScriptHost('http://192.168.1.5:8080/y')).toBe(false);
+    expect(takeBlockedHosts()).toEqual(['192.168.1.5']);
+    expect(takeBlockedHosts()).toEqual([]);
+    useScriptHostStore.setState({ prompts: true });
   });
 
   it('lists the requests that use what only reqSpace has', () => {

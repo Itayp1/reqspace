@@ -4,7 +4,7 @@ import { useCookieStore } from '../../store/cookieStore';
 import { bodyWithoutFiles } from '../../utils/historySnapshot';
 import React, { useState, useEffect, useRef } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
-import { useScriptHostStore } from '../../store/scriptHostStore';
+import { takeBlockedHosts, useScriptHostStore } from '../../store/scriptHostStore';
 import { useEscape } from '../../hooks/useEscape';
 import { X, Play, CheckCircle, XCircle, Loader2, RotateCcw, ChevronDown, ChevronRight } from 'lucide-react';
 import { useEnvironmentStore } from '../../store/environmentStore';
@@ -316,6 +316,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     const { collection, folders, localVariables, abortController } = ctx;
     const startTime = Date.now();
     setCurrentRow(rowIdx);
+    takeBlockedHosts();
     let sent: RunDetails | undefined; // the resolved request, once prepared
     try {
       let nextReqName: string | null | undefined = undefined;
@@ -380,6 +381,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         time: duration,
         passed: testPassed,
         tests: [...preTests, ...testResults],
+        blockedHosts: takeBlockedHosts(),
         details,
       }));
       if (bail && !testPassed) {
@@ -784,6 +786,11 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                       <span className="text-text-muted">{stopped ? 'Not run (stopped)' : 'Pending'}</span>
                     ) : null}
                   </div>
+                  {res?.blockedHosts && res.blockedHosts.length > 0 && (
+                    <div data-testid="runner-blocked-host" className="basis-full mt-1 pl-6 text-warning" title="Workspace settings > Script hosts">
+                      A script call was blocked: {res.blockedHosts.join(', ')} is not an allowed script host. Add it in Workspace settings &gt; Script hosts, or Send the request once and choose Always allow.
+                    </div>
+                  )}
                   {/* EXPLORE-R2-RUN-WHY: a failed row says why (the first failed test, or the error), without opening the request. */}
                   {res?.status !== undefined && !res.passed && (() => {
                     const t = res.tests?.find(x => !x.passed);
