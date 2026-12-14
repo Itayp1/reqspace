@@ -1,6 +1,6 @@
 import SandboxWorker from '../sandbox/worker?worker';
 import { useEnvironmentStore } from '../store/environmentStore';
-import { scopeLists } from './variables';
+import { scopeLists, writeSessionCollection } from './variables';
 import { useConsoleStore } from '../store/consoleStore';
 import { sendRequest } from '../transport';
 import { askScriptHost, useScriptHostStore } from '../store/scriptHostStore';
@@ -17,6 +17,7 @@ function appHost(collectionId?: string): ScriptHost {
     allowedHosts: () => useScriptHostStore.getState().hosts.map((h) => h.host),
     log: (level, message) => useConsoleStore.getState().addLog({ type: level as any, message }),
     scopes: () => scopeLists(collectionId),
+    writeCollection: (action, key, value) => writeSessionCollection(collectionId, action, key, value),
     readScope: (scope) => {
       const { environments, activeEnvironmentId, globalEnvironment } = useEnvironmentStore.getState();
       return scope === 'global' ? globalEnvironment?.variables : environments.find((e) => e._id === activeEnvironmentId)?.variables;
@@ -32,12 +33,12 @@ function appHost(collectionId?: string): ScriptHost {
 const execute = (phase: 'pre-request' | 'test', script: string, collectionId: string | undefined, options: ScriptOptions) =>
   executeScript(appHost(collectionId), phase, script, options);
 
-export async function runPreRequestScript(script?: string, collectionId?: string, iterationData?: Record<string, any>, localVariables = new Map<string, string>(), request?: SandboxRequest, signal?: AbortSignal) {
+export async function runPreRequestScript(script?: string, collectionId?: string, iterationData?: Record<string, any>, localVariables = new Map<string, string>(), request?: SandboxRequest, signal?: AbortSignal, info?: ScriptOptions['info']) {
   if (!script || !script.trim()) return undefined;
-  return execute('pre-request', script, collectionId, { iterationData, localVariables, request, signal });
+  return execute('pre-request', script, collectionId, { iterationData, localVariables, request, signal, info });
 }
 
-export async function runTestScript(script?: string, response?: any, collectionId?: string, iterationData?: Record<string, any>, localVariables = new Map<string, string>(), request?: SandboxRequest, signal?: AbortSignal) {
+export async function runTestScript(script?: string, response?: any, collectionId?: string, iterationData?: Record<string, any>, localVariables = new Map<string, string>(), request?: SandboxRequest, signal?: AbortSignal, info?: ScriptOptions['info']) {
   if (!script || !script.trim()) return undefined;
-  return execute('test', script, collectionId, { iterationData, localVariables, response, request, signal });
+  return execute('test', script, collectionId, { iterationData, localVariables, response, request, signal, info });
 }

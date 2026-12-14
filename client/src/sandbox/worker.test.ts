@@ -46,6 +46,17 @@ describe('sandbox worker', () => {
     expect(r.consoleLines[0].args).toEqual(['1', '1c']);
   });
 
+  it('[R6-PM-UNSUPPORTED] pm.info, pm.execution.setNextRequest and pm.cookies', async () => {
+    const r = await run(`console.log(pm.info.requestName, pm.info.requestId, pm.info.iteration, pm.info.iterationCount, pm.info.eventName);
+      pm.execution.setNextRequest('B');
+      try { pm.cookies.get('a'); } catch (e) { console.log(e.message); }`,
+      { request: { url: 'http://x', method: 'GET', headers: {}, id: 'id1', name: 'Req A' }, info: { iteration: 1, iterationCount: 3, eventName: 'test' } });
+    expect(r.type).toBe('result');
+    expect(r.consoleLines[0].args).toEqual(['Req A', 'id1', '1', '3', 'test']);
+    expect(r.consoleLines[1].args).toEqual(['pm.cookies is not supported in reqSpace yet']);
+    expect(r.variableWrites).toEqual([{ scope: 'reqSpace', action: 'setNextRequest', key: 'nextRequest', value: 'B' }]);
+  });
+
   it('exposes pm.response.json/text/headers.get', async () => {
     const r = await run(`
       pm.test('t', () => {
