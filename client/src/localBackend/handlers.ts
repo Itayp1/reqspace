@@ -125,7 +125,7 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
       settings: body.settings || {}, preRequestScript: body.preRequestScript || '', testScript: body.testScript || '', description: body.description || '',
       order: body.order ?? await countIn('requests', collectionId, body.folderId ?? null, 'folderId'), comments: [],
       createdBy: GUEST_ID, updatedBy: GUEST_ID, updatedBySession: null, version: 0, createdAt: now, updatedAt: now,
-      ...pick(body, ['shareKey', 'shareBase', 'shareName']), // a copy of a shared link's request (share-copy)
+      ...pick(body, ['shareKey', 'shareBase', 'shareName', 'shareParts']), // a copy of a shared link's request (share-copy)
     });
     await store.put('requests', row);
     return row;
@@ -239,18 +239,18 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
     if (!Array.isArray(view?.requests)) return fail(400, 'view required');
     const rows = await children('requests', 'collectionId', id);
     const plan = planCopyUpdate(rows, col.shareOrigin.keys, view);
-    const answer = { changes: plan.changes, kept: plan.kept };
+    const answer = { changes: plan.changes, kept: plan.kept, conflicts: plan.conflicts };
     if (c.body.dryRun) return ok(answer);
     const collection = await store.tx(async () => {
       const now = clock();
       const made = new Map<number, string>();
-      for (const { row, req } of plan.update) await store.put('requests', { ...row, ...copyFields(req), ...stamp(c), version: (row.version ?? 0) + 1, updatedAt: now });
+      for (const { row, fields } of plan.update) await store.put('requests', { ...row, ...fields, ...stamp(c), version: (row.version ?? 0) + 1, updatedAt: now });
       for (const req of plan.add) await newRequest(id, { ...copyFields(req), folderId: await copyFolder(id, view, req.folder, made), order: req.order ?? 0 });
       for (const row of plan.remove) await dropRequest(row._id);
       // Kept as the guest has it; the next change upstream is compared with this version of the link.
       for (const { row, req } of plan.keep) {
-        const { shareKey: _k, shareBase: _b, shareName: _n, ...detached } = row;
-        await store.put('requests', req ? { ...row, shareBase: copyFields(req).shareBase, shareName: String(req.name ?? '') } : detached);
+        const { shareKey: _k, shareBase: _b, shareName: _n, shareParts: _p, ...detached } = row;
+        await store.put('requests', req ? { ...row, shareBase: copyFields(req).shareBase, shareName: String(req.name ?? ''), shareParts: copyFields(req).shareParts } : detached);
       }
       // A server whose address changed on the link updates its environment's host variable.
       const hostVar = String(view.hostVariable || 'baseUrl');

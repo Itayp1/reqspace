@@ -386,16 +386,17 @@ describe('a copy of a shared link that follows it (SHARE-COPY)', () => {
     expect(typeof a.shareBase).toBe('string');
   });
 
-  it('Get updates: unchanged → updated, new → added, removed → deleted, changed here → kept and named', async () => {
+  it('Get updates: unchanged → updated, new → added, removed → deleted, changed here → merged part by part (R4-GETUPDATES-MERGE)', async () => {
     const { call } = setup();
     const { col, rows } = await copy(call);
     const mine = (await rows()).find((r) => r.name === 'C');
-    await call('PUT', `/requests/${mine._id}`, { url: 'https://mine/c' });
+    await call('PUT', `/requests/${mine._id}`, { url: 'https://mine/c', headers: [{ key: 'X-Mine', value: '1', enabled: true }] });
     const next = view('v2', [req('a', 'A2', 'https://x/a2', 0), req('c', 'C', 'https://x/c-new'), req('d', 'D', 'https://x/d')]);
 
     const dry = (await call('POST', `/collections/${col._id}/share-update`, { view: next, dryRun: true })).data;
     expect(dry.changes.map((c: any) => c.kind)).toEqual(['added', 'renamed', 'changed', 'changed', 'removed']);
-    expect(dry.kept).toEqual(['C']);
+    expect(dry.kept).toEqual([]);
+    expect(dry.conflicts).toEqual(['C']); // both changed its URL
     expect((await rows()).map((r) => r.name).sort()).toEqual(['A', 'B', 'C']); // a dry run changes nothing
 
     const done = (await call('POST', `/collections/${col._id}/share-update`, { view: next })).data;
@@ -403,7 +404,8 @@ describe('a copy of a shared link that follows it (SHARE-COPY)', () => {
     const after = await rows();
     expect(after.map((r) => r.name).sort()).toEqual(['A2', 'C', 'D']);
     expect(after.find((r) => r.name === 'A2').url).toBe('https://x/a2');
-    expect(after.find((r) => r.name === 'C').url).toBe('https://mine/c');
+    expect(after.find((r) => r.name === 'C').url).toBe('https://x/c-new'); // the clash takes the source
+    expect(after.find((r) => r.name === 'C').headers).toEqual([{ key: 'X-Mine', value: '1', enabled: true }]); // only the guest changed them
     // The same view again has nothing left to do.
     expect((await call('POST', `/collections/${col._id}/share-update`, { view: next, dryRun: true })).data.changes).toEqual([]);
   });

@@ -27,7 +27,7 @@ function readFork(collectionId: string): ForkOrigin | null {
 
 type CopyState =
   | { status: 'ok' | 'off' | 'code' }
-  | { status: 'pending'; view: any; changes: ShareChange[]; kept: string[]; snoozed: boolean };
+  | { status: 'pending'; view: any; changes: ShareChange[]; kept: string[]; conflicts: string[]; snoozed: boolean };
 export const useCopyStore = create<{ byId: Record<string, CopyState> }>(() => ({ byId: {} }));
 const put = (id: string, s: CopyState) => useCopyStore.setState(st => ({ byId: { ...st.byId, [id]: s } }));
 
@@ -58,7 +58,7 @@ export async function checkCopy(col: CopyCollection) {
     if (!data.changes.length) { await applyCopy(col, view, true); return; } // nothing the copy shows changed
     const prev = useCopyStore.getState().byId[col._id];
     const snoozed = prev?.status === 'pending' && prev.snoozed && prev.view?.version === view.version;
-    put(col._id, { status: 'pending', view, changes: data.changes, kept: data.kept, snoozed });
+    put(col._id, { status: 'pending', view, changes: data.changes, kept: data.kept, conflicts: data.conflicts ?? [], snoozed });
   } catch { /* offline: the next check tries again */ }
 }
 
@@ -77,7 +77,10 @@ async function applyCopy(col: CopyCollection, view: any, quiet = false) {
     if (!row) rs.closeTab(t.tabId!);
     else if (row.version !== t.version) rs.takeServerVersion(t.tabId!, row);
   }
-  useToastStore.getState().addToast('success', `${col.name} now matches the shared link.`, undefined, 'Updated');
+  const clashes: string[] = data.conflicts ?? [];
+  useToastStore.getState().addToast('success', clashes.length
+    ? `${col.name} got the shared link's updates. ${clashes.join(', ')}: you and the sharer changed the same part, so the shared version was taken.`
+    : `${col.name} now matches the shared link.`, undefined, 'Updated');
 }
 
 const ago = (iso?: string) => {
@@ -166,7 +169,8 @@ export function ShareCopyBar() {
         <RefreshCw size={14} className="shrink-0 text-info" aria-hidden="true" />
         <span className="flex-1 min-w-48" dir="auto">
           {origin.sharedBy ? `${origin.sharedBy} updated the shared ${col.name}` : `The shared ${col.name} was updated`}: {changeCounts(state.changes)}
-          {state.kept.length > 0 && ` You changed ${state.kept.join(', ')} too: Get updates keeps your version of ${state.kept.length === 1 ? 'it' : 'them'}.`}
+          {state.kept.length > 0 && ` You changed ${state.kept.join(', ')} too: Get updates keeps your changes and adds the sharer's.`}
+          {state.conflicts.length > 0 && ` You and the sharer both changed the same part of ${state.conflicts.join(', ')}: Get updates takes the shared version there.`}
         </span>
         <div className="ml-auto flex gap-2">
           <button type="button" data-testid="copy-get-updates" onClick={() => { void applyCopy(col, state.view).catch(() => useToastStore.getState().addToast('error', 'The updates could not be saved in this browser.')); }} className={BTN + ' bg-primary-strong text-white border-transparent hover:bg-primary-strong-hover'}>Get updates</button>
