@@ -3,7 +3,7 @@
  * Documentation, the public share page and the downloaded docs HTML all draw with it.
  *
  * Subset: headings (# .. ######, four sizes), paragraphs and line breaks, **bold**, *italic*, bulleted and numbered
- * lists (one level), links (http, https, mailto only; new tab), inline `code`, fenced code blocks, GFM pipe tables.
+ * lists (one level), links (http, https, mailto only; new tab), inline `code`, fenced code blocks, > blockquotes, GFM pipe tables.
  * Everything is escaped first, so raw HTML shows as typed; an image shows as a link and is never loaded;
  * `{{variables}}` stay as typed. The result then goes through DOMPurify with an allow-list of exactly those tags.
  */
@@ -49,6 +49,7 @@ function emphasis(s: string): string {
 
 const FENCE = /^ {0,3}(```|~~~)/;
 const HEADING = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const QUOTE = /^ {0,3}>\s?/;
 const ITEM = /^\s*([-*+]|\d{1,9}[.)])\s+/;
 const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
@@ -97,6 +98,12 @@ export function markdownToHtml(src: string | null | undefined): string {
       out.push(`<table><thead>${head}</thead>${body.length ? `<tbody>${body.join('')}</tbody>` : ''}</table>`);
       continue;
     }
+    if (QUOTE.test(l)) {
+      const q: string[] = [];
+      while (i < lines.length && QUOTE.test(lines[i])) q.push(inline(lines[i++].replace(QUOTE, '')));
+      out.push(`<blockquote><p>${q.join('<br>')}</p></blockquote>`);
+      continue;
+    }
     if (ITEM.test(l)) {
       const ordered = /^\s*\d/.test(l);
       const items: string[] = [];
@@ -106,13 +113,13 @@ export function markdownToHtml(src: string | null | undefined): string {
     }
     if (!l.trim()) { i++; continue; }
     const para: string[] = [];
-    while (i < lines.length && lines[i].trim() && !FENCE.test(lines[i]) && !HEADING.test(lines[i]) && !ITEM.test(lines[i]) && !isTableStart(lines, i)) para.push(inline(lines[i++]));
+    while (i < lines.length && lines[i].trim() && !FENCE.test(lines[i]) && !HEADING.test(lines[i]) && !QUOTE.test(lines[i]) && !ITEM.test(lines[i]) && !isTableStart(lines, i)) para.push(inline(lines[i++]));
     out.push(`<p>${para.join('<br>')}</p>`);
   }
   return out.join('');
 }
 
-const ALLOWED_TAGS = ['h1', 'h2', 'h3', 'h4', 'p', 'br', 'strong', 'em', 'ul', 'ol', 'li', 'a', 'code', 'pre', 'table', 'thead', 'tbody', 'tr', 'th', 'td'];
+const ALLOWED_TAGS = ['h1', 'h2', 'h3', 'h4', 'p', 'br', 'strong', 'em', 'ul', 'ol', 'li', 'blockquote', 'a', 'code', 'pre', 'table', 'thead', 'tbody', 'tr', 'th', 'td'];
 let hooked = false;
 
 /** The drawn description: rendered, then sanitised by DOMPurify (allow-list), links forced to a new tab. */
@@ -148,6 +155,7 @@ export function descriptionSummary(src: string | null | undefined): string {
     if (inFence || !raw.trim() || TABLE_SEP.test(raw)) continue;
     return raw
       .replace(/^ {0,3}#{1,6}\s+/, '')
+      .replace(QUOTE, '')
       .replace(ITEM, '')
       .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
       .replace(/[*`]+/g, '')
