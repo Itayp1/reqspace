@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables, originOf, leadingVariable, hostVariableOf, onAddress, serverCoverage, withHostVariable, pickedServer, needsLiveConfirm } from './missingVariables';
+import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables, originOf, leadingVariable, hostVariableOf, onAddress, serverCoverage, withHostVariable, pickedServer, needsLiveConfirm, valuesToCreate } from './missingVariables';
 import { summarizeView, diffSharedViews, changeCounts, planCopyUpdate, copyFields } from './shareDrafts';
 
 describe('findMissingVariables', () => {
@@ -18,6 +18,13 @@ describe('findMissingVariables', () => {
       [],
     );
     expect(out).toEqual([]);
+  });
+
+  it('[R4-EMPTY-SECRET] the dialog creates only the names given a value: an empty one stays missing and is asked again', () => {
+    const rows = { baseUrl: { value: 'https://api.test' }, apiKey: { value: '' } };
+    expect(valuesToCreate(rows).map(([k]) => k)).toEqual(['baseUrl']);
+    const next = findMissingVariables([{ label: 'R', fields: { url: '{{baseUrl}}/x', headers: [{ key: 'X-Api-Key', value: '{{apiKey}}' }] } }], valuesToCreate(rows).map(([k]) => k));
+    expect(next.map((m) => m.name)).toEqual(['apiKey']);
   });
 });
 

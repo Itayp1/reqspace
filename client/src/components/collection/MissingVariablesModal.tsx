@@ -7,7 +7,7 @@ import api from '../../api/axios';
 import { useAuthStore } from '../../store/authStore';
 import { useCollectionStore } from '../../store/collectionStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
-import type { MissingVariable } from '../../utils/missingVariables';
+import { valuesToCreate, type MissingVariable } from '../../utils/missingVariables';
 
 type Scope = 'profile' | 'environment' | 'global' | 'collection';
 interface Row { scope: Scope; envId: string; value: string; secret: boolean }
@@ -190,7 +190,7 @@ function WorkspaceMissingVariables({ missing, used = [], collectionId, onCreated
     setError('');
     const bad = new Set<string>();
     for (const scope of SCOPES) {
-      const items = Object.entries(rows).filter(([k, r]) => r.scope === scope && !done.current.has(k));
+      const items = valuesToCreate(rows).filter(([k, r]) => r.scope === scope && !done.current.has(k));
       if (!items.length) continue;
       try { await saveScope(scope, items); items.forEach(([k]) => done.current.add(k)); }
       catch { items.forEach(([k]) => bad.add(k)); }
@@ -280,7 +280,7 @@ function WorkspaceMissingVariables({ missing, used = [], collectionId, onCreated
               })}
             </tbody>
           </table>
-          <p className="text-xs text-text-muted">Leaving a value empty creates the variable with an empty string.</p>
+          <p className="text-xs text-text-muted">A variable left empty is not created: it is sent as written and asked for again next time.</p>
           <div aria-live="polite">{error && <div role="alert" className="bg-danger-subtle border border-danger/30 text-danger p-2 rounded text-sm">{error}</div>}</div>
           </Wrap>
         </div>
@@ -288,7 +288,7 @@ function WorkspaceMissingVariables({ missing, used = [], collectionId, onCreated
           <Button variant="ghost" onClick={onCancel} disabled={busy}>Cancel</Button>
           <Button variant="secondary" onClick={onRunAnyway} disabled={busy} title="Requests that use these variables will send the text as written, for example {{apiKey}}.">Run Anyway</Button>
           {formOpen && <Button variant="primary" data-testid="missing-variables-create" onClick={create} disabled={busy}>
-            {busy ? 'Creating…' : `Create & Run (${missing.length})`}
+            {busy ? 'Creating…' : `Create & Run (${valuesToCreate(rows).length})`}
           </Button>}
         </div>
       </div>
