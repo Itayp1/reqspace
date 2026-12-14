@@ -6,7 +6,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { useScriptHostStore } from '../../store/scriptHostStore';
 import { useEscape } from '../../hooks/useEscape';
-import { X, Play, CheckCircle, XCircle, Loader2, RotateCcw } from 'lucide-react';
+import { X, Play, CheckCircle, XCircle, Loader2, RotateCcw, ChevronDown, ChevronRight } from 'lucide-react';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { attachedEnvironments } from '../../utils/collectionEnvironments';
 import { variableLookup } from '../../utils/variables';
@@ -789,8 +789,9 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             aria-expanded={showCli}
             aria-controls={showCli ? 'collection-runner-cli' : undefined}
             onClick={() => setShowCli(v => !v)}
-            className="mr-auto py-1.5 text-xs underline text-primary-strong dark:text-primary"
+            className="mr-auto py-1.5 text-xs underline text-primary-strong dark:text-primary flex items-center gap-1"
           >
+            {showCli ? <ChevronDown size={13} aria-hidden="true" data-testid="collection-runner-cli-chevron-open" /> : <ChevronRight size={13} aria-hidden="true" data-testid="collection-runner-cli-chevron-closed" />}
             Run in CI from the command line
           </button>
           {failedCount > 0 && !isRunning && lastRunRef.current && (

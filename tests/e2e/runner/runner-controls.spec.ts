@@ -135,8 +135,12 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await loginAndOpenRunner(page, u.email, 'CliCol');
       const link = page.getByTestId('collection-runner-cli-btn');
       await expect(link).toHaveAttribute('aria-expanded', 'false');
+      await expect(page.getByTestId('collection-runner-cli-chevron-closed')).toBeVisible(); // R5-RUN-CLI-TOGGLE
       await link.click();
+      await expect(page.getByTestId('collection-runner-cli-chevron-open')).toBeVisible();
       const panel = page.getByTestId('collection-runner-cli-panel');
+      // R5-RUN-NEWMAN-404: request A has no tests, so Newman would exit 0 for its 4xx/5xx.
+      await expect(page.getByTestId('collection-runner-cli-untested')).toContainText('A');
       await expect(panel).toContainText('Run this collection without the browser');
       // R4-CI-FLAGS: the command follows the runner's settings (no environment selected here).
       const command = page.getByTestId('collection-runner-cli-command');
