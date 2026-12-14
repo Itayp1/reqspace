@@ -254,7 +254,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
   );
 
   // Every import on another host still waits for the user's OK: Import cannot go on, and says so next to the button.
-  const wsdlOtherHosts = (n: number) => `This WSDL imports ${n === 1 ? 'a file' : `${n} files`} from other hosts. Check "Fetch them from this machine" to load ${n === 1 ? 'it' : 'them'} from your machine, or add ${n === 1 ? 'it' : 'them'} as files.`;
+  const wsdlOtherHosts = (n: number) => `This WSDL imports ${n === 1 ? 'a file' : `${n} files`} from other hosts. Check "Fetch them from this machine" to load ${n === 1 ? 'it' : 'them'} from your machine, or add ${n === 1 ? 'it as a file' : 'them as files'}.`;
   // An added file of the same name stands for an import on another host (EXPLORE-R3-WSDL-3): that one needs no fetch.
   const wsdlRemoteAdded = useMemo(() => matchRemoteExtras(wsdlRemote, wsdlExtras), [wsdlRemote, wsdlExtras]);
   const wsdlRemotePending = wsdlRemote.filter((u) => !wsdlRemoteAdded.has(u)).length;
