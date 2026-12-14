@@ -1025,9 +1025,20 @@ test.describe('[DESCRIPTIONS] collection and folder description in Edit settings
     expect((await page.request.put(`/api/collections/${colId}`, { data: { description: 'Theirs' } })).status()).toBe(200);
     await expect(dialog.getByTestId('group-conflict-banner')).toContainText('A newer version was saved by');
     await expect(dialog.getByTestId('group-desc-input')).toHaveValue('My draft');
-    // Load server version replaces the draft.
-    await dialog.getByTestId('group-conflict-load').click();
-    await page.getByTestId('confirm-btn').click(); // "Load server version": discard my edits
+    await expect(dialog.getByTestId('group-conflict-banner')).toContainText('Saving asks before replacing it.');
+    // R6-SETTINGS-KEEP-OVERWRITE: Keep my edits only hides the banner; Save still asks before replacing Theirs.
+    await dialog.getByTestId('group-conflict-keep').click();
+    await expect(dialog.getByTestId('group-conflict-banner')).toHaveCount(0);
+    await dialog.getByTestId('group-edit-save-btn').click();
+    await expect(page.getByText('A newer version of these settings exists on the server')).toBeVisible();
+    await page.getByTestId('confirm-cancel-btn').click();
+    expect(await collectionDescription(page, wsId, colId)).toBe('Theirs');
+    await dialog.getByTestId('group-edit-save-btn').click();
+    await page.getByRole('button', { name: 'Load server version' }).click();
+    await expect(page.getByText('Your unsaved edits in this dialog will be discarded')).toBeVisible();
+    await page.getByTestId('confirm-btn').click();
+    await expect(dialog.getByTestId('group-desc-preview')).toContainText('Theirs');
+    // Load server version replaces the draft (already loaded above; the banner is gone, so only check the end state).
     // The loaded text opens in Preview (like any saved description).
     await expect(dialog.getByTestId('group-desc-preview')).toContainText('Theirs');
     await expect(dialog.getByTestId('group-conflict-banner')).toHaveCount(0);
@@ -1042,6 +1053,25 @@ test.describe('[DESCRIPTIONS] collection and folder description in Edit settings
     await page.getByTestId('action-menu-edit-settings').click();
     await expect(dialog.getByTestId('group-desc-preview')).toContainText('Theirs');
     expect(await collectionDescription(page, wsId, colId)).toBe('Theirs');
+  });
+
+  // R6-SETTINGS-KEEP-OVERWRITE: a dialog nobody edited follows the newer version instead of showing a false banner
+  test('an untouched settings dialog loads the newer version saved meanwhile, with a notice and no conflict banner', async ({ page }) => {
+    const { wsId, colId } = await seedDocs(page);
+    await openNodeMenu(page, 'Orders API');
+    await page.getByTestId('action-menu-edit-settings').click();
+    const dialog = page.getByRole('dialog', { name: 'Edit collection Orders API' });
+    expect((await page.request.put(`/api/collections/${colId}`, { data: { description: 'Bob wrote this' } })).status()).toBe(200);
+    await expect(dialog.getByTestId('group-updated-notice')).toContainText('Loaded the newer version saved by');
+    await expect(dialog.getByTestId('group-conflict-banner')).toHaveCount(0);
+    await expect(dialog.getByTestId('group-desc-preview')).toContainText('Bob wrote this');
+    await expect(dialog.getByTestId('group-unsaved')).toHaveCount(0);
+    await dialog.getByTestId('group-updated-dismiss').click();
+    await expect(dialog.getByTestId('group-updated-notice')).toHaveCount(0);
+    // Save with nothing changed closes and leaves Bob's text.
+    await dialog.getByTestId('group-edit-save-btn').click();
+    await expect(dialog).toHaveCount(0);
+    expect(await collectionDescription(page, wsId, colId)).toBe('Bob wrote this');
   });
 
   test('View Documentation shows "No description yet." and Add a description to an editor, which opens Edit settings on Description', async ({ page }) => {
