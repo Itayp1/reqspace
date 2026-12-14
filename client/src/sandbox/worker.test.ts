@@ -46,6 +46,11 @@ describe('sandbox worker', () => {
     expect(r.consoleLines[0].args).toEqual(['1', '1c']);
   });
 
+  it('[R6-BLOCKED-ROW-CUT] a failed pm.expect names the whole value, not a cut one', async () => {
+    const r = await run(`pm.test('t', function () { pm.expect(new Error('Blocked: 127.0.0.1:3199 is not in this workspace allowed hosts')).to.be.undefined; });`);
+    expect(JSON.stringify(r)).toContain('is not in this workspace allowed hosts');
+  });
+
   it('[R6-PM-UNSUPPORTED] pm.info, pm.execution.setNextRequest and pm.cookies', async () => {
     const r = await run(`console.log(pm.info.requestName, pm.info.requestId, pm.info.iteration, pm.info.iterationCount, pm.info.eventName);
       pm.execution.setNextRequest('B');

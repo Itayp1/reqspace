@@ -1,6 +1,6 @@
 // Must stay the first import: it takes the network away before any library (axios) captures fetch at load.
 import './lockdown';
-import { assert, expect } from 'chai';
+import { assert, expect, config as chaiConfig } from 'chai';
 import _ from 'lodash';
 import { v4 as uuidv4 } from 'uuid';
 import CryptoJS from 'crypto-js';
@@ -11,6 +11,8 @@ import { expressRequest, expressResponse } from './expressApi';
 import { netApi } from './netApi';
 import { expandVariables, SCOPE_ORDER } from '../utils/dynamicVars';
 import { xml2Json, xpath } from '../utils/xml';
+// R6-BLOCKED-ROW-CUT: a failed pm.expect names the whole value (chai cuts it at 40 characters by default).
+chaiConfig.truncateThreshold = 0;
 
 const MAX_LOG_LEN = 10000;
 const MAX_CONSOLE_LINES = 1000;
