@@ -502,21 +502,22 @@ test.describe('Share links and forks (API + share page)', () => {
     const u = await newUser('m114f');
     await loginUi(page, u);
     await page.goto(`/share/${id}`);
-    await expect(page.getByTestId('share-copy-help')).toContainText('Your fork won’t change when');
+    await expect(page.getByTestId('share-copy-help')).toContainText('A one-time copy: it won’t change when');
     await expect(page.getByTestId('share-copy-help')).toContainText('This link always shows the latest version.');
+    await expect(page.getByTestId('share-page-fork')).toHaveText(/Save a snapshot to my workspace/);
     await page.getByTestId('share-page-fork').click();
     await expect(page.getByText('It won’t get later updates from this link.')).toBeVisible();
     await expandNode(page, 'Snapshot Src');
     await page.getByTestId('node-Snap Req').click();
     const bar = page.getByTestId('copy-info');
-    await expect(bar).toContainText(/^Copied from .+ shared link on .+\. It doesn’t get their later updates\./);
+    await expect(bar).toContainText(/^Snapshot of .+ link, saved on .+\. It doesn’t get their later updates\./);
     await expect(page.getByTestId('copy-follow-icon')).toHaveCount(0);
     await page.getByTestId('copy-open-link').click();
     await expect(page).toHaveURL(new RegExp(`/share/${id}$`));
     await expect(page.getByTestId('shared-collection-name')).toHaveText('Snapshot Src');
   });
 
-  // EXPLORE-FORK: "Fork to my workspace" from a link made a flat copy with no folders, params, body or auth.
+  // EXPLORE-FORK: "Save a snapshot to my workspace" (was "Fork to my workspace") from a link made a flat copy with no folders, params, body or auth.
   test('[SHARE-fork] a fork from a link keeps folders, params, body and placeholder auth, and still leaves secrets out', async () => {
     const owner = await newUser('shfk1');
     const { colId } = await mkCollection(owner.ctx, owner.wsId, 'ForkSrc');

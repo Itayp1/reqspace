@@ -97,11 +97,13 @@ export function CopyFollowIcon({ collection }: { collection: CopyCollection }) {
   useEffect(() => { void checkCopy(collection); }, [collection._id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!collection.shareOrigin) return null;
   const waiting = state?.status === 'pending' && state.snoozed;
+  const label = `Synced copy of ${collection.shareOrigin.sharedBy ? `${collection.shareOrigin.sharedBy}’s` : 'a shared'} link`;
   const show = (e: React.SyntheticEvent) => { e.stopPropagation(); if (state?.status === 'pending') put(collection._id, { ...state, snoozed: false }); };
   return (
     <span
       data-testid="copy-follow-icon"
-      title={waiting ? 'Updates waiting. Click to see them.' : 'Follows a shared link'}
+      title={waiting ? `${label}. Updates waiting. Click to see them.` : label}
+      aria-label={label}
       {...(waiting ? { role: 'button', tabIndex: 0, onClick: show, onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') show(e); } } : {})}
       className="relative shrink-0 mx-1 inline-flex text-text-muted"
     >
@@ -134,13 +136,13 @@ export function ShareCopyBar() {
     return (
       <div data-testid="copy-info" className={BAR + ' bg-surface text-text-muted'}>
         <Info size={14} className="shrink-0" aria-hidden="true" />
-        <span className="flex-1 min-w-48">Copied from {fork.sharedBy ? `${fork.sharedBy}’s` : 'a'} shared link on {on}. It doesn’t get their later updates.</span>
+        <span className="flex-1 min-w-48">Snapshot of {fork.sharedBy ? `${fork.sharedBy}’s` : 'a shared'} link, saved on {on}. It doesn’t get their later updates.</span>
         <button type="button" data-testid="copy-open-link" onClick={() => navigate(`/share/${fork.shortId}`)} className="underline text-text hover:text-primary-strong">Open the link</button>
       </div>
     );
   }
 
-  const whose = origin.sharedBy ? `${origin.sharedBy}’s` : 'a';
+  const whose = origin.sharedBy ? `${origin.sharedBy}’s` : 'a shared';
   if (state?.status === 'off') {
     return (
       <div data-testid="copy-link-off" role="status" className={BAR + ' bg-warning-subtle text-warning'}>
@@ -176,7 +178,7 @@ export function ShareCopyBar() {
   return (
     <div data-testid="copy-info" className={BAR + ' bg-surface text-text-muted'}>
       <Info size={14} className="shrink-0" aria-hidden="true" />
-      <span>Follows {whose} shared link. Updated {ago(origin.updatedAt ?? origin.savedAt)}.</span>
+      <span>Synced copy of {whose} link. Updated {ago(origin.updatedAt ?? origin.savedAt)}.</span>
     </div>
   );
 }

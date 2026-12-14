@@ -400,10 +400,10 @@ export default function SharedCollectionPage() {
       // A fork is a snapshot (option A): only the user who forked it is reminded where it came from (this browser).
       if (res.data?.collectionId) rememberFork(String(res.data.collectionId), { shortId, sharedBy: data?.sharedBy ?? null, at: new Date().toISOString() });
       const envs = activateServerEnv(activeWorkspace._id, res.data?.environments);
-      useToastStore.getState().addToast('success', `${envs ? `${data.collection.name} is in your workspace, with ${envs}. ` : ''}It won’t get later updates from this link.`, undefined, 'Collection forked to your workspace');
+      useToastStore.getState().addToast('success', `${envs ? `${data.collection.name} is in your workspace, with ${envs}. ` : ''}It won’t get later updates from this link.`, undefined, 'Snapshot saved to your workspace');
       navigate('/');
     } catch (err: any) {
-      useToastStore.getState().addToast('error', err.response?.data?.message || 'Fork failed');
+      useToastStore.getState().addToast('error', err.response?.data?.message || 'The snapshot could not be saved.');
     }
     setForking(false);
   };
@@ -416,7 +416,7 @@ export default function SharedCollectionPage() {
       const res = await api.post('/workspaces/local/share-copy', { view: { ...data, requests }, origin: { shortId } });
       setHasCopy(true);
       const envs = activateServerEnv(res.data?.workspaceId || 'local', res.data?.environments);
-      useToastStore.getState().addToast('success', `${data.collection.name} is in your Local workspace${envs ? `, with ${envs},` : ''} and will get ${data.sharedBy ? `${data.sharedBy}’s updates` : 'the updates from this link'}.`, undefined, 'Saved');
+      useToastStore.getState().addToast('success', `${data.collection.name} is in your Local workspace${envs ? `, with ${envs},` : ''} and will get ${data.sharedBy ? `${data.sharedBy}’s updates` : 'the updates from this link'} when you choose.`, undefined, 'Synced copy saved');
       navigate('/');
     } catch {
       useToastStore.getState().addToast('error', 'The copy could not be saved in this browser.');
@@ -676,8 +676,8 @@ export default function SharedCollectionPage() {
               <div className="flex flex-wrap gap-2 text-text">
                 <button type="button" onClick={() => setShowDownloadModal(true)} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">Use the browser extension or desktop app</button>
                 {isAuthenticated && activeWorkspace
-                  ? <button type="button" onClick={forkToWorkspace} disabled={forking} title="Forks the shared version, not your edits." className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">Fork to my workspace</button>
-                  : <Link to="/login" className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">Sign in to fork it</Link>}
+                  ? <button type="button" onClick={forkToWorkspace} disabled={forking} title="A one-time copy of the shared version, not your edits." className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">Save a snapshot to my workspace</button>
+                  : <Link to="/login" className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">Sign in to save a snapshot</Link>}
               </div>
             )}
           </div>
@@ -795,10 +795,10 @@ export default function SharedCollectionPage() {
               data-testid="share-page-fork"
               onClick={forkToWorkspace}
               disabled={forking}
-              title="Forks the shared version, not your edits."
+              title="A one-time copy of the shared version, not your edits."
               className="mt-3 inline-flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2"
             >
-              <GitFork size={16} aria-hidden="true" /> Fork to my workspace
+              <GitFork size={16} aria-hidden="true" /> Save a snapshot to my workspace
             </button>
           )}
           {isGuest && (
@@ -806,16 +806,16 @@ export default function SharedCollectionPage() {
               data-testid="share-page-save-local"
               onClick={saveToLocal}
               disabled={forking}
-              title="Saves the shared version in this browser, not your edits."
+              title="Saves the shared version in this browser, not your edits. It gets the sharer’s updates when you choose."
               className="mt-3 inline-flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2"
             >
-              <GitFork size={16} aria-hidden="true" /> Save to Local workspace
+              <GitFork size={16} aria-hidden="true" /> Save a synced copy
             </button>
           )}
           {(isGuest || (isAuthenticated && activeWorkspace)) && (
             <p data-testid="share-copy-help" className="mt-1 text-xs text-text-muted">{isGuest
-              ? `It keeps getting ${who ? `${who}’s` : 'this link’s'} updates. Your own edits to it are kept.`
-              : `Your fork won’t change when ${who || 'the person who shared it'} updates this collection. This link always shows the latest version.`}{multi && ` ${listNames(servers.map(x => x.name))} come with it as environments.`}</p>
+              ? `Saved in this browser. It gets ${who ? `${who}’s` : 'this link’s'} updates when you choose. Your own edits to it are kept.`
+              : `A one-time copy: it won’t change when ${who || 'the person who shared it'} edits this link. This link always shows the latest version.`}{multi && ` ${listNames(servers.map(x => x.name))} come with it as environments.`}</p>
           )}
         </div>
 

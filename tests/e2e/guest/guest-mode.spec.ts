@@ -460,16 +460,18 @@ test.describe('guest mode', () => {
     await expect(page.getByTestId('guest-identity')).toBeVisible();
     await page.goto(`/share/${link.shortId}`);
     // Option B (public-link-clarity §3): the copy follows the link, and the page says so before the click.
-    await expect(page.getByTestId('share-page-save-local')).toHaveText(/Save to Local workspace/);
-    await expect(page.getByTestId('share-copy-help')).toContainText('Your own edits to it are kept.');
+    await expect(page.getByTestId('share-page-save-local')).toHaveText(/Save a synced copy/);
+    await expect(page.getByTestId('share-copy-help')).toContainText('Saved in this browser. It gets');
+    await expect(page.getByTestId('share-copy-help')).toContainText('updates when you choose. Your own edits to it are kept.');
     await page.getByTestId('share-page-save-local').click();
-    await expect(page.getByText(/is in your Local workspace and will get/)).toBeVisible();
+    await expect(page.getByText(/is in your Local workspace and will get .+ when you choose/)).toBeVisible();
     await expect(page.getByTestId('node-Shared Copy')).toBeVisible();
     await treeNode(page, 'Shared Copy').click();
     await expect(page.getByTestId('node-Shared Req')).toBeVisible();
     await expect(page.getByTestId('copy-follow-icon')).toBeVisible();
+    await expect(page.getByTestId('copy-follow-icon')).toHaveAttribute('aria-label', /^Synced copy of .+ link$/);
     await page.getByTestId('node-Shared Req').click();
-    await expect(page.getByTestId('copy-info')).toContainText('Follows');
+    await expect(page.getByTestId('copy-info')).toContainText('Synced copy of');
     await expect(page.getByTestId('copy-info')).toContainText('Updated just now');
   });
 
@@ -522,7 +524,7 @@ test.describe('guest mode', () => {
     await page.getByTestId('request-url-input').fill('https://guest.example.test/mine');
     await page.getByTestId('request-save-btn').click();
     await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
-    await expect(page.getByTestId('copy-info')).toContainText('Follows');
+    await expect(page.getByTestId('copy-info')).toContainText('Synced copy of');
 
     // The sharer changes both requests and adds one.
     await owner.put(`/api/requests/${kept._id ?? kept.id}`, { data: { url: 'https://guest.example.test/kept-v2' } });
@@ -551,7 +553,7 @@ test.describe('guest mode', () => {
     await page.getByTestId('copy-get-updates').click();
     await expect(page.getByText('Follow Copy now matches the shared link.')).toBeVisible();
     await expect(page.getByTestId('node-New Req')).toBeVisible();
-    await expect(page.getByTestId('copy-info')).toContainText('Follows');
+    await expect(page.getByTestId('copy-info')).toContainText('Synced copy of');
     await expect(page.getByTestId('request-url-input')).toHaveValue('https://guest.example.test/plain-v2');
     await page.getByTestId('node-Kept Req').click();
     await expect(page.getByTestId('request-url-input')).toHaveValue('https://guest.example.test/mine');

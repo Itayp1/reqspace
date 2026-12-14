@@ -336,7 +336,7 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     const note = page.getByTestId('shared-cors-note');
     await expect(note).toContainText('blocked');
     await expect(note.getByRole('button', { name: /extension or desktop app/ })).toBeVisible();
-    await expect(note.getByRole('link', { name: /Sign in to fork/ })).toBeVisible();
+    await expect(note.getByRole('link', { name: /Sign in to save a snapshot/ })).toBeVisible();
     await ctx.close();
   });
 
