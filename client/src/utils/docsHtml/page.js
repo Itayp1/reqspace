@@ -142,7 +142,7 @@
   function responseView(res) {
     var json; try { json = JSON.parse(res.body); } catch (e) { json = undefined; }
     var out = [h('div', { class: 'row' }, statusPill(res.status, res.statusText),
-      res.responseTime != null ? h('span', { class: 'note', text: res.responseTime + ' ms' }) : null,
+      res.responseTime > 0 ? h('span', { class: 'note', text: res.responseTime + ' ms' }) : null,
       res.bodyTruncated ? h('span', { class: 'note', text: 'Body truncated when it was saved' }) : null)];
     var hr = headerRows(res.headers);
     if (hr.length) out.push(h('h4', { text: 'Headers' }), kvTable(hr, ['Header', 'Value']));

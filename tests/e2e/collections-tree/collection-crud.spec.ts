@@ -1329,7 +1329,10 @@ test.describe('Collection documentation and Copy to Workspace (UI)', () => {
     const { api, wsId } = await seedTreeUser(page, 'docsdesc');
     const col = await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'DocsDesc', description: 'Collection line 1\nCollection line 2' } })).json();
     const folder = await (await api.post(`/api/collections/${idOf(col)}/folders`, { data: { name: 'Orders', description: 'Folder line A\nFolder line B' } })).json();
-    await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Get order', method: 'GET', url: 'https://o.test/orders/1', folderId: idOf(folder), description: 'Request line 1\nRequest line 2' } });
+    const getOrder = await (await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Get order', method: 'GET', url: 'https://o.test/orders/1', folderId: idOf(folder), description: 'Request line 1\nRequest line 2' } })).json();
+    // EXPLORE-R3-NOTIME: an example with no time (0, e.g. imported) shows none in the file, not "0 ms".
+    expect((await api.post(`/api/requests/${idOf(getOrder)}/snapshots`, { data: { name: 'Imported', request: { method: 'GET', url: 'https://o.test/orders/1' },
+      response: { status: 200, statusText: 'OK', headers: {}, body: '{}', responseTime: 0, size: 2 } } })).status()).toBe(201);
     await page.reload();
     await openNodeMenu(page, 'DocsDesc');
     await menuItem(page, /documentation/i).click();
@@ -1342,6 +1345,10 @@ test.describe('Collection documentation and Copy to Workspace (UI)', () => {
     await download.saveAs(file);
     await page.goto('file://' + file);
     expect(await page.getByTestId('doc-folder-description').innerText()).toBe('Folder line A\nFolder line B');
+    const panel = page.getByTestId('doc-request-Get order');
+    await panel.locator('summary').click();
+    await expect(panel.getByTestId('doc-examples')).toContainText('Imported');
+    await expect(panel.getByTestId('doc-examples')).not.toContainText(' ms');
   });
 
   test('[EXPLORE-R3-DOCSENV] the documentation preview shows the URLs with the chosen environment\'s values, a secret masked', async ({ page }) => {

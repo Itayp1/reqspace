@@ -39,7 +39,7 @@ function SnapshotDetail({ s, rec }: { s: SharedSnapshotSummary; rec: any }) {
         </div>
         {bodyText && <pre className="font-mono bg-surface border border-border rounded p-2 overflow-auto max-h-48 whitespace-pre-wrap">{bodyText}</pre>}
         <div>
-          <h4 className="font-semibold text-text-muted mb-1">Response · {r.status} {r.statusText} · {r.responseTime} ms</h4>
+          <h4 data-testid="shared-snapshot-response-title" className="font-semibold text-text-muted mb-1">Response · {r.status} {r.statusText}{r.responseTime > 0 ? ` · ${r.responseTime} ms` : ''}</h4>
           <details>
             <summary className="cursor-pointer text-text-muted">Headers ({Object.keys(r.headers || {}).length})</summary>
             <dl className="mt-1 font-mono break-words">

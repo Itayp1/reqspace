@@ -584,6 +584,18 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     const dflt = row.getByTestId('shared-snapshot-node').filter({ hasText: '200 OK · 10:22' });
     await expect(dflt).toBeVisible();
     expect((await dflt.innerText()).match(/200/g)).toHaveLength(1);
+
+    // EXPLORE-R3-NOTIME: a saved time shows; an example with no time (0, e.g. imported) shows none, not "0 ms".
+    await row.getByTestId('shared-snapshot-node').filter({ hasText: 'Happy path' }).click();
+    await expect(row.getByTestId('shared-snapshot-response-title')).toHaveText('Response · 200 OK · 7 ms');
+    expect((await u.ctx.post(`/api/requests/${reqId}/snapshots`, { data: {
+      name: 'Imported example', request: { method: 'GET', url: 'https://api.example.test/q', headers: [] },
+      response: { status: 200, statusText: 'OK', headers: {}, body: '{}', responseTime: 0, size: 2 },
+    } })).status()).toBe(201);
+    await page.reload();
+    await row.getByTestId('shared-snapshot-toggle').click();
+    await row.getByTestId('shared-snapshot-node').filter({ hasText: 'Imported example' }).click();
+    await expect(row.getByTestId('shared-snapshot-response-title')).toHaveText('Response · 200 OK');
   });
 
   test('[EXPLORE-R3-DESC] the collection, folder and request descriptions show as plain text with their line breaks', async ({ browser }) => {
