@@ -6,6 +6,7 @@ const useCollectionStoreCols = (collections: any[]) => useCollectionStore.setSta
 import { useEnvironmentStore } from '../store/environmentStore';
 import { useRequestStore } from '../store/requestStore';
 import { useAuthStore } from '../store/authStore';
+import { useToastStore } from '../store/toastStore';
 import { closeTabsOfGoneEnvironments, collectionsWithoutAttachRight, attachedEnvironments, collectionsOfEnvironment, missingIn, namesOr, scriptSetNames } from './collectionEnvironments';
 
 describe('findMissingVariables', () => {
@@ -336,6 +337,15 @@ describe('COLLECTION-ENV: environments attached to a collection', () => {
     expect(closed).toHaveBeenCalledTimes(1);
     expect(closed).toHaveBeenCalledWith('dev');
     useRequestStore.setState({ closeEnvironmentTab: orig });
+  });
+  it('R6-DEMOTE-TOASTS: only environments whose tab was open are toasted, in one toast', () => {
+    useToastStore.setState({ toasts: [] });
+    useRequestStore.setState({ tabs: [{ tabId: 't1', tabType: 'environment', environmentId: 'a' }, { tabId: 't2', tabType: 'environment', environmentId: 'b' }, { tabId: 't3', tabType: 'environment', environmentId: 'c' }] as any });
+    useEnvironmentStore.setState({ environments: [env('keep', [])] });
+    closeTabsOfGoneEnvironments([env('a', []), env('b', []), env('c', []), env('d', []), env('keep', [])]);
+    const toasts = useToastStore.getState().toasts;
+    expect(toasts).toHaveLength(1);
+    expect(`${toasts[0].title} ${toasts[0].message}`).toBe('3 environment tabs were closed: a, b and c They are not attached to a collection shared with you.');
   });
   it('R5-ENV-ATTACH-HINT: names the collections an editor may only view', () => {
     useAuthStore.setState({ user: { id: 'u' } as any, activeWorkspace: { _id: 'w', myRole: 'editor' } as any });

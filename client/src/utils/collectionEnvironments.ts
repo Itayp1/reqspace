@@ -186,8 +186,14 @@ export function renameAttached(doc: any, renames: Map<string, string>): any {
 /** Closes the open tabs of environments that left the list (a role change to Limited), with the detach toast. */
 export function closeTabsOfGoneEnvironments(before: Environment[]) {
   const now = useEnvironmentStore.getState().environments;
-  for (const e of before.filter((b) => !now.some((n) => n._id === b._id))) {
-    useRequestStore.getState().closeEnvironmentTab(e._id);
-    useToastStore.getState().addToast('info', 'It is not attached to a collection shared with you.', undefined, `${e.name} is no longer available to you`);
+  const gone = before.filter((b) => !now.some((n) => n._id === b._id));
+  // R6-DEMOTE-TOASTS: only environments whose tab was open are mentioned, in one toast.
+  const open = new Set(useRequestStore.getState().tabs.filter((t) => t.tabType === 'environment').map((t) => t.environmentId));
+  const shown = gone.filter((e) => open.has(e._id));
+  for (const e of gone) useRequestStore.getState().closeEnvironmentTab(e._id);
+  if (shown.length === 1) useToastStore.getState().addToast('info', 'It is not attached to a collection shared with you.', undefined, `${shown[0].name} is no longer available to you`);
+  else if (shown.length > 1) {
+    const names = shown.map((e) => e.name);
+    useToastStore.getState().addToast('info', 'They are not attached to a collection shared with you.', undefined, `${shown.length} environment tabs were closed: ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
   }
 }
