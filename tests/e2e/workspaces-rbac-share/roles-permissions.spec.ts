@@ -46,7 +46,8 @@ test.describe('RBAC Roles', () => {
     await pageA.getByTestId('user-autocomplete-input').fill(userBEmail);
     await pickOption(pageA, 'workspace-invite-role', { value: 'viewer' });
     await pageA.getByTestId('workspace-invite-btn').click();
-    await expect(pageA.getByTestId('invite-email').filter({ hasText: userBEmail })).toBeVisible();
+    // A signed-in invitee joins at once (EXPLORE-R2-INVITE-LIVE), so the row may already be a member.
+    await expect(pageA.getByTestId('invite-email').filter({ hasText: userBEmail }).or(pageA.getByTestId('member-email').filter({ hasText: userBEmail })).first()).toBeVisible();
     await pageA.getByTestId('close-workspace-modal').click();
 
     // User B refreshes and switches to workspace
@@ -183,7 +184,8 @@ test.describe('Permission toast', () => {
     await pageOwner.getByTestId('workspace-members-tab').click();
     await pageOwner.getByTestId('user-autocomplete-input').fill(viewerEmail);
     await pageOwner.getByTestId('workspace-invite-btn').click();
-    await expect(pageOwner.getByTestId('invite-email').filter({ hasText: viewerEmail })).toBeVisible();
+    // A signed-in invitee joins at once (EXPLORE-R2-INVITE-LIVE), so the row may already be a member.
+    await expect(pageOwner.getByTestId('invite-email').filter({ hasText: viewerEmail }).or(pageOwner.getByTestId('member-email').filter({ hasText: viewerEmail })).first()).toBeVisible();
     await pageOwner.getByTestId('close-workspace-modal').click();
 
     // The UI now hides editor-only actions from viewers, so to still exercise the
@@ -262,7 +264,8 @@ test.describe('Viewer fork offer', () => {
     await owner.getByTestId('user-autocomplete-input').fill(viewerEmail);
     await pickOption(owner, 'workspace-invite-role', { value: 'viewer' });
     await owner.getByTestId('workspace-invite-btn').click();
-    await expect(owner.getByTestId('invite-email').filter({ hasText: viewerEmail })).toBeVisible();
+    // A signed-in invitee joins at once (EXPLORE-R2-INVITE-LIVE), so the row may already be a member.
+    await expect(owner.getByTestId('invite-email').filter({ hasText: viewerEmail }).or(owner.getByTestId('member-email').filter({ hasText: viewerEmail })).first()).toBeVisible();
     await owner.getByTestId('close-workspace-modal').click();
 
     await viewer.reload();

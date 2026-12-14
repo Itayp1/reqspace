@@ -24,7 +24,8 @@ test.describe('email validation, owner role, revoke', () => {
     await page.getByTestId('user-autocomplete-input').fill(email);
     await expect(err).toBeHidden();
     await page.getByTestId('workspace-invite-btn').click();
-    await expect(page.getByTestId('invite-email').filter({ hasText: email })).toBeVisible();
+    // A signed-in invitee joins at once (EXPLORE-R2-INVITE-LIVE), so the row may already be a member.
+    await expect(page.getByTestId('invite-email').filter({ hasText: email }).or(page.getByTestId('member-email').filter({ hasText: email })).first()).toBeVisible();
     await expect(page.getByTestId('invite-row')).toContainText(/Invited as Viewer.*Pending/);
   });
 
@@ -296,7 +297,8 @@ test.describe('App shell', () => {
     await page.getByTestId('user-autocomplete-input').fill(memberEmail);
     await pickOption(page, 'workspace-invite-role', { value: 'viewer' });
     await page.getByTestId('workspace-invite-btn').click();
-    await expect(page.getByTestId('invite-email').filter({ hasText: memberEmail })).toBeVisible();
+    // A signed-in invitee joins at once (EXPLORE-R2-INVITE-LIVE), so the row may already be a member.
+    await expect(page.getByTestId('invite-email').filter({ hasText: memberEmail }).or(page.getByTestId('member-email').filter({ hasText: memberEmail })).first()).toBeVisible();
 
     // The member's first request redeems the pending invite; the open members list picks it up live.
     const memberApi = await apiAs(memberEmail);

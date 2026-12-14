@@ -35,7 +35,8 @@ test('a rename from another user updates the sidebar with zero HTTP requests', a
   await pageA.getByTestId('workspace-members-tab').click();
   await pageA.getByTestId('user-autocomplete-input').fill(emailB);
   await pageA.getByTestId('workspace-invite-btn').click();
-  await expect(pageA.getByTestId('invite-email').filter({ hasText: emailB })).toBeVisible();
+  // A signed-in invitee joins at once (EXPLORE-R2-INVITE-LIVE), so the row may already be a member.
+  await expect(pageA.getByTestId('invite-email').filter({ hasText: emailB }).or(pageA.getByTestId('member-email').filter({ hasText: emailB })).first()).toBeVisible();
   await pageA.getByTestId('close-workspace-modal').click();
 
   await pageB.reload();
@@ -107,7 +108,8 @@ test.describe('WebSocket Advanced Sync', () => {
     await pageA.getByTestId('workspace-members-tab').click();
     await pageA.getByTestId('user-autocomplete-input').fill(emailB);
     await pageA.getByTestId('workspace-invite-btn').click();
-    await expect(pageA.getByTestId('invite-email').filter({ hasText: emailB })).toBeVisible();
+    // A signed-in invitee joins at once (EXPLORE-R2-INVITE-LIVE), so the row may already be a member.
+    await expect(pageA.getByTestId('invite-email').filter({ hasText: emailB }).or(pageA.getByTestId('member-email').filter({ hasText: emailB })).first()).toBeVisible();
     await pageA.getByTestId('close-workspace-modal').click();
 
     // 5. User B switches to the workspace
@@ -661,7 +663,8 @@ test.describe('Conflict Resolution', () => {
     // request later in this test, which a viewer can't do.
     await pickOption(pageA, 'workspace-invite-role', { value: 'editor' });
     await pageA.getByTestId('workspace-invite-btn').click();
-    await expect(pageA.getByTestId('invite-email').filter({ hasText: emailB })).toBeVisible();
+    // A signed-in invitee joins at once (EXPLORE-R2-INVITE-LIVE), so the row may already be a member.
+    await expect(pageA.getByTestId('invite-email').filter({ hasText: emailB }).or(pageA.getByTestId('member-email').filter({ hasText: emailB })).first()).toBeVisible();
     await pageA.getByTestId('close-workspace-modal').click();
 
     // 5. User B switches to the workspace
@@ -1215,7 +1218,8 @@ test.describe('Request comments', () => {
     await owner.getByTestId('user-autocomplete-input').fill(mateEmail);
     await pickOption(owner, 'workspace-invite-role', { value: 'editor' });
     await owner.getByTestId('workspace-invite-btn').click();
-    await expect(owner.getByTestId('invite-email').filter({ hasText: mateEmail })).toBeVisible();
+    // A signed-in invitee joins at once (EXPLORE-R2-INVITE-LIVE), so the row may already be a member.
+    await expect(owner.getByTestId('invite-email').filter({ hasText: mateEmail }).or(owner.getByTestId('member-email').filter({ hasText: mateEmail })).first()).toBeVisible();
     await owner.getByTestId('close-workspace-modal').click();
 
     // The teammate reloads into the shared workspace and reads the comment.
