@@ -4,7 +4,7 @@ import { compareVersions, listedVersions, parseChangelog, unseenVersions, whatsN
 import { looksImportable } from '../../utils/importable';
 import { parseCsv, iterationsNote, noDataRowsNote } from '../../utils/dataFile';
 import { environmentFileName } from '../../utils/collectionEnvironments';
-import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, truncatedNote, runnerCommand, newmanCommand, newmanGaps, newmanUntested, type RunReport } from '../../utils/runReport';
+import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, truncatedNote, runnerCommand, newmanCommand, newmanGaps, newmanUntested, connectionError, type RunReport } from '../../utils/runReport';
 import { runCollection } from '../../cli/run';
 import { environmentFile } from '../../utils/exportFiles';
 import { toPostmanCollection } from '../../../../server/src/utils/postmanCollection';
@@ -139,6 +139,13 @@ describe('NEWMAN: the exported files run under Newman, Postman\'s command-line r
     expect(noDataRowsNote(5, 2)).toBe('Iterations 3-5 have no data row');
     expect(noDataRowsNote(3, 2)).toBe('Iteration 3 has no data row');
     expect(noDataRowsNote(2, 2)).toBe('');
+  });
+
+  it('R5-RUN-FAILED-FETCH: a dead host says which host could not be reached', () => {
+    expect(connectionError(new TypeError('Failed to fetch'), 'http://localhost:3999/pets?x=1')).toBe('Could not connect to localhost:3999');
+    expect(connectionError(new Error('Network Error'), 'https://api.example.com/a')).toBe('Could not connect to api.example.com');
+    expect(connectionError(new Error('Request timed out'), 'http://localhost:3999/')).toBe('Request timed out');
+    expect(connectionError(new TypeError('Failed to fetch'), '')).toBe('Failed to fetch');
   });
 
   it('lists the requests that use what only reqSpace has', () => {

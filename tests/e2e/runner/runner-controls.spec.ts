@@ -737,6 +737,8 @@ test.describe('Runner, empty URL, code snippets', () => {
     await expect(modal).not.toContainText('500');
     // EXPLORE-R2-RUN-WHY: the row says why without opening the request.
     await expect(modal.getByTestId('runner-fail-reason')).toHaveText(/.+/);
+    // R5-RUN-FAILED-FETCH: a dead host is named, not just "Failed to fetch".
+    await expect(modal.getByTestId('runner-fail-reason')).toHaveText('Could not connect to rcu.example.test');
   });
 });
 });

@@ -25,7 +25,7 @@ import { RunExportMenu } from './RunExportMenu';
 import { RunnerCliPanel } from './RunnerCliPanel';
 import { MAX_ITERATIONS, parseDataFile, iterationsNote, noDataRowsNote } from '../../utils/dataFile';
 import { formatXml } from '../../validation/soap';
-import { capBody, failedRows, truncatedNote, formatReport, inTreeOrder, jumpIndex, reportFileName, requestPassed, type ReportKind, type RunDetails, type RunResult, type RunTest } from '../../utils/runReport';
+import { capBody, connectionError, failedRows, truncatedNote, formatReport, inTreeOrder, jumpIndex, reportFileName, requestPassed, type ReportKind, type RunDetails, type RunResult, type RunTest } from '../../utils/runReport';
 
 /** A response body as the response pane shows it in Pretty: indented JSON or XML; anything else (or a cut body) as is. */
 function prettyBody(body: string, headers: Record<string, string | string[]> = {}): string {
@@ -407,7 +407,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         statusText: err.response ? 'Error' : (err?.code === 'EMPTY_URL' || err?.code === 'INVALID_URL') ? 'Invalid request' : 'No response',
         time: Date.now() - startTime,
         passed: false,
-        error: err.message,
+        error: connectionError(err, sent?.url || req.url),
         details: sent,
       }));
       if (bail) {

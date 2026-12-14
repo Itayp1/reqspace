@@ -81,6 +81,13 @@ export function requestPassed(status: number, tests: RunTest[], preRequestTests:
   return tests.length ? tests.every((t) => t.passed) : status >= 200 && status < 400;
 }
 
+/** Why a request got no answer: the browser's bare "Failed to fetch" becomes "Could not connect to <host>". */
+export function connectionError(err: { message?: string }, url: string): string {
+  const message = err?.message || 'The request got no answer';
+  if (!/^(failed to fetch|network ?error|fetch failed|load failed)$/i.test(message.trim())) return message;
+  try { return `Could not connect to ${new URL(url).host}`; } catch { return message; }
+}
+
 /** The loop index after setNextRequest: one before the named (or id'd) request, or `i` when there is none. */
 export function jumpIndex(list: { name?: string; _id?: string }[], i: number, next: string | undefined): number {
   if (typeof next !== 'string') return i;
