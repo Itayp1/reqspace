@@ -460,4 +460,11 @@ describe('R6 runner and export fixes', () => {
     expect(problem('e.csv', '')).toBe('e.csv could not be read: Data file has no rows. Remove it or choose another file.');
     expect(problem('d.txt', 'a')).toBe('d.txt could not be read: Unsupported data file type (use .json or .csv). Remove it or choose another file.');
   });
+
+  it('[R6-RESULTS-SETUP] the report names the environment, data file and iterations of the run', () => {
+    const report = { collection: 'Col', exportedAt: '2026-12-14T00:00:00.000Z', iterations: 3, environment: 'Staging', dataFile: 'users.csv', results: [] } as RunReport;
+    const doc = new DOMParser().parseFromString(toHtml(report), 'text/html');
+    expect(doc.querySelector('body > p')!.textContent).toContain('Environment: Staging · Data file: users.csv · Iterations: 3');
+    expect(JSON.parse(toJson(report))).toMatchObject({ environment: 'Staging', dataFile: 'users.csv', iterations: 3 });
+  });
 });

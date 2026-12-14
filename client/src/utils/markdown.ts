@@ -3,8 +3,8 @@
  * Documentation, the public share page and the downloaded docs HTML all draw with it.
  *
  * Subset: headings (# .. ######, four sizes), paragraphs and line breaks, **bold**, *italic*, bulleted and numbered
- * lists (one level), links (http, https, mailto only; new tab), inline `code`, fenced code blocks, > blockquotes, GFM pipe tables.
- * Everything is escaped first, so raw HTML shows as typed; an image shows as a link and is never loaded;
+ * lists (one level), ~~strikethrough~~, links (http, https, mailto only; new tab), inline `code`, fenced code blocks, > blockquotes, GFM pipe tables.
+ * Everything is escaped first, so raw HTML shows as typed; an image shows as a link labelled with its alt text (or its address) and is never loaded;
  * `{{variables}}` stay as typed. The result then goes through DOMPurify with an allow-list of exactly those tags.
  */
 import DOMPurify from 'dompurify';
@@ -29,7 +29,7 @@ function inline(src: string): string {
   // Links, and images drawn as a link to the picture (never loaded). A scheme other than http/https/mailto: plain text.
   // The address may hold balanced parentheses (https://x.test/a_(b)).
   s = s.replace(/(!?)\[([^\]]*)\]\(\s*((?:[^()\s]|\([^()\s]*\))+)(?:\s+&quot;[^)]*&quot;)?\s*\)/g,(_all, img: string, text: string, url: string) => {
-    const label = text || (img ? 'image' : url);
+    const label = text || (img ? `Image: ${url}` : url);
     if (!SAFE_URL.test(unesc(url).trim())) return hold(emphasis(label));
     return hold(`<a href="${url}" ${LINK_ATTRS}>${emphasis(label)}</a>`);
   });
@@ -44,7 +44,8 @@ function emphasis(s: string): string {
     .replace(/\*\*(?=\S)([^*]*?\S)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[^\w])__(?=\S)([^_]*?\S)__(?=[^\w]|$)/g, '$1<strong>$2</strong>')
     .replace(/(^|[^*])\*(?=[^*\s])([^*]*?[^*\s])?\*(?!\*)/g, (all, pre, body) => (body === undefined ? all : `${pre}<em>${body}</em>`))
-    .replace(/(^|[^\w])_(?=\S)([^_]*?\S)_(?=[^\w]|$)/g, '$1<em>$2</em>');
+    .replace(/(^|[^\w])_(?=\S)([^_]*?\S)_(?=[^\w]|$)/g, '$1<em>$2</em>')
+    .replace(/~~(?=\S)([^~]*?\S)~~/g, '<del>$1</del>');
 }
 
 const FENCE = /^ {0,3}(```|~~~)/;
@@ -119,7 +120,7 @@ export function markdownToHtml(src: string | null | undefined): string {
   return out.join('');
 }
 
-const ALLOWED_TAGS = ['h1', 'h2', 'h3', 'h4', 'p', 'br', 'strong', 'em', 'ul', 'ol', 'li', 'blockquote', 'a', 'code', 'pre', 'table', 'thead', 'tbody', 'tr', 'th', 'td'];
+const ALLOWED_TAGS = ['h1', 'h2', 'h3', 'h4', 'p', 'br', 'strong', 'em', 'del', 'ul', 'ol', 'li', 'blockquote', 'a', 'code', 'pre', 'table', 'thead', 'tbody', 'tr', 'th', 'td'];
 let hooked = false;
 
 /** The drawn description: rendered, then sanitised by DOMPurify (allow-list), links forced to a new tab. */

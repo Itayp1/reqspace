@@ -12,6 +12,7 @@ import { useElapsed, formatElapsed } from '../../hooks/useElapsed';
 import { useCookieStore } from '../../store/cookieStore';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useToastStore } from '../../store/toastStore';
+import { useScriptHostStore } from '../../store/scriptHostStore';
 import type { CookieItem } from '../../store/cookieStore';
 import Editor from '../common/LazyEditor';
 import { Download, Loader2, Search, Cookie, Copy, Check, WrapText, ChevronDown, Info, FileCheck2, Bookmark, X, FlaskConical, TriangleAlert } from 'lucide-react';
@@ -78,13 +79,19 @@ function SendingPane({ tabId }: { tabId: string }) {
   const since = useRequestStore((st) => st.sendingSince[tabId]);
   const timeout = useSettingsStore((st) => st.settings.timeout);
   const ms = useElapsed(since);
+  // A script's call to a host outside the list is waiting for the user's answer (ScriptHostPrompt), not for the server.
+  const awaitingApproval = useScriptHostStore((st) => st.questions.length > 0);
   const shown = ms >= 1000;
   return (
     <div data-testid="response-sending" className="flex-1 flex flex-col items-center justify-center gap-2 bg-background h-full text-text-muted p-4 text-center">
       <div role="status" className="flex flex-col items-center gap-2">
         <Loader2 className="w-6 h-6 animate-spin" aria-hidden="true" />
-        <span className="text-sm">Sending…</span>
-        {ms >= 10000 && <span data-testid="response-sending-slow" className="text-sm">Still waiting for the server to answer.</span>}
+        {awaitingApproval
+          ? <span className="text-sm">Waiting for your approval…</span>
+          : <>
+              <span className="text-sm">Sending…</span>
+              {ms >= 10000 && <span data-testid="response-sending-slow" className="text-sm">Still waiting for the server to answer.</span>}
+            </>}
       </div>
       {shown && (
         <>
