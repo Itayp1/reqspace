@@ -253,6 +253,25 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await expect(page.getByTestId('collection-runner-run-btn')).toBeVisible({ timeout: 2000 });
     });
 
+    test('[EXPLORE-R3-RUNENV] the runner\'s environment applies to the run only; the app keeps its own', async ({ page }) => {
+      const hits: string[] = [];
+      await page.route('https://mock.test/**', (r) => { hits.push(new URL(r.request().url()).pathname); return r.fulfill({ status: 200, body: 'ok' }); });
+      const { wsId } = await scene(page, { url: 'https://mock.test/{{seg}}' }, [envVar('seg', 'a')]);
+      await page.request.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'EnvB', variables: [envVar('seg', 'b')] } });
+      await page.reload();
+      await expect(page.getByTestId('workspace-select')).toBeVisible();
+      const appEnv = await page.getByTestId('env-select').getAttribute('data-value');
+      expect(appEnv).toBeTruthy();
+      await openRunner(page, 'Col');
+      await page.getByTestId('collection-runner-modal').getByLabel('Environment').selectOption({ label: 'EnvB' });
+      await page.getByTestId('collection-runner-run-btn').click();
+      await expect(page.getByTestId('collection-runner-row').first()).toContainText('200');
+      expect(hits).toEqual(['/b']);
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('collection-runner-modal')).toHaveCount(0);
+      await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', appEnv!);
+    });
+
     test('[J3.2] Stop interrupts the delay between requests immediately', async ({ page }) => {
       const u = await newUser('j32');
       await mkCollection(u.ctx, u.wsId, 'RunCol', [{ name: 'A', url: 'http://runner-test.local/a' }, { name: 'B', url: 'http://runner-test.local/b' }]);

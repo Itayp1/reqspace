@@ -36,7 +36,23 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   collectionName,
   onClose,
 }) => {
-  const { environments, activeEnvironmentId, setActiveEnvironmentId } = useEnvironmentStore();
+  const environments = useEnvironmentStore(s => s.environments);
+  // The runner's environment is for the run only: it is the active one while the run goes (so {{vars}} and
+  // pm.environment writes use it), and the app's own choice comes back when the run ends.
+  const [runEnvId, setRunEnvId] = useState(() => useEnvironmentStore.getState().activeEnvironmentId || '');
+  const appEnv = useRef<{ app: string | null; run: string | null } | null>(null);
+  const applyRunEnv = () => {
+    const app = appEnv.current ? appEnv.current.app : useEnvironmentStore.getState().activeEnvironmentId;
+    appEnv.current = { app, run: runEnvId || null };
+    useEnvironmentStore.setState({ activeEnvironmentId: runEnvId || null });
+  };
+  const restoreAppEnv = () => {
+    const saved = appEnv.current;
+    appEnv.current = null;
+    // Unless the user (or the dialog) picked another environment meanwhile.
+    if (saved && useEnvironmentStore.getState().activeEnvironmentId === saved.run) useEnvironmentStore.setState({ activeEnvironmentId: saved.app });
+  };
+  useEffect(() => () => restoreAppEnv(), []); // eslint-disable-line react-hooks/exhaustive-deps
   const { setShowDownloadModal } = useExtensionStore();
 
   // Fetched directly rather than read from the collection tree's store: that
@@ -119,6 +135,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   // Before running: names used by the run that no scope has a record for open the Missing Variables dialog.
   const runAll = async () => {
     if (runnable.length === 0 || !iterationsValid) return;
+    applyRunEnv();
     let folders: Folder[] = [];
     try {
       const folderRes = await api.get(`/collections/${collectionId}/folders`);
@@ -151,6 +168,10 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   }, [isRunning]);
 
   const startRun = async () => {
+    try { await runLoop(); } finally { restoreAppEnv(); }
+  };
+
+  const runLoop = async () => {
     const runList = runnable;
     const abortController = new AbortController();
     abortRef.current = abortController;
@@ -343,8 +364,9 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             <select
               className="h-7 bg-background border border-border rounded px-2 text-text focus-visible:outline-none focus-visible:border-primary"
               aria-label="Environment"
-              value={activeEnvironmentId || ''}
-              onChange={e => setActiveEnvironmentId(e.target.value || null)}
+              value={runEnvId}
+              disabled={isRunning}
+              onChange={e => setRunEnvId(e.target.value)}
             >
               <option value="">No Environment</option>
               {environments.map(e => (
@@ -604,7 +626,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           collectionId={collectionId}
           onCreated={() => { setMissing(null); startRun(); }}
           onRunAnyway={() => { setMissing(null); startRun(); }}
-          onCancel={() => setMissing(null)}
+          onCancel={() => { setMissing(null); restoreAppEnv(); }}
         />
       )}
     </>
