@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { useRequestStore, suggestTabsToClose, type ActiveRequest } from './requestStore';
+import { useRequestStore, suggestTabsToClose, leastRecentlyUsedToClose, type ActiveRequest } from './requestStore';
 import { useSettingsStore } from './settingsStore';
 import { useToastStore } from './toastStore';
 import { switchUserScope, flushDeferredWrites } from './userScope';
@@ -326,6 +326,14 @@ describe('requestStore tab order and limit', () => {
     expect(suggestTabsToClose(tabs, 2, 'd', new Set(['f']))).toEqual(['e', 'g']);
     expect(suggestTabsToClose(tabs, 3, 'a', new Set())).toEqual(['f', 'd', 'e']);
     expect(suggestTabsToClose(tabs.filter(x => x.isDirty), 1, 'a')).toEqual([]);
+  });
+
+  it('R6-TABLIMIT-ALLDIRTY: with no clean tab to suggest, the least recently used non-active tabs are picked', () => {
+    const t = (tabId: string, lastUsedAt: number) =>
+      ({ tabId, name: tabId, method: 'GET', url: '', params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' }, isDirty: true, lastUsedAt }) as ActiveRequest & { lastUsedAt: number };
+    const tabs = [t('a', 50), t('b', 10), t('c', 20)];
+    expect(suggestTabsToClose(tabs, 1, 'a')).toEqual([]);
+    expect(leastRecentlyUsedToClose(tabs, 2, 'b')).toEqual(['c', 'a']);
   });
 });
 

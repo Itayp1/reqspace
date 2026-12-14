@@ -878,7 +878,11 @@ test.describe('Tab reorder and limit', () => {
     await page.getByTestId('new-tab-btn').click();
     const all = page.getByTestId('tab-limit-select-all');
     const boxes = dialog(page).getByTestId('tab-limit-row').locator('input');
-    // Every tab is unsaved: nothing is suggested.
+    // Every tab is unsaved: nothing is pre-ticked, the dialog says why, and Select suggested picks the least recently used.
+    await expect(page.getByTestId('tab-limit-all-unsaved')).toHaveText('All open tabs have unsaved changes. Save some, or pick tabs to close: their changes will be lost.');
+    await page.getByTestId('tab-limit-suggested').click();
+    await expect(dialog(page).locator('[data-testid="tab-limit-row"] input:checked')).toHaveCount(1);
+    await page.getByTestId('tab-limit-clear').click();
     await expect(all).not.toBeChecked();
     await expect(all).toHaveJSProperty('indeterminate', false);
     await boxes.nth(0).check();
