@@ -205,7 +205,10 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   };
 
   const exportResults = (kind: ReportKind) => {
-    const report = { collection: collectionName, exportedAt: new Date().toISOString(), iterations, results };
+    // The setup of the run the results come from, not the runner's current picks (those may have changed since).
+    const last = lastRunRef.current;
+    const environment = last ? environments.find(e => e._id === last.envId)?.name : undefined;
+    const report = { collection: collectionName, exportedAt: new Date().toISOString(), environment, dataFile: last?.dataName || undefined, iterations: last?.iterations ?? iterations, results };
     const type = { html: 'text/html', junit: 'application/xml', json: 'application/json' }[kind];
     const url = URL.createObjectURL(new Blob([formatReport(report, kind)], { type }));
     const a = document.createElement('a');
