@@ -8,7 +8,7 @@ import { ApiSchemaRepository } from '../repositories/ApiSchemaRepository';
 import { SnapshotRepository, MAX_SNAPSHOTS_PER_REQUEST } from '../repositories/SnapshotRepository';
 import { planFor, upgradedSchema, findOperation } from '../utils/wsdlSchemas';
 import { buildWsdlImport, sanitizeSourceUrl, WsdlImportError } from '../utils/wsdlImport';
-import { generatedMark, plannedAsRequest, plannedByKey, diffSchemas, reviewRequests, keepValuesDetail, keepHeaders, cachePreview, takePreview, dropPreview, type RequestReview } from '../utils/wsdlRefresh';
+import { generatedMark, plannedAsRequest, plannedByKey, diffSchemas, reviewRequests, linkedAdded, keepValuesDetail, keepHeaders, cachePreview, takePreview, dropPreview, type RequestReview } from '../utils/wsdlRefresh';
 import { getSequelize } from '../db/sequelize';
 import { SqlRequest, SqlRequestSnapshot, SqlCollectionFork, SqlUserProfileVariable } from '../db/sql-models';
 import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
@@ -804,6 +804,7 @@ router.post('/schemas/:id/refresh/preview', validate(schemas.refreshPreviewSchem
     const kept = keepValuesDetail(currentBody, np.body);
     return { ...r, currentBody, generatedBody: np.body, keptBody: kept.xml, valuesLost: kept.lost, valuesDropped: kept.dropped };
   }));
+  linkedAdded(diff.operations, reviewed);
   const counts = { changed: 0, added: 0, removed: 0, same: 0 };
   for (const o of diff.operations) counts[o.status]++;
   const entry = cachePreview({ schemaId: stored.id, userId, baseSha256: stored.sha256, plan, sourceUrl: plan.sourceUrl, sourceKind: sourceKind ?? (sourceUrl ? 'url' : 'file') });
@@ -974,6 +975,7 @@ router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), 
           out.updated.push(await RequestRepository.update(cur._id, { url, settings: settings(patch) }, { transaction: t, origin, baseVersion: cur.version ?? 0 }));
         }
       }
+      linkedAdded(diff.operations, reviewed);
       if (opts.createNew) {
         for (const op of diff.operations) {
           if (op.status !== 'added' || skipCreate.includes(op.key)) continue;

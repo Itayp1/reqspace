@@ -347,6 +347,18 @@ export function reviewRequests(requests: LinkedRequest[], schemaId: string, oldS
   return out;
 }
 
+/**
+ * R6-SOAP-REFRESH-READDED: an operation of the new WSDL that a request is already linked to (kept after an earlier
+ * refresh dropped it from the WSDL) is not "added": no request is created for it. Marks those operations "same" and
+ * returns their keys.
+ */
+export function linkedAdded(operations: OpDiff[], reviewed: Pick<RequestReview, 'newKey' | 'status'>[]): Set<string> {
+  const linked = new Set(reviewed.filter((r) => r.newKey && r.status !== 'removed' && r.status !== 'gone').map((r) => r.newKey!));
+  const out = new Set<string>();
+  for (const o of operations) if (o.status === 'added' && linked.has(o.key)) { o.status = 'same'; out.add(o.key); }
+  return out;
+}
+
 // ───────────────────────── preview cache ─────────────────────────
 
 export interface CachedPreview { id: string; schemaId: string; userId: string; baseSha256: string; plan: WsdlImportPlan; sourceUrl: string | null; sourceKind: string; expires: number }
