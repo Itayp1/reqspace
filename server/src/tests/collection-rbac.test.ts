@@ -1117,5 +1117,23 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect(await seen('viewer', hidden.id)).toBe(false);
       expect(await seen('owner', hidden.id)).toBe(true);
     });
+
+    it('RESTORE: a member removed while the collection was in the bin does not regain listed access when it comes back', async () => {
+      const temp = await SqlUser.create({ name: 'Back', email: `ca-back-${randomUUID().slice(0, 6)}@example.com`, passwordHash: 'hash' });
+      const tempToken = sign({ sub: temp.id }, getJwtSecret() as string, { expiresIn: '1h' });
+      const { WorkspaceRepository } = await import('../repositories/WorkspaceRepository');
+      await WorkspaceRepository.addMember(ws.id, temp.id, 'limited', U.owner.id);
+      const pending = `pending-${randomUUID().slice(0, 6)}@vendor.test`;
+      const col = await restricted('Binned', [{ userId: temp.id, role: 'editor' }, { email: pending, role: 'viewer' }]);
+      await as('owner').del(`/api/collections/${col.id}`).expect(200);
+      await as('owner').del(`/api/workspaces/${ws.id}/members/${temp.id}`).expect(200);
+      await WorkspaceRepository.addMember(ws.id, temp.id, 'limited', U.owner.id);
+      workspaceRoleCache.clear();
+      const entry = (await TrashRepository.list(ws.id)).find((e: any) => e.itemId === col.id)!;
+      await as('owner').post(`/api/workspaces/${ws.id}/trash/${entry._id}/restore`, {}).expect(200);
+      expect((await request(server).get(`/api/collections/${col.id}/requests`).set('Cookie', `token=${tempToken}`)).status).toBe(404);
+      const roles = JSON.parse(((await SqlCollection.findByPk(col.id, { raw: true })) as any).roles);
+      expect(roles).toEqual([{ email: pending, role: 'viewer' }]);
+    });
   });
 });

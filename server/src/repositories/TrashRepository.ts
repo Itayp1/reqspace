@@ -3,7 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { getSequelize } from '../db/sequelize';
 import {
   SqlCollection, SqlFolder, SqlRequest, SqlRequestSnapshot, SqlApiSchema,
-  SqlFileRef, SqlTrashEntry, SqlTrashItem, SqlUser,
+  SqlFileRef, SqlTrashEntry, SqlTrashItem, SqlUser, SqlWorkspaceMember,
 } from '../db/sql-models';
 import { CascadeRepository, type DetachedFork } from './CascadeRepository';
 
@@ -164,6 +164,16 @@ export const TrashRepository = {
       ]);
       for (const { row } of saved.folder ?? []) if (row.parentFolderId && !folders.has(row.parentFolderId)) row.parentFolderId = null;
       for (const { row } of saved.request ?? []) if (row.folderId && !folders.has(row.folderId)) row.folderId = null;
+      // A person who left the workspace while the collection was in the bin leaves its list, also when they came back
+      // since (joined after it was deleted); pending emails stay.
+      for (const { row } of saved.collection ?? []) {
+        const deletedAt = new Date(entry.deletedAt).getTime();
+        const members = new Set((await rows(SqlWorkspaceMember, { workspaceId: row.workspaceId }, t))
+          .filter((m) => !m.joinedAt || new Date(m.joinedAt).getTime() < deletedAt).map((m) => String(m.userId)));
+        let list: any = row.roles;
+        try { list = typeof list === 'string' ? JSON.parse(list || '[]') : list; } catch { list = []; }
+        if (Array.isArray(list)) row.roles = JSON.stringify(list.filter((e: any) => !e?.userId || members.has(String(e.userId))));
+      }
 
       for (const [kind, model] of MODELS) {
         const columns = Object.keys(model.getAttributes());
