@@ -139,6 +139,17 @@ describe('[NESTED-VARS] findMissingVariables follows defined values', () => {
     expect(out.map((m) => m.name).sort()).toEqual(['c', 'gateway']);
     expect(out.find((m) => m.name === 'gateway')!.usedIn).toEqual(['R › URL (via Urlpop)']);
   });
+
+  it('EXPLORE-R2-RUN: a value a script stored as a number (pm.environment.set("petId", json.id)) is not a crash', () => {
+    const values: Record<string, unknown> = { petId: 7, ok: true };
+    const run = () => findMissingVariables(
+      [{ label: 'R', fields: { url: 'https://x.test/pets/{{petId}}?ok={{ok}}' } }],
+      ['petId', 'ok'],
+      (n) => values[n] as string | undefined,
+    );
+    expect(run).not.toThrow();
+    expect(run()).toEqual([]);
+  });
 });
 
 describe('[SHARE-LIVE] diffSharedViews: what the sharer changed, per request key', () => {

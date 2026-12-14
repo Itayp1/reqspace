@@ -28,8 +28,9 @@ export function findMissingVariables(
   const scriptSet = new Set<string>();
   const add = (name: string, where: string) => (found.get(name) ?? found.set(name, new Set()).get(name)!).add(where);
   const follow = (name: string, where: string, chain: string[]) => {
+    // A script may store a number or boolean (pm.environment.set('petId', json.id)): only text can hold {{names}}.
     const value = valueOf?.(name);
-    if (!value || chain.includes(name) || chain.length >= MAX_VARIABLE_DEPTH) return;
+    if (typeof value !== 'string' || !value || chain.includes(name) || chain.length >= MAX_VARIABLE_DEPTH) return;
     const via = [...chain, name];
     for (const m of value.matchAll(/\{\{([^{}]+)\}\}/g)) {
       const n = m[1].trim();
