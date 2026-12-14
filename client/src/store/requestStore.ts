@@ -586,7 +586,9 @@ export const useRequestStore = create<RequestStore>()(
         if (historyMap[tabId]) historyMap[tabId] = { undo: [], redo: [], lastPush: Date.now() };
       },
 
-      takeServerVersion: (tabId, fresh) => {
+      takeServerVersion: (tabId, server) => {
+        // The tab now holds the stored version: it is clean, whatever the caller's object says (R4-STALE-DIRTY).
+        const fresh = { ...server, isDirty: false };
         const st = get();
         const before = st.activeTabId === tabId ? st.activeRequest : st.tabs.find(t => t.tabId === tabId);
         // The echo of our own save is the text we already have: take only the server metadata, so it adds
