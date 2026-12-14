@@ -200,6 +200,14 @@ describe('EnvironmentTabEditor refresh', () => {
     mocks.activeRequest.isDirty = true;
     await act(async () => { root.render(<EnvironmentTabEditor />); });
     expect(unload()).toBe(true);
+    // The desktop app shows no dialog for it: a cancelled unload would silently block closing or reloading the window.
+    await act(async () => { root.unmount(); });
+    (window as any).electron = {};
+    try {
+      root = createRoot(container);
+      await act(async () => { root.render(<EnvironmentTabEditor />); });
+      expect(unload()).toBe(false);
+    } finally { delete (window as any).electron; }
     mocks.activeRequest.isDirty = false;
   });
 });

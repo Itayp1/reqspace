@@ -112,9 +112,10 @@ export function EnvironmentTabEditor() {
   }, [envId, env?.variables, env?.name]);
 
   // Closing or reloading the page with unsaved edits asks first (the browser shows its own text).
+  // Not in the desktop app: it shows no dialog, so a cancelled unload would silently block closing or reloading.
   const isDirtyNow = !!activeRequest?.isDirty;
   useEffect(() => {
-    if (!isDirtyNow) return;
+    if (!isDirtyNow || (window as any).electron) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
