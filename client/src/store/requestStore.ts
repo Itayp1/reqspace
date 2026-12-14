@@ -569,6 +569,9 @@ export const useRequestStore = create<RequestStore>()(
       }),
 
       confirmSaved: (tabId, saved, updates) => set((state) => {
+        // SAVE-ECHO-FLAKE: a later save was answered first; this older answer must not move the saved text or version back.
+        const cur = state.tabs.find(t => t.tabId === tabId);
+        if (typeof updates.version === 'number' && typeof cur?.version === 'number' && cur.version > updates.version) return state;
         savedMap[tabId] = fingerprint(saved);
         const fix = (t: ActiveRequest): ActiveRequest => ({ ...t, ...updates, isDirty: fingerprint(t) !== savedMap[tabId] });
         return {

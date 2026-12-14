@@ -151,6 +151,24 @@ describe('requestStore save metadata', () => {
     }
   });
 
+  // SAVE-ECHO-FLAKE: two saves in flight, the later one answered first; the older answer must not re-mark the tab unsaved.
+  it('an older save answered after a newer one leaves the tab clean at the newer version', () => {
+    const s = () => useRequestStore.getState();
+    s().newTab();
+    const tabId = s().activeTabId!;
+    s().updateActiveRequest({ url: '/first', version: 1 });
+    s().markSaved(true);
+    const first = s().activeRequest!;
+    s().updateActiveRequest({ url: '/second' });
+    s().markSaved(true);
+    const second = s().activeRequest!;
+    s().confirmSaved(tabId, second, { version: 3 });
+    s().confirmSaved(tabId, first, { version: 2 });
+    expect(s().activeRequest?.isDirty).toBe(false);
+    expect(s().activeRequest?.version).toBe(3);
+    expect(s().tabs.find(t => t.tabId === tabId)?.isDirty).toBe(false);
+  });
+
   // UNDO-DEAD-STEP: the socket echo of our own save (same text) added an undo step equal to the current text.
   it('the echo of our own save and an unchanged update add no undo step', () => {
     let now = 1_000_000;
