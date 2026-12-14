@@ -1,5 +1,7 @@
 ﻿import type { Transaction } from 'sequelize';
 import { SqlFolder } from '../db/sql-models';
+import { getSequelize } from '../db/sequelize';
+import { SettingsStaleError } from './CollectionRepository';
 import { v4 as uuidv4 } from 'uuid';
 
 export interface IFolderRecord {
@@ -12,6 +14,7 @@ export interface IFolderRecord {
   preRequestScript: string;
   testScript: string;
   order: number;
+  version: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -21,7 +24,7 @@ function sqlToRecord(f: SqlFolder): IFolderRecord {
     _id: f.id, id: f.id, collectionId: f.collectionId, parentFolderId: f.parentFolderId,
     name: f.name, description: f.description,
     auth: typeof f.auth === 'string' ? JSON.parse(f.auth || '{"type":"inherit"}') : (f.auth || { type: 'inherit' }),
-    preRequestScript: f.preRequestScript, testScript: f.testScript, order: f.order,
+    preRequestScript: f.preRequestScript, testScript: f.testScript, order: f.order, version: f.version ?? 0,
     createdAt: f.createdAt, updatedAt: f.updatedAt,
   };
 }
@@ -61,11 +64,28 @@ export const FolderRepository = {
     await SqlFolder.destroy({ where: { parentFolderId } });
   },
 
-  async update(id: string, data: Partial<IFolderRecord>): Promise<IFolderRecord | null> {
+  async update(id: string, data: Partial<IFolderRecord>, opts?: { origin: { userId: string; session: string | null }; baseVersion?: number }): Promise<IFolderRecord | null> {
     const patch: any = { ...data };
+    delete patch.version;
+    const where: any = { id };
+    if (opts) {
+      // A settings write (see CollectionRepository.update): bump the version, compare-and-set when a base version is named.
+      patch.updatedBy = opts.origin.userId;
+      patch.updatedBySession = opts.origin.session;
+      patch.version = getSequelize().literal('version + 1');
+      if (opts.baseVersion !== undefined) {
+        const { Op } = await import('sequelize');
+        where[Op.or] = [{ version: opts.baseVersion }, ...(opts.origin.session ? [{ updatedBy: opts.origin.userId, updatedBySession: opts.origin.session }] : [])];
+      }
+    }
     // `undefined` means "not supplied"; an explicit auth is a real change.
     if (data.auth !== undefined) patch.auth = JSON.stringify(data.auth);
-    await SqlFolder.update(patch, { where: { id } }); return this.findById(id);
+    const [count] = await SqlFolder.update(patch, { where });
+    if (!count && opts?.baseVersion !== undefined) {
+      const row = await SqlFolder.findByPk(id);
+      if (row) throw new SettingsStaleError(sqlToRecord(row), row.updatedBy ?? null);
+    }
+    return this.findById(id);
   },
 
   async delete(id: string): Promise<void> {

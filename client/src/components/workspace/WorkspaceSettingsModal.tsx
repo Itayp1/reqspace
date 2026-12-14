@@ -33,7 +33,12 @@ function activityText(log: { action: string; details?: any }) {
   const verb = ACTION_TEXT[log.action] ?? log.action.replace(/[._]/g, ' ');
   const name = d.requestName || d.name || d.email || d.memberName;
   const fields = Array.isArray(d.fields) && /\.update$/.test(log.action) ? changedFieldsText(d.fields) : '';
-  const extra = log.action === 'workspace.member.role_change' && d.oldRole && d.newRole ? ` (${d.oldRole} → ${d.newRole})`
+  const list = (v: unknown) => (Array.isArray(v) ? v.join(', ') : typeof v === 'number' ? `${v} environment${v === 1 ? '' : 's'}` : '');
+  const envParts = log.action === 'collection.environments'
+    ? [d.attached?.length ? `attached ${list(d.attached)}` : '', d.detached ? `detached ${list(d.detached)}` : '', d.default ? `default: ${d.default}` : ''].filter(Boolean).join('; ')
+    : '';
+  const place = log.action === 'request.create' && d.collectionName ? ` in “${d.folderName ? `${d.collectionName} / ${d.folderName}` : d.collectionName}”` : '';
+  const extra = envParts ? ` (${envParts})` : place ? place : log.action === 'workspace.member.role_change' && d.oldRole && d.newRole ? ` (${d.oldRole} → ${d.newRole})`
     : /\.rename$/.test(log.action) && d.from ? ` (was “${d.from}”)`
     : fields ? ` (${fields})` : '';
   return { verb, name: typeof name === 'string' ? name : '', extra };
@@ -97,9 +102,14 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
     }
   };
 
+  // R5-PENDING-INVITE: the redeem of a signed-in invitee's invite can answer a live refresh before the refresh that
+  // follows the invite POST; only the newest answer may draw, or the older one brings the "Pending" row back.
+  const membersSeq = useRef(0);
   const refreshMembers = async () => {
+    const mine = ++membersSeq.current;
     try {
       const res = await api.get(`/workspaces/${activeWorkspace?._id}`);
+      if (mine !== membersSeq.current) return;
       setMembers(res.data.members || []);
       setInvites(res.data.invites || []);
     } catch (e) {

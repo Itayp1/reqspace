@@ -1,5 +1,5 @@
 import { useAuthStore } from '../store/authStore';
-import { useCollectionStore } from '../store/collectionStore';
+import { useCollectionStore, NAMELESS_COLLECTION } from '../store/collectionStore';
 
 // Collection access (docs/plans/collection-access-spec.md). The tree sends each collection with `myRole`, the caller's
 // access on it ('viewer' | 'editor' | 'owner'); a collection without it (a socket event) follows the workspace role.
@@ -38,8 +38,11 @@ export const workspaceRoleLabel = (role?: string | null) => (role === 'limited' 
  * R4-DENY-TEXT: why Save is refused. The workspace text only for a workspace viewer; anyone else is held back by the
  * collection (Can view, or no access any more).
  */
+/** R5-TOAST-NO-NAME: a collection whose name is unknown (it left the tree before the name was read) has no quotes to put it in. */
+export const quotedName = (name?: string) => (!name || name === NAMELESS_COLLECTION ? 'a collection' : `“${name}”`);
+
 export function saveDeniedText(workspaceRole: string | undefined, collectionName?: string, lostAccess?: string): string {
-  if (lostAccess) return `You no longer have access to “${lostAccess}”. Copy this request to a collection you can edit?`;
+  if (lostAccess) return `You no longer have access to ${quotedName(lostAccess)}. Copy this request to a collection you can edit?`;
   if (workspaceRole === 'viewer' || !collectionName) return 'You do not have permission to edit this workspace. Would you like to copy this request to your personal workspace?';
   return `You can only view “${collectionName}”. Copy this request to a collection you can edit?`;
 }

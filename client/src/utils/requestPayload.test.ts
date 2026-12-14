@@ -1399,6 +1399,17 @@ describe('descriptions: the safe Markdown renderer', () => {
     expect(a.getAttribute('href')).toBe('https://acme.test/"onmouseover="alert(1)');
   });
 
+  it('R5-MD-BLOCKQUOTE: "> quote" lines draw one blockquote, escaped like the rest', () => {
+    const d = dom('Before\n\n> **Note** a <b>tag</b>\n> second line\n\nAfter');
+    const q = d.querySelectorAll('blockquote');
+    expect(q).toHaveLength(1);
+    expect(q[0].querySelector('strong')?.textContent).toBe('Note');
+    expect(q[0].querySelector('b')).toBeNull();
+    expect(q[0].textContent).toContain('<b>tag</b>');
+    expect(q[0].querySelectorAll('br')).toHaveLength(1);
+    expect(descriptionSummary('> quoted words')).toBe('quoted words');
+  });
+
   it('draws nothing for an empty description; the summary is the first readable line without marks', () => {
     expect(html('')).toBe('');
     expect(markdownToHtml(null)).toBe('');

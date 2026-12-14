@@ -67,3 +67,4 @@ pre{background:var(--surface);border:1px solid var(--border);border-radius:6px;p
 .empty{color:var(--muted);text-align:center;margin:60px 0}
 @media (max-width:800px){.layout{grid-template-columns:1fr}nav{position:static;height:auto;border-right:0;border-bottom:1px solid var(--border)}main{padding:20px 16px 60px}}
 @media print{nav,.try,.vars{display:none}.layout{display:block}.panel{break-inside:avoid}}
+.md blockquote{margin:0 0 8px;padding:2px 12px;border-left:3px solid currentColor;opacity:.8}

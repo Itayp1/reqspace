@@ -77,6 +77,8 @@ export interface ActiveRequest {
   isDirty?: boolean;
   /** Collection access: the collection this tab came from was taken away (its name); kept only for unsaved changes, no Save. */
   lostAccess?: string;
+  /** R5-STALE-BANNER-DELETED: someone else deleted this request while the tab had unsaved changes. */
+  deletedRemotely?: boolean;
   // Connection tabs only (WS / Socket.IO / SSE): settings that must survive a refresh.
   connection?: ConnectionSettings;
   /** Per-request settings: WSDL link, response validation, path variables, connection. */

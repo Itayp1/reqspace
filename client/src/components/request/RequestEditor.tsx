@@ -25,7 +25,7 @@ import { LockPanel } from '../common/GuestLock';
 import { useIsGuest } from '../../utils/guestMode';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useRefreshBanner } from '../collection/WsdlRefreshDialog';
-import { useCanEditCollection } from '../../utils/collectionAccess';
+import { useCanEditCollection, quotedName } from '../../utils/collectionAccess';
 import { DescriptionEditor, requestDescriptionMode, type DescriptionMode } from '../common/Description';
 
 const TABS = [
@@ -230,10 +230,16 @@ export function RequestEditor() {
 
       <RefreshedBanner tabId={activeRequest?.tabId} />
       <ConflictBanner tabId={activeRequest?.tabId} />
+      {activeRequest?.deletedRemotely && !activeRequest.lostAccess && (
+        <div data-testid="deleted-banner" role="alert" className="px-4 py-1.5 text-xs bg-warning-subtle text-text border-b border-warning/30 flex items-center gap-2">
+          <Info size={14} aria-hidden="true" className="shrink-0" />
+          <span>This request was deleted by someone else. Your unsaved changes stay in this tab; Save keeps them as a new request.</span>
+        </div>
+      )}
       {activeRequest?.lostAccess && (
         <div data-testid="lost-banner" role="alert" className="px-4 py-1.5 text-xs bg-warning-subtle text-text border-b border-warning/30 flex items-center gap-2">
           <Info size={14} aria-hidden="true" className="shrink-0" />
-          <span>You no longer have access to “{activeRequest.lostAccess}”. Your unsaved changes stay in this tab until you close it.</span>
+          <span>You no longer have access to {quotedName(activeRequest.lostAccess)}. Your unsaved changes stay in this tab until you close it.</span>
         </div>
       )}
 
@@ -415,7 +421,7 @@ function ConflictBanner({ tabId }: { tabId?: string }) {
       useConflictBanner.getState().drop(tabId);
     }
   }, [tabId, hit, active?.isConflicted, sameAsServer]);
-  if (!tabId || !hit || hit.hidden || !active?.isConflicted) return null;
+  if (!tabId || !hit || hit.hidden || !active?.isConflicted || active.deletedRemotely) return null;
   const load = async () => {
     if (!(await confirmDiscardEdits())) return;
     useRequestStore.getState().takeServerVersion(tabId, serverFields(hit.server));

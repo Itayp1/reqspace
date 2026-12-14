@@ -15,7 +15,7 @@ import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
 import { rateLimit } from '../middleware/rateLimit';
 import { planRequest, runGuarded, compileFind, operationFits, insertedVariables, noDestructive, cacheFindReplace, takeFindReplace, FindReplaceError, MAX_MATCHES, MAX_SCOPE_REQUESTS, type Plan, type PlanContext } from '../utils/findReplace';
 import type { PlannedRequest, QName, ValidationSet } from '../utils/wsdlImport';
-import { CollectionRepository } from '../repositories/CollectionRepository';
+import { CollectionRepository, SettingsStaleError } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository, StaleVersionError } from '../repositories/RequestRepository';
 import { UserRepository } from '../repositories/UserRepository';
@@ -294,18 +294,31 @@ router.put('/collections/reorder', validate(schemas.reorderSchema), async (req: 
   return res.json({ message: 'Reordered' });
 });
 
+/** R5-SETTINGS-LOST-UPDATE: another user or client session saved newer settings; the client shows the conflict choice from `current`. */
+async function settingsStale(res: Response, e: SettingsStaleError, kind: string) {
+  const updater = e.updatedBy ? await UserRepository.findById(e.updatedBy) : null;
+  const { roles: _roles, ...current } = e.current;
+  return res.status(409).json({ code: 'STALE', message: `A newer version of this ${kind} was saved elsewhere.`, current: { ...current, updatedByName: updater?.name } });
+}
+
 router.put('/collections/:id', validate(schemas.updateCollectionSchema), checkPermission('collection', 'editor'), async (req: AuthRequest, res: Response) => {
-  const { name, description, variables, auth, preRequestScript, testScript, order } = req.body;
+  const { name, description, variables, auth, preRequestScript, testScript, order, baseVersion } = req.body;
   const patch: any = {};
   for (const [k, v] of Object.entries({ name, description, variables, auth, preRequestScript, testScript, order })) { if (v !== undefined) patch[k] = v; }
   const before = patch.name !== undefined || descriptionTooLong(description) ? await CollectionRepository.findById(req.params.id) : null;
   if (descriptionTooLong(description, before?.description)) return res.status(400).json({ code: 'DESCRIPTION_TOO_LONG', message: schemas.DESCRIPTION_TOO_LONG });
-  const collection = await CollectionRepository.update(req.params.id, patch);
+  let collection;
+  try {
+    collection = await CollectionRepository.update(req.params.id, patch, Object.keys(patch).every((k) => k === 'order') ? undefined : { origin: originOf(req), baseVersion });
+  } catch (e) {
+    if (e instanceof SettingsStaleError) return settingsStale(res, e, 'collection');
+    throw e;
+  }
   const wsId = (req as any).resolvedWorkspaceId;
   if (before && collection && before.name !== collection.name) auditChange(req, wsId, 'collection.rename', { collectionId: req.params.id, name: collection.name, from: before.name, to: collection.name });
   const fields = Object.keys(patch).filter(k => k !== 'order' && !(k === 'name' && before && collection && before.name !== collection.name));
   if (fields.length) auditChange(req, wsId, 'collection.update', { collectionId: req.params.id, name: collection?.name, fields });
-  if (collection) await emitCollection(wsId, collection, 'collection:updated');
+  if (collection) await emitCollection(wsId, collection, 'collection:updated', { updatedByName: req.user!.name });
   syncForksAsync(req.params.id);
   return res.json(collection && forClient(collection, (req as any).collectionRole));
 });
@@ -331,10 +344,13 @@ router.put('/collections/:id/environments', validate(schemas.setCollectionEnviro
   const attached = ids.filter((id) => !before.environmentIds.includes(id));
   const detached = before.environmentIds.filter((id) => !ids.includes(id));
   const nameOf = new Map(found.map((e) => [String(e.id), e.name]));
+  // R5-ACTIVITY-DETAIL: a detached environment is named too (it is no longer in `found`).
+  const goneIds = detached.filter((id) => !nameOf.has(id));
+  if (goneIds.length) for (const e of await SqlEnvironment.findAll({ where: { id: goneIds }, attributes: ['id', 'name'], raw: true }) as any[]) nameOf.set(String(e.id), e.name);
   auditChange(req, wsId, 'collection.environments', {
     collectionId: collection._id, name: collection.name,
     ...(attached.length ? { attached: attached.map((id) => nameOf.get(id)) } : {}),
-    ...(detached.length ? { detached: detached.length } : {}),
+    ...(detached.length ? { detached: detached.map((id) => nameOf.get(id) ?? 'a deleted environment') } : {}),
     ...(!attached.length && !detached.length ? { default: nameOf.get(ids[0]) ?? null } : {}),
   });
   await emitCollection(wsId, collection, 'collection:updated');
@@ -389,7 +405,7 @@ router.put('/folders/:id', validate(schemas.updateFolderSchema), checkPermission
 });
 
 async function updateFolder(req: AuthRequest, res: Response) {
-  const { name, description, parentFolderId, auth, preRequestScript, testScript, order, collectionId } = req.body;
+  const { name, description, parentFolderId, auth, preRequestScript, testScript, order, collectionId, baseVersion } = req.body;
   const patch: any = {};
   for (const [k, v] of Object.entries({ name, description, parentFolderId, auth, preRequestScript, testScript, order })) { if (v !== undefined) patch[k] = v; }
 
@@ -420,7 +436,13 @@ async function updateFolder(req: AuthRequest, res: Response) {
     if (order === undefined) patch.order = await FolderRepository.countInCollection(destCollectionId, parentFolderId !== undefined ? (parentFolderId ?? null) : (current.parentFolderId ?? null));
   }
 
-  const folder = await FolderRepository.update(req.params.id, patch);
+  let folder;
+  try {
+    folder = await FolderRepository.update(req.params.id, patch, Object.keys(patch).every((k) => ['order', 'parentFolderId', 'collectionId'].includes(k)) ? undefined : { origin: originOf(req), baseVersion });
+  } catch (e) {
+    if (e instanceof SettingsStaleError) return settingsStale(res, e, 'folder');
+    throw e;
+  }
   if (!folder) return res.status(404).json({ message: 'Folder not found' });
   {
     const wsId = (req as any).resolvedWorkspaceId;
@@ -434,7 +456,7 @@ async function updateFolder(req: AuthRequest, res: Response) {
   const dest = collectionChanged ? await accessRow(destCollectionId) : null;
   const room = collectionChanged ? await collectionRoom(String((req as any).resolvedWorkspaceId), dest) : await roomOf(req);
   const away = collectionChanged ? await movedAwayRoom(String((req as any).resolvedWorkspaceId), (req as any).accessCollection, dest) : null;
-  room.emit('folder:updated', folder);
+  room.emit('folder:updated', { ...folder, updatedByName: req.user!.name });
   away?.emit('folder:deleted', folder._id);
   if (collectionChanged) {
     for (const fid of subtreeFolderIds) {
@@ -536,10 +558,13 @@ router.post('/collections/:collectionId/requests', validate(schemas.createReques
   // filters audit rows by targetId, so logging the request id here meant the
   // workspace Activity tab could never show this (or anything else). The
   // request's own id and name stay in `details`.
+  // R5-ACTIVITY-DETAIL: where it was created (collection and folder names), so the feed does not say only "created request".
+  const homeCollection = await CollectionRepository.findById(req.params.collectionId).catch(() => null);
+  const homeFolder = request.folderId ? await FolderRepository.findById(request.folderId).catch(() => null) : null;
   logAudit(String(req.user!._id), 'request.create', {
     targetType: 'Workspace',
     targetId: String((req as any).resolvedWorkspaceId),
-    details: { requestId: request._id, requestName: request.name, collectionId: req.params.collectionId },
+    details: { requestId: request._id, requestName: request.name, collectionId: req.params.collectionId, ...(homeCollection ? { collectionName: homeCollection.name } : {}), ...(homeFolder ? { folderName: homeFolder.name } : {}) },
   }).catch(() => {});
   (await roomOf(req)).emit('request:created', request);
   syncForksAsync(req.params.collectionId);

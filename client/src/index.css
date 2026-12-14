@@ -326,3 +326,4 @@ input.ui-switch[type="checkbox"]:disabled { opacity: 0.5; cursor: not-allowed; }
 .md th, .md td { border: 1px solid var(--color-border); padding: 4px 8px; text-align: left; vertical-align: top; }
 .md th { background: var(--color-surface); font-weight: 600; }
 .md .al-center { text-align: center; } .md .al-right { text-align: right; }
+.md blockquote { margin: 0 0 8px; padding: 2px 12px; border-left: 3px solid currentColor; opacity: .8; }

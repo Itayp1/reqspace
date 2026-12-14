@@ -197,7 +197,12 @@ export function SocketSync() {
     socket.on('workspace:role_changed', async (p: { workspaceId: string; role: string }) => {
       const auth = useAuthStore.getState();
       const patch = (w: any) => (w._id === p.workspaceId ? { ...w, myRole: p.role } : w);
+      const was = auth.workspaces.find((w: any) => w._id === p.workspaceId);
       auth.setWorkspaces(auth.workspaces.map(patch));
+      // R5-PROMOTE-TOAST: any role change is announced, also one in a workspace that is not the open one.
+      if (auth.activeWorkspace?._id !== p.workspaceId && was && was.myRole !== p.role) {
+        useToastStore.getState().addToast('info', `Your role in ${was.name} is now ${p.role}`);
+      }
       if (auth.activeWorkspace?._id === p.workspaceId) {
         auth.setActiveWorkspace(patch(auth.activeWorkspace));
         useToastStore.getState().addToast('info', `Your role in this workspace is now ${p.role}`);

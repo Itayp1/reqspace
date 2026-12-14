@@ -26,6 +26,13 @@ export const InlineNameInput = ({
   useEffect(() => {
     inputRef.current?.focus();
     inputRef.current?.select();
+    // R5-FOLDER-PLUS: something else (an open tab's editor, the clicked "+" button) can take focus back right after
+    // the row mounts; typing and Ctrl+S then went to that editor. Claim it again once the click has settled.
+    const t = setTimeout(() => {
+      const el = inputRef.current;
+      if (el && document.activeElement !== el && !doneRef.current) { el.focus(); el.select(); }
+    }, 60);
+    return () => clearTimeout(t);
   }, []);
 
   const finish = (save: boolean) => {

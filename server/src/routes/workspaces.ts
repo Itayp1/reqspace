@@ -130,7 +130,6 @@ router.get('/:id/activity', requireWorkspaceRole('viewer'), async (req: AuthRequ
     const visible = await visibleCollections(req.user!, req.params.id);
     const wsRole = (req as AuthRequest & { workspaceRole?: UserRole }).workspaceRole;
     const all = !!req.user!.isSuperAdmin || wsRole === 'owner';
-    const raw = await AuditLogRepository.list({ targetId: req.params.id }, limit, skip);
     const gone = new Map<string, boolean>();
     let bin: any[] | null = null;
     // R4-ACTIVITY-COPY: an entry's collection; an older trash.restore of a collection names it only as its item.
@@ -141,18 +140,6 @@ router.get('/:id/activity', requireWorkspaceRole('viewer'), async (req: AuthRequ
       const d = l.details && typeof l.details === 'object' ? l.details : null;
       return !!d && l.action === 'trash.restore' && !d.collectionId && (d.itemType === 'request' || d.itemType === 'folder') ? d : null;
     };
-    if (!all) {
-      for (const l of raw as any[]) {
-        const d = oldRestore(l);
-        if (!d || !d.itemId || itemCollection.has(String(d.itemId))) continue;
-        const id = String(d.itemId);
-        const live: any = isValidId(id) ? await (d.itemType === 'request' ? SqlRequest.findByPk(id, { attributes: ['collectionId'], raw: true }) : SqlFolder.findByPk(id, { attributes: ['collectionId'], raw: true })) : null;
-        if (live?.collectionId) { itemCollection.set(id, String(live.collectionId)); continue; }
-        bin ??= await TrashRepository.list(req.params.id);
-        const e = bin.find((x) => x.itemType === d.itemType && String(x.itemId) === id);
-        itemCollection.set(id, e?.collectionId ? String(e.collectionId) : null);
-      }
-    }
     const collectionOf = (l: any): string | null => {
       const d = l.details && typeof l.details === 'object' ? l.details : null;
       if (d?.collectionId) return String(d.collectionId);
@@ -160,20 +147,57 @@ router.get('/:id/activity', requireWorkspaceRole('viewer'), async (req: AuthRequ
       return d && d.itemType === 'collection' && d.itemId ? String(d.itemId) : null;
     };
     const unplaced = (l: any) => !!oldRestore(l) && !collectionOf(l);
-    for (const l of raw as any[]) {
-      const c = collectionOf(l);
-      if (all || !c || visible.names.has(c) || gone.has(c)) continue;
-      bin ??= await TrashRepository.list(req.params.id);
-      const entry = bin.find((e) => e.itemType === 'collection' && String(e.itemId) === c);
-      const was = entry ? await TrashRepository.deletedAccess(String(entry._id)) : null;
-      gone.set(c, !!was && !!effectiveRole(String(req.user!._id), wsRole, { ...was, workspaceId: req.params.id }));
+    const canSee = (c: string) => visible.names.has(c) ? visible.can(c) : !!gone.get(c);
+    // The entries of one batch of rows the caller may see.
+    const seenIn = async (raw: any[]) => {
+      if (!all) {
+        for (const l of raw) {
+          const d = oldRestore(l);
+          if (!d || !d.itemId || itemCollection.has(String(d.itemId))) continue;
+          const id = String(d.itemId);
+          const live: any = isValidId(id) ? await (d.itemType === 'request' ? SqlRequest.findByPk(id, { attributes: ['collectionId'], raw: true }) : SqlFolder.findByPk(id, { attributes: ['collectionId'], raw: true })) : null;
+          if (live?.collectionId) { itemCollection.set(id, String(live.collectionId)); continue; }
+          bin ??= await TrashRepository.list(req.params.id);
+          const e = bin.find((x) => x.itemType === d.itemType && String(x.itemId) === id);
+          itemCollection.set(id, e?.collectionId ? String(e.collectionId) : null);
+        }
+      }
+      for (const l of raw) {
+        const c = collectionOf(l);
+        if (all || !c || visible.names.has(c) || gone.has(c)) continue;
+        bin ??= await TrashRepository.list(req.params.id);
+        const entry = bin.find((e) => e.itemType === 'collection' && String(e.itemId) === c);
+        const was = entry ? await TrashRepository.deletedAccess(String(entry._id)) : null;
+        gone.set(c, !!was && !!effectiveRole(String(req.user!._id), wsRole, { ...was, workspaceId: req.params.id }));
+      }
+      return raw.filter((l: any) => {
+        const c = collectionOf(l);
+        if (all) return true;
+        if (!c) return !unplaced(l);
+        return canSee(c);
+      });
+    };
+    // R5-ACTIVITY-PAGING: hidden entries are dropped before the page is cut, so a page is full while more exist
+    // and `skip` counts the entries the caller sees. Owners see every row: the database does the paging.
+    let logs: any[] = [];
+    if (all) logs = await AuditLogRepository.list({ targetId: req.params.id }, limit, skip);
+    else {
+      const batch = Math.max(limit, 100);
+      for (let offset = 0, round = 0; logs.length < skip + limit && round < 50; round++) {
+        const raw = await AuditLogRepository.list({ targetId: req.params.id }, batch, offset);
+        logs.push(...await seenIn(raw as any[]));
+        offset += raw.length;
+        if (raw.length < batch) break;
+      }
+      logs = logs.slice(skip, skip + limit);
     }
-    const logs = raw.filter((l: any) => {
-      const c = collectionOf(l);
-      if (all) return true;
-      if (!c) return !unplaced(l);
-      return visible.names.has(c) ? visible.can(c) : !!gone.get(c);
-    });
+    // R5-ACTIVITY-DETACHED-LEAK: the collections an environment was taken off are named only if the caller can open them.
+    if (!all) {
+      logs = logs.map((l: any) => {
+        const from = l.details && typeof l.details === 'object' ? l.details.detachedFrom : null;
+        return Array.isArray(from) ? { ...l, details: { ...l.details, detachedFrom: from.filter((c: any) => canSee(String(c))) } } : l;
+      });
+    }
     // EXPLORE-R3-REMOVE-NAME: entries about another member (removed, role changed) name that member too.
     const targetOf = (l: any) => (l.details && typeof l.details === 'object' && l.details.targetUserId && String(l.details.targetUserId) !== String(l.userId) ? String(l.details.targetUserId) : null);
     const userIds = [...new Set([...logs.map(l => String(l.userId)), ...logs.map(targetOf).filter((id): id is string => !!id)])];
