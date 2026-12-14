@@ -264,3 +264,9 @@ export const updateCollectionPersonSchema = z.object({
   // null: out of the list (Remove access / Back to workspace role).
   role: listedRole.nullable(),
 }).strict().refine((b) => !!b.userId !== !!b.email, { message: 'userId or email required' });
+
+// Environments attached to a collection (collection-environment-spec): the whole ordered list, default first, max 10.
+export const MAX_COLLECTION_ENVIRONMENTS = 10;
+export const setCollectionEnvironmentsSchema = z.object({
+  environmentIds: z.array(z.string().min(1).max(36)).max(MAX_COLLECTION_ENVIRONMENTS, `Up to ${MAX_COLLECTION_ENVIRONMENTS} environments per collection`),
+}).strict();

@@ -8,11 +8,13 @@ import { filePart, binaryBody, fileProblem } from './fileBody';
 import { useAuthStore } from '../store/authStore';
 import { attachFile, savedHash, hasFile, useFileStore, fileBytes, byteCacheKeys, BYTE_CACHE_MAX } from '../store/fileStore';
 import { objectToJson, detectState, bodyIndent, type ObjectToJsonResult } from './objectToJson';
-import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes, matchRemoteExtras, remoteFileName } from './wsdlBundle';
+import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes, matchRemoteExtras, remoteFileName, nameForImport } from './wsdlBundle';
 import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker';
 import { decodeResponseText } from '../transport/browser';
-import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml, xmlWellFormedProblem } from '../validation/soap';
+import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml, xmlWellFormedProblem, soapFaultSummary } from '../validation/soap';
 import { chipOf } from '../validation/store';
+import { insertInBody } from './bodyInsert';
+import { useRequestStore } from '../store/requestStore';
 
 describe('cleanSettings', () => {
   it('saves connection passwords and tokens with the request', () => {
@@ -328,6 +330,25 @@ describe('WSDL bundle collection (pure parts)', () => {
       ['service.wsdl', undefined], ['real-wcf-wsdl0.wsdl', 'http://wcf.test/Service.svc?wsdl=wsdl0'],
       ...[0, 1, 2, 3].map((n) => [`real-wcf-xsd${n}.xsd`, `http://wcf.test/Service.svc?xsd=xsd${n}`]),
     ]);
+  });
+
+  // WCF-PICK-FILE: a file the user picks for one missing import (any name) is added under the name that import matches.
+  it('a file chosen by hand for a missing import is matched to that import, whatever its own name', async () => {
+    const X = 'xmlns:xs="http://www.w3.org/2001/XMLSchema"';
+    const W = 'xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"';
+    const main = `<wsdl:definitions ${W} ${X}><wsdl:import location="http://wcf.test/Service.svc?wsdl=wsdl0"/><wsdl:types><xs:schema><xs:include schemaLocation="sub/types.xsd"/><xs:import schemaLocation="http://other.test/a/common.xsd"/></xs:schema></wsdl:types></wsdl:definitions>`;
+    const picked = (loc: string, content: string) => ({ name: nameForImport(loc), content });
+    expect(nameForImport('http://wcf.test/Service.svc?wsdl=wsdl0')).toBe('wsdl0.wsdl');
+    expect(nameForImport('http://other.test/a/common.xsd?x=1')).toBe('common.xsd');
+    expect(nameForImport('sub/types.xsd')).toBe('types.xsd');
+    const extras = [picked('http://wcf.test/Service.svc?wsdl=wsdl0', `<wsdl:definitions ${W}/>`), picked('sub/types.xsd', `<xs:schema ${X}/>`), picked('http://other.test/a/common.xsd', `<xs:schema ${X}/>`)];
+    const plan = planWsdlBundle({ content: main }, extras);
+    expect(plan.rows).toEqual([{ location: 'sub/types.xsd', extra: 'types.xsd' }]);
+    expect(plan.unused).toEqual([]);
+    expect(matchRemoteExtras(plan.remote, extras)).toEqual(new Map([['http://wcf.test/Service.svc?wsdl=wsdl0', 'wsdl0.wsdl'], ['http://other.test/a/common.xsd', 'common.xsd']]));
+    const out = await collectWsdlBundle({ text: main, extras, fetchText: async (u) => { throw new Error(`fetched ${u}`); } });
+    expect(out.missing).toEqual([]);
+    expect(out.remote).toEqual([]);
   });
 
   // WSDL-M5: one unreachable import (often a W3C/OASIS schema from an intranet) failed the whole URL import.
@@ -1384,5 +1405,43 @@ describe('descriptions: the safe Markdown renderer', () => {
     expect(descriptionSummary('\n```\ncode\n```\n## **Create** an `order` for [the shop](https://acme.test)')).toBe('Create an order for the shop');
     expect(descriptionSummary('- uses user_id')).toBe('uses user_id');
     expect(descriptionSummary('')).toBe('');
+  });
+});
+
+describe('SOAP-FAULT-SUMMARY: the one-line summary of a SOAP Fault response', () => {
+  it('SOAP 1.1: faultcode, faultstring and the first line of detail', () => {
+    const xml = `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault><faultcode>s:Client</faultcode><faultstring xml:lang="en">Invalid user id</faultstring><detail><e:Err xmlns:e="urn:e">
+      id must be positive
+      (got -1)</e:Err></detail></s:Fault></s:Body></s:Envelope>`;
+    expect(soapFaultSummary(xml)).toBe('SOAP Fault · s:Client: Invalid user id · id must be positive');
+  });
+  it('SOAP 1.2: Code/Value and Reason/Text; no detail', () => {
+    const xml = `<?xml version="1.0"?><env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope"><env:Body><env:Fault><env:Code><env:Value>env:Sender</env:Value><env:Subcode><env:Value>m:Bad</env:Value></env:Subcode></env:Code><env:Reason><env:Text xml:lang="en">Bad request</env:Text></env:Reason></env:Fault></env:Body></env:Envelope>`;
+    expect(soapFaultSummary(xml)).toBe('SOAP Fault · env:Sender: Bad request');
+  });
+  it('not a Fault, not XML, or a Fault outside an envelope: nothing', () => {
+    expect(soapFaultSummary('<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><R/></s:Body></s:Envelope>')).toBeNull();
+    expect(soapFaultSummary('{"faultcode":"x"}')).toBeNull();
+    expect(soapFaultSummary('<Fault><faultcode>x</faultcode></Fault>')).toBeNull();
+    expect(soapFaultSummary('<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault>')).toBeNull();
+  });
+});
+
+describe('SOAP-INSERT-FILE: Insert file with no caret goes inside the Body, never after the root element', () => {
+  const env = (p: string) => `<?xml version="1.0"?>\n<${p}:Envelope xmlns:${p}="http://schemas.xmlsoap.org/soap/envelope/">\n  <${p}:Body>\n    <GetUser/>\n  </${p}:Body>\n</${p}:Envelope>\n`;
+  const put = (raw: string) => {
+    useRequestStore.setState({ activeTabId: 'soap-ins', tabs: [], activeRequest: { name: 'x', body: { mode: 'raw', raw } } as any });
+    insertInBody('{{temp.frag}}');
+    return (useRequestStore.getState().activeRequest as any).body.raw as string;
+  };
+  it.each(['soapenv', 'soap', 's12'])('a %s: body gets it before its closing Body tag', (p) => {
+    const out = put(env(p));
+    expect(out).toContain(`{{temp.frag}}</${p}:Body>`);
+    expect(out.trimEnd().endsWith(`</${p}:Envelope>`)).toBe(true);
+    expect(xmlWellFormedProblem(out)).toBeFalsy();
+  });
+  it('plain XML (no Body): before the root closing tag; other text: at the end', () => {
+    expect(put('<a>\n  <b/>\n</a>')).toBe('<a>\n  <b/>\n{{temp.frag}}</a>');
+    expect(put('hello ')).toBe('hello {{temp.frag}}');
   });
 });

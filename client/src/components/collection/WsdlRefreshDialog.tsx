@@ -91,7 +91,7 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
   const [diffOpen, setDiffOpen] = useState<Record<string, boolean>>({});
   const [skip, setSkip] = useState<Set<string>>(new Set());
   const [confirmed, setConfirmed] = useState<Set<string>>(new Set());
-  const [opts, setOpts] = useState<Options>({ keepValues: true, keepHeaders: true, createNew: true, endpoints: true, removed: 'delete', backup: true });
+  const [opts, setOpts] = useState<Options>({ keepValues: true, keepHeaders: true, createNew: true, endpoints: true, removed: 'mark', backup: true });
   const [result, setResult] = useState<ReturnType<typeof planOf> & { removedMode: Options['removed']; backupName?: string } | null>(null);
   useEscape(() => { if (!busy) onClose(); });
 
@@ -352,13 +352,14 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
                   <input type="checkbox" data-testid={`wsdl-refresh-opt-${id}`} checked={!!opts[k]} onChange={(e) => setOpts((o) => ({ ...o, [k]: e.target.checked }))} />{label}
                 </label>
               ))}
-              <label className="inline-flex items-center gap-2">Requests of removed operations:
+              {/* SOAP-REFRESH-DEFAULT: requests of removed operations are kept and marked unless the user picks Delete; no removed ones, no choice. */}
+              {plan.removed > 0 && <label className="inline-flex items-center gap-2">Requests of removed operations:
                 <select data-testid="wsdl-refresh-opt-removed" value={opts.removed} onChange={(e) => setOpts((o) => ({ ...o, removed: e.target.value as Options['removed'] }))} className="h-7 px-1 rounded border border-border bg-background">
-                  <option value="delete">Delete</option><option value="mark">Keep, mark “Not in WSDL”</option><option value="obsolete">Move to “Obsolete” folder</option>
+                  <option value="mark">Keep, mark “Not in WSDL”</option><option value="obsolete">Move to “Obsolete” folder</option><option value="delete">Delete</option>
                 </select>
-              </label>
-              {opts.removed === 'delete' && plan.removed > plan.protected && <p className="text-danger inline-flex items-center gap-1.5"><TriangleAlert size={14} aria-hidden="true" />Deleted requests and their saved responses cannot be restored.</p>}
-              {opts.removed === 'delete' && plan.protected > 0 && <p className="text-text-muted">{plural(plan.protected, 'request')} with edits, scripts or saved responses {plan.protected === 1 ? 'is' : 'are'} kept and marked “Not in WSDL” unless you check “Delete it anyway”.</p>}
+              </label>}
+              {plan.removed > 0 && opts.removed === 'delete' && plan.removed > plan.protected && <p className="text-danger inline-flex items-center gap-1.5"><TriangleAlert size={14} aria-hidden="true" />Deleted requests and their saved responses cannot be restored.</p>}
+              {plan.removed > 0 && opts.removed === 'delete' && plan.protected > 0 && <p className="text-text-muted">{plural(plan.protected, 'request')} with edits, scripts or saved responses {plan.protected === 1 ? 'is' : 'are'} kept and marked “Not in WSDL” unless you check “Delete it anyway”.</p>}
             </section>
           </div>
           {errorBox}

@@ -23,7 +23,7 @@ import { logAudit, withDbLock, FOLDER_MOVE_LOCK_ID } from '../repositories/Audit
 export type UserRole = 'viewer' | 'editor' | 'owner';
 import { emitToWorkspace, emitToUser } from '../socketUtils';
 import { SqlFolder } from '../db/sql-models';
-import { accessRow, atLeast, collectionRoom, emitCollection, viewOfCollection, movedAwayRoom, visibleCollections, effectiveRole, emitToCollection, forClient, isListed, memberAccess, peopleOf, roleOnCollection, type AccessCollection, type AccessEntry, type CollectionRole } from '../utils/collectionAccess';
+import { accessRow, atLeast, collectionRoom, emitCollection, viewOfCollection, movedAwayRoom, visibleCollections, effectiveRole, emitToCollection, forClient, isListed, memberAccess, peopleOf, roleOnCollection, trackLimitedEnvironments, readableEnvironmentIds, type AccessCollection, type AccessEntry, type CollectionRole } from '../utils/collectionAccess';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
 import { workspaceIdCache } from '../utils/cache';
 import { TrashRepository } from '../repositories/TrashRepository';
@@ -218,7 +218,7 @@ router.post('/workspaces/:workspaceId/collections', validate(schemas.createColle
   const { name, description, variables, preRequestScript, testScript, copyAccessFrom } = req.body;
   if (!name) return res.status(400).json({ message: 'name required' });
   // R4-DUP-ACCESS: a duplicate keeps who can open the original, so its content reaches no one new.
-  let copied: { access?: 'everyone' | 'listed'; roles?: AccessEntry[] } = {};
+  let copied: { access?: 'everyone' | 'listed'; roles?: AccessEntry[]; environmentIds?: string[] } = {};
   if (copyAccessFrom) {
     const from = await accessRow(String(copyAccessFrom));
     if (!from || String(from.workspaceId) !== String(req.params.workspaceId) || !(await roleOnCollection(req.user, from))) {
@@ -227,6 +227,8 @@ router.post('/workspaces/:workspaceId/collections', validate(schemas.createColle
     const me = String(req.user!._id);
     // The person duplicating it fills the copy, so they edit it.
     copied = { access: isListed(from) ? 'listed' : 'everyone', roles: peopleOf(from).map((e) => (e.userId === me ? { ...e, role: 'editor' as const } : e)) };
+    // The same people open it, so it keeps the same environments (collection-environment-spec: Duplicate keeps the links).
+    copied.environmentIds = (await CollectionRepository.findById(String(copyAccessFrom)))?.environmentIds ?? [];
   }
   const order = await CollectionRepository.countByWorkspace(req.params.workspaceId);
   const collection = await CollectionRepository.create({ workspaceId: req.params.workspaceId, name, description, variables, preRequestScript, testScript, order, createdBy: String(req.user!._id), ...copied });
@@ -308,9 +310,42 @@ router.put('/collections/:id', validate(schemas.updateCollectionSchema), checkPe
   return res.json(collection && forClient(collection, (req as any).collectionRole));
 });
 
+// ── Environments attached to a collection (docs/plans/collection-environment-spec.md) ──
+// The whole ordered list (default first) is set at once: attach, detach and Make default all come here. Only a
+// workspace owner or editor with Can edit on the collection changes it (owner decision Q4); everyone who can open the
+// collection reads it (it travels as `environmentIds` with the collection).
+router.put('/collections/:id/environments', validate(schemas.setCollectionEnvironmentsSchema), checkPermission('collection', 'editor'), async (req: AuthRequest, res: Response) => {
+  const wsId = String((req as any).resolvedWorkspaceId);
+  if (!req.user!.isSuperAdmin && !canSave(await getUserWorkspaceRole(String(req.user!._id), wsId))) {
+    return res.status(403).json({ message: 'Only workspace editors who can edit this collection can change this.' });
+  }
+  const ids = [...new Set(req.body.environmentIds as string[])];
+  const { SqlEnvironment } = await import('../db/sql-models');
+  const found = ids.length ? await SqlEnvironment.findAll({ where: { id: ids, workspaceId: wsId }, attributes: ['id', 'name'], raw: true }) as any[] : [];
+  // Another workspace's environment looks like one that does not exist.
+  if (found.length !== ids.length) return res.status(404).json({ message: 'Environment not found' });
+  const before = await CollectionRepository.findById(req.params.id);
+  if (!before) return res.status(404).json({ message: 'Collection not found' });
+  const after = await trackLimitedEnvironments(wsId);
+  const collection = (await CollectionRepository.update(req.params.id, { environmentIds: ids }))!;
+  const attached = ids.filter((id) => !before.environmentIds.includes(id));
+  const detached = before.environmentIds.filter((id) => !ids.includes(id));
+  const nameOf = new Map(found.map((e) => [String(e.id), e.name]));
+  auditChange(req, wsId, 'collection.environments', {
+    collectionId: collection._id, name: collection.name,
+    ...(attached.length ? { attached: attached.map((id) => nameOf.get(id)) } : {}),
+    ...(detached.length ? { detached: detached.length } : {}),
+    ...(!attached.length && !detached.length ? { default: nameOf.get(ids[0]) ?? null } : {}),
+  });
+  await emitCollection(wsId, collection, 'collection:updated');
+  await after({ reason: attached.length ? 'attached' : 'detached', collectionId: collection._id, collectionName: collection.name });
+  return res.json(forClient(viewOfCollection(collection, (req as any).collectionRole), (req as any).collectionRole));
+});
+
 router.delete('/collections/:id', checkPermission('collection', 'editor'), async (req: AuthRequest, res: Response) => {
   // Who may hear about it is decided before it goes (its access row goes with it).
   const room = await roomOf(req);
+  const envsAfter = await trackLimitedEnvironments(String((req as any).resolvedWorkspaceId));
   // Folders, requests, share links and fork bookkeeping go with it.
   const detachedForks = (await TrashRepository.moveToTrash('collection', req.params.id, String(req.user!._id)))?.detached ?? [];
   workspaceIdCache.delete(`collection:${req.params.id}`);
@@ -318,6 +353,8 @@ router.delete('/collections/:id', checkPermission('collection', 'editor'), async
   if (detachedForks.length) await (await import('./forks')).announceForksDetached(detachedForks, 'source-deleted');
   logAudit(String(req.user!._id), 'collection.delete', { targetType: 'Workspace', targetId: String((req as any).resolvedWorkspaceId), details: { collectionId: req.params.id } });
   room.emit('collection:deleted', req.params.id);
+  // Limited members who had an environment only through it lose that environment.
+  await envsAfter({ reason: 'access' });
   return res.json({ message: 'Collection deleted' });
 });
 
@@ -969,10 +1006,13 @@ function folderChain(folders: Awaited<ReturnType<typeof FolderRepository.findByC
 }
 
 /** Every {{name}} some scope defines (or a script of these requests sets). */
-async function definedVariables(workspaceId: string, userId: string, collectionVars: any[], requests: { preRequestScript: string; testScript: string }[]) {
-  const [environments, global, profile] = await Promise.all([
+async function definedVariables(req: AuthRequest, workspaceId: string, userId: string, collectionVars: any[], requests: { preRequestScript: string; testScript: string }[]) {
+  const [all, global, profile, readable] = await Promise.all([
     EnvironmentRepository.findByWorkspace(workspaceId), EnvironmentRepository.findGlobal(workspaceId), SqlUserProfileVariable.findOne({ where: { userId } }),
+    readableEnvironmentIds(req.user, workspaceId),
   ]);
+  // Only the environments the caller reads (a limited member: the attached ones).
+  const environments = all.filter((e) => readable === 'all' || !!readable?.has(String(e._id)));
   let personal: any[] = [];
   try { personal = JSON.parse((profile as any)?.variables || '[]'); } catch { /* unreadable: no personal names */ }
   const names = new Set<string>([collectionVars, global?.variables, personal, ...environments.map((e) => e.variables)].flatMap((list) => (list ?? []).map((v: any) => String(v.key))));
@@ -1010,7 +1050,7 @@ router.post('/collections/:id/find-replace/preview', validate(schemas.findReplac
   } catch (e) { return sendFindReplaceError(res, e); }
 
   const inserted = insertedVariables(op);
-  const defined = inserted.length ? await definedVariables(String((req as any).resolvedWorkspaceId), userId, collection.variables, requests) : new Set<string>();
+  const defined = inserted.length ? await definedVariables(req, String((req as any).resolvedWorkspaceId), userId, collection.variables, requests) : new Set<string>();
   const undefinedVariables = inserted.filter((n) => !defined.has(n));
   const dirty = new Set<string>(req.body.dirtyRequestIds ?? []);
   const totals = { matches: 0, requests: 0, unchanged: 0, scope: requests.length };
@@ -1337,6 +1377,7 @@ async function saveAccess(req: AuthRequest, before: AccessCollection, patch: { a
   const id = String(before._id ?? before.id);
   const wsId = before.workspaceId;
   const { SqlCollection } = await import('../db/sql-models');
+  const envsAfter = await trackLimitedEnvironments(String(wsId));
   await SqlCollection.update({ ...(patch.access ? { access: patch.access } : {}), ...(patch.roles ? { roles: JSON.stringify(patch.roles) } : {}) }, { where: { id } });
   const after = (await accessRow(id))!;
   const [was, now] = await Promise.all([memberAccess(wsId, before), memberAccess(wsId, after)]);
@@ -1348,6 +1389,8 @@ async function saveAccess(req: AuthRequest, before: AccessCollection, patch: { a
   }
   const full = await CollectionRepository.findById(id);
   if (full) await emitCollection(wsId, full, 'collection:updated');
+  // A limited member given or refused this collection gains or loses the environments attached to it.
+  await envsAfter({ reason: 'access', collectionId: id });
   logAudit(String(req.user!._id), 'collection.access_change', {
     targetType: 'Workspace', targetId: String(wsId),
     details: { collectionId: id, name: after.name, ...(patch.access && patch.access !== (isListed(before) ? 'listed' : 'everyone') ? { access: { from: isListed(before) ? 'listed' : 'everyone', to: patch.access } } : {}), ...details },

@@ -1306,6 +1306,30 @@ ${body}
       expect(hits).toEqual([]);
     });
 
+    // WCF-PICK-FILE: an import no added file matches offers "Choose file…" on its row; the chosen file (any name) is its file.
+    test('a missing import takes a file chosen by hand on its row, whatever the file is called, and imports', async ({ page }) => {
+      const hits = await serve(page, {});
+      await openWsdl(page, 'wsdl_pick_file');
+      await page.getByTestId('import-wsdl-file').setInputFiles({ name: 'main.wsdl', mimeType: 'text/xml', buffer: Buffer.from(dwsdl({ imports: WCF_IMPORT, types: IMPORT_A('a.xsd') })) });
+      const item = page.getByTestId('import-wsdl-remote').getByTestId('import-wsdl-remote-item');
+      await expect(item).toContainText('Missing');
+      await item.getByTestId('import-wsdl-pick-file').click();
+      await page.getByTestId('import-wsdl-pick-file-input').setInputFiles({ name: 'downloaded (1).xml', mimeType: 'text/xml', buffer: Buffer.from('<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" targetNamespace="urn:a"/>') });
+      await expect(item).toContainText('Added');
+      await expect(item.getByTestId('import-wsdl-pick-file')).toHaveCount(0);
+      const rel = page.getByTestId('import-wsdl-missing').getByTestId('import-wsdl-missing-item');
+      for (const [name, body] of [['a.xsd', A_XSD('b.xsd')], ['b.xsd', B_XSD('c.xsd')], ['c.xsd', C_XSD]]) {
+        const row = rel.filter({ hasText: name });
+        await row.getByTestId('import-wsdl-pick-file').click();
+        await page.getByTestId('import-wsdl-pick-file-input').setInputFiles({ name: `copy of ${name}.txt`, mimeType: 'text/xml', buffer: Buffer.from(body) });
+        await expect(row).toContainText('Added');
+      }
+      await expect(page.getByTestId('import-wsdl-extra')).toHaveCount(0);
+      await page.getByTestId('import-submit').click();
+      await expectToast(page, 'success', 'Imported “Deep”');
+      expect(hits).toEqual([]);
+    });
+
     // EXPLORE-R3-WSDL-6: pasted text was called "service.wsdl"; a URL answering JSON was "anything is not well-formed
     // XML"; the parser's 0-based "Line: 0" was shown as is.
     test('import errors name the source as the user gave it: the pasted text, a URL that returned JSON, 1-based lines', async ({ page }) => {
@@ -2255,7 +2279,11 @@ ${body}
       // UX P3: code shows the characters as typed (no --> / <= ligatures).
       expect(await editedRow.locator('pre').first().evaluate((el) => getComputedStyle(el).fontVariantLigatures)).toBe('none');
       const opts = dlg.getByTestId('wsdl-refresh-options');
-      await expect(opts.getByTestId('wsdl-refresh-opt-removed')).toHaveValue('delete');
+      // SOAP-REFRESH-DEFAULT: requests of removed operations are kept and marked unless Delete is picked.
+      await expect(opts.getByTestId('wsdl-refresh-opt-removed')).toHaveValue('mark');
+      await expect(opts).not.toContainText('cannot be restored');
+      await expect(dlg.getByTestId('wsdl-refresh-summary-line')).toContainText('1 marked “Not in WSDL”');
+      await opts.getByTestId('wsdl-refresh-opt-removed').selectOption('delete');
       await expect(opts).toContainText('cannot be restored');
       await expect(opts.getByTestId('wsdl-refresh-opt-keep-values')).toBeChecked();
       await expect(opts.getByTestId('wsdl-refresh-opt-backup')).toBeChecked();
@@ -2362,6 +2390,20 @@ ${body}
       await expect(dlg.getByTestId('wsdl-refresh-error')).toContainText('changed since this review');
       await expect(dlg.getByTestId('wsdl-refresh-error')).toContainText('Nothing was changed');
       await expect(dlg.getByTestId('wsdl-refresh-result')).toHaveCount(0);
+    });
+
+    test('UI: SOAP-REFRESH-DEFAULT no removed operations: no choice about them', async ({ page }) => {
+      await seedUi(page, 'wsdl_refresh_none_removed');
+      await page.getByTestId('node-RefreshSvc').click({ button: 'right' });
+      await page.getByTestId('context-menu-refresh-wsdl').click();
+      const dlg = page.getByTestId('wsdl-refresh-dialog');
+      await dlg.getByTestId('wsdl-refresh-mode-paste').check();
+      await dlg.getByTestId('wsdl-refresh-paste').fill(refreshWsdl({ ...V2, legacy: true }));
+      await dlg.getByTestId('wsdl-refresh-check').click();
+      await expect(dlg.getByTestId('wsdl-refresh-filter-removed')).toContainText('0');
+      await expect(dlg.getByTestId('wsdl-refresh-options')).toBeVisible();
+      await expect(dlg.getByTestId('wsdl-refresh-opt-removed')).toHaveCount(0);
+      await expect(dlg.getByTestId('wsdl-refresh-options')).not.toContainText('removed operations');
     });
 
     test('UI: paste a WSDL from the WSDL tab of the collection; errors change nothing, the same WSDL is up to date; the Body link refreshes too @electron', async ({ page }) => {

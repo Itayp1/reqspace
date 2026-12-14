@@ -74,6 +74,15 @@ export const remoteFileName = (u: string): string => {
   try { return basenameOf(new URL(u).pathname); } catch { return basenameOf(u); }
 };
 
+/**
+ * WCF-PICK-FILE: the name a file the user chose by hand for one import is added under, so the matching above takes it for
+ * that import: a WCF import by its query (Service.svc?xsd=xsd2 -> xsd2.xsd), any other by its file name.
+ */
+export const nameForImport = (loc: string): string => {
+  const q = isHttp(loc) ? queryKey(loc) : null;
+  return q ? `${q.key}.${q.ext}` : isHttp(loc) ? remoteFileName(loc) : basenameOf(loc);
+};
+
 /** The added file (not in `taken`) that stands for an absolute import: by the query (WCF), else by the file name. */
 function remoteExtraFor<E extends { name: string }>(u: string, extras: E[], taken: Set<string>): E | undefined {
   const free = extras.filter((e) => !taken.has(e.name));

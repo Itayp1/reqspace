@@ -4,6 +4,7 @@ import { GitFork, X } from 'lucide-react';
 import api from '../../api/axios';
 import { useAuthStore } from '../../store/authStore';
 import { useToastStore } from '../../store/toastStore';
+import { useCollectionStore } from '../../store/collectionStore';
 
 interface Props {
   collectionId: string;
@@ -21,6 +22,10 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
   const [forkName, setForkName] = useState(`${collectionName} (Fork)`);
   const [environments, setEnvironments] = useState<{ _id: string; name: string }[]>([]);
   const [copyEnvId, setCopyEnvId] = useState('');
+  // The collection's attached environments: one checkbox each, all checked; the copies are attached to the fork.
+  const attachedIds = useCollectionStore(s => s.collections.find(c => c._id === collectionId)?.environmentIds) ?? [];
+  const attached = attachedIds.map(id => environments.find(e => e._id === id)).filter((e): e is { _id: string; name: string } => !!e);
+  const [skipEnvs, setSkipEnvs] = useState<Set<string>>(new Set());
   const [copyVars, setCopyVars] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -50,7 +55,9 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
       const res = await api.post(`/collections/${collectionId}/fork`, {
         targetWorkspaceId: personalWorkspace._id,
         name: forkName.trim(),
-        copyEnvironmentId: copyEnvId || undefined,
+        ...(attached.length
+          ? { copyEnvironmentIds: attached.filter(e => !skipEnvs.has(e._id)).map(e => e._id) }
+          : { copyEnvironmentId: copyEnvId || undefined }),
         copyVariables: copyVars,
       });
       // SocketSync only joins the currently-active workspace's room, so a fork
@@ -123,6 +130,19 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
         </div>
 
         {/* Environment to copy */}
+        {attached.length > 0 ? (
+          <fieldset className="mb-4">
+            <legend className="block text-sm font-medium mb-1">Environments</legend>
+            {attached.map(env => (
+              <label key={env._id} className="flex items-center gap-2 text-sm cursor-pointer pointer-coarse:min-h-11">
+                <input type="checkbox" data-testid={`fork-env-${env.name}`} className="accent-primary" checked={!skipEnvs.has(env._id)}
+                  onChange={e => setSkipEnvs(prev => { const n = new Set(prev); if (e.target.checked) n.delete(env._id); else n.add(env._id); return n; })} />
+                Copy <bdi>{env.name}</bdi>
+              </label>
+            ))}
+            <p className="text-xs text-text-muted mt-1">The copies are attached to the fork. Secret values are copied only if you can see them.</p>
+          </fieldset>
+        ) : (
         <div className="mb-4">
           <label htmlFor="fork-env" className="block text-sm font-medium mb-1">Copy environment (optional)</label>
           <select
@@ -137,7 +157,9 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
               <option key={env._id} value={env._id}>{env.name}</option>
             ))}
           </select>
+          {attachedIds.length === 0 && <p data-testid="fork-no-envs" className="text-xs text-text-muted mt-1">No environments are attached to this collection.</p>}
         </div>
+        )}
 
         {/* Options */}
         <div className="mb-5 space-y-2">

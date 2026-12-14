@@ -1,5 +1,6 @@
-import { Transaction } from 'sequelize';
-import { SqlEnvironment, SqlGlobalEnvironment } from '../db/sql-models';
+import { Transaction, Op } from 'sequelize';
+import { SqlEnvironment, SqlGlobalEnvironment, SqlCollection } from '../db/sql-models';
+import { parseEnvironmentIds } from './CollectionRepository';
 import { v4 as uuidv4 } from 'uuid';
 import { getSequelize } from '../db/sequelize';
 import { FileRepository, fileLimit, ownerHashes, withoutVariableHashes } from './FileRepository';
@@ -108,11 +109,11 @@ export const EnvironmentRepository = {
 
   // Every write of an environment or Globals row goes through this repository: check -> write -> file references,
   // in one transaction.
-  async create(data: { workspaceId: string; name: string; variables?: IEnvVariable[]; createdBy: string }, on: EnvWriteOn = {}): Promise<IEnvironmentRecord> {
+  async create(data: { id?: string; workspaceId: string; name: string; variables?: IEnvVariable[]; createdBy: string }, on: EnvWriteOn = {}): Promise<IEnvironmentRecord> {
     return inTransaction(async (t) => {
       const carried = on.from ? await carryVariables(on.from, data.workspaceId, data.variables || [], t) : data.variables || [];
       const variables = await checkVariables(data.workspaceId, carried, t);
-      const made = envSql(await SqlEnvironment.create({ id: uuidv4(), ...data, variables: JSON.stringify(variables) }, { transaction: t }));
+      const made = envSql(await SqlEnvironment.create({ ...data, id: data.id ?? uuidv4(), variables: JSON.stringify(variables) }, { transaction: t }));
       if (ownerHashes('environment', variables).length) await FileRepository.setRefs(data.workspaceId, 'environment', made.id, variables, t);
       return made;
     }, on.transaction);
@@ -137,10 +138,23 @@ export const EnvironmentRepository = {
     });
   },
 
-  async delete(id: string): Promise<void> {
-    await inTransaction(async (t) => {
+  /** Deletes an environment and takes it off every collection it is attached to, in one transaction. Returns those collections' ids. */
+  async delete(id: string): Promise<string[]> {
+    return inTransaction(async (t) => {
+      const env = await SqlEnvironment.findByPk(id, { attributes: ['workspaceId'], raw: true, transaction: t }) as any;
+      const detached: string[] = [];
+      if (env) {
+        const rows = await SqlCollection.findAll({ where: { workspaceId: env.workspaceId, environmentIds: { [Op.like]: `%${id}%` } }, attributes: ['id', 'environmentIds'], raw: true, transaction: t }) as any[];
+        for (const r of rows) {
+          const list = parseEnvironmentIds(r.environmentIds);
+          if (!list.includes(id)) continue;
+          await SqlCollection.update({ environmentIds: JSON.stringify(list.filter((x) => x !== id)) }, { where: { id: r.id }, transaction: t });
+          detached.push(String(r.id));
+        }
+      }
       await SqlEnvironment.destroy({ where: { id }, transaction: t });
       await FileRepository.setRefs('', 'environment', id, [], t);
+      return detached;
     });
   },
 

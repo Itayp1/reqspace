@@ -134,11 +134,32 @@ router.get('/:id/activity', requireWorkspaceRole('viewer'), async (req: AuthRequ
     const gone = new Map<string, boolean>();
     let bin: any[] | null = null;
     // R4-ACTIVITY-COPY: an entry's collection; an older trash.restore of a collection names it only as its item.
+    // ACTIVITY-OLD-RESTORE: an older trash.restore of a request or folder names only the item; its collection is
+    // looked up (live, or in the bin). One that cannot be placed stays hidden from non-owners (fail closed).
+    const itemCollection = new Map<string, string | null>();
+    const oldRestore = (l: any) => {
+      const d = l.details && typeof l.details === 'object' ? l.details : null;
+      return !!d && l.action === 'trash.restore' && !d.collectionId && (d.itemType === 'request' || d.itemType === 'folder') ? d : null;
+    };
+    if (!all) {
+      for (const l of raw as any[]) {
+        const d = oldRestore(l);
+        if (!d || !d.itemId || itemCollection.has(String(d.itemId))) continue;
+        const id = String(d.itemId);
+        const live: any = isValidId(id) ? await (d.itemType === 'request' ? SqlRequest.findByPk(id, { attributes: ['collectionId'], raw: true }) : SqlFolder.findByPk(id, { attributes: ['collectionId'], raw: true })) : null;
+        if (live?.collectionId) { itemCollection.set(id, String(live.collectionId)); continue; }
+        bin ??= await TrashRepository.list(req.params.id);
+        const e = bin.find((x) => x.itemType === d.itemType && String(x.itemId) === id);
+        itemCollection.set(id, e?.collectionId ? String(e.collectionId) : null);
+      }
+    }
     const collectionOf = (l: any): string | null => {
       const d = l.details && typeof l.details === 'object' ? l.details : null;
       if (d?.collectionId) return String(d.collectionId);
+      if (oldRestore(l)) return itemCollection.get(String(d.itemId)) ?? null;
       return d && d.itemType === 'collection' && d.itemId ? String(d.itemId) : null;
     };
+    const unplaced = (l: any) => !!oldRestore(l) && !collectionOf(l);
     for (const l of raw as any[]) {
       const c = collectionOf(l);
       if (all || !c || visible.names.has(c) || gone.has(c)) continue;
@@ -149,7 +170,9 @@ router.get('/:id/activity', requireWorkspaceRole('viewer'), async (req: AuthRequ
     }
     const logs = raw.filter((l: any) => {
       const c = collectionOf(l);
-      return all || !c || (visible.names.has(c) ? visible.can(c) : !!gone.get(c));
+      if (all) return true;
+      if (!c) return !unplaced(l);
+      return visible.names.has(c) ? visible.can(c) : !!gone.get(c);
     });
     // EXPLORE-R3-REMOVE-NAME: entries about another member (removed, role changed) name that member too.
     const targetOf = (l: any) => (l.details && typeof l.details === 'object' && l.details.targetUserId && String(l.details.targetUserId) !== String(l.userId) ? String(l.details.targetUserId) : null);
@@ -250,8 +273,10 @@ router.post('/:id/duplicate', validate(schemas.duplicateWorkspaceSchema), requir
     // Rows are built first (ids are ours) and written in one transaction: all or nothing.
     const globals = includeEnvironments ? await EnvironmentRepository.findGlobal(req.params.id) : null;
     const envRows = includeEnvironments
-      ? (await EnvironmentRepository.findByWorkspace(req.params.id)).map((e) => ({ workspaceId: copyId, name: e.name, variables: scrub(e.variables), createdBy: userId }))
+      ? (await EnvironmentRepository.findByWorkspace(req.params.id)).map((e) => ({ id: uuidv4(), from: String(e._id), workspaceId: copyId, name: e.name, variables: scrub(e.variables), createdBy: userId }))
       : [];
+    // The copies of the environments stay attached to the copies of the collections.
+    const envCopy = new Map(envRows.map((e) => [e.from, e.id]));
     const colRows: any[] = [], folderRows: any[] = [], reqRows: any[] = [];
     if (includeCollections) {
       for (const c of await CollectionRepository.findByWorkspace(req.params.id)) {
@@ -262,6 +287,7 @@ router.post('/:id/duplicate', validate(schemas.duplicateWorkspaceSchema), requir
           roles: JSON.stringify(includeMembers ? (c.roles || []).filter((r: any) => memberIds.has(String(r.userId))) : []),
           // Who can open it comes along with the people list; without members the copy is open to everyone (its owner).
           access: includeMembers && c.access === 'listed' ? 'listed' : 'everyone',
+          environmentIds: JSON.stringify((c.environmentIds ?? []).map((id) => envCopy.get(id)).filter(Boolean)),
           order: c.order ?? 0, createdBy: userId,
         });
         const folderIds = new Map<string, string>();
@@ -300,7 +326,7 @@ router.post('/:id/duplicate', validate(schemas.duplicateWorkspaceSchema), requir
       await writeWorkspaceMembers(copyId, members, t);
       // Through the repository, which copies the files of file variables along.
       await EnvironmentRepository.upsertGlobal(copyId, globals ? scrub(globals.variables) : [], undefined, { transaction: t, from: req.params.id });
-      for (const e of envRows) await EnvironmentRepository.create(e, { transaction: t, from: req.params.id });
+      for (const { from: _from, ...e } of envRows) await EnvironmentRepository.create(e, { transaction: t, from: req.params.id });
       await SqlCollection.bulkCreate(colRows, { transaction: t });
       await SqlFolder.bulkCreate(folderRows, { transaction: t });
       // Attached files come along; what does not fit the quota stays as a row marked not saved.

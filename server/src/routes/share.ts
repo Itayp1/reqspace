@@ -9,7 +9,7 @@ import { sealValue } from '../utils/fieldSecrets';
 import { EnvironmentRepository, type IEnvironmentRecord } from '../repositories/EnvironmentRepository';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { getUserWorkspaceRole, canSave } from '../middleware/rbac';
-import { atLeast, effectiveRole, emitCollection, emitToCollection, forClient, roleOnCollection } from '../utils/collectionAccess';
+import { atLeast, canReadEnvironment, effectiveRole, emitCollection, emitEnvironment, emitToCollection, forClient, roleOnCollection } from '../utils/collectionAccess';
 import { UserRepository } from '../repositories/UserRepository';
 import { RequestRepository, type IRequestRecord } from '../repositories/RequestRepository';
 import { CollectionRepository } from '../repositories/CollectionRepository';
@@ -806,7 +806,8 @@ router.get('/collection/:id/docs-export', authenticate, async (req: AuthRequest,
   let env: IEnvironmentRecord | null = null;
   if (typeof req.query.environmentId === 'string' && req.query.environmentId) {
     env = await EnvironmentRepository.findById(req.query.environmentId);
-    if (!env || String(env.workspaceId) !== String(collection.workspaceId)) return res.status(404).json({ message: 'Environment not found' });
+    // A limited member reads only the environments attached to the collections they can open (collection-environment-spec).
+    if (!env || String(env.workspaceId) !== String(collection.workspaceId) || !(await canReadEnvironment(req.user, env))) return res.status(404).json({ message: 'Environment not found' });
   }
   let rawFolders = await FolderRepository.findByCollection(String(collection.id));
   let rawRequests = await RequestRepository.findByCollection(String(collection.id));
@@ -914,7 +915,7 @@ router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, a
         variables: [{ key: servers.hostVariable, value: srv.address, initialValue: srv.address, enabled: true, type: 'default' }, ...others] as any,
       });
       environments.push({ id: env._id, name: env.name });
-      emitToWorkspace(workspaceId, 'environment:created', env);
+      await emitEnvironment(workspaceId, env._id, 'environment:created', env);
     }
   } else {
     // EXPLORE-R3-FORKVALUES: no servers: the values the link shares (baseUrl...) still come along, in one environment
@@ -924,7 +925,7 @@ router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, a
     if (values.length) {
       const env = await EnvironmentRepository.create({ workspaceId, name: String(found.link.label || collection.name), createdBy: userId, variables: values as any });
       environments.push({ id: env._id, name: env.name });
-      emitToWorkspace(workspaceId, 'environment:created', env);
+      await emitEnvironment(workspaceId, env._id, 'environment:created', env);
     }
   }
   logAudit(userId, 'collection.fork', { targetType: 'Workspace', targetId: String(workspaceId), details: { collectionId: collection._id, name: collection.name, requests: requests.length, via: 'share-link', environments: environments.map(e => e.name) } }).catch(() => {});

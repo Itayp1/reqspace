@@ -758,6 +758,7 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
   test('a valid output is "Valid" with the element it was checked against @electron', async ({ page }) => {
     await open(page, () => ({ body: OK }));
     await send(page);
+    await expect(page.getByTestId('response-soap-fault')).toHaveCount(0);
     await page.getByTestId('response-validate-btn').click();
     await expect(panel(page).getByTestId('validation-summary')).toContainText('Valid against GetQuoteResponse', { timeout: 30000 });
     await expect(chip(page)).toHaveText('Valid');
@@ -781,6 +782,8 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     let body = FAULT;
     await open(page, () => ({ status: 500, body }));
     await send(page);
+    // SOAP-FAULT-SUMMARY: a one-line summary above the body.
+    await expect(page.getByTestId('response-soap-fault')).toHaveText('SOAP Fault · soap:Server: No such symbol · 7');
     await page.getByTestId('response-validate-btn').click();
     await expect(chip(page)).toHaveText('Valid fault', { timeout: 30000 });
     body = env('<soap:Fault><faultcode>soap:Server</faultcode><faultstring>x</faultstring><detail><q:Other/></detail></soap:Fault>');

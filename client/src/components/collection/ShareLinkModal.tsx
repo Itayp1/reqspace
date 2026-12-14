@@ -46,9 +46,11 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
   const [showName, setShowName] = useState(true);
   const [requireCode, setRequireCode] = useState(true);
   const [ownCode, setOwnCode] = useState('');
-  const [mode, setMode] = useState<Mode>('none');
+  // The collection's attached environments (default first): the values start from its default (collection-environment-spec).
+  const attachedIds = useCollectionStore(s => s.collections.find(c => c._id === collectionId)?.environmentIds) ?? [];
+  const [mode, setMode] = useState<Mode>(() => (attachedIds.length ? 'environment' : 'none'));
   const [envs, setEnvs] = useState<any[]>([]);
-  const [envId, setEnvId] = useState('');
+  const [envId, setEnvId] = useState(() => attachedIds[0] ?? '');
   const [rows, setRows] = useState<Row[]>([]);
   const [newKey, setNewKey] = useState('');
   const [secretAsk, setSecretAsk] = useState<number | null>(null);
@@ -95,6 +97,13 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
   }, [mode, envs.length, workspaceId, servers.length]);
 
   const env = envs.find(e => (e._id || e.id) === envId);
+  const attachedEnvs = attachedIds.map(id => envs.find(e => (e._id || e.id) === id)).filter(Boolean);
+  const otherEnvs = envs.filter(e => !attachedIds.includes(e._id || e.id));
+  const envOptions = (label: (e: any) => string) => attachedEnvs.length ? <>
+    <optgroup label={`Attached to ${collectionName}`}>{attachedEnvs.map(e => <option key={e._id || e.id} value={e._id || e.id}>{label(e)}</option>)}</optgroup>
+    {otherEnvs.length > 0 && <optgroup label="Other environments">{otherEnvs.map(e => <option key={e._id || e.id} value={e._id || e.id}>{label(e)}</option>)}</optgroup>}
+  </> : envs.map(e => <option key={e._id || e.id} value={e._id || e.id}>{label(e)}</option>);
+  const sharedNames = env ? (env.variables || []).filter((v: any) => v.enabled !== false && v.key && !(v.type === 'secret' || v.isSecret)).map((v: any) => v.key) : [];
   useEffect(() => {
     if (mode === 'none') { setRows([]); return; }
     if (mode === 'custom') { setRows(r => r.filter(x => x.origin === 'own')); return; }
@@ -247,7 +256,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
 
         {!sharedLink && section === 'people' && (
           <div role="tabpanel" id="share-section" aria-labelledby="share-tab-people">{canEdit
-            ? <CollectionPeopleTab collectionId={collectionId} />
+            ? <CollectionPeopleTab collectionId={collectionId} onLeave={onClose} />
             : <p data-testid="share-people-viewonly" role="note" className="text-sm text-text-muted py-4">Only people who can edit “{collectionName}” see who has access.</p>}</div>
         )}
 
@@ -311,12 +320,15 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
                 ))}
               </div>
               {mode === 'environment' && (
-                <div className="mt-2">
+                <div className="mt-2" data-testid="share-values-env">
                   <label htmlFor="share-env" className="block text-xs text-text-muted mb-1">Environment</label>
                   <select id="share-env" data-testid="share-env-select" value={envId} onChange={e => setEnvId(e.target.value)} className={field}>
                     <option value="">Choose an environment…</option>
-                    {envs.map(e => <option key={e._id || e.id} value={e._id || e.id}>{e.name}</option>)}
+                    {envOptions(e => e.name)}
                   </select>
+                  {env && attachedIds.includes(envId) && <p data-testid="share-values-caption" className="text-xs text-text-muted mt-1">
+                    <bdi>{env.name}</bdi> is attached to <bdi>{collectionName}</bdi>.{sharedNames.length ? <> Shares <span className="font-mono" translate="no">{sharedNames.join(', ')}</span>.</> : ''} Secret values are never shared.
+                  </p>}
                   {prod && <p role="note" data-testid="share-prod-warning" className="text-xs text-delete mt-1">“{env.name}” looks like a production environment. Check each value before you share it.</p>}
                 </div>
               )}
@@ -361,7 +373,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
                           aria-invalid={!s.name.trim() || !namesDiffer} className={field + ' flex-1 min-w-[8rem]'} />
                         <select aria-label="Where the address comes from" data-testid={`dlg-server-src-${i}`} value={s.envId} onChange={ev => pickSource(i, ev.target.value)} className={field + ' flex-1 min-w-[10rem]'}>
                           <option value="">Type an address</option>
-                          {envs.map(x => <option key={x._id || x.id} value={x._id || x.id}>From environment: {x.name}</option>)}
+                          {envOptions(x => `From environment: ${x.name}`)}
                         </select>
                       </div>
                       <input aria-label="Address" data-testid={`dlg-server-value-${i}`} value={address} readOnly={!!s.envId} placeholder="https://api.example.com" autoComplete="off" spellCheck={false}

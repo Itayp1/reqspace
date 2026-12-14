@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>reqSpace prototype template</title>
+<!--
+  reqSpace PROTOTYPE TEMPLATE. The app look lives in proto/base.css + proto/base.js (rebuilt 2026-12-11 from the running
+  app with Playwright; tokens from client/src/index.css). This file holds ONLY the feature: keep it small.
+
+  How to use (see .claude/agents/uiux.md):
+    cp docs/plans/prototype-template.html docs/plans/<feature>-prototype.html
+    then Edit the FEATURE block below. Never rewrite the whole file, never copy base.css/base.js into it.
+  Extension points (all optional): SEED, STATES, VARIANTS + V(), protoExtra, afterRenderHooks, Object.assign(A, {...}),
+  and any render* function redefined here (renderBody, renderFileCell, renderEnvFooter, renderResponse, ...).
+  Public share page (/share/<token>): S.screen = 'share', data in S.share, hooks renderShare* (see proto/base.js).
+  Feature CSS goes in the <style> below. Single file for sharing: node scripts/proto-inline.mjs <prototype>.
+-->
+<link rel="stylesheet" href="proto/base.css">
+<style>
+/* collection-environment: feature CSS */
+.dialog.wide{width:720px}
+.gtabs{display:flex;border-bottom:1px solid var(--color-border);overflow-x:auto;margin:0 -20px;padding:0 12px}
+.gtabs button{border:0;background:none;padding:8px 12px;font-size:14px;font-weight:500;color:var(--color-text-muted);border-bottom:2px solid transparent;white-space:nowrap}
+.gtabs button.on{color:var(--color-primary-strong);border-bottom-color:var(--color-primary)}
+.cenv-row{flex:none;align-content:flex-start;display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--color-border);border-radius:6px;flex-wrap:wrap}
+.cenv-row .grow{flex:1}
+.cenv-row .cov{font-size:12px;color:var(--color-text-muted);width:100%;padding-left:22px}
+.cenv-row .cov.warn{color:var(--color-warning)}
+.tagd{font-size:11px;font-weight:600;padding:1px 6px;border-radius:9px;background:var(--color-info-subtle);color:var(--color-info)}
+.cenv-empty{border:1px dashed var(--color-border);border-radius:6px;padding:14px;display:flex;flex-direction:column;gap:4px;font-size:13px}
+.cenv-add{display:flex;gap:8px;flex-wrap:wrap}.cenv-add .sel{flex:1;min-width:180px}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px}
+.envhint{flex:none;align-content:flex-start;display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 16px 0;padding:6px 10px;border-radius:6px;background:var(--color-info-subtle);font-size:13px}
+.envhint .grow{flex:1}
+.envsel button.dot::after{content:'';width:7px;height:7px;border-radius:50%;background:var(--color-warning);margin-left:2px}
+.envfoot{margin-top:14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}
+.chipc{border:1px solid var(--color-border);border-radius:12px;padding:2px 10px;background:var(--color-background);font-size:13px}
+.notebox{font-size:13px;padding:8px 10px;border-radius:6px;background:var(--color-surface);border:1px solid var(--color-border)}
+.notebox.warn{background:var(--color-warning-subtle);border-color:transparent}
+.cli{background:var(--color-surface);border:1px solid var(--color-border);border-radius:6px;padding:8px;word-break:break-all}
+.radio-l{display:flex;gap:8px;align-items:flex-start}
+.app.phone .dialog.wide{width:100%}
+</style>
+</head>
+<body>
+<script src="proto/base.js"></script>
+<script>
+'use strict';
+/* ============================== FEATURE: attach environments to a collection ============================== */
+/* Spec: docs/plans/collection-environment-spec.md. A collection links to workspace environments (no copy).
+   Limited members (S.role 'viewer' + S.limited) see only environments attached to collections shared with them. */
+VARIANTS = [['A', 'Hint under the URL'], ['B', 'Dot on the env picker']];
+
+const baseSeed = SEED;
+SEED = () => {
+  const s = baseSeed();
+  s.collections[0].items[2].url = '{{baseUrl}}/orders/7?api_key={{apiKey}}';
+  s.collections.push({ id: 'c2', name: 'Billing API', open: false, items: [
+    { id: 'r4', name: 'List invoices', method: 'GET', url: '{{billingUrl}}/invoices?api_key={{apiKey}}', bodyMode: 'none', raw: '', lang: 'JSON', form: [], binary: null }] });
+  s.envs = [
+    { id: 'e1', name: 'dev', vars: [{ id: 'v1', on: true, key: 'baseUrl', init: 'https://dev.api.test', cur: '' }, { id: 'v1b', on: true, key: 'apiKey', init: 'dev-7f2a91', cur: '', secret: true }] },
+    { id: 'e2', name: 'staging', vars: [{ id: 'v2', on: true, key: 'baseUrl', init: 'https://staging.api.test', cur: '' }] },
+    { id: 'e3', name: 'prod', vars: [{ id: 'v3', on: true, key: 'baseUrl', init: 'https://api.test', cur: '' }, { id: 'v3b', on: true, key: 'apiKey', init: 'live-93kd02', cur: '', secret: true }] },
+    { id: 'e4', name: 'billing-sandbox', vars: [{ id: 'v4', on: true, key: 'billingUrl', init: 'https://billing.sandbox.test', cur: '' }, { id: 'v4b', on: true, key: 'apiKey', init: 'sb-1120', cur: '', secret: true }] },
+  ];
+  s.att = { c1: ['e1', 'e2'], c2: [] }; // attached environment ids; the first one is the default
+  s.access = { c1: 'view' };            // what a Limited member was given (collection-access-spec)
+  s.limited = false; s.envChosen = false; s.dismissed = {}; s.gtab = 'Environments'; s.shareTab = 'People';
+  return s;
+};
+
+/* ---------- lookups ---------- */
+const colById = (id) => S.collections.find((c) => c.id === id);
+const attOf = (cid) => (S.att[cid] || []).map(envById).filter(Boolean);
+const defOf = (cid) => attOf(cid)[0] || null;
+const isEditorHere = () => canEdit() && !S.limited;
+const usedVars = (c) => [...new Set([...c.items.map((r) => r.url + r.raw + JSON.stringify(r.form)).join(' ').matchAll(/\{\{([^}]+)\}\}/g)].map((m) => m[1]))];
+const globalHas = (k) => S.globals.vars.some((v) => v.on && v.key === k);
+const envHas = (e, k) => e.vars.some((v) => v.on && v.key === k);
+const missingIn = (e, c) => usedVars(c).filter((k) => !envHas(e, k) && !globalHas(k));
+const chipsV = (list) => list.map((k) => `<span class="mono">{{${esc(k)}}}</span>`).join(', ');
+const namesOr = (list) => list.length < 2 ? list.join('') : list.slice(0, -1).join(', ') + ' or ' + list[list.length - 1];
+/** Environments this person can see: everything for full members; for Limited, only those attached to a shared collection. */
+const visibleEnvs = () => S.limited ? S.envs.filter((e) => S.collections.some((c) => (S.att[c.id] || []).includes(e.id))) : S.envs;
+const colsOfEnv = (eid) => S.collections.filter((c) => (S.att[c.id] || []).includes(eid));
+
+/* ---------- shell wrappers (limited member: only shared collections and their environments) ---------- */
+const _side = renderSide;
+renderSide = function () {
+  const all = S.envs; S.envs = visibleEnvs();
+  let out = _side(); S.envs = all;
+  if (S.limited) out = out.replace('Workspace viewer', 'Limited member').replace(/<button class="btn sm">.*?Invite<\/button>/, '');
+  if (S.limited && S.sideTab === 'envs' && !visibleEnvs().length) out = out.replace('<div class="user">', `<div class="cenv-empty" style="margin:8px" data-testid="side-env-empty"><b>No environments shared with you</b><span class="muted">Environments appear here when a collection shared with you has one attached.</span></div><div class="user">`);
+  return out;
+};
+const _sv = scopeVars;
+scopeVars = function () { const m = _sv(); if (!canEdit()) for (const [k, x] of m) if (x.v.secret && !x.v.cur) m.delete(k); return m; };
+const _row = renderVarRow;
+renderVarRow = function (envId, v, i) {
+  let out = _row(envId, v, i);
+  if (v.secret) {
+    out = out.replace(`${ic('eye', 'sm')} Plain`, `${ic('eye', 'sm')} Secret`);
+    if (!canEdit()) out = out.replace(`value="${esc(v.init)}" placeholder="Value"`, `value="" placeholder="Hidden (secret)"`);
+  }
+  return out;
+};
+
+/* ---------- env footer: which collections it is attached to ---------- */
+function renderEnvFooter(id) {
+  if (id === 'global') return '';
+  const cols = colsOfEnv(id);
+  const chips = cols.map((c) => `<button class="chipc" data-act="colSettings" data-id="${c.id}" data-testid="env-attached-col-${c.id}">${esc(c.name)}${defOf(c.id)?.id === id ? ' · default' : ''}</button>`).join('');
+  return `<div class="envfoot" data-testid="env-attached-to">${cols.length ? `<span class="muted">Attached to</span>${chips}` : `<span class="muted">Not attached to any collection. Limited members can't see it.</span>`}
+    ${isEditorHere() && S.collections.some((c) => !(S.att[c.id] || []).includes(id)) ? `<button class="btn sm" data-act="envAttachMenu" data-id="${id}" data-testid="env-attach-to-collection">${ic('plus', 'sm')} Attach to a collection</button>` : ''}</div>`;
+}
+
+/* ---------- env picker: the collection's environments first ---------- */
+function envOpt(e, extra = '') { return `<button data-act="pickEnv" data-id="${e.id}" data-testid="env-opt-${e.name}">${S.activeEnv === e.id ? ic('check', 'sm') : '<span style="width:14px"></span>'}<span dir="auto">${esc(e.name)}</span>${extra}</button>`; }
+function mismatch() {
+  const r = curReq(); if (!r) return null; const c = r._col; const att = attOf(c.id);
+  if (!att.length || att.some((e) => e.id === S.activeEnv)) return null;
+  if (S.dismissed[c.id + ':' + S.activeEnv]) return null;
+  return { c, att, env: envById(S.activeEnv) };
+}
+Object.assign(A, {
+  envMenu(el) {
+    const r = curReq(); const c = r?._col; const att = c ? attOf(c.id) : []; const vis = visibleEnvs();
+    let h = `<button data-act="pickEnv" data-id="" data-testid="env-opt-none">${S.activeEnv ? '<span style="width:14px"></span>' : ic('check', 'sm')}No environment</button>`;
+    if (!vis.length) h += `<div class="note" data-testid="env-menu-empty"><b>No environments shared with you.</b><br>Ask the owner of the collection to attach one. You can still type the values when you send.</div>`;
+    else {
+      const mm = mismatch();
+      if (V() === 'B' && mm) h += `<div class="note" data-testid="env-menu-mismatch">${esc(mm.c.name)} runs on ${esc(namesOr(mm.att.map((e) => e.name)))}.</div>`;
+      if (att.length) h += `<hr><div class="head" data-testid="env-menu-for">For ${esc(c.name)}</div>` + att.map((e, i) => envOpt(e, i === 0 ? ' <span class="tagd" style="margin-left:auto">default</span>' : '')).join('');
+      const rest = vis.filter((e) => !att.includes(e));
+      if (rest.length) h += `<hr>${att.length || S.limited ? `<div class="head">${S.limited ? 'From your other collections' : 'Other environments'}</div>` : ''}` + rest.map((e) => envOpt(e)).join('');
+    }
+    menu(el, h, 'env-menu');
+  },
+  pickEnv(el) { S.activeEnv = el.dataset.id || null; S.envChosen = true; closeLayer(); render(); },
+  envHintSwitch(el) { S.activeEnv = el.dataset.id; S.envChosen = true; render(); toast(`Environment: ${esc(envById(el.dataset.id).name)}`, '', 'ok'); },
+  envHintDismiss(el) { S.dismissed[el.dataset.id] = true; render(); },
+});
+/** Opening a request with no environment chosen yet picks the collection's default (never overrides a choice). */
+function autoPick(quiet) {
+  const r = curReq(); if (!r || S.activeEnv || S.envChosen) return false;
+  const d = defOf(r._col.id); if (!d) return false;
+  S.activeEnv = d.id; if (!quiet) toast(`Environment: ${esc(d.name)}`, `The default environment of ${esc(r._col.name)}.`, 'info');
+  return true;
+}
+const _openReq = A.openReq; A.openReq = (el, ev) => { _openReq(el, ev); if (autoPick()) render(); };
+const _tab = A.tab; A.tab = (el, ev) => { _tab(el, ev); if (autoPick()) render(); };
+afterRenderHooks.push(() => {
+  // the collection's "..." becomes a menu button
+  document.querySelectorAll('.tree .node[data-act=toggleCol]').forEach((n) => {
+    const s = n.querySelector('svg:last-child'); if (!s || s.parentElement !== n) return;
+    const b = document.createElement('button'); b.className = 'iconbtn'; b.dataset.act = 'colMenu'; b.dataset.id = n.dataset.id;
+    b.setAttribute('data-testid', 'col-menu-' + n.dataset.id); b.title = 'More actions'; s.replaceWith(b); b.appendChild(s);
+  });
+  // env rows: "..." opens Delete (to show the confirmation for an attached environment)
+  document.querySelectorAll('.tree .node[data-act=openEnv]').forEach((n) => {
+    const s = n.querySelector('svg:last-child'); if (!s || n.dataset.id === 'global' || s.parentElement !== n || !isEditorHere()) return;
+    const b = document.createElement('button'); b.className = 'iconbtn'; b.dataset.act = 'envDots'; b.dataset.id = n.dataset.id;
+    b.setAttribute('data-testid', 'env-menu-btn-' + n.dataset.id); b.title = 'More actions'; s.replaceWith(b); b.appendChild(s);
+  });
+  const mm = mismatch(); const sel = $('[data-testid=env-select]');
+  if (mm && V() === 'B' && sel) { sel.classList.add('dot'); sel.title = `${mm.c.name} runs on ${namesOr(mm.att.map((e) => e.name))}`; }
+  if (mm && V() === 'A') {
+    const ur = $('.urlrow'); if (!ur) return; const d = mm.att[0];
+    ur.insertAdjacentHTML('afterend', `<div class="envhint" role="status" data-testid="env-mismatch-hint">${ic('info', 'sm')}<span>${esc(mm.c.name)} runs on <b>${esc(namesOr(mm.att.map((e) => e.name)))}</b>. ${mm.env ? `You're on <b>${esc(mm.env.name)}</b>.` : 'No environment is selected.'}</span><span class="grow"></span>
+      <button class="btn sm" data-act="envHintSwitch" data-id="${d.id}" data-testid="env-mismatch-switch">Switch to ${esc(d.name)}</button>
+      <button class="iconbtn" data-act="envHintDismiss" data-id="${mm.c.id}:${S.activeEnv}" title="Don't show again for this environment" data-testid="env-mismatch-dismiss">${ic('x', 'sm')}</button></div>`);
+  }
+});
+
+/* ---------- Send: Missing variables suggests the collection's environments first ---------- */
+A.send = function () {
+  const r = curReq(); const vars = scopeVars();
+  const miss = [...new Set([...(r.url + r.raw).matchAll(/\{\{([^}]+)\}\}/g)].map((m) => m[1]))].filter((k) => !vars.has(k));
+  if (!miss.length) { S.resp[r.id] = { status: '200 OK', time: 143, size: '312 B', body: sendPreview(r) }; if (isPhone()) S.showResp = true; render(); return; }
+  const att = attOf(r._col.id).filter((e) => e.id !== S.activeEnv);
+  const best = att.find((e) => miss.every((k) => envHas(e, k) && !(e.vars.find((v) => v.key === k).secret && !canEdit())));
+  const cur = envById(S.activeEnv);
+  const hidden = cur ? miss.filter((k) => cur.vars.some((v) => v.key === k && v.secret)) : [];
+  dialog('Missing variables', `
+    <p>${chipsV(miss)} ${miss.length > 1 ? 'have' : 'has'} no value${cur ? ` in ${esc(cur.name)}` : ''}.</p>
+    ${best ? `<div class="notebox" data-testid="missing-var-best"><b>${esc(best.name)}</b> is attached to ${esc(r._col.name)} and defines ${miss.length > 1 ? 'all of them' : 'it'}.
+      <div style="margin-top:8px"><button class="btn pri" data-act="mvUse" data-id="${best.id}" data-testid="missing-var-activate-env">Use ${esc(best.name)} and send</button></div></div>` : ''}
+    ${hidden.length ? `<div class="notebox warn" data-testid="missing-var-secret-note">${chipsV(hidden)} ${hidden.length > 1 ? 'are secrets' : 'is a secret'} in ${esc(cur.name)}, so ${hidden.length > 1 ? 'their values are' : 'its value is'} hidden from you. Type your own value; it is saved for you only.</div>` : ''}
+    ${!canEdit() ? `<p class="muted" style="font-size:13px">You have view-only access, so these are saved to your Personal variables only.</p>` : ''}
+    ${miss.map((k) => `<label style="display:flex;gap:8px;align-items:center"><span class="mono" style="width:110px">${esc(k)}</span><input class="sel" style="flex:1" data-testid="missing-var-input-${esc(k)}" placeholder="Value"></label>`).join('')}`,
+    `<button class="btn ghost" data-act="close">Cancel</button><button class="btn" data-act="mvSend" data-testid="missing-variables-skip">Run Anyway</button><button class="btn pri" data-act="mvSend" data-testid="missing-variables-save">Save and send</button>`, 'missing-variables-modal');
+};
+Object.assign(A, {
+  mvUse(el) { closeLayer(); S.activeEnv = el.dataset.id; S.envChosen = true; A.send(); },
+  mvSend() { closeLayer(); const r = curReq(); S.resp[r.id] = { status: '200 OK', time: 151, size: '298 B', body: sendPreview(r) }; render(); },
+});
+
+/* ---------- collection menu ---------- */
+Object.assign(A, {
+  colMenu(el, ev) {
+    ev.stopPropagation(); const id = el.dataset.id;
+    menu(el, `<button data-act="colSettings" data-id="${id}" data-testid="col-menu-settings">${ic('gear', 'sm')} Edit settings</button>
+      <button data-act="colRun" data-id="${id}" data-testid="col-menu-run">${ic('play', 'sm')} Run collection</button>
+      ${isEditorHere() ? `<button data-act="colShare" data-id="${id}" data-testid="col-menu-share">${ic('user', 'sm')} Share…</button>` : ''}
+      <button data-act="colExport" data-id="${id}" data-testid="col-menu-export">${ic('down', 'sm')} Export</button>
+      ${S.limited ? '' : `<button data-act="colFork" data-id="${id}" data-testid="col-menu-fork">${ic('copy', 'sm')} Fork</button>`}`, 'col-menu');
+  },
+});
+
+/* ---------- Edit settings > Environments ---------- */
+function colEnvBody(cid) {
+  const c = colById(cid); const att = attOf(cid); const ed = isEditorHere(); const used = usedVars(c).filter((k) => !globalHas(k));
+  const others = S.envs.filter((e) => !att.includes(e));
+  let h = `<p class="muted" style="font-size:13px;margin:0">The environments this collection runs on. Everyone who can open the collection can pick them, limited members too. Secret values stay hidden from viewers and limited members.</p>`;
+  if (!att.length) h += `<div class="cenv-empty" data-testid="col-env-empty"><b>No environments attached</b><span class="muted">${used.length ? `Requests here use ${chipsV(used)}. Attach the environment that defines them, so everyone who opens this collection can send right away.` : 'Attach an environment so everyone who opens this collection can send right away.'}</span></div>`;
+  else h += `<div style="display:flex;flex-direction:column;gap:6px" data-testid="col-env-list">${att.map((e, i) => {
+    const miss = missingIn(e, c);
+    return `<div class="cenv-row" data-testid="col-env-row-${e.name}">${ic('layers', 'sm')}<b dir="auto">${esc(e.name)}</b>${i === 0 ? '<span class="tagd" data-testid="col-env-default-badge">Default</span>' : ''}<span class="grow"></span>
+      ${ed && i > 0 ? `<button class="btn sm ghost" data-act="cenvDefault" data-id="${cid}" data-env="${e.id}" data-testid="col-env-make-default-${e.name}">Make default</button>` : ''}
+      <button class="btn sm ghost" data-act="cenvOpen" data-env="${e.id}" data-testid="col-env-open-${e.name}">Open</button>
+      ${ed ? `<button class="iconbtn" data-act="cenvDetach" data-id="${cid}" data-env="${e.id}" title="Detach ${esc(e.name)}" aria-label="Detach ${esc(e.name)}" data-testid="col-env-detach-${e.name}">${ic('x', 'sm')}</button>` : ''}
+      <span class="cov ${miss.length ? 'warn' : ''}" data-testid="col-env-coverage-${e.name}">${miss.length ? `Missing ${chipsV(miss)}` : 'Has every variable the requests use'}</span></div>`;
+  }).join('')}</div>`;
+  if (ed) h += others.length ? `<div class="cenv-add"><select class="sel" aria-label="Environment to attach" data-testid="col-env-attach-select"><option value="">Choose an environment…</option>${others.map((e) => `<option value="${e.id}">${esc(e.name)}${missingIn(e, c).length ? ` (missing ${missingIn(e, c).join(', ')})` : ''}</option>`).join('')}</select><button class="btn" data-act="cenvAttach" data-id="${cid}" data-testid="col-env-attach">${ic('plus', 'sm')} Attach</button></div>`
+    : `<p class="muted" style="font-size:13px;margin:0">Every environment in this workspace is attached.</p>`;
+  if (att.length) h += `<p class="muted" style="font-size:12px;margin:0" data-testid="col-env-default-help">The default is picked for you when you open a request here with no environment selected, and the runner and its command line start with it.</p>`;
+  if (!ed) h += `<p class="muted" style="font-size:13px;margin:0" data-testid="col-env-readonly">Only workspace editors who can edit this collection can change this.</p>`;
+  return h;
+}
+function openColSettings(cid) {
+  const c = colById(cid); const tabs = ['Description', 'Variables', 'Environments', 'Authorization', 'Pre-request Script', 'Tests'];
+  dialog(`Edit Collection — ${c.name}`, `<div class="gtabs" role="tablist">${tabs.map((t) => `<button class="${S.gtab === t ? 'on' : ''}" data-act="gtab" data-id="${t}" data-col="${cid}" data-testid="group-edit-tab-${t.replace(/\W/g, '')}">${t}${t === 'Environments' && attOf(cid).length ? ` <span class="muted">${attOf(cid).length}</span>` : ''}</button>`).join('')}</div>
+    <div id="gbody" style="display:flex;flex-direction:column;gap:10px">${S.gtab === 'Environments' ? colEnvBody(cid) : `<p class="muted">${esc(S.gtab)}: not part of this prototype.</p>`}</div>`,
+    `<button class="btn" data-act="close" data-testid="group-edit-close">Close</button>`, 'group-edit-modal');
+  $('#layer .dialog').classList.add('wide'); S.openCol = cid;
+}
+Object.assign(A, {
+  colSettings(el) { closeLayer(); S.gtab = 'Environments'; openColSettings(el.dataset.id); },
+  gtab(el) { S.gtab = el.dataset.id; openColSettings(el.dataset.col); },
+  cenvAttach(el) {
+    const sel = $('[data-testid=col-env-attach-select]'); const eid = sel.value; const c = colById(el.dataset.id);
+    if (!eid) { sel.focus(); toast('Choose an environment first', '', 'info'); return; }
+    (S.att[c.id] ||= []).push(eid); openColSettings(c.id); render();
+    toast(`${esc(envById(eid).name)} attached to ${esc(c.name)}`, `Everyone who can open ${esc(c.name)} can now pick it.`, 'ok');
+  },
+  cenvDetach(el) {
+    const c = colById(el.dataset.id); const e = envById(el.dataset.env);
+    S.att[c.id] = S.att[c.id].filter((x) => x !== e.id); openColSettings(c.id); render();
+    toast(`${esc(e.name)} detached from ${esc(c.name)}`, `The environment is not deleted. Limited members who saw it only here no longer see it.`, 'ok');
+  },
+  cenvDefault(el) { const c = colById(el.dataset.id); S.att[c.id] = [el.dataset.env, ...S.att[c.id].filter((x) => x !== el.dataset.env)]; openColSettings(c.id); toast(`${esc(envById(el.dataset.env).name)} is now the default for ${esc(c.name)}`, '', 'ok'); },
+  cenvOpen(el) { closeLayer(); S.sideTab = 'envs'; openTab({ kind: 'env', id: el.dataset.env }); },
+  envAttachMenu(el) {
+    const eid = el.dataset.id;
+    menu(el, `<div class="head">Attach ${esc(envById(eid).name)} to</div>${S.collections.filter((c) => !(S.att[c.id] || []).includes(eid)).map((c) => `<button data-act="envAttachTo" data-id="${c.id}" data-env="${eid}" data-testid="env-attach-opt-${c.id}">${ic('folder', 'sm')}${esc(c.name)}</button>`).join('')}`, 'env-attach-menu');
+  },
+  envAttachTo(el) { const c = colById(el.dataset.id); (S.att[c.id] ||= []).push(el.dataset.env); closeLayer(); render(); toast(`${esc(envById(el.dataset.env).name)} attached to ${esc(c.name)}`, `Everyone who can open ${esc(c.name)} can now pick it.`, 'ok'); },
+  envDots(el, ev) { ev.stopPropagation(); menu(el, `<button data-act="envDelete" data-id="${el.dataset.id}" data-testid="env-menu-delete">${ic('trash', 'sm')} Delete</button>`, 'env-row-menu'); },
+  envDelete(el) {
+    const e = envById(el.dataset.id); const cols = colsOfEnv(e.id);
+    dialog(`Delete ${e.name}?`, cols.length ? `<p data-testid="env-delete-attached">${esc(e.name)} is attached to ${esc(cols.map((c) => c.name).join(', '))}. It will be removed from ${cols.length > 1 ? 'those collections' : 'that collection'}, and limited members who saw it only there lose it.</p><p>This can't be undone.</p>` : `<p>This can't be undone.</p>`,
+      `<button class="btn" data-act="close">Cancel</button><button class="btn danger" data-act="envDeleteGo" data-id="${e.id}" data-testid="env-delete-confirm">Delete</button>`, 'env-delete-dialog');
+  },
+  envDeleteGo(el) { const id = el.dataset.id; const n = envById(id).name; closeLayer(); S.envs = S.envs.filter((e) => e.id !== id); Object.keys(S.att).forEach((k) => S.att[k] = S.att[k].filter((x) => x !== id)); if (S.activeEnv === id) S.activeEnv = null; S.tabs = S.tabs.filter((t) => !(t.kind === 'env' && t.id === id)); S.active = Math.max(0, Math.min(S.active, S.tabs.length - 1)); render(); toast(`${esc(n)} deleted`, '', 'ok'); },
+});
+
+/* ---------- Share: People note + Public link values ---------- */
+function shareBody(cid) {
+  const c = colById(cid); const att = attOf(cid); const used = usedVars(c).filter((k) => !globalHas(k));
+  const tabs = `<div class="gtabs">${['People', 'Public link'].map((t) => `<button class="${S.shareTab === t ? 'on' : ''}" data-act="shareTab" data-id="${t}" data-col="${cid}" data-testid="share-tab-${t.replace(/\W/g, '')}">${t}</button>`).join('')}</div>`;
+  if (S.shareTab === 'People') return tabs + `
+    <div class="cenv-row"><div class="avatar">D</div><div><b>Dana Levi (you)</b><div class="muted" style="font-size:12px">dana@acme.test · Owner · always has access</div></div></div>
+    <div class="cenv-row"><div class="avatar">N</div><div><b>Noa Cohen</b><div class="muted" style="font-size:12px">noa@contractor.test · Limited member</div></div><span class="grow"></span><select class="sel"><option>Can view</option><option>Can edit</option></select></div>
+    ${att.length ? `<div class="notebox" data-testid="share-env-note">Limited members see only the environments attached to this collection: <b>${esc(att.map((e) => e.name).join(', '))}</b>. <button class="btn link" data-act="colSettings" data-id="${cid}" data-testid="share-env-manage">Manage environments</button></div>`
+      : `<div class="notebox warn" data-testid="share-env-note">Limited members have no environment for this collection${used.length ? `. Requests use ${chipsV(used)}, so they will have to type the values` : ''}. <button class="btn link" data-act="colSettings" data-id="${cid}" data-testid="share-env-manage">Attach an environment</button></div>`}`;
+  const d = att[0]; const mode = S.shareMode || (d ? 'env' : 'none'); const pick = S.shareEnv || d?.id || S.envs[0].id;
+  const pe = envById(pick);
+  return tabs + `<b>Variable values</b>
+    <label class="radio-l"><input type="radio" name="sv" ${mode === 'none' ? 'checked' : ''} data-act="shareMode" data-id="none" data-col="${cid}" data-testid="share-values-none"><span>No values. The visitor fills them in.</span></label>
+    <label class="radio-l"><input type="radio" name="sv" ${mode === 'env' ? 'checked' : ''} data-act="shareMode" data-id="env" data-col="${cid}" data-testid="share-values-env"><span>From an environment</span></label>
+    ${mode === 'env' ? `<select class="sel" style="margin-left:24px" data-testid="share-values-env-select" data-col="${cid}">${att.length ? `<optgroup label="Attached to ${esc(c.name)}">${att.map((e, i) => `<option value="${e.id}" ${e.id === pick ? 'selected' : ''}>${esc(e.name)}${i === 0 ? ' (default)' : ''}</option>`).join('')}</optgroup>` : ''}<optgroup label="Other environments">${S.envs.filter((e) => !att.includes(e)).map((e) => `<option value="${e.id}" ${e.id === pick ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</optgroup></select>
+      <p class="muted" style="font-size:12px;margin:0 0 0 24px" data-testid="share-values-caption">${att.some((e) => e.id === pick) ? `${esc(pe.name)} is attached to ${esc(c.name)}. ` : ''}Shares ${pe.vars.filter((v) => !v.secret).map((v) => esc(v.key)).join(', ') || 'no values'}. Secret values are never shared.</p>` : ''}
+    <p class="muted" style="font-size:12px;margin:0">Servers: the attached environments are offered first when you add a server.</p>
+    <button class="btn pri" data-act="close" data-testid="share-create-link" style="align-self:flex-start">Create link</button>`;
+}
+function openShare(cid) { dialog(`Share “${colById(cid).name}”`, shareBody(cid), `<button class="btn" data-act="close">Done</button>`, 'share-modal'); $('#layer .dialog').classList.add('wide'); }
+Object.assign(A, {
+  colShare(el) { closeLayer(); S.shareMode = null; S.shareEnv = null; openShare(el.dataset.id); },
+  shareTab(el) { S.shareTab = el.dataset.id; openShare(el.dataset.col); },
+  shareMode(el) { S.shareMode = el.dataset.id; openShare(el.dataset.col); },
+});
+document.addEventListener('change', (ev) => { const t = ev.target; if (t.matches('[data-testid=share-values-env-select]')) { S.shareEnv = t.value; S.shareMode = 'env'; openShare(t.dataset.col); }
+  if (t.matches('[data-testid=runner-env]')) { S.runEnv = t.value; openRun(t.dataset.col); } });
+
+/* ---------- Runner + its command line ---------- */
+function openRun(cid) {
+  const c = colById(cid); const att = attOf(cid); const vis = visibleEnvs(); const pick = S.runEnv ?? (att[0]?.id || S.activeEnv || ''); const e = envById(pick);
+  const fname = e ? `${e.name}.postman_environment.json` : '';
+  dialog(`Run ${c.name}`, `<label style="display:flex;gap:8px;align-items:center"><span class="muted">Environment:</span><select class="sel" style="flex:1" aria-label="Environment" data-testid="runner-env" data-col="${cid}"><option value="">No Environment</option>
+      ${att.length ? `<optgroup label="Attached to ${esc(c.name)}">${att.map((x, i) => `<option value="${x.id}" ${x.id === pick ? 'selected' : ''}>${esc(x.name)}${i === 0 ? ' (default)' : ''}</option>`).join('')}</optgroup>` : ''}
+      ${vis.filter((x) => !att.includes(x)).length ? `<optgroup label="Other environments">${vis.filter((x) => !att.includes(x)).map((x) => `<option value="${x.id}" ${x.id === pick ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>` : ''}</select></label>
+    <p class="muted" style="font-size:13px;margin:0">${c.items.length} requests · 1 iteration</p>
+    <b style="margin-top:6px">Run it in CI</b>
+    <p class="muted" style="font-size:13px;margin:0">1. Export the collection${e ? ` and the environment ${esc(e.name)}` : ''}${e && pick === att[0]?.id ? ' (the default of this collection)' : ''}.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" data-act="cliExport" data-id="col">Export collection</button><button class="btn sm" data-act="cliExport" data-id="${esc(fname)}" ${e ? '' : 'disabled title="Select an environment first"'} data-testid="runner-cli-export-env">Export environment</button></div>
+    <p class="muted" style="font-size:13px;margin:0">2. Run:</p>
+    <div class="cli mono" data-testid="runner-cli-command">docker run --rm -v "$PWD:/work" -w /work itayp/reqspace reqspace run collection.json${e ? ` -e ${esc(fname)}` : ''} --reporter junit --out results.xml</div>`,
+    `<button class="btn" data-act="close">Close</button><button class="btn pri" data-act="runGo" data-testid="runner-run">${ic('play', 'sm')} Run</button>`, 'runner-modal');
+  $('#layer .dialog').classList.add('wide');
+}
+Object.assign(A, {
+  colRun(el) { closeLayer(); S.runEnv = undefined; openRun(el.dataset.id); },
+  runGo() { const e = envById(S.runEnv ?? $('[data-testid=runner-env]').value); closeLayer(); toast('Run finished', `3 passed · environment ${e ? esc(e.name) : 'none'}`, 'ok'); },
+  cliExport(el) { toast('Exported', el.dataset.id === 'col' ? 'collection.json' : esc(el.dataset.id) + (canEdit() ? '' : ' · secret values left empty'), 'ok'); },
+});
+
+/* ---------- Export + Fork ---------- */
+Object.assign(A, {
+  colExport(el) {
+    closeLayer(); const c = colById(el.dataset.id); const att = attOf(c.id);
+    dialog(`Export ${c.name}`, `<label style="display:flex;gap:8px;align-items:center"><span class="muted">Format</span><select class="sel"><option>Postman Collection v2.1</option><option>reqSpace JSON</option></select></label>
+      ${att.length ? `<label class="radio-l"><input type="checkbox" checked data-testid="export-with-envs"><span>Also export its environments: <b>${esc(att.map((e) => e.name).join(', '))}</b><br><span class="muted" style="font-size:12px">Each environment is a separate file. Secret values are left empty.</span></span></label>` : `<p class="muted" style="font-size:13px;margin:0" data-testid="export-no-envs">No environments are attached to this collection.</p>`}`,
+      `<button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="exportGo" data-id="${c.id}" data-testid="export-go">${ic('down', 'sm')} Export</button>`, 'export-modal');
+  },
+  exportGo(el) { const c = colById(el.dataset.id); const w = $('[data-testid=export-with-envs]')?.checked; closeLayer();
+    toast('Exported', esc([`${c.name}.postman_collection.json`, ...(w ? attOf(c.id).map((e) => `${e.name}.postman_environment.json`) : [])].join(', ')), 'ok'); },
+  colFork(el) {
+    closeLayer(); const c = colById(el.dataset.id); const att = attOf(c.id);
+    dialog(`Fork ${c.name}`, `<label>Fork name<input class="sel" style="width:100%;margin-top:4px" value="${esc(c.name)} (fork)"></label>
+      <label>Workspace<select class="sel" style="width:100%;margin-top:4px"><option>My workspace</option><option>Acme team</option></select></label>
+      <b>Environments</b>${att.length ? att.map((e) => `<label class="radio-l"><input type="checkbox" checked data-testid="fork-env-${e.name}"><span>Copy ${esc(e.name)}</span></label>`).join('') + `<p class="muted" style="font-size:12px;margin:0">The copies are attached to the fork. Secret values are copied only if you can see them.</p>`
+        : `<p class="muted" style="font-size:13px;margin:0" data-testid="fork-no-envs">No environments are attached to this collection.</p>`}`,
+      `<button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="forkGo" data-testid="fork-go">Fork</button>`, 'fork-modal');
+  },
+  forkGo() { closeLayer(); toast('Collection forked to your workspace', 'Its environments were copied and attached to the fork.', 'ok'); },
+});
+
+/* ---------- Prototype tools: Limited role + simulated changes by someone else ---------- */
+function becomeLimited() { S.role = 'viewer'; S.limited = true; S.collections = S.collections.filter((c) => S.access[c.id]); }
+const _pRole = A.pRole; A.pRole = (el) => { if (S.limited) { const r = el.dataset.id; S = SEED(); S.role = r; } _pRole(el); };
+protoExtra = () => `<div class="seg"><button class="${S.limited ? 'on' : ''}" data-act="pLimited" data-testid="proto-role-limited">Limited member</button></div>
+  <h4>Someone else (live)</h4><div class="states">
+  <button data-act="simAttach" data-testid="sim-attach">Owner attaches prod to Orders API</button>
+  <button data-act="simDetach" data-testid="sim-detach">Owner detaches dev from Orders API</button>
+  <button data-act="simRevoke" data-testid="sim-revoke">Owner removes your access to Orders API</button></div>`;
+function liveLost(before) {
+  const now = visibleEnvs().map((e) => e.id); const lost = before.filter((id) => !now.includes(id));
+  if (lost.includes(S.activeEnv)) S.activeEnv = null;
+  S.tabs = S.tabs.filter((t) => !(t.kind === 'env' && lost.includes(t.id))); S.active = Math.max(0, Math.min(S.active, S.tabs.length - 1));
+  return lost.map(envById);
+}
+Object.assign(A, {
+  pLimited() { closeLayer(); S = SEED(); becomeLimited(); render(); renderProto(); },
+  simAttach() { if (!(S.att.c1 || []).includes('e3')) S.att.c1.push('e3'); render(); renderProto(); if (S.limited) toast('prod is now available', 'It was attached to Orders API.', 'info'); },
+  simDetach() { const before = visibleEnvs().map((e) => e.id); const wasActive = S.activeEnv === 'e1'; S.att.c1 = (S.att.c1 || []).filter((x) => x !== 'e1'); const lost = liveLost(before); render(); renderProto();
+    if (lost.length) toast('dev is no longer available to you', `It was detached from Orders API.${wasActive ? ' Pick another environment.' : ''}`, 'info'); },
+  simRevoke() { if (!S.limited) { toast('Switch to Limited member to see this', '', 'info'); return; } const before = visibleEnvs().map((e) => e.id);
+    S.collections = S.collections.filter((c) => c.id !== 'c1'); S.tabs = S.tabs.filter((t) => t.kind !== 'req'); S.active = 0; liveLost(before); render(); renderProto();
+    toast('You no longer have access to “Orders API”', 'A workspace owner changed who can open it.', 'info'); },
+});
+// Tree empty state for a limited member with nothing shared / no tabs
+const _content = renderContent; renderContent = () => (!activeTab() && S.limited && !S.collections.length) ? `<div style="padding:40px;text-align:center" class="muted">No collections yet. Collections shared with you show up here.</div>` : _content();
+
+STATES.push(
+  ['Editor: Edit settings > Environments (Orders API)', () => { openTabQuiet({ kind: 'req', id: 'r1' }); S.activeEnv = 'e1'; setTimeout(() => A.colSettings({ dataset: { id: 'c1' } })); }],
+  ['Editor: nothing attached (Billing API)', () => { colById('c2').open = true; openTabQuiet({ kind: 'req', id: 'r4' }); setTimeout(() => A.colSettings({ dataset: { id: 'c2' } })); }],
+  ['Editor: on an env not attached (prod)', () => { S.activeEnv = 'e3'; S.envChosen = true; openTabQuiet({ kind: 'req', id: 'r1' }); }],
+  ['Editor: no env, opens request (default picked)', () => { S.tabs = []; S.active = 0; }],
+  ['Limited: opened shared collection', () => { becomeLimited(); S.tabs = []; }],
+  ['Limited: nothing attached (empty picker)', () => { S.att.c1 = []; becomeLimited(); openTabQuiet({ kind: 'req', id: 'r3' }); setTimeout(() => A.envMenu($('[data-testid=env-select]'))); }],
+  ['Limited: Send needs a secret (Missing variables)', () => { becomeLimited(); openTabQuiet({ kind: 'req', id: 'r3' }); S.activeEnv = 'e1'; S.envChosen = true; setTimeout(() => A.send()); }],
+  ['Limited: environment dev (read-only, secret hidden)', () => { becomeLimited(); S.sideTab = 'envs'; openTabQuiet({ kind: 'env', id: 'e1' }); }],
+  ['Share > People: note on environments', () => { S.shareTab = 'People'; setTimeout(() => openShare('c1')); }],
+  ['Share > People: nothing attached', () => { S.att.c1 = []; S.shareTab = 'People'; setTimeout(() => openShare('c1')); }],
+  ['Share > Public link: values from default env', () => { S.shareTab = 'Public link'; setTimeout(() => openShare('c1')); }],
+  ['Runner + CI command', () => { setTimeout(() => openRun('c1')); }],
+  ['Export with environments', () => { setTimeout(() => A.colExport({ dataset: { id: 'c1' } })); }],
+  ['Fork with environments', () => { setTimeout(() => A.colFork({ dataset: { id: 'c1' } })); }],
+  ['Environment page: attached (dev)', () => { S.sideTab = 'envs'; openTabQuiet({ kind: 'env', id: 'e1' }); }],
+  ['Environment page: not attached (prod)', () => { S.sideTab = 'envs'; openTabQuiet({ kind: 'env', id: 'e3' }); }],
+  ['Delete an attached environment', () => { S.sideTab = 'envs'; setTimeout(() => A.envDelete({ dataset: { id: 'e1' } })); }],
+);
+
+boot();
+autoPick(true); render();
+</script>
+</body>
+</html>

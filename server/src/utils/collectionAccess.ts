@@ -4,6 +4,7 @@ import { getUserWorkspaceRole } from '../middleware/rbac';
 import { superAdminCache } from './cache';
 import { io } from '../index';
 import { maskRowSecrets } from './secretMasks';
+import { parseEnvironmentIds } from '../repositories/CollectionRepository';
 
 /**
  * Collection access (docs/plans/collection-access-spec.md).
@@ -194,6 +195,84 @@ export async function presenceRoom(userId: string, workspaceId: string, requestI
   if (!c || String(c.workspaceId) !== workspaceId) return nowhere;
   if (!(await isSuperAdmin(userId)) && !effectiveRole(userId, await getUserWorkspaceRole(userId, workspaceId), c)) return nowhere;
   return collectionRoom(workspaceId, c);
+}
+
+// ── Environments attached to collections (docs/plans/collection-environment-spec.md) ──
+// Full members (and super admins) read every environment of the workspace. A limited member reads only the environments
+// attached to the collections they can open: an environment never reaches them any other way (API, socket, export).
+
+const ENV_COLUMNS = ['id', 'workspaceId', 'name', 'access', 'roles', 'environmentIds'];
+
+/** The environment ids a limited member `userId` reads, from the workspace's collection rows. */
+function attachedFor(userId: string, rows: any[]): Set<string> {
+  const out = new Set<string>();
+  for (const c of rows) if (effectiveRole(userId, 'limited', c)) for (const id of parseEnvironmentIds(c.environmentIds)) out.add(id);
+  return out;
+}
+
+const envRows = (workspaceId: string) => SqlCollection.findAll({ where: { workspaceId }, attributes: ENV_COLUMNS, raw: true }) as Promise<any[]>;
+
+/** What each limited member of a workspace reads: their environment ids, by user id (one query for the collections). */
+export async function limitedEnvironmentSets(workspaceId: string): Promise<Map<string, Set<string>>> {
+  const members = ((await readWorkspaceMembers([workspaceId])).get(workspaceId) ?? []).filter((m) => m.role === 'limited');
+  const out = new Map<string, Set<string>>();
+  if (!members.length) return out;
+  const rows = await envRows(workspaceId);
+  for (const m of members) out.set(String(m.userId), attachedFor(String(m.userId), rows));
+  return out;
+}
+
+/** The environments of a workspace a user reads: `all`, or (a limited member) the attached ids; null when not a member. */
+export async function readableEnvironmentIds(user: { _id?: any; id?: any; isSuperAdmin?: boolean } | undefined, workspaceId: string): Promise<'all' | Set<string> | null> {
+  if (!user) return null;
+  if (user.isSuperAdmin) return 'all';
+  const userId = String(user._id ?? user.id);
+  const role = await getUserWorkspaceRole(userId, workspaceId);
+  if (!role) return null;
+  if (role !== 'limited') return 'all';
+  return attachedFor(userId, await envRows(workspaceId));
+}
+
+/** Whether the user may read environment `env` (of its workspace) under the rule above. */
+export async function canReadEnvironment(user: { _id?: any; id?: any; isSuperAdmin?: boolean } | undefined, env: { _id?: any; id?: any; workspaceId: string }): Promise<boolean> {
+  const ids = await readableEnvironmentIds(user, String(env.workspaceId));
+  return ids === 'all' || (!!ids && ids.has(String(env._id ?? env.id)));
+}
+
+/** The sockets of a workspace room that may receive an event about environment `envId` (limited members only when it is attached to a collection they can open). */
+export async function environmentRoom(workspaceId: string, envId: string): Promise<Room> {
+  if (!workspaceId) return nowhere;
+  const sets = await limitedEnvironmentSets(workspaceId);
+  if (!sets.size) return io.to('workspace:' + workspaceId);
+  return roomWhere(workspaceId, (uid, wsRole) => wsRole !== 'limited' || !!sets.get(uid)?.has(String(envId)), true, true);
+}
+
+/** Emits an event about one environment to the people who may read it. Never fails the write that caused it. */
+export async function emitEnvironment(workspaceId: string, envId: string, event: string, data: unknown): Promise<void> {
+  try { (await environmentRoom(workspaceId, envId)).emit(event, data); } catch { /* a failed emit never fails the write */ }
+}
+
+export type EnvChangeReason = { reason: 'attached' | 'detached' | 'deleted' | 'access'; collectionId?: string; collectionName?: string };
+
+/**
+ * Call before a change that can move environments in or out of a limited member's reach (attach, detach, delete, access,
+ * a collection deleted or restored); call the returned function after it. Each limited member whose set changed gets
+ * `environments:changed` ({ workspaceId, gained, lost, reason }) on their own sockets, so their app refetches the list.
+ */
+export async function trackLimitedEnvironments(workspaceId: string): Promise<(why: EnvChangeReason) => Promise<void>> {
+  const before = await limitedEnvironmentSets(workspaceId).catch(() => new Map<string, Set<string>>());
+  return async (why) => {
+    try {
+      const after = await limitedEnvironmentSets(workspaceId);
+      for (const userId of new Set([...before.keys(), ...after.keys()])) {
+        const b = before.get(userId) ?? new Set<string>();
+        const a = after.get(userId) ?? new Set<string>();
+        const gained = [...a].filter((id) => !b.has(id));
+        const lost = [...b].filter((id) => !a.has(id));
+        if (gained.length || lost.length) io.to('user:' + userId).emit('environments:changed', { workspaceId, gained, lost, ...why });
+      }
+    } catch { /* their next load reads the list anyway */ }
+  };
 }
 
 /** Each member's access on a collection, by user id (null: cannot open it). Owners included. */
