@@ -1,5 +1,6 @@
 import { hasFileRows, startEnvironmentImport } from '../environment/EnvTransfer';
 import { renameAttached } from '../../utils/collectionEnvironments';
+import { revealCollection } from './CollectionExplorer';
 import { Button } from '../ui/Button';
 import { Tabs } from '../ui/Tabs';
 import { FilePicker } from '../common/FilePicker';
@@ -297,10 +298,11 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
 
   const importReqSpaceCollection = async (json: any) => {
     if (!activeWorkspace) return;
-    const { loadWorkspace, openCollection } = useCollectionStore.getState();
+    const { loadWorkspace } = useCollectionStore.getState();
     const res = await api.post('/collections/import', { workspaceId: activeWorkspace._id, collection: renameAttached(json, envRenames.current) });
     await loadWorkspace(activeWorkspace._id);
-    if (res.data?.collectionId) openCollection(res.data.collectionId);
+    // R6-IMPORT-REVEAL: the new collection opens in the tree and is scrolled to, as "Show in collection" does.
+    if (res.data?.collectionId) revealCollection(res.data.collectionId);
     useToastStore.getState().addToast('success', `Imported ${res.data?.requests ?? 0} request(s) in ${res.data?.folders ?? 0} folder(s)`);
     // A WSDL document of the file that could not be imported (its requests lose the link).
     if (res.data?.warnings?.length) useToastStore.getState().addToast('warning', res.data.warnings.join('\n'));
@@ -872,7 +874,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
           {activeTab === 'wsdl' && wsdlResult ? (
             <>
               <Button data-testid="import-done" variant="secondary" size="sm" onClick={() => { useToastStore.getState().addToast('success', `Imported “${wsdlResult.name}”: ${wsdlResult.requestCount} requests in ${wsdlResult.folderCount} folders`); onClose(); }}>Done</Button>
-              <Button data-testid="import-open-collection" size="sm" onClick={() => { useCollectionStore.getState().openCollection(wsdlResult.collectionId); onClose(); }}>Open collection</Button>
+              <Button data-testid="import-open-collection" size="sm" onClick={() => { revealCollection(wsdlResult.collectionId); onClose(); }}>Open collection</Button>
             </>
           ) : (
             <>
