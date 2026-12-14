@@ -30,6 +30,8 @@ export function CollectionPeopleTab({ collectionId }: { collectionId: string }) 
   const [addError, setAddError] = useState('');
   const [busy, setBusy] = useState(false);
   const [restrict, setRestrict] = useState<{ losing: Array<Member & { role: Access }>; keep: Set<string> } | null>(null);
+  // R4-REMOVE-ROW: "Remove access" for someone who then cannot open it asks first, like Restrict.
+  const [removing, setRemoving] = useState<Person | null>(null);
 
   const load = useCallback(async () => {
     try { setView((await api.get(`/collections/${collectionId}/access`)).data); setLoadError(''); }
@@ -91,8 +93,10 @@ export function CollectionPeopleTab({ collectionId }: { collectionId: string }) 
     }
   };
 
-  const change = async (p: Person, value: string) => {
+  const change = async (p: Person, value: string, confirmed = false) => {
     const who = p.name ?? p.email;
+    // Out of the list they lose it unless everyone opens it and they are a full member (then "Back to workspace role").
+    if (value === 'remove' && !confirmed && !p.invited && (view.access === 'listed' || p.workspaceRole === 'limited')) { setRemoving(p); return; }
     if (value === 'remove' || value === 'back') {
       if (!(await put({ ...(p.userId ? { userId: p.userId } : { email: p.email }), role: null }))) return;
       if (value === 'back') toast('success', `${who} now has their workspace role on “${col}”.`, undefined, 'Access updated');
@@ -216,6 +220,19 @@ export function CollectionPeopleTab({ collectionId }: { collectionId: string }) 
           ? 'No one else can open it.'
           : `Everyone else in ${ws} gets their workspace role. Limited members see it only if they are in the list.`}</p>
       </section>
+
+      {removing && (
+        <ConfirmModal
+          testId="remove-person-dialog"
+          title={`Remove ${removing.name ?? removing.email}?`}
+          confirmLabel="Remove access"
+          message={`${removing.name ?? removing.email} will lose access to “${col}” right away.`}
+          onCancel={() => setRemoving(null)}
+          onConfirm={() => { const p = removing; setRemoving(null); void change(p, 'remove', true); }}
+        >
+          <p className="text-xs text-text-muted mb-3">Their open tabs of this collection close. Unsaved changes stay in the tab until they close it.</p>
+        </ConfirmModal>
+      )}
 
       {restrict && (
         <ConfirmModal

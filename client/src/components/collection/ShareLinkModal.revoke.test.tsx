@@ -260,6 +260,27 @@ describe('ShareLinkModal revoke', () => {
       expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access/people', { userId: 'u1', role: 'editor' });
     });
 
+    it('R4-REMOVE-ROW: removing someone who then loses access asks first, with what happens to their tabs', async () => {
+      await open(view());
+      const pick = async (value: string) => act(async () => {
+        const sel = $('share-person-role-u3') as unknown as HTMLSelectElement;
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, value);
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await pick('remove');
+      expect(mocks.put).not.toHaveBeenCalled();
+      const dialog = $('remove-person-dialog');
+      expect(dialog.textContent).toContain('Maya will lose access to “Payments API” right away.');
+      expect(dialog.textContent).toContain('Their open tabs of this collection close. Unsaved changes stay in the tab until they close it.');
+      await act(async () => { (dialog.querySelector('[data-testid="confirm-cancel-btn"]') as HTMLButtonElement).click(); });
+      expect(mocks.put).not.toHaveBeenCalled();
+      expect(($('share-person-role-u3') as unknown as HTMLSelectElement).value).toBe('viewer');
+      await pick('remove');
+      mocks.put.mockResolvedValue({ data: view({ people: [] }) });
+      await act(async () => { ($('remove-person-dialog').querySelector('[data-testid="confirm-btn"]') as HTMLButtonElement).click(); });
+      expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access/people', { userId: 'u3', role: null });
+    });
+
     it('a workspace editor sees it read-only', async () => {
       await open(view({ canManage: false, members: undefined }));
       expect($('share-readonly-note').textContent).toBe('Only workspace owners can change who has access.');
