@@ -467,7 +467,8 @@ export function UrlBar() {
       const isNetworkError = !err.response && err instanceof TypeError
         && /failed to fetch|networkerror|load failed/i.test(err.message);
       // Input the user must fix (e.g. empty URL) is not a server failure.
-      const isClientError = err?.code === 'EMPTY_URL';
+      // An address the browser cannot parse (EXPLORE-R2-BADURL) is the user's input too.
+      const isClientError = err?.code === 'EMPTY_URL' || (!err.response && /failed to parse url|invalid url/i.test(String(err?.message ?? '')));
       const corsBlocked = isNetworkError && !/\{\{/.test(sentUrl) && await isCorsBlocked(sentUrl);
       // Without the extension a CORS block can only be fixed by installing it (or allowing this site): show how.
       if (corsBlocked && !(window as any).electron && !isExtensionInstalled()) {
