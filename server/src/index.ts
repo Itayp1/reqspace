@@ -369,6 +369,10 @@ app.use((req, res, next) => {
 });
 
 // ג”€ג”€ Health check ג€” always responds, reports DB state ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€
+// EXPLORE-R3-304: API answers are live data. With only Express's ETag the browser kept them and revalidated,
+// and a 304 could reach axios as an error. Routes that cache on purpose (tree, files) set their own header.
+app.use('/api', (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+
 app.get('/api/health', (_req, res) => {
   const status = dbStatus === 'ok' ? 200 : (dbStatus === 'starting' ? 503 : 503);
   // Never leak the raw DB error (can contain a connection string) in
