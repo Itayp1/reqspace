@@ -248,8 +248,13 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       const u = await newUser('j26');
       await mkCollection(u.ctx, u.wsId, 'RunCol', [{ name: 'A', url: 'http://runner-test.local/a' }]);
       await loginAndOpenRunner(page, u.email, 'RunCol');
+      await page.getByTestId('collection-runner-iterations').fill('1');
       await page.getByTestId('collection-runner-data-file').setInputFiles({ name: 'd.json', mimeType: 'application/json', buffer: Buffer.from('[{"a":1},{"a":2}]') });
       await expect(page.getByTestId('collection-runner-iterations')).toHaveValue('2');
+      // R5-RUN-DATA-ITERATIONS: the change is said, and iterations beyond the rows are warned about.
+      await expect(page.getByTestId('collection-runner-iterations-note')).toHaveText('Iterations set to 2, the rows of d.json');
+      await page.getByTestId('collection-runner-iterations').fill('4');
+      await expect(page.getByTestId('collection-runner-iterations-nodata')).toHaveText('Iterations 3-4 have no data row');
       await page.getByTestId('collection-runner-clear-data-file').click();
       await expect(page.getByTestId('collection-runner-clear-data-file')).toHaveCount(0);
       await expect(page.getByTestId('collection-runner-iterations')).toHaveValue('1');

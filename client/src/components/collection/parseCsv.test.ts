@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import { compareVersions, listedVersions, parseChangelog, unseenVersions, whatsNewOnOpen } from '../../utils/changelog';
 import { looksImportable } from '../../utils/importable';
-import { parseCsv } from '../../utils/dataFile';
+import { parseCsv, iterationsNote, noDataRowsNote } from '../../utils/dataFile';
 import { environmentFileName } from '../../utils/collectionEnvironments';
 import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, truncatedNote, runnerCommand, newmanCommand, newmanGaps, newmanUntested, type RunReport } from '../../utils/runReport';
 import { runCollection } from '../../cli/run';
@@ -131,6 +131,14 @@ describe('NEWMAN: the exported files run under Newman, Postman\'s command-line r
       { name: 'blank', testScript: '  ' },
     ])).toEqual(['bare', 'blank']);
     expect(newmanUntested([{ name: 'bare' }], 'pm.test("all", () => {})')).toEqual([]);
+  });
+
+  it('R5-RUN-DATA-ITERATIONS: says when a data file changed the typed iterations, and which have no data row', () => {
+    expect(iterationsNote(2, 4, 'pets.csv')).toBe('Iterations set to 4, the rows of pets.csv');
+    expect(iterationsNote(4, 4, 'pets.csv')).toBe('');
+    expect(noDataRowsNote(5, 2)).toBe('Iterations 3-5 have no data row');
+    expect(noDataRowsNote(3, 2)).toBe('Iteration 3 has no data row');
+    expect(noDataRowsNote(2, 2)).toBe('');
   });
 
   it('lists the requests that use what only reqSpace has', () => {

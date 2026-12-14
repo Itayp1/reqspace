@@ -23,7 +23,7 @@ import { findMissingVariables, type MissingVariable } from '../../utils/missingV
 import { MissingVariablesModal } from './MissingVariablesModal';
 import { RunExportMenu } from './RunExportMenu';
 import { RunnerCliPanel } from './RunnerCliPanel';
-import { MAX_ITERATIONS, parseDataFile } from '../../utils/dataFile';
+import { MAX_ITERATIONS, parseDataFile, iterationsNote, noDataRowsNote } from '../../utils/dataFile';
 import { formatXml } from '../../validation/soap';
 import { capBody, failedRows, truncatedNote, formatReport, inTreeOrder, jumpIndex, reportFileName, requestPassed, type ReportKind, type RunDetails, type RunResult, type RunTest } from '../../utils/runReport';
 
@@ -168,11 +168,14 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   const [dataFileName, setDataFileName] = useState('');
   const [dataFileError, setDataFileError] = useState('');
   const [dataInputKey, setDataInputKey] = useState(0);
+  const [iterationsSetNote, setIterationsSetNote] = useState(''); // a data file replaced the typed iterations
   // Requests the user un-ticked; everything else (including later additions) runs.
   const [excludedIds, setExcludedIds] = useState<Set<string>>(new Set());
   const abortRef = useRef<AbortController | null>(null);
   const [showCli, setShowCli] = useState(false);
 
+  const iterationsTextRef = useRef(iterationsText);
+  iterationsTextRef.current = iterationsText;
   const iterations = Number(iterationsText);
   const iterationsValid = /^\d+$/.test(iterationsText.trim()) && iterations >= 1 && iterations <= MAX_ITERATIONS;
   const delayMs = Number(delayText);
@@ -190,6 +193,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     setDataFileName('');
     setDataFileError('');
     setIterationsText('1');
+    setIterationsSetNote('');
     setDataInputKey(k => k + 1);
   };
 
@@ -555,13 +559,17 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               value={iterationsText}
               data-testid="collection-runner-iterations"
               aria-invalid={!iterationsValid}
-              onChange={e => setIterationsText(e.target.value)}
+              onChange={e => { setIterationsText(e.target.value); setIterationsSetNote(''); }}
               className={`h-7 bg-background border rounded px-2 text-text w-20 focus-visible:outline-none focus-visible:border-primary text-right ${iterationsValid ? 'border-border' : 'border-danger'}`}
             />
             {!iterationsValid && (
               <span data-testid="collection-runner-iterations-error" className="text-danger">
                 1-{MAX_ITERATIONS} whole number
               </span>
+            )}
+            {iterationsSetNote && <span data-testid="collection-runner-iterations-note" className="text-text-muted">{iterationsSetNote}</span>}
+            {dataFileName && iterationsValid && noDataRowsNote(iterations, dataArray.length) && (
+              <span data-testid="collection-runner-iterations-nodata" className="text-warning">{noDataRowsNote(iterations, dataArray.length)}</span>
             )}
           </div>
 
@@ -599,6 +607,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                     const rows = parseDataFile(file.name, reader.result as string);
                     setDataArray(rows);
                     setDataFileName(file.name);
+                    setIterationsSetNote(iterationsNote(Number(iterationsTextRef.current), rows.length, file.name));
                     setIterationsText(String(rows.length));
                   } catch (err: any) {
                     console.error('Error parsing data file', err);

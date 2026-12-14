@@ -52,3 +52,12 @@ export function parseDataFile(name: string, text: string): Record<string, any>[]
   if (rows.length > MAX_ITERATIONS) throw new Error(`Data file has more than ${MAX_ITERATIONS} rows`);
   return rows;
 }
+
+/** Shown when picking a data file replaced the iterations the user had typed. */
+export const iterationsNote = (typed: number, rows: number, fileName: string) => (typed === rows ? '' : `Iterations set to ${rows}, the rows of ${fileName}`);
+
+/** Warning when the iterations outnumber the data rows: the extra ones run without data. */
+export function noDataRowsNote(iterations: number, rows: number): string {
+  if (iterations <= rows) return '';
+  return iterations === rows + 1 ? `Iteration ${iterations} has no data row` : `Iterations ${rows + 1}-${iterations} have no data row`;
+}
