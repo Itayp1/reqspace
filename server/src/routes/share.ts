@@ -144,6 +144,27 @@ function safeAuth(auth: any) {
   return out;
 }
 
+/**
+ * EXPLORE-R2-SHARE-AUTH: a request set to "Inherit auth from parent" has nothing to inherit from on the public page or
+ * in a copy (folders and the collection travel without auth). Its folder's or collection's auth is used instead
+ * (placeholders only, by safeAuth), and `authFrom` says where it came from.
+ */
+function withInheritedAuth<T extends { auth?: any; folderId?: string | null }>(r: T, folders: Array<{ id: string; parentFolderId?: string | null; auth?: any }>, collection: { auth?: any }): T & { authFrom?: 'folder' | 'collection' } {
+  if (r.auth?.type !== 'inherit') return r;
+  // A raw row holds auth as JSON text.
+  const authOf = (x: any) => { try { return typeof x === 'string' ? JSON.parse(x) : x; } catch { return null; } };
+  folders = folders.map(f => ({ ...f, auth: authOf(f.auth) }));
+  collection = { auth: authOf(collection.auth) };
+  const byId = new Map(folders.map(f => [String(f.id), f]));
+  let found: any = null; let from: 'folder' | 'collection' = 'collection';
+  for (let f = r.folderId != null ? byId.get(String(r.folderId)) : undefined, n = 0; f && n < 100; f = f.parentFolderId != null ? byId.get(String(f.parentFolderId)) : undefined, n++) {
+    if (f.auth && f.auth.type !== 'inherit') { found = f.auth; from = 'folder'; break; }
+  }
+  if (!found && collection.auth && collection.auth.type !== 'inherit') found = collection.auth;
+  if (!found || found.type === 'none') return { ...r, auth: { type: 'none' } };
+  return { ...r, auth: found, authFrom: from };
+}
+
 // What an anonymous viewer (and a fork made from the link) gets of a request.
 function toSafeRequest(r: IRequestRecord, fill: Fill = BLANK) {
   return {
@@ -155,6 +176,7 @@ function toSafeRequest(r: IRequestRecord, fill: Fill = BLANK) {
     params: safeItems(r.params, SENSITIVE_QUERY_RE, fill),
     body: safeBody(r.body, fill),
     auth: safeAuth(r.auth),
+    ...((r as any).authFrom ? { authFrom: (r as any).authFrom } : {}),
   };
 }
 
@@ -375,9 +397,11 @@ async function buildPublicView(link: SqlSharedLink, collection: any) {
   }));
   // Saved responses are listed read-only under their request; the page reads one at a time (GET /:shortId/snapshots/:key).
   const snapshots = await SnapshotRepository.listSummariesByCollection(String(collection.id));
+  // The collection's auth with its sealed values opened (a raw row holds them sealed), for requests that inherit it.
+  const authHolder = (await CollectionRepository.findById(String(collection.id))) ?? {};
   const safeRequests = rawRequests.map(r => ({
     key: requestKey(link.id, r.id),
-    ...toSafeRequest(r),
+    ...toSafeRequest(withInheritedAuth(r, rawFolders as any, authHolder)),
     folder: r.folderId != null ? (folderIndex.get(r.folderId) ?? null) : null,
     order: r.order ?? 0,
     snapshots: snapshots.filter(sn => sn.requestId === r.id).map(sn => safeSnapshotSummary(link.id, sn)),
@@ -750,8 +774,9 @@ router.get('/collection/:id/docs-export', authenticate, async (req: AuthRequest,
   }
   const folderIndex = new Map(rawFolders.map((f, i) => [f.id, i]));
   const snapshots = await SnapshotRepository.listByCollections([String(collection.id)]);
+  const authHolder = (await CollectionRepository.findById(String(collection.id))) ?? {};
   const requests = rawRequests.map(r => ({
-    ...toSafeRequest(r, PLACEHOLDER),
+    ...toSafeRequest(withInheritedAuth(r, rawFolders as any, authHolder), PLACEHOLDER),
     folder: r.folderId != null ? (folderIndex.get(r.folderId) ?? null) : null,
     order: r.order ?? 0,
     examples: snapshots.filter(s => s.requestId === r.id).map(s => { const { key: _k, ...rest } = safeSnapshot('docs', s); return rest; }),
@@ -809,8 +834,9 @@ router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, a
     await FolderRepository.create({ id: newId.get(String(f.id)), collectionId: String(collection._id), name: f.name, parentFolderId: parent, order: f.order ?? 0 });
   }
   const requests = await RequestRepository.findByCollection(String(source.id));
+  const authHolder = (await CollectionRepository.findById(String(source.id))) ?? {};
   for (const raw of requests) {
-    const r = toSafeRequest(raw);
+    const r = toSafeRequest(withInheritedAuth(raw, rawFolders as any, authHolder));
     await RequestRepository.create({
       collectionId: collection._id,
       folderId: raw.folderId != null ? newId.get(String(raw.folderId)) ?? null : null,

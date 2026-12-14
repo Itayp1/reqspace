@@ -242,6 +242,35 @@ test.describe('Share links and forks (API + share page)', () => {
     expect(plain.variables).toEqual([]);
   });
 
+  // EXPLORE-R2-SHARE-AUTH: a request that inherits the collection's Bearer showed "No Auth" on the page and never asked for the token.
+  test('[SHARE-public] a request that inherits auth shows its folder\'s or collection\'s auth (placeholders only), and a fork keeps it', async () => {
+    const u = await newUser('shpinh');
+    const { colId } = await mkCollection(u.ctx, u.wsId, 'Inh', []);
+    expect((await u.ctx.put(`/api/collections/${colId}`, { data: { auth: { type: 'bearer', bearer: { token: '{{token}}' } } } })).ok()).toBeTruthy();
+    const folder = idOf(await (await u.ctx.post(`/api/collections/${colId}/folders`, { data: { name: 'Admin' } })).json());
+    expect((await u.ctx.put(`/api/folders/${folder}`, { data: { auth: { type: 'basic', basic: { username: '{{user}}', password: 'LITERALPW' } } } })).ok()).toBeTruthy();
+    for (const r of [{ name: 'Top', url: 'https://o.test/a' }, { name: 'Inner', url: 'https://o.test/b', folderId: folder }, { name: 'Own', url: 'https://o.test/c', auth: { type: 'none' } }]) {
+      expect((await u.ctx.post(`/api/collections/${colId}/requests`, { data: { method: 'GET', ...r } })).ok()).toBeTruthy();
+    }
+    const shortId = await share(u.ctx, colId);
+    const view = await (await (await newCtx()).get(`/api/share/${shortId}`)).json();
+    const byName = (n: string) => view.requests.find((r: any) => r.name === n);
+    expect(byName('Top')).toMatchObject({ auth: { type: 'bearer', bearer: { token: '{{token}}' } }, authFrom: 'collection' });
+    expect(byName('Inner')).toMatchObject({ auth: { type: 'basic', basic: { username: '{{user}}' } }, authFrom: 'folder' });
+    expect(byName('Own').auth).toEqual({ type: 'none' });
+    expect(byName('Own').authFrom).toBeUndefined();
+    expect(view.usedVariables).toEqual(expect.arrayContaining(['token', 'user']));
+    expect(JSON.stringify(view)).not.toContain('LITERALPW');
+
+    const v = await newUser('shpinh2');
+    const fork = await v.ctx.post(`/api/share/${shortId}/fork`, { data: { workspaceId: v.wsId } });
+    expect(fork.ok(), await fork.text()).toBeTruthy();
+    const { collectionId } = await fork.json();
+    const tree = await (await v.ctx.get(`/api/workspaces/${v.wsId}/tree?full=1`)).json();
+    const reqs = tree.requests.filter((r: any) => String(r.collectionId) === String(collectionId));
+    expect(reqs.find((r: any) => r.name === 'Top').auth).toEqual({ type: 'bearer', bearer: { token: '{{token}}' } });
+  });
+
   test('[SHARE-public] expired, unknown and creator-lost-access links all answer the same 404', async () => {
     const owner = await newUser('shp2o');
     const editor = await newUser('shp2e');

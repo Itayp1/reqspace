@@ -644,7 +644,7 @@ export default function SharedCollectionPage() {
         {open && (
           <SharedRequestEditor
             draft={drafts.draftOf(orig)}
-            originalAuthType={orig.auth?.type ?? 'none'}
+            authFrom={orig.authFrom}
             changed={drafts.sectionsChanged(orig)}
             edited={edited}
             stale={drafts.isStale(orig)}

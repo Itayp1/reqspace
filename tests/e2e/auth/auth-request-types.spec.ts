@@ -206,7 +206,7 @@ test.describe('Auth types', () => {
     const created = await page.request.post(`/api/collections/${col._id}/requests`, { data: { name: 'Fresh', method: 'GET', url: '' } });
     expect((await created.json()).auth).toEqual({ type: 'inherit' });
     // An explicit choice is kept.
-    const none = await page.request.post(`/api/collections/${col._id}/requests`, { data: { name: 'Bare', auth: { type: 'none' } } });
+    const none = await page.request.post(`/api/collections/${col._id}/requests`, { data: { name: 'Bare', method: 'GET', url: '', auth: { type: 'none' } } });
     expect((await none.json()).auth).toEqual({ type: 'none' });
     await page.goto('/');
     await page.getByTestId('new-tab-btn').click();

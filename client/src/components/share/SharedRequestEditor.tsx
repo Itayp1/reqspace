@@ -22,9 +22,10 @@ export interface UsedVar { name: string; state: 'link' | 'you' | 'fill' }
  * The open part of a shared request's card: URL line, tabs and the "reset" / "changed upstream" notes.
  * Everything is controlled: the page keeps the draft in this tab's sessionStorage, nothing goes to the server.
  */
-export function SharedRequestEditor({ draft, originalAuthType, changed, edited, stale, used, linkSecret, sending, resolvedLookup, onChange, onSend, onReset, onKeepMine, onUseNew, onFocusVar, sharedBy }: {
+export function SharedRequestEditor({ draft, authFrom, changed, edited, stale, used, linkSecret, sending, resolvedLookup, onChange, onSend, onReset, onKeepMine, onUseNew, onFocusVar, sharedBy }: {
   draft: ShareDraft;
-  originalAuthType: string;
+  /** Where the auth shown comes from, when the request inherits it (EXPLORE-R2-SHARE-AUTH). */
+  authFrom?: 'folder' | 'collection';
   changed: ShareSection[];
   edited: boolean;
   stale: boolean;
@@ -92,8 +93,8 @@ export function SharedRequestEditor({ draft, originalAuthType, changed, edited, 
         {tab === 'body' && <div className="h-80"><BodyEditor value={draft.body} onChange={b => onChange({ ...draft, body: b })} allowFiles={false} /></div>}
         {tab === 'auth' && (
           <div>
-            {originalAuthType === 'inherit' && (
-              <p data-testid="shared-auth-inherit-note" className="flex gap-2 text-sm text-text-muted mb-2"><Info size={14} className="shrink-0 mt-1" aria-hidden="true" />This request uses auth set on its folder. Add your own here.</p>
+            {authFrom && (
+              <p data-testid="shared-auth-inherit-note" className="flex gap-2 text-sm text-text-muted mb-2"><Info size={14} className="shrink-0 mt-1" aria-hidden="true" />This is the auth set on its {authFrom}.</p>
             )}
             <AuthEditor value={authShown} onChange={a => onChange({ ...draft, auth: a })} hideInherit allowedTypes={[...AUTH_TYPES]} />
           </div>
