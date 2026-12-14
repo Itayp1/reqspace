@@ -538,7 +538,7 @@ export function UrlBar() {
       // reason; offer to keep the work as a copy in a workspace the user can edit.
       setIsViewerForkModalOpen(true);
     } else if (status === 404) {
-      useToastStore.getState().addToast('error', 'This request no longer exists - it was deleted by someone else.');
+      // EXPLORE-R3-DEL-SAVE: the dialog alone (a toast said the same thing at the same time).
       setConfirmConfig({
         isOpen: true,
         title: 'Request was deleted',

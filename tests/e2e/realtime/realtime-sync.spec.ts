@@ -1038,6 +1038,8 @@ test('[DELETE-DRAFT] a request deleted by a teammate keeps my unsaved tab and of
 
   await page.getByTestId('request-save-btn').click();
   await expect(page.locator('#confirm-modal-description')).toContainText('Save your version as a new request?');
+  // EXPLORE-R3-DEL-SAVE: the dialog says it all; no toast repeats it at the same time.
+  await expect(page.getByText('This request no longer exists')).toHaveCount(0);
 });
 });
 
