@@ -1539,6 +1539,14 @@ describe('SOAP-INSERT-FILE: Insert file with no caret goes inside the Body, neve
     it('caret at the very start: inside Body', () => {
       expect(run(raw, 0)).toContain('{{temp.frag}}</soapenv:Body>');
     });
+    it('R6-SOAP-INSERT-CARET: caret inside a tag name (a click at the start of line 1): inside Body, tag untouched', () => {
+      const at = raw.indexOf('<soapenv:Envelope');
+      for (const o of [at + 1, at + 5, at + 12, raw.indexOf('</soapenv:Body>') + 2]) {
+        const out = run(raw, o);
+        expect(out).toContain('{{temp.frag}}</soapenv:Body>');
+        expect(xmlWellFormedProblem(out)).toBeFalsy();
+      }
+    });
     it('caret inside the root: kept', () => {
       const at = raw.indexOf('<GetUser/>');
       expect(run(raw, at)).toContain('{{temp.frag}}<GetUser/>');
