@@ -272,12 +272,15 @@ router.get('/mine', authenticate, async (req: AuthRequest, res: Response) => {
     if (!cols.has(l.collectionId)) cols.set(l.collectionId, await SqlCollection.findByPk(l.collectionId, { raw: true }));
     if (!wss.has(l.workspaceId)) wss.set(l.workspaceId, await SqlWorkspace.findByPk(l.workspaceId, { attributes: ['id', 'name'], raw: true }));
     const col = cols.get(l.collectionId);
+    const inactive = !col || !(await creatorStillEditor(l, String(col.workspaceId)));
+    // Restricted out of the collection (or set to Can view): the link is no longer theirs to manage, so not listed.
+    if (!inactive && !atLeast(await roleOnCollection(req.user, col), 'editor')) continue;
     out.push(linkRow(l, {
       collectionId: l.collectionId,
       collectionName: col?.name ?? null,
       workspaceId: l.workspaceId,
       workspaceName: wss.get(l.workspaceId)?.name ?? null,
-      inactive: !col || !(await creatorStillEditor(l, String(col.workspaceId))),
+      inactive,
       canRevoke: true,
     }, useds.get(l.collectionId)));
   }
@@ -886,16 +889,24 @@ router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, a
   return res.json({ collectionId: collection._id, requests: requests.length, environments });
 });
 
+/**
+ * The creator (while they still have Can edit on the collection), a workspace owner or a super admin manages a link.
+ * A creator restricted out of the collection does not (the link itself keeps working; owners still manage it).
+ */
+async function mayManageLink(user: AuthRequest['user'], link: SqlSharedLink): Promise<boolean> {
+  if (user!.isSuperAdmin) return true;
+  const col = await SqlCollection.findByPk(link.collectionId, { raw: true }) as any;
+  if (!col) return String(link.createdBy) === String(user!._id);
+  if ((await getUserWorkspaceRole(String(user!._id), String(col.workspaceId))) === 'owner') return true;
+  return String(link.createdBy) === String(user!._id) && atLeast(await roleOnCollection(user, col), 'editor');
+}
+
 // The creator, a workspace owner or a super admin clears a lock, or replaces the code (which also clears it).
 router.post('/:shortId/reset', authenticate, validate(schemas.resetShareSchema), async (req: AuthRequest, res: Response) => {
   if (!SHORT_ID_RE.test(String(req.params.shortId))) return res.status(404).json({ message: 'Link not found' });
   const link = await SqlSharedLink.findOne({ where: { shortId: req.params.shortId } });
   if (!link) return res.status(404).json({ message: 'Link not found' });
-  if (!req.user!.isSuperAdmin && String(link.createdBy) !== String(req.user!._id)) {
-    const col = await SqlCollection.findByPk(link.collectionId);
-    const role = col ? await getUserWorkspaceRole(String(req.user!._id), String(col.workspaceId)) : null;
-    if (role !== 'owner') return res.status(403).json({ message: 'Only the creator or a workspace owner can manage this link' });
-  }
+  if (!(await mayManageLink(req.user, link))) return res.status(403).json({ message: 'Only the creator or a workspace owner can manage this link' });
   const base = { targetType: 'Workspace', targetId: String(link.workspaceId), ip: req.ip, details: { linkId: link.id, collectionId: String(link.collectionId) } };
   if (req.body.action === 'unlock') {
     await link.update({ codeAttempts: 0, lockedAt: null });
@@ -916,11 +927,7 @@ router.delete('/:shortId', authenticate, async (req: AuthRequest, res: Response)
   if (!link) {
     return res.status(404).json({ message: 'Link not found' });
   }
-  if (!req.user!.isSuperAdmin && String(link.createdBy) !== String(req.user!._id)) {
-    const col = await SqlCollection.findByPk(link.collectionId);
-    const role = col ? await getUserWorkspaceRole(String(req.user!._id), String(col.workspaceId)) : null;
-    if (role !== 'owner') return res.status(403).json({ message: 'Only the creator or a workspace owner can revoke this link' });
-  }
+  if (!(await mayManageLink(req.user, link))) return res.status(403).json({ message: 'Only the creator or a workspace owner can revoke this link' });
   await link.destroy();
   logAudit(String(req.user!._id), 'share.revoke', {
     targetType: 'Workspace', targetId: String(link.workspaceId), ip: req.ip,

@@ -1084,4 +1084,22 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect(people.some((p: any) => p.userId === temp.id)).toBe(false);
     });
   });
+
+  // Security review of COLLECTION-ACCESS (2026-12-14): each test failed before its fix.
+  describe('security review follow-ups', () => {
+    const restricted = async (name: string, roles: any[] = []) =>
+      SqlCollection.create({ workspaceId: ws.id, name: `${name} ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, access: 'listed', roles: JSON.stringify(roles) } as any);
+
+    it('SHARE: a link creator restricted out of the collection no longer manages its link; the link keeps working', async () => {
+      const col = await SqlCollection.create({ workspaceId: ws.id, name: `Linked ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, roles: '[]' });
+      await SqlRequest.create({ collectionId: col.id, name: 'r', method: 'GET', url: 'http://x.test/l', createdBy: U.owner.id });
+      const made = (await as('editor2').post(`/api/share/collection/${col.id}`, { expiresInDays: 7, accessCode: { enabled: false } }).expect(200)).body;
+      await as('owner').put(`/api/collections/${col.id}/access`, { access: 'listed' }).expect(200);
+      expect((await as('editor2').get('/api/share/mine').expect(200)).body.some((l: any) => l.shortId === made.shortId)).toBe(false);
+      expect((await as('editor2').post(`/api/share/${made.shortId}/reset`, { action: 'new-code' })).status).toBe(403);
+      expect((await as('editor2').del(`/api/share/${made.shortId}`)).status).toBe(403);
+      expect((await request(server).get(`/api/share/${made.shortId}`)).status).toBe(200);
+      expect((await as('owner').del(`/api/share/${made.shortId}`)).status).toBe(200);
+    });
+  });
 });
