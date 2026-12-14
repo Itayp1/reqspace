@@ -436,6 +436,12 @@ export default function SharedCollectionPage() {
     }
     const target = substituteVars(req.url, look);
     const shownTarget = substituteVars(req.url, shown); // what the messages quote: a secret never appears in them
+    // EXPLORE-R3-EMPTYURL: the URL normalizer throws for an empty URL or another protocol; say it on the row.
+    try { normalizeRequestUrl(target); } catch (e: any) {
+      const text = e?.code === 'EMPTY_URL' ? `Nothing was sent: this request has no URL. Ask ${data?.sharedBy || 'the person who shared this link'} to add one, or type one in this tab.` : `Nothing was sent: ${e?.message ?? 'the URL is not valid'}.`;
+      setRowNotes(n => ({ ...n, [index]: { kind: 'block', text } }));
+      return;
+    }
     // The URL parser turns a bare number such as 828618 into an IP address, so judge the host as written.
     const rawHost = normalizeRequestUrl(target).replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/^[^@/]*@/, '').split(/[/?#]/)[0].replace(/:\d+$/, '');
     const hostName = (() => { try { return new URL(normalizeRequestUrl(target)).hostname; } catch { return ''; } })();
@@ -630,7 +636,7 @@ export default function SharedCollectionPage() {
           </div>
           <button
             data-testid="shared-request-run-btn"
-            aria-label={`Run ${req.name}`}
+            aria-label={`Send ${req.name}`}
             onClick={() => run(orig)}
             disabled={executing === key}
             className="inline-flex items-center gap-1.5 bg-primary-strong text-white p-2 pointer-coarse:p-3 rounded hover:bg-primary-strong-hover disabled:opacity-50 shrink-0 ml-3 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2"
@@ -722,7 +728,7 @@ export default function SharedCollectionPage() {
                 <Badge tone="info" data-testid="shared-change-badge" data-kind="removed" className="shrink-0">Removed</Badge>
                 <span className="text-text-muted text-sm font-mono truncate min-w-0">{g.url}</span>
               </div>
-              <button data-testid="shared-request-run-btn" disabled aria-label={`Run ${g.name}`} className="inline-flex items-center gap-1.5 bg-primary-strong text-white p-2 rounded opacity-50 shrink-0"><Play size={16} aria-hidden="true" /><span className="text-sm font-medium">Send</span></button>
+              <button data-testid="shared-request-run-btn" disabled aria-label={`Send ${g.name}`} className="inline-flex items-center gap-1.5 bg-primary-strong text-white p-2 rounded opacity-50 shrink-0"><Play size={16} aria-hidden="true" /><span className="text-sm font-medium">Send</span></button>
             </div>
             <p data-testid="shared-removed-note" className="px-4 py-2 text-xs text-text-muted border-t border-border">{who || 'The person who shared this link'} removed this request. It goes away when you click OK above.</p>
           </div>

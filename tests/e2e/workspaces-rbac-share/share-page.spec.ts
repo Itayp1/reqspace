@@ -357,6 +357,15 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await ctx.close();
   });
 
+  // EXPLORE-R3-EMPTYURL: a shared request with no URL did nothing on Send; the reason went only to the console.
+  test('a shared request with no URL says why nothing was sent', async ({ browser }) => {
+    const { link } = await seed('shempty', [{ name: 'Health check', url: '' }], { accessCode: { enabled: false } });
+    const page = await (await browser.newContext()).newPage();
+    await page.goto(`/share/${link.shortId}`);
+    await page.getByTestId('shared-request-run-btn').click();
+    await expect(page.getByTestId('shared-block-note')).toContainText('Nothing was sent: this request has no URL');
+  });
+
   test('[SHARE-page-ux] header says who shared it and the note; the variable tag follows what was typed; the dialog lists every used variable; a non-address is not sent; a revoked link offers no login', async ({ browser }) => {
     const { u, link } = await seed('shpux', [
       { name: 'Signup', url: '{{baseUrl}}/signup?plan={{plan}}' },
