@@ -682,7 +682,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                 value={wsdlUrl}
                 onChange={(e) => {
                   // One source at a time (EXPLORE-R2-WSDL): a typed URL replaces a chosen or pasted document.
-                  if (e.target.value && wsdlText) { setWsdlText(''); setWsdlFileName(''); setWsdlExtras([]); }
+                  if (e.target.value && (wsdlText || wsdlFileName)) { setWsdlText(''); setWsdlFileName(''); setWsdlExtras([]); }
                   setWsdlUrl(e.target.value); setWsdlFailed([]); setWsdlRemoteFound([]); setWsdlAllowRemote(false);
                 }}
                 placeholder='http://www.dneonline.com/calculator.asmx?wsdl'
@@ -717,14 +717,18 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                 </div>
               )}
               <label htmlFor="import-wsdl-file" className={`${labelClass} mt-3`}>Or upload / paste a WSDL document</label>
-              <FilePicker id="import-wsdl-file" testId="import-wsdl-file" accept=".wsdl,.xml" label="WSDL file" onChange={handleWsdlFile} />
+              <FilePicker id="import-wsdl-file" testId="import-wsdl-file" accept=".wsdl,.xml" label="WSDL file" onChange={handleWsdlFile} fileName={wsdlFileName} />
               <textarea
                 aria-label="WSDL document"
                 data-testid="import-wsdl-text"
                 spellCheck={false}
                 className={`h-24 resize-none ${inputClass}`}
-                value={wsdlText}
-                onChange={(e) => { setWsdlText(e.target.value); setWsdlRemoteFound([]); if (e.target.value) setWsdlUrl(''); }}
+                // A chosen file is shown by its name only: this box holds pasted text (EXPLORE-R3-WSDL-1, one source at a time).
+                value={wsdlFileName ? '' : wsdlText}
+                onChange={(e) => {
+                  if (wsdlFileName) { setWsdlFileName(''); setWsdlExtras([]); setWsdlFailed([]); setWsdlAllowRemote(false); }
+                  setWsdlText(e.target.value); setWsdlRemoteFound([]); if (e.target.value) setWsdlUrl('');
+                }}
                 placeholder="<definitions ...>"
               />
               {wsdlRemote.length > 0 && (

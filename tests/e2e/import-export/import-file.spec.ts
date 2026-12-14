@@ -1260,14 +1260,43 @@ ${body}
       await expect(page.getByTestId('import-wsdl-missing-item').filter({ hasText: 'Added' })).toHaveCount(1);
     });
 
-    test('the WSDL comes from one place: typing a URL clears a chosen file, choosing a file clears the URL', async ({ page }) => {
+    // EXPLORE-R3-WSDL-1: a file chosen before a URL stayed shown; pasted text and a chosen file were both kept. Each of
+    // the three sources (URL, file, pasted text) clears the other two, in state and on screen.
+    test('the WSDL comes from one place: URL, file and pasted text each clear the other two', async ({ page }) => {
       await openWsdl(page, 'wsdl_one_source');
-      await page.getByTestId('import-wsdl-file').setInputFiles({ name: 'main.wsdl', mimeType: 'text/xml', buffer: Buffer.from(dwsdl()) });
-      await expect(page.getByTestId('import-wsdl-text')).not.toHaveValue('');
-      await page.getByTestId('import-wsdl-input').fill('https://deep.example.test/svc/main.wsdl?wsdl');
-      await expect(page.getByTestId('import-wsdl-text')).toHaveValue('');
-      await page.getByTestId('import-wsdl-file').setInputFiles({ name: 'main.wsdl', mimeType: 'text/xml', buffer: Buffer.from(dwsdl()) });
-      await expect(page.getByTestId('import-wsdl-input')).toHaveValue('');
+      const url = page.getByTestId('import-wsdl-input'), text = page.getByTestId('import-wsdl-text'), fileName = page.getByTestId('import-wsdl-file-name');
+      const pick = () => page.getByTestId('import-wsdl-file').setInputFiles({ name: 'main.wsdl', mimeType: 'text/xml', buffer: Buffer.from(dwsdl()) });
+      // file -> URL
+      await pick();
+      await expect(fileName).toHaveText('main.wsdl');
+      await expect(text).toHaveValue('');
+      await url.fill('https://deep.example.test/svc/main.wsdl?wsdl');
+      await expect(fileName).toHaveText('No file chosen');
+      await expect(text).toHaveValue('');
+      // URL -> file
+      await pick();
+      await expect(url).toHaveValue('');
+      await expect(fileName).toHaveText('main.wsdl');
+      // file -> pasted text
+      await text.fill(dwsdl());
+      await expect(fileName).toHaveText('No file chosen');
+      await expect(url).toHaveValue('');
+      // pasted text -> file
+      await pick();
+      await expect(text).toHaveValue('');
+      await expect(fileName).toHaveText('main.wsdl');
+      // pasted text -> URL, URL -> pasted text
+      await text.fill(dwsdl());
+      await url.fill('https://deep.example.test/svc/main.wsdl?wsdl');
+      await expect(text).toHaveValue('');
+      await expect(fileName).toHaveText('No file chosen');
+      await text.fill(dwsdl());
+      await expect(url).toHaveValue('');
+      // the import uses the one source shown: the pasted text (nothing is fetched)
+      const hits = await serve(page, {});
+      await page.getByTestId('import-submit').click();
+      await expect(page.getByTestId('import-wsdl-result')).toContainText('Imported “Deep”');
+      expect(hits).toEqual([]);
     });
 
     // WSDL-UTF16: files saved as UTF-16 (BOM FF FE) were decoded as UTF-8, so they were not XML at all.
