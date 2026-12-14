@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, Info } from 'lucide-react';
 import { ModalOverlay, CONFIRM_Z } from './ModalOverlay';
 
 interface ConfirmModalProps {
@@ -90,9 +90,13 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-3 mb-4">
-          <div className="bg-danger-subtle p-2 rounded-lg" aria-hidden="true">
-            <AlertTriangle size={20} className="text-danger" />
-          </div>
+          {tone === 'primary' ? (
+            <div className="bg-primary/10 p-2 rounded-lg" aria-hidden="true"><Info size={20} className="text-primary-strong dark:text-primary" /></div>
+          ) : (
+            <div className="bg-danger-subtle p-2 rounded-lg" aria-hidden="true">
+              <AlertTriangle size={20} className="text-danger" />
+            </div>
+          )}
           <h2 id="confirm-modal-title" className="text-base font-semibold text-text">{title}</h2>
         </div>
         <p id="confirm-modal-description" className="text-sm text-text-muted mb-6 leading-relaxed">{message}</p>

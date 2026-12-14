@@ -2,9 +2,14 @@
 import api from '../api/axios';
 import { useToastStore } from '../store/toastStore';
 
-export async function exportCollection(id: string, name: string, canEdit: boolean) {
+/** `withEnvs` false: the file does not name the collection's environments (the dialog's box is unticked). */
+export async function exportCollection(id: string, name: string, canEdit: boolean, withEnvs = true) {
   try {
     const res = await api.get(`/collections/${id}/export`, { params: { includeSecrets: 'true' } });
+    if (!withEnvs && res.data?._reqspace) {
+      const { environments: _gone, ...rest } = res.data._reqspace;
+      if (Object.keys(rest).length) res.data._reqspace = rest; else delete res.data._reqspace;
+    }
     const blob = new Blob([JSON.stringify(res.data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

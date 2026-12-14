@@ -1744,7 +1744,7 @@ export const CollectionExplorer: React.FC = () => {
           onCancel={() => setExportAsk(null)}
           onConfirm={() => {
             const a = exportAsk; setExportAsk(null);
-            void exportCollection(a.id, a.name, canEditCollection(a.id));
+            void exportCollection(a.id, a.name, canEditCollection(a.id), !!(a.withEnvs && exportEnvs.length));
             if (a.withEnvs && exportEnvs.length) void exportEnvironmentFiles(exportEnvs);
           }}
         />
