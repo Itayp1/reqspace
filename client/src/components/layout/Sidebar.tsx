@@ -2,7 +2,7 @@ import { useLocalStorageInfo } from '../../localBackend/storage';
 import { exportEverything } from '../../utils/localBackup';
 import { useState, useEffect, useRef } from 'react';
 import { useAuthStore } from '../../store/authStore';
-import { ServerCog, Settings2, DownloadCloud, LogOut, ChevronsLeft, UserPlus, Trash2 } from 'lucide-react';
+import { ServerCog, Settings2, DownloadCloud, LogOut, ChevronsLeft, UserPlus, Users, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import CollectionExplorer from '../collection/CollectionExplorer';
 import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
@@ -26,6 +26,8 @@ import { useLocalWork } from '../common/LocalMove';
 export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   const { activeWorkspace, workspaces, setActiveWorkspace, user } = useAuthStore();
   const isGuest = useIsGuest();
+  // A guest sees Invite (it asks them to sign in); a member who is not an owner sees who is in the workspace.
+  const canInvite = isGuest || !activeWorkspace || activeWorkspace.myRole === 'owner' || !!user?.isSuperAdmin;
   const localWork = useLocalWork();
   const [showWhereSaved, setShowWhereSaved] = useState(false);
   const browser = useLocalStorageInfo((s) => s.browser);
@@ -155,8 +157,8 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
       </div>
 
       <div className="p-2 pt-0 border-b border-border flex items-center gap-1">
-        <Button variant="secondary" data-testid={isGuest ? 'invite-btn' : 'workspace-share-btn'} onClick={unlessGuest('invite', () => openWsModal('members'))} title="Invite people to this workspace" className="shrink-0">
-          <UserPlus className="w-4 h-4" aria-hidden="true" /> Invite
+        <Button variant="secondary" data-testid={isGuest ? 'invite-btn' : 'workspace-share-btn'} onClick={unlessGuest('invite', () => openWsModal('members'))} title={canInvite ? 'Invite people to this workspace' : 'Who is in this workspace (only owners invite)'} className="shrink-0">
+          {canInvite ? <><UserPlus className="w-4 h-4" aria-hidden="true" /> Invite</> : <><Users className="w-4 h-4" aria-hidden="true" /> Members</>}
         </Button>
         <div className="ml-auto flex items-center gap-1">
         {(!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || user?.isSuperAdmin) && <IconButton

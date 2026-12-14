@@ -212,6 +212,8 @@ test.describe('Workspace Management', () => {
     await memberPage.reload();
     await expectWorkspaceListed(memberPage, wsName);
     await selectWorkspace(memberPage, workspaceId);
+    // EXPLORE-R2-INVITE-BTN: an editor cannot invite, so the button says what it opens.
+    await expect(memberPage.getByTestId('workspace-share-btn')).toHaveText('Members');
     
     // Verify member has access
     await expect(memberPage.locator('[data-testid="workspace-select"]')).toHaveAttribute('data-value', workspaceId);
