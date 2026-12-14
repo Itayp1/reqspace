@@ -551,6 +551,16 @@ export function remapToRaw(issues: ValidationIssue[], raw: string, resolved: str
   });
 }
 
+/** R5-SOAP-VALIDATE-LINES: an issue whose line is past the end of the body points into an internal document; drop its position. */
+export function dropUnmappedLines(issues: ValidationIssue[], raw: string): ValidationIssue[] {
+  const lines = raw.split('\n').length;
+  return issues.map((i) => {
+    if (i.line === undefined || i.line <= lines) return i;
+    const { line: _l, column: _c, endLine: _e, endColumn: _ec, ...rest } = i as any;
+    return rest as ValidationIssue;
+  });
+}
+
 /** Line and column out of a browser XML parser error (Chrome: "error on line 6 at column 23: ...", Firefox: "Line Number 4, Column 9"). */
 /**
  * Why a body that looks like XML is not well-formed (the parser's first line), or null when it is fine or is not XML

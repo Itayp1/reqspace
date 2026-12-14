@@ -11,7 +11,7 @@ import { objectToJson, detectState, bodyIndent, type ObjectToJsonResult } from '
 import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes, matchRemoteExtras, remoteFileName, nameForImport } from './wsdlBundle';
 import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker';
 import { decodeResponseText } from '../transport/browser';
-import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml, xmlWellFormedProblem, soapFaultSummary } from '../validation/soap';
+import { dropUnmappedLines, scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml, xmlWellFormedProblem, soapFaultSummary } from '../validation/soap';
 import { chipOf } from '../validation/store';
 import { insertInBody, setBodyEditor } from './bodyInsert';
 import { useRequestStore } from '../store/requestStore';
@@ -1424,6 +1424,21 @@ describe('SOAP-FAULT-SUMMARY: the one-line summary of a SOAP Fault response', ()
     expect(soapFaultSummary('{"faultcode":"x"}')).toBeNull();
     expect(soapFaultSummary('<Fault><faultcode>x</faultcode></Fault>')).toBeNull();
     expect(soapFaultSummary('<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault>')).toBeNull();
+  });
+});
+
+describe('R5-SOAP-VALIDATE-LINES: an error never points at a line the body does not have', () => {
+  it('drops a line (and column) past the end of the body, keeps the others', () => {
+    const body = '<a>\n  <b/>\n</a>';
+    const out = dropUnmappedLines([
+      { severity: 'error', code: 'xsd', message: 'x', line: 458, column: 21, path: 'a' },
+      { severity: 'error', code: 'xsd', message: 'y', line: 2, column: 3 },
+      { severity: 'error', code: 'xsd', message: 'z' },
+    ] as any, body);
+    expect(out[0].line).toBeUndefined();
+    expect(out[0].column).toBeUndefined();
+    expect(out[1].line).toBe(2);
+    expect(out[2].line).toBeUndefined();
   });
 });
 
