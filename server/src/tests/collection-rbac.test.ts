@@ -930,6 +930,27 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect((await as('limited').get(`/api/share/collection/${shut.id}/links`)).status).toBe(403);
       expect((await as('viewer').post(`/api/share/collection/${raised.id}`, { expiresInDays: 7 })).status).toBe(200);
     });
+    it('R6-SHARE-REASON: a collection the caller can only view says so when they try to share or sync it', async () => {
+      const viewOnly = await as('editor').post(`/api/share/collection/${shut.id}`, { expiresInDays: 7 });
+      expect(viewOnly.body.message).toBe('You can only view “Payments API”, so you can\'t share it.');
+      const wsViewer = await as('viewer').post(`/api/share/collection/${open.id}`, { expiresInDays: 7 });
+      expect(wsViewer.body.message).toBe('You can only view “Orders API”, so you can\'t share it.');
+      const sync = await as('editor').post(`/api/collections/${shut.id}/sync-upstream`, {});
+      expect(sync.status).toBe(403);
+      expect(sync.body.message).toBe('You can only view “Payments API”, so you can\'t sync it.');
+    });
+    it('R6-EXISTENCE-ORACLE: a non-member gets the same 404 for a real id and a random one', async () => {
+      const random = randomUUID();
+      const probes = [
+        () => as('outsider').get(`/api/requests/${openReq.id}`), () => as('outsider').get(`/api/requests/${random}`),
+        () => as('outsider').put(`/api/folders/${shutFolder.id}`, { name: 'x' }), () => as('outsider').put(`/api/folders/${random}`, { name: 'x' }),
+        () => as('outsider').get(`/api/collections/${open.id}/requests`), () => as('outsider').get(`/api/collections/${random}/requests`),
+      ];
+      for (const probe of probes) {
+        const res = await probe();
+        expect({ status: res.status, message: res.body.message }).toEqual({ status: 404, message: 'Item not found' });
+      }
+    });
     it('saved responses of a collection the caller cannot open are not listed or served', async () => {
       const snap = { name: 'ok', request: { method: 'POST', url: 'http://x.test/p' }, response: { status: 200, statusText: 'OK', headers: {}, body: '{}', responseTime: 1, size: 2 } };
       const made = await as('owner').post(`/api/requests/${shutReq.id}/snapshots`, snap).expect(201);
@@ -1471,7 +1492,7 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect((await attach('limited', shut, [dev.id])).status).toBe(403);
       // Someone who cannot open it: not found.
       expect((await attach('editor2', shut, [dev.id])).status).toBe(404);
-      expect((await attach('outsider', open, [dev.id])).status).toBe(403);
+      expect((await attach('outsider', open, [dev.id])).status).toBe(404); // not a member: the same not found as a missing id
     });
 
     it('rejects an environment of another workspace and more than 10', async () => {

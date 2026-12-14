@@ -610,7 +610,11 @@ async function shareManager(req: AuthRequest, res: Response, collection: SqlColl
   const workspaceRole = await getUserWorkspaceRole(String(req.user!._id), String(collection.workspaceId));
   const role = effectiveRole(String(req.user!._id), workspaceRole, collection as any);
   if (!role) { res.status(404).json({ message: 'Collection not found' }); return { ok: false }; }
-  if (!atLeast(role, 'editor') || workspaceRole === 'limited') {
+  if (!atLeast(role, 'editor')) {
+    res.status(403).json({ message: `You can only view “${collection.name}”, so you can't share it.` });
+    return { ok: false };
+  }
+  if (workspaceRole === 'limited') {
     res.status(403).json({ message: 'Editor role required in this workspace to share a collection' });
     return { ok: false };
   }
