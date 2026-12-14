@@ -1390,8 +1390,9 @@ test.describe('[COLLECTION-ENV] environments attached to a collection', () => {
     // scene() opened Col, and an open collection stays open after a reload: only open it if it is closed.
     await expandNode(page, 'Col');
     await page.getByTestId('node-Req').click();
-    // No environment and no choice yet: the collection's default becomes active.
-    await expectToast(page, 'info', 'The default environment of Col.');
+    // No environment and no choice yet: the collection's default becomes active. Req was open when the environments
+    // were attached, so the live update may already have picked it (and shown "The default environment of Col.")
+    // before the reload; after the reload the pick is restored, so assert the result, not the toast.
     await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', dev);
     await expect(page.getByTestId('env-mismatch-hint')).toHaveCount(0);
 
