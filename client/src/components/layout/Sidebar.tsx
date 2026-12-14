@@ -182,8 +182,8 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           size="sm"
           data-testid="recycle-bin-btn"
           className="text-text-muted hover:text-text"
-          title="Recycle bin: deleted requests and folders"
-          aria-label="Recycle bin: deleted requests and folders"
+          title="Recycle bin: deleted collections"
+          aria-label="Recycle bin: deleted collections"
           onClick={unlessGuest('recycle', () => setShowRecycleBin(true))}
         >
           <Trash2 className="w-4 h-4" aria-hidden="true" />

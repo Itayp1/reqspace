@@ -146,9 +146,10 @@ function describeNetworkError(url: string, corsBlocked = false): string {
     return [`Blocked by CORS: ${url}`, '', `The server is reachable, but it does not allow requests from this web page (${window.location.origin}), so the browser blocked the response.`, '', extension, 'Alternatively, make the server send an Access-Control-Allow-Origin header for this origin.'].join('\n');
   }
   const target = hostPort(url);
-  const out = [`${target} refused the connection.`, 'Nothing is listening on that address. Check the host and port, then send again.'];
+  // The browser cannot tell a refused connection from a DNS or SSL failure, so the lead names the address only.
+  const out = [`Could not connect to ${target}.`, 'Check that the server is running and the host and port are right, then send again.'];
   if (mixedContent) out.push('This app runs on https, so the browser blocks plain http requests. Use an https address.');
-  const why = [`Your computer tried to open a connection to ${target} and got a refusal, which usually means no server is running there or the port is wrong. The request was not sent, so the server did not see it.`];
+  const why = [`Your computer could not open a connection to ${target}: usually no server is running there or the port is wrong. The request was not sent, so the server did not see it.`];
   if (isHttps) why.push('SSL/certificate error: for a self-signed or expired certificate the browser blocks the request and cannot say why. Hint: turn off "Verify SSL" in the request Settings (or Global Settings) to skip certificate validation - neither the web browser nor the extension can honor it, so send the request with the Desktop App.');
   why.push('Other likely causes: the server blocks cross-origin (CORS) requests, a wrong URL or DNS failure, no network, or an ad blocker. Install the browser extension to send requests to servers that block CORS.');
   out.push(why.join('\n\n'));

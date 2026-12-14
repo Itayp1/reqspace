@@ -17,7 +17,7 @@ test.describe('I4.4 mixed content error explanation', () => {
   // The mixed-content note only shows when the app itself is served over https; this app runs on http.
   test('[I4.4] on an http app a plain-HTTP failure gives the cause, and no mixed-content note', async ({ page }) => {
     await openSeededRequest(page, 'i44', 'http://127.0.0.1:1/x');
-    await expect(page.getByTestId('net-cause')).toHaveText('127.0.0.1:1 refused the connection.');
+    await expect(page.getByTestId('net-cause')).toHaveText('Could not connect to 127.0.0.1:1.');
     await expect(page.getByTestId('net-mixed')).toHaveCount(0);
     await expect(page.getByTestId('net-why')).toContainText('Your computer tried to open a connection to 127.0.0.1:1');
   });
@@ -59,7 +59,7 @@ test.describe('unreachable and canceled requests', () => {
     await send(page);
     await expect(status(page)).toContainText('Could not send');
     const panel = page.getByTestId('network-error');
-    await expect(panel.getByTestId('net-cause')).toHaveText('127.0.0.1:1 refused the connection.');
+    await expect(panel.getByTestId('net-cause')).toHaveText('Could not connect to 127.0.0.1:1.');
     await expect(panel).toContainText('Nothing is listening on that address.');
     // No code editor, no "0", and none of the body controls for a request that got no answer.
     await expect(status(page)).toHaveText('Could not send');
