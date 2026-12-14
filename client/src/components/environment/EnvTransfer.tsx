@@ -76,7 +76,9 @@ export async function startEnvironmentImport(doc: any, noFiles = false): Promise
   const ws = useAuthStore.getState().activeWorkspace?._id;
   if (!ws) return;
   const toast = useToastStore.getState().addToast;
-  const isGlobal = doc._reqSpace_variable_scope === 'globals';
+  // A Postman globals export merges into Globals too, like this app's own.
+  const postmanGlobals = doc._postman_variable_scope === 'globals' && !doc._reqSpace_variable_scope;
+  const isGlobal = doc._reqSpace_variable_scope === 'globals' || postmanGlobals;
   const source: any[] = Array.isArray(doc.values) ? doc.values : Array.isArray(doc.variables) ? doc.variables : [];
   const embedded: Record<string, { contentType?: string; data?: string }> = (!noFiles && doc._reqSpace_files) || {};
   await useFileStore.getState().loadLimits().catch(() => {});
@@ -144,7 +146,7 @@ export async function startEnvironmentImport(doc: any, noFiles = false): Promise
     }
     useTransfer.setState((s) => ({ notImported: new Set([...s.notImported, ...[...lost].map((k) => `${scopeId}:${k}`)]) }));
     const kept = rows.filter((r) => r.type === 'file' && r.file?.sha256);
-    show({ kind: 'done', label: isGlobal ? 'Globals' : `"${made}"`, scopeId, name: isGlobal ? 'Globals' : made, variables: rows.length, files: kept.length, size: kept.reduce((a, r) => a + (r.file!.size ?? 0), 0), notes, isGlobal });
+    show({ kind: 'done', label: postmanGlobals ? 'Postman globals' : isGlobal ? 'Globals' : `"${made}"`, scopeId, name: isGlobal ? 'Globals' : made, variables: rows.length, files: kept.length, size: kept.reduce((a, r) => a + (r.file!.size ?? 0), 0), notes, isGlobal });
   } catch (e: any) {
     if (cancelled) return;
     if (e?.response?.data?.code === 'FILES_QUOTA') { useFileStore.setState({ quotaRefused: true }); return show({ kind: 'quota', doc, need }); }
