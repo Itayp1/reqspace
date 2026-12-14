@@ -281,6 +281,21 @@ describe('ShareLinkModal revoke', () => {
       expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access/people', { userId: 'u3', role: null });
     });
 
+    it('R4-LIMITED-UI: someone who can only view the collection asks nothing the server refuses, and is told why', async () => {
+      const { useAuthStore } = await import('../../store/authStore');
+      const before = useAuthStore.getState().activeWorkspace;
+      useAuthStore.setState({ activeWorkspace: { _id: 'w1', name: 'Acme team', myRole: 'viewer' } as any });
+      try {
+        await open(view());
+        const asked = mocks.get.mock.calls.map((c) => String(c[0]));
+        expect(asked.filter((u) => /\/access$|\/links$|\/used-variables$/.test(u))).toEqual([]);
+        expect($('share-people-viewonly').textContent).toBe('Only people who can edit “Payments API” see who has access.');
+        await act(async () => { $('share-tab-link').click(); });
+        expect($('share-link-viewonly').textContent).toBe('Only people who can edit “Payments API” can create public links.');
+        expect($('share-link-generate-btn')).toBeNull();
+      } finally { useAuthStore.setState({ activeWorkspace: before }); }
+    });
+
     it('a workspace editor sees it read-only', async () => {
       await open(view({ canManage: false, members: undefined }));
       expect($('share-readonly-note').textContent).toBe('Only workspace owners can change who has access.');

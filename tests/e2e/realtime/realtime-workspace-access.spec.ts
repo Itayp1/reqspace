@@ -411,6 +411,9 @@ test.describe('realtime access changes', () => {
     await expect(mpage.getByTestId('workspace-general-tab')).toHaveAttribute('aria-selected', 'true');
     await expect(mpage.getByText(/Requires \w+ role/)).toHaveCount(0);
     await expect(mpage.getByTestId('toast-error')).toHaveCount(0);
+    // R4-LIMITED-UI: no Recycle bin for a limited member either.
+    await mpage.getByTestId('close-workspace-modal').click();
+    await expect(mpage.getByTestId('recycle-bin-btn')).toHaveCount(0);
     await mctx.close();
   });
 

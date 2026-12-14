@@ -171,7 +171,8 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         >
           <DownloadCloud className="w-4 h-4" aria-hidden="true" />
         </IconButton>}
-        {activeWorkspace && <IconButton
+        {/* R4-LIMITED-UI: the bin is refused to limited members (it lists the workspace's deletions). */}
+        {activeWorkspace && (activeWorkspace.myRole !== 'limited' || user?.isSuperAdmin) && <IconButton
           data-testid="recycle-bin-btn"
           className="text-text-muted hover:text-text"
           title="Recycle bin"
