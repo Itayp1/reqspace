@@ -19,7 +19,8 @@ export interface ShareLinkInfo {
   lastAccessedAt: string | null;
   hasCode: boolean;
   locked: boolean;
-  attemptsLeft: number;
+  /** Wrong access codes tried on this link, by all visitors (each visitor waits after 3; the link never locks). */
+  failedAttempts?: number;
   inactive?: boolean;
   canRevoke: boolean;
   mine?: boolean;
@@ -120,7 +121,8 @@ export function ShareLinksTable({ links, prefix, onChanged, showCollection, coll
             <span className="shrink-0"><Status l={l} /></span>
           </div>
           {sub(l) && <div className="text-xs text-text-muted truncate">{sub(l)}</div>}
-          <div className="text-xs text-text-muted">Expires {when(l.expiresAt)} · {vars(l)} · last opened <span title={l.lastAccessedAt ? new Date(l.lastAccessedAt).toLocaleString() : undefined}>{ago(l.lastAccessedAt)}</span></div>
+          <div className="text-xs text-text-muted">Expires {when(l.expiresAt)} · {vars(l)} · last opened <span title={l.lastAccessedAt ? new Date(l.lastAccessedAt).toLocaleString() : undefined}>{ago(l.lastAccessedAt)}</span>
+            {!!l.failedAttempts && <span data-testid="share-link-wrong-codes" title="Each visitor who enters 3 wrong codes waits before trying again; the link keeps working for everyone else."> · {l.failedAttempts} wrong code{l.failedAttempts === 1 ? '' : 's'} tried</span>}</div>
           <LinkActions l={l} prefix={prefix} onChanged={onChanged} collectionName={collectionName} />
         </li>
       ))}

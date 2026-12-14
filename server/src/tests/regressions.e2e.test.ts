@@ -983,7 +983,7 @@ describe('E2E Share - SEC-0.6', () => {
     expect(getRes.status).toBe(404);
   });
 
-  it('guards a link with an access code: 3 wrong codes lock it, the creator unlocks it, a new code voids the old one', async () => {
+  it('guards a link with an access code: 3 wrong codes make that visitor wait (R4-LINK-LOCK), the creator lifts it, a new code voids the old one', async () => {
     const mk = async (body: any) => (await (await fetch(`${BASE_URL}/api/share/collection/${collectionId}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ expiresInDays: 1, ...body }),
     })).json()) as any;
@@ -1007,12 +1007,12 @@ describe('E2E Share - SEC-0.6', () => {
     expect(await w1.json()).toMatchObject({ attemptsUsed: 1, maxAttempts: 3, locked: false });
     expect((await unlock(id, 'nope1')).status).toBe(401);
     const w3 = await unlock(id, 'nope2');
-    expect(w3.status).toBe(423);
-    expect(await w3.json()).toMatchObject({ locked: true, attemptsUsed: 3 });
-    // Locked for everyone, the right code included.
-    expect((await unlock(id, created.accessCode)).status).toBe(423);
+    expect(w3.status).toBe(429);
+    expect(await w3.json()).toMatchObject({ locked: false, blocked: true });
+    // This visitor waits, the right code included.
+    expect((await unlock(id, created.accessCode)).status).toBe(429);
 
-    // Creator unlocks: the right code now works and returns a token that opens the page.
+    // Creator lifts the wait: the right code now works and returns a token that opens the page.
     expect((await reset(id, { action: 'unlock' })).status).toBe(200);
     const ok = await (await unlock(id, created.accessCode)).json() as any;
     expect(ok.token).toBeTruthy();
@@ -1054,7 +1054,7 @@ describe('E2E Share - SEC-0.6', () => {
     expect(await (await fetch(`${BASE_URL}/api/share/${l.shortId}`)).json()).toEqual({ requiresCode: true, locked: false, attemptsLeft: 3, attemptsUsed: 0, maxAttempts: 3 });
     expect((await unlock(l.shortId, 'wrong3')).status).toBe(401);
     expect((await unlock(l.shortId, 'wrong4')).status).toBe(401);
-    expect((await unlock(l.shortId, 'wrong5')).status).toBe(423);
+    expect((await unlock(l.shortId, 'wrong5')).status).toBe(429);
 
     const open = await mk({ label: 'Signup flow for Acme', accessCode: { enabled: false } });
     const seen = await (await fetch(`${BASE_URL}/api/share/${open.shortId}`)).json() as any;

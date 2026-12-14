@@ -22,12 +22,20 @@ import {
 } from '../utils/missingVariables';
 import { rememberActiveEnvironment } from '../store/environmentStore';
 
-interface CodeGate { locked: boolean; attemptsUsed: number; maxAttempts: number; wrong?: boolean }
+interface CodeGate { locked: boolean; attemptsUsed: number; maxAttempts: number; wrong?: boolean; /** Too many wrong codes from this browser: the server's message about the wait. */ wait?: string }
 interface LinkVar { key: string; value: string | null; secret: boolean; /** A file variable of the shared environment: listed, never sent. */ file?: { name: string; size: number }; notShared?: boolean }
 
 const tokenKey = (id: string) => `reqspace.share.${id}.token`;
 const read = (k: string) => { try { return sessionStorage.getItem(k); } catch { return null; } };
 const write = (k: string, v: string | null) => { try { v === null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch { /* private mode */ } };
+/** This browser's id for the access-code check: wrong codes count per visitor, never for everyone (R4-LINK-LOCK). */
+const clientId = (() => {
+  try {
+    let id = localStorage.getItem('reqspace.share.client');
+    if (!id) localStorage.setItem('reqspace.share.client', id = crypto.randomUUID());
+    return id;
+  } catch { return ''; }
+})();
 
 /** What the card shows while it is closed: the enabled headers and the body, read-only (the editor shows them as tabs). */
 function RequestSummary({ req }: { req: any }) {
@@ -255,7 +263,7 @@ export default function SharedCollectionPage() {
     return next;
   });
 
-  const authHeaders = () => { const t = read(tokenKey(shortId)); return t ? { 'x-share-token': t } : undefined; };
+  const authHeaders = () => { const t = read(tokenKey(shortId)); return { ...(t ? { 'x-share-token': t } : {}), ...(clientId ? { 'x-share-client': clientId } : {}) }; };
 
   const load = () => api.get('/share/' + shortId, { headers: authHeaders() })
     .then(res => {
@@ -371,7 +379,7 @@ export default function SharedCollectionPage() {
     if (!code.trim() || unlocking) return;
     setUnlocking(true);
     try {
-      const res = await api.post('/share/' + shortId + '/unlock', { code: code.trim() });
+      const res = await api.post('/share/' + shortId + '/unlock', { code: code.trim() }, { headers: authHeaders() });
       write(tokenKey(shortId), res.data.token);
       setCode('');
       (document.activeElement as HTMLElement | null)?.blur?.();
@@ -379,7 +387,7 @@ export default function SharedCollectionPage() {
     } catch (err: any) {
       const d = err.response?.data;
       // The numbers come from the server, so a reload shows the same count.
-      if (d && typeof d.attemptsUsed === 'number') setGate({ locked: !!d.locked, attemptsUsed: d.attemptsUsed, maxAttempts: d.maxAttempts ?? 3, wrong: !d.locked });
+      if (d && typeof d.attemptsUsed === 'number') setGate({ locked: !!d.locked, attemptsUsed: d.attemptsUsed, maxAttempts: d.maxAttempts ?? 3, wrong: !d.locked, wait: d.blocked ? d.message : undefined });
       else setError(d?.message || 'Could not check the code');
       setCode('');
     }
@@ -538,12 +546,13 @@ export default function SharedCollectionPage() {
 
   if (gate) {
     const left = Math.max(0, gate.maxAttempts - gate.attemptsUsed);
-    const last = !gate.locked && left === 1;
-    const tries = `${left} ${left === 1 ? 'try' : 'tries'} left before this link locks`;
-    // No counter until a wrong code has been entered, by anyone; a correct code resets the count on the server.
+    const last = !gate.locked && !gate.wait && left === 1;
+    const tries = `${left} ${left === 1 ? 'try' : 'tries'} left`;
+    // Counted for this browser only (a wrong code from someone else never costs this visitor a try).
     const status = gate.locked
       ? 'This link is locked after too many wrong codes. Ask the person who shared it.'
-      : gate.wrong ? `Wrong code. ${tries} for everyone.`
+      : gate.wait ? gate.wait
+      : gate.wrong ? `Wrong code. ${tries}.`
       : gate.attemptsUsed > 0 ? `${tries}.` : '';
     return (
       <div className="flex h-screen items-center justify-center bg-surface p-4">
@@ -553,7 +562,7 @@ export default function SharedCollectionPage() {
             <h1 className="text-xl font-bold text-balance">{gate.locked ? 'This link is locked' : 'Enter the access code'}</h1>
           </div>
           <p data-testid="share-code-status" role="status" aria-live="polite" className={'text-sm ' + (status ? 'mb-3 ' : '') + (gate.wrong || gate.locked ? 'text-delete' : 'text-text-muted')}>{status}</p>
-          {last && <p data-testid="share-code-warning" role="alert" className="text-sm font-medium text-delete mb-3 flex gap-2"><TriangleAlert size={16} className="shrink-0 mt-0.5" aria-hidden="true" />Last try. Another wrong code locks this link for everyone.</p>}
+          {last && <p data-testid="share-code-warning" role="alert" className="text-sm font-medium text-delete mb-3 flex gap-2"><TriangleAlert size={16} className="shrink-0 mt-0.5" aria-hidden="true" />Last try. Another wrong code makes this browser wait before it can try again.</p>}
           {!gate.locked && (
             <>
               <label htmlFor="share-code" className="block text-sm font-medium mb-1">Access code</label>

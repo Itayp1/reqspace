@@ -251,8 +251,9 @@ function linkRow(l: SqlSharedLink, extra: Record<string, unknown>, used: string[
     accessCount: Number(l.accessCount) || 0,
     lastAccessedAt: l.lastAccessedAt,
     hasCode: !!l.codeHash,
-    locked: !!l.lockedAt,
-    attemptsLeft: Math.max(0, MAX_CODE_ATTEMPTS - (Number(l.codeAttempts) || 0)),
+    // Wrong codes block only the visitor who sent them (R4-LINK-LOCK); a link is never locked for everyone.
+    locked: false,
+    failedAttempts: Number(l.codeAttempts) || 0,
     ...extra,
   };
 }
@@ -290,6 +291,51 @@ router.get('/mine', authenticate, async (req: AuthRequest, res: Response) => {
 
 // ---- Access code ----------------------------------------------------------------------------
 const MAX_CODE_ATTEMPTS = 3;
+
+/**
+ * Wrong access codes count per visitor, never per link: one holder of the URL must not be able to lock every partner
+ * out (R4-LINK-LOCK). A visitor is the IP plus the browser's id (x-share-client); after MAX_CODE_ATTEMPTS misses it
+ * waits a minute, doubling on every further round (at most an hour). The IP alone has a larger budget, so changing
+ * the browser id does not buy more guesses. In memory: per server process.
+ */
+const IP_CODE_ATTEMPTS = 20;
+const BLOCK_BASE_MS = 60_000;
+const BLOCK_MAX_MS = 60 * 60_000;
+interface CodeGuard { fails: number; rounds: number; until: number }
+const codeGuards = new Map<string, CodeGuard>();
+function visitorKeys(linkId: unknown, req: Request): { visitor: string; ip: string } {
+  const browser = String(req.get('x-share-client') || '');
+  const ip = `${linkId}|ip:${req.ip ?? 'unknown'}`;
+  return { ip, visitor: /^[\w-]{8,64}$/.test(browser) ? `${ip}|b:${browser}` : ip };
+}
+function guard(key: string): CodeGuard {
+  let g = codeGuards.get(key);
+  if (!g) {
+    if (codeGuards.size > 50_000) codeGuards.delete(codeGuards.keys().next().value as string);
+    codeGuards.set(key, g = { fails: 0, rounds: 0, until: 0 });
+  }
+  return g;
+}
+/** Milliseconds this visitor must still wait before trying a code; 0 = may try. */
+function codeBlockedMs(linkId: unknown, req: Request): number {
+  const { visitor, ip } = visitorKeys(linkId, req);
+  return Math.max(0, ...[visitor, ip].map((k) => (codeGuards.get(k)?.until ?? 0) - Date.now()));
+}
+function noteWrongCode(linkId: unknown, req: Request) {
+  const { visitor, ip } = visitorKeys(linkId, req);
+  for (const [key, max] of [[visitor, MAX_CODE_ATTEMPTS], [ip, IP_CODE_ATTEMPTS]] as const) {
+    if (key === ip && visitor === ip && max === IP_CODE_ATTEMPTS) continue;
+    const g = guard(key);
+    if (++g.fails >= max) {
+      g.until = Date.now() + Math.min(BLOCK_BASE_MS * 2 ** g.rounds, BLOCK_MAX_MS);
+      g.rounds++;
+      g.fails = 0;
+    }
+  }
+}
+function visitorFails(linkId: unknown, req: Request): number {
+  return codeGuards.get(visitorKeys(linkId, req).visitor)?.fails ?? 0;
+}
 const TOKEN_MAX_MS = 12 * 60 * 60 * 1000;
 
 function hashCode(code: string): string {
@@ -329,17 +375,22 @@ function accessTokenValid(link: SqlSharedLink, token: unknown): boolean {
 /** True when the link needs no code, or the request carries a valid token and the link is not locked. */
 function codeSatisfied(link: SqlSharedLink, req: Request): boolean {
   if (!link.codeHash) return true;
-  return !link.lockedAt && accessTokenValid(link, req.get('x-share-token'));
+  return accessTokenValid(link, req.get('x-share-token'));
 }
-function codeState(link: SqlSharedLink) {
+/** The code gate as this visitor sees it: their own tries, and how long they must wait after too many wrong codes. */
+function codeState(link: SqlSharedLink, req: Request) {
+  const used = Math.min(MAX_CODE_ATTEMPTS, visitorFails(link.id, req));
+  const waitMs = codeBlockedMs(link.id, req);
   return {
     requiresCode: !!link.codeHash,
-    locked: !!link.lockedAt,
-    attemptsLeft: Math.max(0, MAX_CODE_ATTEMPTS - (Number(link.codeAttempts) || 0)),
-    attemptsUsed: Math.min(MAX_CODE_ATTEMPTS, Number(link.codeAttempts) || 0),
+    locked: false,
+    attemptsLeft: MAX_CODE_ATTEMPTS - used,
+    attemptsUsed: used,
     maxAttempts: MAX_CODE_ATTEMPTS,
+    ...(waitMs ? { blocked: true, retryAfterSec: Math.ceil(waitMs / 1000) } : {}),
   };
 }
+const waitMessage = (sec: number) => `Too many wrong codes from this browser. Try again in ${sec < 60 ? `${sec} seconds` : `${Math.ceil(sec / 60)} minutes`}.`;
 
 /** A stable per-request handle for the recipient's tab (where edits are kept): not the id, not traceable, different for every link. */
 function requestKey(linkId: unknown, requestId: unknown): string {
@@ -378,7 +429,7 @@ router.get('/:shortId/snapshots/:key', shareGetLimiter, shareLinkLimiter, async 
   res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' });
   const found = await findLiveLink(String(req.params.shortId));
   if (!found) return res.status(404).json({ message: GONE });
-  if (!codeSatisfied(found.link, req)) return res.status(403).json({ message: 'Access code required', ...codeState(found.link) });
+  if (!codeSatisfied(found.link, req)) return res.status(403).json({ message: 'Access code required', ...codeState(found.link, req) });
   const hit = (await SnapshotRepository.listSummariesByCollection(String(found.collection.id))).find((s) => snapshotKey(found.link.id, s.id) === req.params.key);
   const rec = hit ? await SnapshotRepository.findById(hit.id) : null;
   if (!rec) return res.status(404).json({ message: 'Saved response not found' });
@@ -465,7 +516,7 @@ router.get('/:shortId/version', sharePollLimiter, sharePollLinkLimiter, async (r
   res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' });
   const found = await findLiveLink(String(req.params.shortId));
   if (!found) return res.status(404).json({ message: GONE });
-  if (!codeSatisfied(found.link, req)) return res.status(403).json({ message: 'Access code required', ...codeState(found.link) });
+  if (!codeSatisfied(found.link, req)) return res.status(403).json({ message: 'Access code required', ...codeState(found.link, req) });
   return res.json({ v: await currentVersion(found.link, found.collection), pollAfterMs: 30_000 });
 });
 
@@ -476,7 +527,7 @@ router.get('/:shortId', shareGetLimiter, shareLinkLimiter, async (req: Request, 
   if (!found) return res.status(404).json({ message: GONE });
   const { link, collection } = found;
   // Without the code, the page learns only that one is needed (and whether the link is locked), never the collection.
-  if (!codeSatisfied(link, req)) return res.json(codeState(link));
+  if (!codeSatisfied(link, req)) return res.json(codeState(link, req));
 
   const view = await buildPublicView(link, collection);
   noteAccess(link.id);
@@ -491,31 +542,23 @@ router.post('/:shortId/unlock', shareGetLimiter, shareLinkLimiter, validate(sche
   if (!found) return res.status(404).json({ message: GONE });
   const { link } = found;
   if (!link.codeHash) return res.json({ requiresCode: false });
-  if (link.lockedAt) return res.status(423).json({ message: 'This link is locked after too many wrong codes. Ask the person who shared it.', ...codeState(link) });
-  // Take one of the attempts before looking at the code, in one atomic write: a burst (or several pods) gets
-  // 3 codes checked, not as many as arrive before the lock lands.
-  const column = SqlSharedLink.sequelize!.getQueryInterface().quoteIdentifier('codeAttempts');
-  const [taken] = await SqlSharedLink.update(
-    { codeAttempts: literal(`${column} + 1`) as unknown as number },
-    { where: { id: link.id, lockedAt: null, codeAttempts: { [Op.lt]: MAX_CODE_ATTEMPTS } } },
-  );
-  if (!taken) {
-    await link.reload();
-    return res.status(link.lockedAt ? 423 : 429).json({ message: link.lockedAt ? 'This link is locked after too many wrong codes. Ask the person who shared it.' : 'Too many attempts at once. Try again.', ...codeState(link) });
-  }
+  // Checked and counted with no await in between: a burst from one visitor gets MAX_CODE_ATTEMPTS codes checked.
+  const waitMs = codeBlockedMs(link.id, req);
+  if (waitMs) return res.status(429).json({ message: waitMessage(Math.ceil(waitMs / 1000)), ...codeState(link, req) });
   if (codeMatches(String(req.body.code), link.codeHash)) {
-    // A correct code proves the earlier misses were typos: reset the count with one atomic write (safe across pods).
-    await SqlSharedLink.update({ codeAttempts: 0 }, { where: { id: link.id, lockedAt: null } });
+    codeGuards.delete(visitorKeys(link.id, req).visitor);
     return res.json({ token: signAccessToken(link), expiresAt: link.expiresAt });
   }
-  // The attempt is already counted; the 3rd miss locks the whole link.
-  await link.reload();
-  if (link.codeAttempts >= MAX_CODE_ATTEMPTS && !link.lockedAt) {
-    const [n] = await SqlSharedLink.update({ lockedAt: new Date() }, { where: { id: link.id, lockedAt: null } });
-    if (n) logAudit(String(link.createdBy), 'share.locked', { targetType: 'Workspace', targetId: String(link.workspaceId), ip: req.ip, details: { linkId: link.id, collectionId: String(link.collectionId) } }).catch(() => {});
-    await link.reload();
+  noteWrongCode(link.id, req);
+  const state = codeState(link, req);
+  // The owner's count of wrong codes (all visitors); it never locks the link.
+  const column = SqlSharedLink.sequelize!.getQueryInterface().quoteIdentifier('codeAttempts');
+  await SqlSharedLink.update({ codeAttempts: literal(`${column} + 1`) as unknown as number }, { where: { id: link.id } }).catch(() => {});
+  if (state.blocked) {
+    logAudit(String(link.createdBy), 'share.code-blocked', { targetType: 'Workspace', targetId: String(link.workspaceId), ip: req.ip, details: { linkId: link.id, collectionId: String(link.collectionId) } }).catch(() => {});
+    return res.status(429).json({ message: waitMessage(state.retryAfterSec!), ...state });
   }
-  return res.status(link.lockedAt ? 423 : 401).json({ message: link.lockedAt ? 'This link is locked after too many wrong codes. Ask the person who shared it.' : 'Wrong code', ...codeState(link) });
+  return res.status(401).json({ message: 'Wrong code', ...state });
 });
 
 const MAX_LINKS_PER_COLLECTION = 20;
@@ -817,7 +860,7 @@ router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, a
   const found = await findLiveLink(String(req.params.shortId));
   if (!found) return res.status(404).json({ message: GONE });
   const source = found.collection;
-  if (!codeSatisfied(found.link, req)) return res.status(403).json({ message: 'Access code required', ...codeState(found.link) });
+  if (!codeSatisfied(found.link, req)) return res.status(403).json({ message: 'Access code required', ...codeState(found.link, req) });
 
   const { workspaceId } = req.body;
   if (!req.user!.isSuperAdmin) {
@@ -908,15 +951,17 @@ router.post('/:shortId/reset', authenticate, validate(schemas.resetShareSchema),
   if (!link) return res.status(404).json({ message: 'Link not found' });
   if (!(await mayManageLink(req.user, link))) return res.status(403).json({ message: 'Only the creator or a workspace owner can manage this link' });
   const base = { targetType: 'Workspace', targetId: String(link.workspaceId), ip: req.ip, details: { linkId: link.id, collectionId: String(link.collectionId) } };
+  // Both lift every visitor's wait on this link.
+  for (const k of codeGuards.keys()) if (k.startsWith(link.id + '|')) codeGuards.delete(k);
   if (req.body.action === 'unlock') {
     await link.update({ codeAttempts: 0, lockedAt: null });
     logAudit(String(req.user!._id), 'share.unlock', base).catch(() => {});
-    return res.json({ ...codeState(link) });
+    return res.json({ ...codeState(link, req) });
   }
   const code = req.body.code ?? randomCode();
   await link.update({ codeHash: hashCode(code), codeAttempts: 0, lockedAt: null });
   logAudit(String(req.user!._id), 'share.code_reset', base).catch(() => {});
-  return res.json({ accessCode: code, ...codeState(link) });
+  return res.json({ accessCode: code, ...codeState(link, req) });
 });
 
 router.delete('/:shortId', authenticate, async (req: AuthRequest, res: Response) => {

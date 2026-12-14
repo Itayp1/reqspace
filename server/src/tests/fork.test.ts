@@ -426,21 +426,32 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
 });
 
 describe('share link access code', () => {
-  it('tries at most 3 codes however many arrive at once, then locks the link', async () => {
-    const owner = await SqlUser.create({ name: 'Sharer', email: 'sharer@example.com', passwordHash: 'hash' });
-    const ws = await SqlWorkspace.create({ name: 'Shared WS', ownerId: owner.id });
+  it('[R4-LINK-LOCK] wrong codes block only the visitor who sent them, never the link for others', async () => {
+    const owner = await SqlUser.create({ name: 'Sharer2', email: 'sharer2@example.com', passwordHash: 'hash' });
+    const ws = await SqlWorkspace.create({ name: 'Shared WS2', ownerId: owner.id });
     await writeWorkspaceMembers(ws.id, [{ userId: owner.id, role: 'owner' }]);
-    const col = await CollectionRepository.create({ workspaceId: ws.id, name: 'Shared', createdBy: owner.id });
+    const col = await CollectionRepository.create({ workspaceId: ws.id, name: 'Shared2', createdBy: owner.id });
     const cookie = `token=${sign({ sub: owner.id }, getJwtSecret() as string, { expiresIn: '1h' })}`;
-    const created = await request(server).post(`/api/share/collection/${col._id}`).set('Cookie', cookie).send({ expiresInDays: 1, accessCode: { code: 'right-code-1' } });
-    expect(created.status).toBe(200);
-    const unlock = (code: string) => request(server).post(`/api/share/${created.body.shortId}/unlock`).send({ code });
+    const created = await request(server).post(`/api/share/collection/${col._id}`).set('Cookie', cookie).send({ expiresInDays: 1, accessCode: { code: 'right-code-2' } });
+    const unlock = (code: string, client: string) => request(server).post(`/api/share/${created.body.shortId}/unlock`).set('x-share-client', client).send({ code });
 
-    const burst = await Promise.all(Array.from({ length: 20 }, () => unlock('wrong-code-1')));
+    // A burst of wrong codes from one browser: 3 are checked, the rest wait; that browser is blocked for a while.
+    const burst = await Promise.all(Array.from({ length: 20 }, () => unlock('wrong-code-1', 'attacker-browser-1')));
+    expect(burst.filter(r => r.status === 401)).toHaveLength(2); // the 3rd miss answers with the wait
+    expect(burst.filter(r => r.status === 429)).toHaveLength(18);
+    expect(burst[19].body).toMatchObject({ locked: false, blocked: true });
+    expect((await unlock('right-code-2', 'attacker-browser-1')).status).toBe(429);
+    // Another visitor (same network) still gets in, and the link is never locked.
+    const ok = await unlock('right-code-2', 'partner-browser-1');
+    expect(ok.status).toBe(200);
     const link = await SqlSharedLink.findOne({ where: { shortId: created.body.shortId } });
-    expect(Number(link!.codeAttempts)).toBe(3);
-    expect(link!.lockedAt).toBeTruthy();
-    expect(burst.filter(r => r.status === 200)).toHaveLength(0);
-    expect((await unlock('right-code-1')).status).toBe(423);
+    expect(link!.lockedAt).toBeFalsy();
+    // The owner still sees how many wrong codes were tried.
+    const mine = await request(server).get('/api/share/mine').set('Cookie', cookie);
+    expect(mine.body.find((l: any) => l.shortId === created.body.shortId)).toMatchObject({ failedAttempts: 3, locked: false });
+    // Wrong-code wording is per visitor.
+    const w = await unlock('nope', 'partner-browser-2');
+    expect(w.status).toBe(401);
+    expect(w.body).toMatchObject({ attemptsLeft: 2, locked: false });
   });
 });
