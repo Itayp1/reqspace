@@ -570,7 +570,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                     ) : isRunning && results.length > 0 && results.findIndex(r => r.status === undefined) === idx ? (
                       <Loader2 size={14} className="animate-spin text-primary-strong dark:text-primary" />
                     ) : results.length > 0 ? (
-                      <span className="text-text-muted">Pending</span>
+                      <span className="text-text-muted">{!isRunning && stopRequestedRef.current ? 'Not run (stopped)' : 'Pending'}</span>
                     ) : null}
                   </div>
                   {/* EXPLORE-R2-RUN-WHY: a failed row says why (the first failed test, or the error), without opening the request. */}

@@ -282,6 +282,9 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await expect(page.getByTestId('collection-runner-row').first()).toContainText('200');
       await page.getByTestId('collection-runner-stop-btn').click();
       await expect(page.getByTestId('collection-runner-run-btn')).toBeVisible({ timeout: 2000 });
+      // EXPLORE-R3-STOPPED: the row the stop skipped says so, not "Pending".
+      await expect(page.getByTestId('collection-runner-row').nth(1)).toContainText('Not run (stopped)');
+      await expect(page.getByTestId('collection-runner-modal').getByText('Pending')).toHaveCount(0);
     });
   });
 
