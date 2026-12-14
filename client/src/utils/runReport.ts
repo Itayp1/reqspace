@@ -32,24 +32,32 @@ export interface RunDetails {
   responseBody?: string;
   /** Bytes of the whole response. */
   size?: number;
-  /** A body was cut at RUN_BODY_CAP. */
-  truncated?: boolean;
+  /** The request body was cut at RUN_BODY_CAP; its whole length. */
+  requestSize?: number;
+  requestTruncated?: boolean;
+  /** The response body was cut at RUN_BODY_CAP. */
+  responseTruncated?: boolean;
 }
 
 /** Per row, so a long run keeps memory sane. */
 export const RUN_BODY_CAP = 256 * 1024;
 
+const sizeLabel = (n: number) => (n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`);
+
+/** The note under a body the details cut at RUN_BODY_CAP. `size`: the whole body. */
+export const truncatedNote = (size: number) => `Truncated: showing ${RUN_BODY_CAP / 1024} KB of ${sizeLabel(size)}`;
+
 const fileLabel = (name?: string) => (name ? `[file ${name}]` : '[file]');
 
 /** A body as the details keep it: text up to `cap` characters. Form data and files are named, not read. */
-export function capBody(body: unknown, cap = RUN_BODY_CAP): { text: string; truncated: boolean } {
+export function capBody(body: unknown, cap = RUN_BODY_CAP): { text: string; truncated: boolean; size?: number } {
   let text: string;
   if (body === undefined || body === null) text = '';
   else if (typeof body === 'string') text = body;
   else if ((body as any)._isFormData) text = ((body as any).items || []).map((i: any) => `${i.key}: ${i.type === 'file' ? fileLabel(i.filename || i.name) : i.value ?? ''}`).join('\n');
   else if ((body as any)._isBinary) text = fileLabel((body as any).filename);
   else text = JSON.stringify(body);
-  return text.length > cap ? { text: text.slice(0, cap), truncated: true } : { text, truncated: false };
+  return text.length > cap ? { text: text.slice(0, cap), truncated: true, size: text.length } : { text, truncated: false };
 }
 
 export interface RunReport {

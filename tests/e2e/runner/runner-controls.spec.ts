@@ -416,7 +416,7 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await rows.nth(0).click();
       await expect(details).toHaveCount(0);
       await rows.nth(1).click();
-      await expect(details.getByTestId('runner-details-truncated')).toBeVisible();
+      await expect(details.getByTestId('runner-details-truncated')).toHaveText('Truncated: showing 256 KB of 300.0 KB');
       // Reports keep only the saved URL: what was sent is not exported.
       const dl = page.waitForEvent('download');
       await page.getByTestId('collection-runner-export-btn').click();

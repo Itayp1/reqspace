@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { compareVersions, listedVersions, parseChangelog, unseenVersions, whatsNewOnOpen } from '../../utils/changelog';
 import { looksImportable } from '../../utils/importable';
 import { parseCsv } from '../../utils/dataFile';
-import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, type RunReport } from '../../utils/runReport';
+import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, truncatedNote, type RunReport } from '../../utils/runReport';
 import { runCollection } from '../../cli/run';
 
 describe('parseCsv', () => {
@@ -65,9 +65,12 @@ describe('run reports', () => {
   });
 
   it('RUNNER-DETAILS: row details keep bodies up to a cap, and reports leave them out', () => {
-    expect(capBody('abcdef', 4)).toEqual({ text: 'abcd', truncated: true });
+    expect(capBody('abcdef', 4)).toEqual({ text: 'abcd', truncated: true, size: 6 });
     expect(capBody('abc', 4)).toEqual({ text: 'abc', truncated: false });
     expect(capBody(undefined)).toEqual({ text: '', truncated: false });
+    // R4-TRUNC-NOTE: a cut body says how much of how much is shown.
+    expect(truncatedNote(300 * 1024)).toBe('Truncated: showing 256 KB of 300.0 KB');
+    expect(truncatedNote(3 * 1024 * 1024)).toBe('Truncated: showing 256 KB of 3.0 MB');
     expect(capBody({ _isFormData: true, items: [{ type: 'text', key: 'a', value: '1' }, { type: 'file', key: 'f', filename: 'x.png' }] }).text).toBe('a: 1\nf: [file x.png]');
     const withDetails: RunReport = { ...report, results: [{ ...report.results[0], details: { method: 'GET', url: 'http://h/a', requestHeaders: { Authorization: 'Bearer s3cret' }, responseBody: 'body' } }] };
     const json = toJson(withDetails);

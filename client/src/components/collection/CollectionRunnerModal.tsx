@@ -24,7 +24,7 @@ import { RunExportMenu } from './RunExportMenu';
 import { RunnerCliPanel } from './RunnerCliPanel';
 import { MAX_ITERATIONS, parseDataFile } from '../../utils/dataFile';
 import { formatXml } from '../../validation/soap';
-import { capBody, failedRows, RUN_BODY_CAP, formatReport, inTreeOrder, jumpIndex, reportFileName, requestPassed, type ReportKind, type RunDetails, type RunResult, type RunTest } from '../../utils/runReport';
+import { capBody, failedRows, truncatedNote, formatReport, inTreeOrder, jumpIndex, reportFileName, requestPassed, type ReportKind, type RunDetails, type RunResult, type RunTest } from '../../utils/runReport';
 
 /** A response body as the response pane shows it in Pretty: indented JSON or XML; anything else (or a cut body) as is. */
 function prettyBody(body: string, headers: Record<string, string | string[]> = {}): string {
@@ -92,6 +92,7 @@ function RunRowDetails({ result }: { result: RunResult }) {
       {d?.requestBody && (
         <section>
           <h4 className={detailHeading}>Request body</h4>
+          {d.requestTruncated && <p data-testid="runner-details-request-truncated" className="text-warning mb-1">{truncatedNote(d.requestSize || 0)}</p>}
           <pre dir="ltr" className={detailPre}>{d.requestBody}</pre>
         </section>
       )}
@@ -99,10 +100,10 @@ function RunRowDetails({ result }: { result: RunResult }) {
       {d?.responseBody !== undefined && (
         <section>
           <h4 className={detailHeading}>Response body</h4>
+          {d.responseTruncated && <p data-testid="runner-details-truncated" className="text-warning mb-1">{truncatedNote(d.size || 0)}</p>}
           {d.responseBody ? <pre dir="ltr" data-testid="runner-details-body" className={detailPre}>{body}</pre> : <p className="text-text-muted">Empty</p>}
         </section>
       )}
-      {d?.truncated && <p data-testid="runner-details-truncated" className="text-warning">Truncated: only the first {RUN_BODY_CAP / 1024} KB of a body is kept here.</p>}
     </div>
   );
 }
@@ -314,7 +315,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       const { payload, wire } = await prepareRequest(req, appRequestContext(collectionId, { collection, folders, mods, scriptHeaders: preRes }, { iterationData, localVariables }));
       const { method: reqMethod, url: sentUrl, headers: sentHeaders = {}, body: requestBody } = payload;
       const reqBody = capBody(bodyWithoutFiles(requestBody));
-      sent = { method: reqMethod, url: sentUrl, requestHeaders: { ...sentHeaders }, requestBody: reqBody.text || undefined, truncated: reqBody.truncated };
+      sent = { method: reqMethod, url: sentUrl, requestHeaders: { ...sentHeaders }, requestBody: reqBody.text || undefined, requestTruncated: reqBody.truncated, requestSize: reqBody.size };
 
       // The transport gets the file variables filled in; history and the scripts keep `payload` ({{name}} as written).
       const res = await sendRequest({ ...(await wire()), signal: abortController.signal });
@@ -352,7 +353,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       }
       const testPassed = requestPassed(statusCode, testResults, preTests);
       const resBody = res.isBase64 ? { text: `[binary, ${res.size || 0} bytes]`, truncated: false } : capBody(responseBody);
-      const details: RunDetails = { ...sent, responseHeaders: res.headers || {}, responseBody: resBody.text, size: res.size, truncated: sent.truncated || resBody.truncated };
+      const details: RunDetails = { ...sent, responseHeaders: res.headers || {}, responseBody: resBody.text, size: res.size || resBody.size, responseTruncated: resBody.truncated };
 
       setResults(prev => prev.map((item, idx) => idx !== rowIdx ? item : {
         ...item,
