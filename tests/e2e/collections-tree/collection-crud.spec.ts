@@ -1435,3 +1435,28 @@ test('a deleted collection comes back from the recycle bin, and the owner can em
   await page.getByRole('alertdialog').getByTestId('confirm-btn').click();
   await expect(bin).toContainText('The recycle bin is empty');
 });
+
+// EXPLORE-R2-TRASH: a request read while its folder was in the bin answered 404 for 30 s after the restore
+// (the server remembered "not found"), so the open tab fell back to the list data.
+test('a request inside a restored folder opens right away, also when it was asked for while deleted', async ({ page }) => {
+  await seedRequest(page, 'trashreq', 'https://example.test/x');
+  const ws = await (await page.request.get('/api/workspaces')).json();
+  const list = Array.isArray(ws) ? ws : ws.workspaces;
+  const wsId = (list.find((w: any) => w.isPersonal) ?? list[0])._id;
+  const cols = await (await page.request.get(`/api/workspaces/${wsId}/collections`)).json();
+  const colId = (Array.isArray(cols) ? cols : cols.collections)[0]._id;
+  const folder = await (await page.request.post(`/api/collections/${colId}/folders`, { data: { name: 'Archive' } })).json();
+  const created = await page.request.post(`/api/collections/${colId}/requests`, { data: { name: 'List admins', method: 'GET', url: 'https://example.test/admins', folderId: folder._id } });
+  expect(created.ok()).toBeTruthy();
+  const reqId = (await created.json())._id;
+
+  expect((await page.request.delete(`/api/folders/${folder._id}`)).ok()).toBeTruthy();
+  expect((await page.request.get(`/api/requests/${reqId}`)).status()).toBe(404);
+  const entry = (await (await page.request.get(`/api/workspaces/${wsId}/trash`)).json()).find((e: any) => e.name === 'Archive');
+  expect((await page.request.post(`/api/workspaces/${wsId}/trash/${entry._id}/restore`, { data: {} })).ok()).toBeTruthy();
+
+  const back = await page.request.get(`/api/requests/${reqId}`);
+  expect(back.status()).toBe(200);
+  expect((await back.json()).url).toBe('https://example.test/admins');
+});
+

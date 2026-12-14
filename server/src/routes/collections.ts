@@ -71,7 +71,8 @@ async function resolveWorkspaceId(kind: ItemKind, id: string): Promise<string | 
     }
   }
   
-  workspaceIdCache.set(cacheKey, workspaceId);
+  // "Not found" is not remembered: the item may come back from the recycle bin a moment later.
+  if (workspaceId) workspaceIdCache.set(cacheKey, workspaceId);
   return workspaceId;
 }
 
