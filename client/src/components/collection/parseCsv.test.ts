@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { compareVersions, listedVersions, parseChangelog, unseenVersions, whatsNewOnOpen } from '../../utils/changelog';
 import { looksImportable } from '../../utils/importable';
 import { parseCsv } from '../../utils/dataFile';
-import { jumpIndex, reportFileName, requestPassed, toHtml, toJUnit, type RunReport } from '../../utils/runReport';
+import { jumpIndex, reportFileName, requestPassed, toHtml, toJUnit, inTreeOrder, type RunReport } from '../../utils/runReport';
 
 describe('parseCsv', () => {
   it('handles quoted commas, escaped quotes, CRLF, BOM, blank lines and Hebrew', () => {
@@ -161,5 +161,18 @@ describe('looksImportable', () => {
     expect(looksImportable({ item: ['a', 'b'] })).toBe(false);
     expect(looksImportable('text')).toBe(false);
     expect(looksImportable(null)).toBe(false);
+  });
+});
+
+describe('EXPLORE-R2-RUN-ORDER: the runner runs in the order of the sidebar', () => {
+  it('folders first, depth-first, each by its own order; then the requests at the collection root', () => {
+    const folders = [
+      { _id: 'auth', parentFolderId: null, order: 1 },
+      { _id: 'pets', parentFolderId: null, order: 0 },
+      { _id: 'deep', parentFolderId: 'pets', order: 0 },
+    ];
+    const r = (name: string, folderId: string | null, order: number) => ({ _id: name, name, folderId, order });
+    const requests = [r('Get token', 'auth', 0), r('List', 'pets', 0), r('Create', 'pets', 1), r('Root', null, 0), r('Deep', 'deep', 0)];
+    expect(inTreeOrder(requests, folders).map(x => x.name)).toEqual(['Deep', 'List', 'Create', 'Get token', 'Root']);
   });
 });

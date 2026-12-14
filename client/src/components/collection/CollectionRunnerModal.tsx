@@ -23,7 +23,7 @@ import { MissingVariablesModal } from './MissingVariablesModal';
 import { RunExportMenu } from './RunExportMenu';
 import { RunnerCliPanel } from './RunnerCliPanel';
 import { MAX_ITERATIONS, parseDataFile } from '../../utils/dataFile';
-import { formatReport, jumpIndex, reportFileName, requestPassed, type ReportKind, type RunResult, type RunTest } from '../../utils/runReport';
+import { formatReport, inTreeOrder, jumpIndex, reportFileName, requestPassed, type ReportKind, type RunResult, type RunTest } from '../../utils/runReport';
 
 interface CollectionRunnerModalProps {
   collectionId: string;
@@ -45,7 +45,10 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   // collection (especially ones nested in folders never opened).
   const [collectionRequests, setCollectionRequests] = useState<ApiRequest[]>([]);
   useEffect(() => {
-    api.get(`/collections/${collectionId}/requests`).then(res => setCollectionRequests(res.data)).catch(() => {});
+    // In the order of the sidebar (EXPLORE-R2-RUN-ORDER), not a flat sort on the per-folder order.
+    Promise.all([api.get(`/collections/${collectionId}/requests`), api.get(`/collections/${collectionId}/folders`).catch(() => ({ data: [] }))])
+      .then(([r, f]) => setCollectionRequests(inTreeOrder(r.data, Array.isArray(f.data) ? f.data : [])))
+      .catch(() => {});
   }, [collectionId]);
 
   useEscape(onClose);

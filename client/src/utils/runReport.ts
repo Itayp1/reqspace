@@ -153,3 +153,24 @@ ${rows.join('\n')}
 export function formatReport(report: RunReport, kind: ReportKind): string {
   return kind === 'html' ? toHtml(report) : kind === 'junit' ? toJUnit(report) : toJson(report);
 }
+
+/**
+ * EXPLORE-R2-RUN-ORDER: requests in the order the sidebar shows them: in each container its folders first (depth-first),
+ * then its requests, each by its own `order`. (`order` counts within one folder, so a flat sort mixed the folders.)
+ */
+export function inTreeOrder<R extends { folderId?: string | null; order?: number }>(
+  requests: R[], folders: { _id: string; parentFolderId?: string | null; order?: number }[],
+): R[] {
+  const byOrder = (a: { order?: number }, b: { order?: number }) => (a.order ?? 0) - (b.order ?? 0);
+  const known = new Set(folders.map(f => f._id));
+  const out: R[] = [];
+  const seen = new Set<string>();
+  const walk = (parent: string | null) => {
+    if (parent && seen.has(parent)) return;
+    if (parent) seen.add(parent);
+    for (const f of folders.filter(f => (f.parentFolderId ?? null) === parent).sort(byOrder)) walk(f._id);
+    out.push(...requests.filter(r => (r.folderId && known.has(r.folderId) ? r.folderId : null) === parent).sort(byOrder));
+  };
+  walk(null);
+  return out;
+}
