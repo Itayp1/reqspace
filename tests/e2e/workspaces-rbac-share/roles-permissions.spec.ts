@@ -256,10 +256,8 @@ test.describe('Permission toast', () => {
     await pageViewer.keyboard.press('Enter');
 
     await expect(pageViewer.getByTestId('toast-error')).toBeVisible({ timeout: 5000 });
-    // routes/collections.ts's checkPermission -> requireWorkspaceRole produces
-    // "Requires editor role (your role: viewer)" for a 403 — assert on that
-    // real server message rather than assuming generic "permission" wording.
-    await expect(pageViewer.getByTestId('toast-error')).toContainText(/requires editor role/i);
+    // The server's 403 "Requires editor role (your role: viewer)" is shown in plain language (R4-LIMITED-TOAST).
+    await expect(pageViewer.getByTestId('toast-error')).toContainText("You are a viewer here, so you can't do this.");
 
     await contextOwner.close();
     await contextViewer.close();
