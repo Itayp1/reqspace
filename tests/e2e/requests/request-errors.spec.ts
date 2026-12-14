@@ -19,7 +19,7 @@ test.describe('I4.4 mixed content error explanation', () => {
     await openSeededRequest(page, 'i44', 'http://127.0.0.1:1/x');
     await expect(page.getByTestId('net-cause')).toHaveText('Could not connect to 127.0.0.1:1.');
     await expect(page.getByTestId('net-mixed')).toHaveCount(0);
-    await expect(page.getByTestId('net-why')).toContainText('Your computer tried to open a connection to 127.0.0.1:1');
+    await expect(page.getByTestId('net-why')).toContainText('Your computer could not open a connection to 127.0.0.1:1');
   });
 });
 
@@ -60,7 +60,7 @@ test.describe('unreachable and canceled requests', () => {
     await expect(status(page)).toContainText('Could not send');
     const panel = page.getByTestId('network-error');
     await expect(panel.getByTestId('net-cause')).toHaveText('Could not connect to 127.0.0.1:1.');
-    await expect(panel).toContainText('Nothing is listening on that address.');
+    await expect(panel).toContainText('Check that the server is running and the host and port are right');
     // No code editor, no "0", and none of the body controls for a request that got no answer.
     await expect(status(page)).toHaveText('Could not send');
     await expect(panel.locator('.monaco-editor')).toHaveCount(0);

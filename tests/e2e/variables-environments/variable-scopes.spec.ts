@@ -818,7 +818,7 @@ test('viewer: missing-variable modal offers Personal only', async ({ page, brows
   const scope = viewerPage.getByTestId('mv-scope');
   await expect(scope).toHaveValue('profile');
   for (const s of ['collection', 'global']) {
-    await expect(scope.locator(`option[value="${s}"]`)).toBeDisabled();
+    await expect(scope.locator(`option[value="${s}"]`)).toHaveAttribute('disabled', ''); // Electron reports a disabled <option> as enabled
   }
   await expect(viewerPage.getByTestId('missing-vars-dialog')).toContainText('view-only access');
   await viewerPage.close();
@@ -956,7 +956,7 @@ test('QA-Q5: a variable defined in an inactive environment offers to activate it
   await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', '');
 
   const dialog = await openMissingModal(page, 'seg');
-  await expect(dialog.getByTestId('missing-var-activate-env')).toContainText('Use Staging and send');
+  await expect(dialog.getByTestId('missing-var-activate-env')).toContainText('Use Staging and run'); // the runner says run
   await expect(dialog.getByTestId('mv-save-send')).toHaveCount(0); // the create form is collapsed behind the recommendation
   await dialog.getByTestId('missing-var-activate-env').click();
   await expect(dialog).toHaveCount(0);
@@ -975,7 +975,7 @@ test('[UI-F05] one recommendation names the environment that defines ALL missing
   await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', '');
 
   const dialog = await openMissingModal(page, ['baseUrl', 'cursor']);
-  await expect(dialog.getByTestId('missing-var-activate-env')).toHaveText(/Use Staging and send/);
+  await expect(dialog.getByTestId('missing-var-activate-env')).toHaveText(/Use Staging and run/);
   await expect(dialog).toContainText('Staging defines both variables');
   await expect(dialog).toContainText('Also possible: Local defines baseUrl only');
   await dialog.getByText('Or create these variables yourself').click();

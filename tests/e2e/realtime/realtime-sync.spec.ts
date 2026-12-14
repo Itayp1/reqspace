@@ -1042,7 +1042,8 @@ test('[DELETE-DRAFT] a request deleted by a teammate keeps my unsaved tab and of
   await url.fill('https://mock.test/my-draft');
   expect((await bob.delete(`/api/requests/${id}`)).ok()).toBeTruthy();
   await expect(page.getByTestId('node-Req26')).toHaveCount(0, { timeout: 15000 });
-  await expect(page.getByText('"Req26" was deleted')).toBeVisible();
+  // R6-DUP-DELETED-NOTICE: the open tab says it in its banner; no toast repeats it.
+  await expect(page.getByTestId('deleted-banner')).toBeVisible();
   await expect(url).toHaveValue('https://mock.test/my-draft');
 
   await page.getByTestId('request-save-btn').click();
@@ -1070,7 +1071,7 @@ for (const what of ['folder', 'collection'] as const) {
 
     const target = what === 'folder' ? `/api/folders/${folder._id}` : `/api/collections/${open.collectionId}`;
     expect((await bob.delete(target)).ok()).toBeTruthy();
-    await expect(page.getByText('"DraftOne" was deleted')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId('deleted-banner')).toBeVisible({ timeout: 15000 });
     await expect(page.getByTestId('request-url-input')).toHaveValue('https://mock.test/unsaved');
     await expect(page.getByRole('tab', { name: /CleanOne/ })).toHaveCount(0);
     // The request outside the folder stays; one in a deleted collection goes with it.
