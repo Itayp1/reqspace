@@ -292,3 +292,26 @@ describe('R4-DUP-ACCESS: a duplicate keeps who can open the original', () => {
     expect(apiPost.mock.calls[0][1].copyAccessFrom).toBeUndefined();
   });
 });
+
+describe('R4-FALSE-DELETED: deleting a folder touches only the tabs of requests that were in it', () => {
+  it('a dirty tab of a collection the user lost (404) is not called deleted when an unrelated folder goes', async () => {
+    const { useRequestStore } = await import('./requestStore');
+    const { useToastStore } = await import('./toastStore');
+    useToastStore.setState({ toasts: [] });
+    useCollectionStore.setState({
+      collections: [{ _id: 'c1', name: 'C' } as any],
+      foldersByCollection: { c1: [{ _id: 'f1', collectionId: 'c1' } as any], f1: [] },
+      requestsByFolder: { c1: [], f1: [{ _id: 'in', collectionId: 'c1', folderId: 'f1' } as any] },
+    });
+    const t = (id: string, collectionId: string, folderId: string | null, extra: object = {}) => ({ tabId: id, _id: id, name: id === 'lost' ? 'Salaries' : `Req ${id}`, collectionId, folderId, isDirty: true, ...extra } as any);
+    useRequestStore.setState({ tabs: [t('in', 'c1', 'f1'), t('lost', 'pay', null, { lostAccess: 'Payroll' }), t('gone', 'pay2', null)], activeTabId: 'in', activeRequest: t('in', 'c1', 'f1') });
+    apiGet.mockReset();
+    apiGet.mockRejectedValue({ response: { status: 404 } });
+    useCollectionStore.getState().applyFolderDeleted('f1');
+    for (let i = 0; i < 5; i++) await flush();
+    const said = useToastStore.getState().toasts.map((x) => x.message).join('|');
+    expect(said).toContain('"Req in" was deleted');
+    expect(said).not.toContain('Salaries');
+    expect(said).not.toContain('Req gone');
+  });
+});
