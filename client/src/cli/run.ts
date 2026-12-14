@@ -112,7 +112,7 @@ export async function runCollection(input: RunInput, io: RunIo): Promise<RunResu
         const original = scriptRequest(req);
         let pre: ScriptResult | undefined;
         if (scripts.preRequest) {
-          pre = await executeScript(host, 'pre-request', scripts.preRequest, { iterationData, localVariables, request: original });
+          pre = await executeScript(host, 'pre-request', scripts.preRequest, { iterationData, localVariables, request: original, info: { iteration, iterationCount: input.iterations } });
           next = pre.nextRequest;
           preTests = pre.testResults;
         }
@@ -155,7 +155,7 @@ export async function runCollection(input: RunInput, io: RunIo): Promise<RunResu
         let tests: RunTest[] = [];
         if (scripts.test) {
           const post = await executeScript(host, 'test', scripts.test, {
-            iterationData, localVariables,
+            iterationData, localVariables, info: { iteration, iterationCount: input.iterations },
             response: { status: res.status, statusText: res.statusText, headers: res.headers || {}, body: res.body || '', time },
             request: { ...original, url: payload.url, method: payload.method, headers: payload.headers || {}, body: typeof payload.body === 'string' ? payload.body : undefined },
           });

@@ -71,6 +71,12 @@ describe('scripts', () => {
     expect(resolveAllVariables('{{k}}', undefined, undefined, locals)).toBe('v');
   });
 
+  it('[R6-PM-COLLVARS] a collection value set by a script is used by the next send of that collection', async () => {
+    await runPreRequestScript('collection-write', 'col-r6', undefined, new Map());
+    expect(resolveAllVariables('{{k}}', 'col-r6', undefined, new Map())).toBe('v');
+    expect(resolveAllVariables('{{k}}', 'other-col', undefined, new Map())).toBe('{{k}}');
+  });
+
   it('executes test script', async () => {
     const result = await runTestScript('console.log(2)', { status: 200, headers: {}, body: 'OK' });
     expect(result).toBeDefined();

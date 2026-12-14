@@ -144,12 +144,12 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await expect(panel).toContainText('Run this collection without the browser');
       // R4-CI-FLAGS: the command follows the runner's settings (no environment selected here).
       const command = page.getByTestId('collection-runner-cli-command');
-      await expect(command).toContainText('reqspace run collection.json --reporter junit --out results.xml');
+      await expect(command).toContainText('reqspace run CliCol.reqSpace_collection.json --reporter junit --out results.xml');
       await page.getByTestId('collection-runner-bail').check();
       await page.getByTestId('collection-runner-iterations').fill('3');
-      await expect(command).toContainText('reqspace run collection.json -n 3 --bail --reporter junit --out results.xml');
+      await expect(command).toContainText('reqspace run CliCol.reqSpace_collection.json -n 3 --bail --reporter junit --out results.xml');
       // NEWMAN: Newman first, built from the same settings; nothing here is reqSpace-only.
-      await expect(page.getByTestId('collection-runner-cli-newman')).toHaveText('npx newman run collection.json -n 3 --bail -r cli,junit --reporter-junit-export results.xml');
+      await expect(page.getByTestId('collection-runner-cli-newman')).toHaveText('npx newman run CliCol.reqSpace_collection.json -n 3 --bail -r cli,junit --reporter-junit-export results.xml');
       await expect(page.getByTestId('collection-runner-cli-gaps')).toHaveCount(0);
       await expect(panel.getByRole('button', { name: 'Export environment' })).toBeDisabled();
       const dl = page.waitForEvent('download');
@@ -242,6 +242,11 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await loginAndOpenRunner(page, u.email, 'RunCol');
       await page.getByTestId('collection-runner-data-file').setInputFiles({ name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('{not json') });
       await expect(page.getByTestId('collection-runner-data-file-error')).toBeVisible();
+      // R6-RUN-BAD-DATAFILE: the file is named, Run waits until it is removed.
+      await expect(page.getByTestId('collection-runner-data-file-error')).toHaveText('bad.json could not be read: not valid JSON. Remove it or choose another file.');
+      await expect(page.getByTestId('collection-runner-run-btn')).toBeDisabled();
+      await page.getByTestId('collection-runner-clear-data-file').click();
+      await expect(page.getByTestId('collection-runner-run-btn')).toBeEnabled();
     });
 
     test('[J2.6] a loaded data file can be removed without reopening the modal', async ({ page }) => {
@@ -391,6 +396,11 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await openRunner(page, 'RunCol');
       await expect(page.getByTestId('collection-runner-rerun-failed-btn')).toBeVisible();
       await expect(page.getByTestId('collection-runner-modal').getByText('Gone').first()).toBeVisible();
+      // R6-RUN-RERUN-SETUP: the form is back on the setup of those results, and a line says what it was.
+      await expect(page.getByTestId('collection-runner-last-setup')).toHaveText('Last run: 1 iteration');
+      await expect(page.getByTestId('collection-runner-iterations')).toHaveValue('1');
+      // R6-RUN-COPY: plural and the Failed count colour.
+      await expect(page.getByTestId('collection-runner-modal')).toContainText('1 request in collection');
     });
 
     test('[R4-RERUN-PENDING] after a stop, Rerun failed keeps "Not run (stopped)" on the rows that never ran and says what happened', async ({ page }) => {
