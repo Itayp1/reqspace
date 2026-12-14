@@ -347,7 +347,8 @@ function CollectionEnvironmentsTab({ collectionId, onOpenEnvironment }: { collec
   const attach = () => {
     const env = others.find((e) => e._id === pick);
     if (!env) { pickRef.current?.focus(); useToastStore.getState().addToast('info', 'Choose an environment first'); return; }
-    void run(async () => { if (await attachEnvironment(collectionId, env)) setPick(''); });
+    // Clear the choice only if it is still the one just attached: a choice made while this attach ran stays.
+    void run(async () => { if (await attachEnvironment(collectionId, env)) setPick((p) => (p === env._id ? '' : p)); });
   };
   const chip = (n: string) => <code key={n} className="font-mono text-2xs px-1 rounded bg-surface border border-border">{`{{${n}}}`}</code>;
   const chips = (names: string[]) => names.map((n, i) => <span key={n}>{i > 0 && ', '}{chip(n)}</span>);

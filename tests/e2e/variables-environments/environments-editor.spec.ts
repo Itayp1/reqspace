@@ -1387,7 +1387,8 @@ test.describe('[COLLECTION-ENV] environments attached to a collection', () => {
     await mk('prod');
     expect((await page.request.put(`/api/collections/${colId}/environments`, { data: { environmentIds: [dev, staging] } })).ok()).toBeTruthy();
     await page.reload();
-    await page.getByTestId('node-Col').click();
+    // scene() opened Col, and an open collection stays open after a reload: only open it if it is closed.
+    await expandNode(page, 'Col');
     await page.getByTestId('node-Req').click();
     // No environment and no choice yet: the collection's default becomes active.
     await expectToast(page, 'info', 'The default environment of Col.');
