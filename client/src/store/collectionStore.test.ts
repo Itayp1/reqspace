@@ -315,3 +315,13 @@ describe('R4-FALSE-DELETED: deleting a folder touches only the tabs of requests 
     expect(said).not.toContain('Req gone');
   });
 });
+
+describe('R4-DENY-TEXT: why Save is refused names the real reason', () => {
+  it('a workspace editor on a view-only collection hears about the collection; a workspace viewer about the workspace', async () => {
+    const { saveDeniedText } = await import('../utils/collectionAccess');
+    expect(saveDeniedText('editor', 'Payroll')).toBe('You can only view “Payroll”. Copy this request to a collection you can edit?');
+    expect(saveDeniedText('limited', 'Payroll')).toBe('You can only view “Payroll”. Copy this request to a collection you can edit?');
+    expect(saveDeniedText('editor', 'Payroll', 'Payroll')).toBe('You no longer have access to “Payroll”. Copy this request to a collection you can edit?');
+    expect(saveDeniedText('viewer', 'Payroll')).toMatch(/^You do not have permission to edit this workspace/);
+  });
+});

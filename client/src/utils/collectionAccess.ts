@@ -33,3 +33,13 @@ export function useCanEditCollection(collectionId?: string | null): boolean {
 
 /** The sidebar footer and member lines: `Workspace owner|editor|viewer` or `Limited member`. */
 export const workspaceRoleLabel = (role?: string | null) => (role === 'limited' ? 'Limited member' : `Workspace ${role ?? ''}`);
+
+/**
+ * R4-DENY-TEXT: why Save is refused. The workspace text only for a workspace viewer; anyone else is held back by the
+ * collection (Can view, or no access any more).
+ */
+export function saveDeniedText(workspaceRole: string | undefined, collectionName?: string, lostAccess?: string): string {
+  if (lostAccess) return `You no longer have access to “${lostAccess}”. Copy this request to a collection you can edit?`;
+  if (workspaceRole === 'viewer' || !collectionName) return 'You do not have permission to edit this workspace. Would you like to copy this request to your personal workspace?';
+  return `You can only view “${collectionName}”. Copy this request to a collection you can edit?`;
+}

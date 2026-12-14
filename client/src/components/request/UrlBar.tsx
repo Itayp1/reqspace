@@ -51,9 +51,9 @@ import { findMissingVariables, type MissingVariable } from '../../utils/missingV
 import { MissingVariablesModal } from '../collection/MissingVariablesModal';
 import { isExtensionInstalled, getExtensionTransportWarnings } from '../../transport/extension';
 import { useExtensionStore } from '../../store/extensionStore';
-import { canEditCollection, useCanEditCollection } from '../../utils/collectionAccess';
+import { canEditCollection, useCanEditCollection, saveDeniedText } from '../../utils/collectionAccess';
 
-function ViewerForkModal({ onClose, onCopy }: { onClose: () => void, onCopy: () => void }) {
+function ViewerForkModal({ onClose, onCopy, text }: { onClose: () => void, onCopy: () => void, text: string }) {
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
       <div data-testid="viewer-fork-modal" className="bg-background text-text rounded-lg shadow-xl w-[400px] max-w-[95vw] border border-border flex flex-col overflow-hidden">
@@ -61,7 +61,7 @@ function ViewerForkModal({ onClose, onCopy }: { onClose: () => void, onCopy: () 
           <h2 className="text-lg font-bold text-text">Permission Denied</h2>
         </div>
         <div className="p-4 text-sm text-text-muted">
-          <p>You do not have permission to edit this workspace. Would you like to copy this request to your personal workspace?</p>
+          <p>{text}</p>
         </div>
         <div className="p-4 border-t border-border bg-surface flex justify-end gap-2">
           <button data-testid="viewer-fork-cancel" onClick={onClose} className="px-4 py-2 text-sm font-medium text-text-muted hover:text-text">Cancel</button>
@@ -1019,6 +1019,8 @@ export function UrlBar() {
       )}
       {isViewerForkModalOpen && (
         <ViewerForkModal
+          text={saveDeniedText(useAuthStore.getState().activeWorkspace?.myRole,
+            useCollectionStore.getState().collections.find((c) => c._id === activeRequest.collectionId)?.name, activeRequest.lostAccess)}
           onClose={() => setIsViewerForkModalOpen(false)}
           onCopy={() => {
             const event = new CustomEvent('copy-to-workspace', { detail: { type: 'request', id: activeRequest._id, name: activeRequest.name } });
