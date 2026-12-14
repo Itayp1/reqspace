@@ -1332,7 +1332,8 @@ async function saveAccess(req: AuthRequest, before: AccessCollection, patch: { a
   logAudit(String(req.user!._id), 'collection.access_change', {
     targetType: 'Workspace', targetId: String(wsId),
     details: { collectionId: id, name: after.name, ...(patch.access && patch.access !== (isListed(before) ? 'listed' : 'everyone') ? { access: { from: isListed(before) ? 'listed' : 'everyone', to: patch.access } } : {}), ...details },
-  }).catch(() => {});
+  }).catch(() => {});  // A fork owned by someone who can no longer open this collection stops syncing from it (like leaving the workspace).
+  await (await import('./forks')).detachForksWithoutSourceAccess(String(wsId)).catch(() => {});
 }
 
 router.put('/collections/:id/access', validate(schemas.updateCollectionAccessSchema), checkPermission('collection', 'viewer'), requireCollectionOwner, async (req: AuthRequest, res: Response) => {
