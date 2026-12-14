@@ -974,6 +974,30 @@ test('[UI-F05] one recommendation names the environment that defines ALL missing
   await api.dispose();
 });
 
+test('[EXPLORE-R3-ENVSWITCH] an environment that lacks a variable the active one supplies is not switched to; its value is copied and the send works', async ({ page }) => {
+  const email = await registerUser(page, 'mvr3');
+  const wsId = await activeWorkspaceId(page);
+  const api = await apiAs(email);
+  const v = (key: string, value: string) => ({ key, initialValue: value, currentValue: value, type: 'default', enabled: true });
+  const local = await (await api.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'R3 Local', variables: [v('baseUrl', 'https://mvr3.example.test')] } })).json();
+  await api.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'R3 Globals', variables: [v('org', 'acme')] } });
+  const hits: string[] = [];
+  await page.route('https://mvr3.example.test/**', (route) => { hits.push(route.request().url()); return route.fulfill({ status: 200, body: 'ok' }); });
+  await page.reload();
+  await pickOption(page, 'env-select', 'R3 Local');
+  await page.getByTestId('new-tab-btn').click();
+  await page.getByTestId('request-url-input').fill('{{baseUrl}}/orgs/{{org}}');
+  await page.getByTestId('request-send-btn').click();
+  const dialog = page.getByTestId('missing-variables-modal');
+  await expect(dialog.getByTestId('missing-var-activate-env')).toHaveCount(0);
+  await expect(dialog.getByTestId('missing-var-copy-note')).toContainText('R3 Globals has no baseUrl');
+  await dialog.getByTestId('missing-var-copy-env').click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => hits).toEqual(['https://mvr3.example.test/orgs/acme']);
+  await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', local.id ?? local._id);
+  await api.dispose();
+});
+
 test('[UI-P1-1] with no environment defining the variables there is no Details toggle; the form and Create & Run stay reachable', async ({ page }) => {
   await registerUser(page, 'mvp11');
   const dialog = await openMissingModal(page, ['nobodyDefinesThis']);

@@ -114,6 +114,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   };
 
   const [missing, setMissing] = useState<MissingVariable[] | null>(null);
+  const usedNames = useRef<string[]>([]); // every variable the run uses, so the dialog never offers an environment that loses one
 
   // Before running: names used by the run that no scope has a record for open the Missing Variables dialog.
   const runAll = async () => {
@@ -133,11 +134,13 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     ].map(v => v.key);
     for (const row of dataArray) keys.push(...Object.keys(row));
     const pick = (o: any, ...f: string[]) => Object.fromEntries(f.map(k => [k, o?.[k]]));
-    const found = findMissingVariables([
+    const sources = [
       { label: 'Collection', fields: pick(collection, 'auth', 'preRequestScript', 'testScript') },
       ...folders.map(f => ({ label: `Folder ${f.name}`, fields: pick(f, 'auth', 'preRequestScript', 'testScript') })),
       ...runnable.map(r => ({ label: r.name, fields: pick(r, 'url', 'params', 'headers', 'auth', 'body', 'preRequestScript', 'testScript') })),
-    ], keys, variableLookup(collectionId));
+    ];
+    const found = findMissingVariables(sources, keys, variableLookup(collectionId));
+    usedNames.current = findMissingVariables(sources, [], variableLookup(collectionId)).map(m => m.name);
     if (found.length) setMissing(found); else startRun();
   };
 
@@ -597,6 +600,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       {missing && (
         <MissingVariablesModal
           missing={missing}
+          used={usedNames.current}
           collectionId={collectionId}
           onCreated={() => { setMissing(null); startRun(); }}
           onRunAnyway={() => { setMissing(null); startRun(); }}

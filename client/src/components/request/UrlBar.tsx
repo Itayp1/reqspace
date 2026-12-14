@@ -254,6 +254,7 @@ export function UrlBar() {
 
   // Ask once about names no scope defines; "Run Anyway" is remembered for the session.
   const [missing, setMissing] = useState<MissingVariable[] | null>(null);
+  const usedNames = useRef<string[]>([]); // every variable the send uses, so the dialog never offers an environment that loses one
   // The address is checked only on Send, after every pre-request script (collection, folders, request) has run:
   // a script may complete it. The warning stays until the address is edited or sent again; the request still goes.
   const [sentProblems, setSentProblems] = useState<Record<string, { url: string; problem: AddressProblem | null }>>({});
@@ -284,11 +285,9 @@ export function UrlBar() {
     const folders = (foldersByCollection[activeRequest.collectionId ?? ''] ?? []) as Folder[];
     const scripts = [col, ...folderChainClosestFirst(activeRequest.folderId, folders)]
       .map(g => ({ label: 'Parent', fields: { preRequestScript: g?.preRequestScript, testScript: g?.testScript } }));
-    const found = findMissingVariables(
-      [...scripts, { label: r.name || 'Request', fields: { url: r.url, params: r.params, headers: r.headers, auth: r.auth, body: r.body, preRequestScript: r.preRequestScript, testScript: r.testScript } }],
-      keys,
-      variableLookup(activeRequest.collectionId),
-    ).filter(m => !IGNORED_MISSING.has(m.name));
+    const sources = [...scripts, { label: r.name || 'Request', fields: { url: r.url, params: r.params, headers: r.headers, auth: r.auth, body: r.body, preRequestScript: r.preRequestScript, testScript: r.testScript } }];
+    const found = findMissingVariables(sources, keys, variableLookup(activeRequest.collectionId)).filter(m => !IGNORED_MISSING.has(m.name));
+    usedNames.current = findMissingVariables(sources, [], variableLookup(activeRequest.collectionId)).map(m => m.name);
     if (found.length) setMissing(found); else doSend();
   };
 
@@ -985,6 +984,7 @@ export function UrlBar() {
       {missing && (
         <MissingVariablesModal
           missing={missing}
+          used={usedNames.current}
           collectionId={activeRequest.collectionId || ''}
           onCreated={() => { setMissing(null); doSend(); }}
           onRunAnyway={() => { missing.forEach(m => IGNORED_MISSING.add(m.name)); setMissing(null); doSend(); }}
