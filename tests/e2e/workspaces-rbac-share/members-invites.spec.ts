@@ -190,7 +190,7 @@ test.describe('Workspace Management', () => {
     expect((await owner.post(`/api/workspaces/${ws}/members`, { data: { email: memberEmail, role: 'viewer' } })).status()).toBe(201);
     await expect(memberPage.getByText(`You now have access to ${wsName}`)).toBeVisible();
     await expectWorkspaceListed(memberPage, wsName);
-    await expect.poll(async () => (await members(owner, ws)).some(m => m.userId?.email === memberEmail)).toBe(true);
+    await expect.poll(async () => (await members(owner, ws)).some((m: any) => m.userId?.email === memberEmail)).toBe(true);
     await memberCtx.close();
   });
 
