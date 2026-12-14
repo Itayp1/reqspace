@@ -38,6 +38,8 @@ export interface Collection extends CollectionItem {
   /** Collection access: who can open it, and the caller's access on it (absent: the workspace role). */
   access?: 'everyone' | 'listed';
   myRole?: 'viewer' | 'editor' | 'owner';
+  /** The environments attached to it, default first (docs/plans/collection-environment-spec.md). */
+  environmentIds?: string[];
   workspaceId?: string;
   preRequestScript?: string;
   testScript?: string;

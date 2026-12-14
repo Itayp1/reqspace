@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables, originOf, leadingVariable, hostVariableOf, onAddress, serverCoverage, withHostVariable, pickedServer, needsLiveConfirm, valuesToCreate } from './missingVariables';
 import { summarizeView, diffSharedViews, changeCounts, planCopyUpdate, copyFields, rememberShareAccess, shareAccessToken } from './shareDrafts';
+import { attachedEnvironments, collectionsOfEnvironment, missingIn, namesOr } from './collectionEnvironments';
 
 describe('findMissingVariables', () => {
   it('reports only names with no record; empty values and disabled records count as defined', () => {
@@ -303,5 +304,19 @@ describe('[SHARE-SERVERS] servers on a link: host variable, coverage, the fix, t
     expect(needsLiveConfirm({ method: 'POST', url: 'https://status.acme.test/x' }, prod, 'baseUrl')).toBe(false);
     expect(needsLiveConfirm({ method: 'POST', url: '{{baseUrl}}/orders' }, servers[0], 'baseUrl')).toBe(false);
     expect(needsLiveConfirm({ method: 'POST', url: '{{baseUrl}}/orders' }, 'other', 'baseUrl')).toBe(false);
+  });
+});
+
+describe('COLLECTION-ENV: environments attached to a collection', () => {
+  const env = (id: string, keys: string[]) => ({ _id: id, name: id, variables: keys.map((key) => ({ key, value: 'v', enabled: true })) }) as any;
+  it('lists attached environments in order (default first), only those this user can read', () => {
+    const envs = [env('dev', ['a']), env('stg', ['a', 'b'])];
+    expect(attachedEnvironments({ environmentIds: ['stg', 'gone', 'dev'] }, envs).map((e) => e._id)).toEqual(['stg', 'dev']);
+    expect(attachedEnvironments(undefined, envs)).toEqual([]);
+    expect(collectionsOfEnvironment('dev', [{ _id: 'c1', environmentIds: ['dev'] }, { _id: 'c2', environmentIds: ['stg', 'dev'] }, { _id: 'c3' }] as any).map((x) => [x.collection._id, x.isDefault])).toEqual([['c1', true], ['c2', false]]);
+  });
+  it('names what an environment misses (Globals count) and joins names with or', () => {
+    expect(missingIn(env('dev', ['a']), ['a', 'b', 'g'], env('globals', ['g']))).toEqual(['b']);
+    expect([namesOr([]), namesOr(['dev']), namesOr(['dev', 'stg']), namesOr(['dev', 'stg', 'qa'])]).toEqual(['', 'dev', 'dev or stg', 'dev, stg or qa']);
   });
 });

@@ -27,6 +27,8 @@ export interface Environment {
 interface EnvironmentStore {
   environments: Environment[];
   activeEnvironmentId: string | null;
+  /** The workspace whose remembered selection has been restored (the collection default waits for it). */
+  restoredWorkspaceId: string | null;
   globalEnvironment: Environment | null;
   userProfileVariables: EnvironmentVariable[];
   setEnvironments: (envs: Environment[]) => void;
@@ -60,6 +62,7 @@ export function rememberActiveEnvironment(workspaceId: string, envId: string) {
 export const useEnvironmentStore = create<EnvironmentStore>((set, get) => ({
   environments: [],
   activeEnvironmentId: null,
+  restoredWorkspaceId: null,
   globalEnvironment: null,
   userProfileVariables: [],
   setEnvironments: (environments) => set({ environments }),
@@ -90,6 +93,7 @@ export const useEnvironmentStore = create<EnvironmentStore>((set, get) => ({
     const exists = (id: string | null) => !!id && envs.some((e) => e._id === id);
     if (exists(picked)) get().setActiveEnvironmentId(picked);
     else set({ activeEnvironmentId: exists(saved) ? saved : null });
+    set({ restoredWorkspaceId: workspaceId });
   },
   setGlobalEnvironment: (globalEnvironment) => set({ globalEnvironment }),
   setUserProfileVariables: (userProfileVariables) => set({ userProfileVariables }),
@@ -104,10 +108,13 @@ export const useEnvironmentStore = create<EnvironmentStore>((set, get) => ({
       : { environments: [...state.environments, env] };
   }),
   
-  applyEnvironmentDeleted: (id) => set((state) => ({
-    environments: state.environments.filter(e => e._id !== id),
-    globalEnvironment: state.globalEnvironment?._id === id ? null : state.globalEnvironment
-  })),
+  applyEnvironmentDeleted: (id) => {
+    set((state) => ({
+      environments: state.environments.filter(e => e._id !== id),
+      globalEnvironment: state.globalEnvironment?._id === id ? null : state.globalEnvironment
+    }));
+    if (get().activeEnvironmentId === id) get().setActiveEnvironmentId(null);
+  },
 
   fetchEnvironments: async (workspaceId: string) => {
     try {
@@ -118,6 +125,9 @@ export const useEnvironmentStore = create<EnvironmentStore>((set, get) => ({
         api.get(`/workspaces/${workspaceId}/global-environment`),
       ]);
       set({ globalEnvironment: { ...global.data, isGlobal: true }, environments: res.data });
+      // The selected one may be gone (deleted, or no longer shared with a limited member).
+      const active = get().activeEnvironmentId;
+      if (active && Array.isArray(res.data) && !res.data.some((e: Environment) => e._id === active)) get().setActiveEnvironmentId(null);
     } catch(err) {}
   },
   fetchUserProfileVariables: async () => {

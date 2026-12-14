@@ -200,8 +200,9 @@ export function SocketSync() {
       if (auth.activeWorkspace?._id === p.workspaceId) {
         auth.setActiveWorkspace(patch(auth.activeWorkspace));
         useToastStore.getState().addToast('info', `Your role in this workspace is now ${p.role}`);
-        // To or from Limited changes which collections this user sees.
+        // To or from Limited changes which collections (and which environments) this user sees.
         void useCollectionStore.getState().loadWorkspace(p.workspaceId);
+        void useEnvironmentStore.getState().fetchEnvironments(p.workspaceId);
       }
     });
     socket.on('workspace:updated', (p: { _id: string; name: string; description?: string; isPublic?: boolean }) => {
@@ -237,6 +238,27 @@ export function SocketSync() {
       }
     };
 
+    // A limited member gained or lost environments through a collection shared with them (collection-environment-spec):
+    // the list is read again; what left closes its tab and, if it was selected, the picker goes to No environment.
+    socket.on('environments:changed', async (p: { workspaceId: string; gained?: string[]; lost?: string[]; reason?: string; collectionName?: string }) => {
+      if (p?.workspaceId !== useAuthStore.getState().activeWorkspace?._id) return;
+      const envs = useEnvironmentStore.getState();
+      const before = envs.environments;
+      const wasActive = envs.activeEnvironmentId;
+      await envs.fetchEnvironments(p.workspaceId);
+      const now = useEnvironmentStore.getState().environments;
+      const lost = before.filter((e) => p.lost?.includes(e._id) && !now.some((n) => n._id === e._id));
+      for (const e of lost) useRequestStore.getState().closeEnvironmentTab(e._id);
+      const addToast = useToastStore.getState().addToast;
+      if (p.reason === 'attached') {
+        for (const e of now.filter((x) => p.gained?.includes(x._id))) addToast('info', `It was attached to ${p.collectionName ?? 'a collection shared with you'}.`, undefined, `${e.name} is now available`);
+      } else if (p.reason === 'detached' || p.reason === 'deleted') {
+        for (const e of lost) {
+          const why = p.reason === 'deleted' ? 'It was deleted.' : `It was detached from ${p.collectionName ?? 'its collection'}.`;
+          addToast('info', `${why}${wasActive === e._id ? ' Pick another environment.' : ''}`, undefined, `${e.name} is no longer available to you`);
+        }
+      }
+    });
     socket.on('environment:created', applyEnvironmentEvent);
     socket.on('environment:deleted', (id) => useEnvironmentStore.getState().applyEnvironmentDeleted(id));
 

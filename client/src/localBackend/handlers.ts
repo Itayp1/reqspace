@@ -165,6 +165,17 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
     await store.put('collections', next);
     return ok(next);
   });
+  // Environments attached to a collection (collection-environment-spec): the ordered list, default first.
+  on('PUT', '/collections/:id/environments', async (c, [id]) => {
+    const cur = await store.get('collections', id);
+    if (!cur) return fail(404, 'Collection not found');
+    const ids: string[] = [...new Set<string>(Array.isArray(c.body?.environmentIds) ? c.body.environmentIds : [])];
+    if (ids.length > 10) return fail(400, 'Up to 10 environments per collection');
+    for (const e of ids) if (!(await store.get('environments', e))) return fail(404, 'Environment not found');
+    const next = { ...cur, environmentIds: ids, updatedAt: clock() };
+    await store.put('collections', next);
+    return ok(next);
+  });
   on('DELETE', '/collections/:id', async (_c, [id]) => {
     await store.tx(async () => {
       for (const f of await children('folders', 'collectionId', id)) await store.del('folders', f._id);
@@ -412,7 +423,13 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
     return ok(row, 201);
   });
   on('DELETE', '/environments/:id', async (_c, [id]) => {
-    await store.del('environments', id);
+    await store.tx(async () => {
+      // It leaves every collection it was attached to.
+      for (const col of await store.all('collections')) {
+        if (Array.isArray(col.environmentIds) && col.environmentIds.includes(id)) await store.put('collections', { ...col, environmentIds: col.environmentIds.filter((x: string) => x !== id) });
+      }
+      await store.del('environments', id);
+    });
     return ok(null, 204);
   });
   const globalRow = async () => (await store.get('kv', 'globalEnvironment')) ?? withId({ _id: 'globalEnvironment', workspaceId: LOCAL_WORKSPACE_ID, name: 'Globals (Common)', variables: [], version: 0, updatedBy: null, updatedBySession: null });
