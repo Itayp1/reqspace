@@ -35,7 +35,7 @@ import type { KeyValueItem } from '../../store/requestStore';
 
 import { fileProblem, tempGoneText } from '../../utils/fileBody';
 import { notSent } from '../../utils/notSent';
-import { usedVariableNames } from '../../utils/missingVariables';
+import { usedVariableNames, hostPort } from '../../utils/missingVariables';
 import { useFileStore } from '../../store/fileStore';
 import { openSaveTemps } from './SaveTempsDialog';
 import { bodyWithoutFiles } from '../../utils/historySnapshot';
@@ -127,11 +127,15 @@ async function isCorsBlocked(url: string): Promise<boolean> {
   } catch { return false; }
 }
 
+/**
+ * The text of a request that got no answer, as paragraphs split by blank lines: the cause, the advice, then (only
+ * on an https app with an http URL) the mixed-content note, then the "Why?" details. NetworkErrorPanel reads it in this order.
+ */
 function describeNetworkError(url: string, corsBlocked = false): string {
   // An undefined {{variable}} is the cause, not the network: name it instead of listing CORS/SSL guesses.
   const undefinedVars = [...new Set([...url.matchAll(/\{\{\s*([^}$]+?)\s*\}\}/g)].map((m) => m[1]))];
   if (undefinedVars.length) {
-    return [`Could not reach ${url}`, '', `Variable${undefinedVars.length > 1 ? 's' : ''} not defined in the current environment: ${undefinedVars.join(', ')}.`, 'Select an environment that defines it, or add it to Globals.'].join('\n');
+    return [`Variable${undefinedVars.length > 1 ? 's' : ''} not defined in the current environment: ${undefinedVars.join(', ')}.`, 'Select an environment that defines it, or add it to Globals.'].join('\n\n');
   }
   const mixedContent = typeof window !== 'undefined' && window.location.protocol === 'https:' && /^http:\/\//i.test(url);
   const isHttps = /^https:\/\//i.test(url);
@@ -141,18 +145,14 @@ function describeNetworkError(url: string, corsBlocked = false): string {
       : 'Extension not installed.\nInstall the reqSpace Transport extension (Get App button) to send requests to servers that block CORS.';
     return [`Blocked by CORS: ${url}`, '', `The server is reachable, but it does not allow requests from this web page (${window.location.origin}), so the browser blocked the response.`, '', extension, 'Alternatively, make the server send an Access-Control-Allow-Origin header for this origin.'].join('\n');
   }
-  const out = [`Could not reach ${url}`, '', 'The request never left the browser.'];
-  if (mixedContent) {
-    out.push('', 'Mixed content: this app is served over HTTPS and the browser blocks requests to plain HTTP URLs. Use an HTTPS URL, or send the request with the Desktop App or Browser Extension.');
-  }
-  else if (/^http:\/\//i.test(url)) {
-    out.push('', 'Mixed content: if this app is opened over HTTPS, the browser blocks requests to plain HTTP URLs like this one (it reports this as a generic network failure). Use an HTTPS URL, or send the request with the Desktop App or Browser Extension.');
-  }
-  if (isHttps) {
-    out.push('', 'SSL/certificate error: for a self-signed or expired certificate the browser blocks the request and cannot say why. Hint: turn off "Verify SSL" in the request Settings (or Global Settings) to skip certificate validation - neither the web browser nor the extension can honor it, so send the request with the Desktop App.');
-  }
-  out.push('', 'Other likely causes: the server blocks cross-origin (CORS) requests, a wrong URL or DNS failure, no network, or an ad blocker. Install the browser extension to send requests to servers that block CORS.');
-  return out.join('\n');
+  const target = hostPort(url);
+  const out = [`${target} refused the connection.`, 'Nothing is listening on that address. Check the host and port, then send again.'];
+  if (mixedContent) out.push('This app runs on https, so the browser blocks plain http requests. Use an https address.');
+  const why = [`Your computer tried to open a connection to ${target} and got a refusal, which usually means no server is running there or the port is wrong. The request was not sent, so the server did not see it.`];
+  if (isHttps) why.push('SSL/certificate error: for a self-signed or expired certificate the browser blocks the request and cannot say why. Hint: turn off "Verify SSL" in the request Settings (or Global Settings) to skip certificate validation - neither the web browser nor the extension can honor it, so send the request with the Desktop App.');
+  why.push('Other likely causes: the server blocks cross-origin (CORS) requests, a wrong URL or DNS failure, no network, or an ad blocker. Install the browser extension to send requests to servers that block CORS.');
+  out.push(why.join('\n\n'));
+  return out.join('\n\n');
 }
 
 /** Find and replace in the folder (or collection) of the open request; editors only. */
@@ -501,7 +501,7 @@ export function UrlBar() {
           : err.message;
       setResponseForTab(tabId, {
         status: err.response?.status || ((isNetworkError || isClientError) ? 0 : 500),
-        statusText: err.response?.statusText || (isNetworkError ? 'Network Error' : err?.code === 'PRE_SCRIPT' ? 'Pre-request script error' : isClientError ? 'Invalid request' : 'Error'),
+        statusText: err.response?.statusText || (isNetworkError ? 'Could not send' : err?.code === 'PRE_SCRIPT' ? 'Pre-request script error' : isClientError ? 'Invalid request' : 'Error'),
         headers: err.response?.headers || {},
         body: errorBody,
         responseTime: 0,
@@ -1023,6 +1023,7 @@ export function UrlBar() {
           missing={missing}
           used={usedNames.current}
           collectionId={activeRequest.collectionId || ''}
+          requestName={activeRequest.name}
           onCreated={() => { setMissing(null); doSend(); }}
           onRunAnyway={() => { missing.forEach(m => IGNORED_MISSING.add(m.name)); setMissing(null); doSend(); }}
           onCancel={() => setMissing(null)}

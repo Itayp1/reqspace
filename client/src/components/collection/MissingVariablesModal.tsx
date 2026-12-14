@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { X, ArrowRight } from 'lucide-react';
 import { Button } from '../ui/Button';
@@ -7,13 +7,11 @@ import api from '../../api/axios';
 import { useAuthStore } from '../../store/authStore';
 import { useCollectionStore } from '../../store/collectionStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
-import { valuesToCreate, type MissingVariable } from '../../utils/missingVariables';
+import { missingScopes, defaultMissingScope, missingUsedIn, allValuesTyped, type MissingScope, type MissingVariable } from '../../utils/missingVariables';
+import { useToastStore } from '../../store/toastStore';
 
-type Scope = 'profile' | 'environment' | 'global' | 'collection';
+type Scope = MissingScope;
 interface Row { scope: Scope; envId: string; value: string; secret: boolean }
-
-const SCOPE_LABEL: Record<Scope, string> = { profile: 'Personal', environment: 'Environment', global: 'Global', collection: 'Collection' };
-const SCOPES: Scope[] = ['profile', 'environment', 'collection', 'global'];
 
 interface WorkspaceProps {
   mode?: 'workspace';
@@ -21,7 +19,9 @@ interface WorkspaceProps {
   /** Every variable the send/run uses: an environment that lacks one the active environment supplies is not offered as a switch. */
   used?: string[];
   collectionId: string;
-  /** What the dialog leads to: a Send (default) or a Run in the runner. */
+  /** The request's name (Send) or the collection's name (Run), for the lead line. */
+  requestName?: string;
+  /** Collection Runner passes "run": the buttons then say run instead of send. */
   action?: 'send' | 'run';
   onCreated: () => void;
   onRunAnyway: () => void;
@@ -100,29 +100,29 @@ function PublicMissingVariables({ missing, requestName, onSave, onRunAnyway, onC
   );
 }
 
-function WorkspaceMissingVariables({ missing, used = [], collectionId, action = 'send', onCreated, onRunAnyway, onCancel }: WorkspaceProps) {
+function WorkspaceMissingVariables({ missing, used = [], collectionId, requestName, action = 'send', onCreated, onRunAnyway, onCancel }: WorkspaceProps) {
+  const verb = action === 'run' ? 'run' : 'send';
   const canWrite = ['editor', 'owner'].includes(useAuthStore(s => s.activeWorkspace?.myRole) || '');
   const activeEnvironmentId = useEnvironmentStore(s => s.activeEnvironmentId);
   const environments = useEnvironmentStore(s => s.environments);
-  const defaultEnvId = activeEnvironmentId || environments[0]?._id || '';
   const collection = useCollectionStore(s => s.collections.find(c => c._id === collectionId));
   const attachedIds = collection?.environmentIds ?? [];
+  const names = missing.map(m => m.name);
+  const single = names.length === 1;
   // A secret whose value this person can't see (viewers, limited members): the server sends it blank.
   const hiddenSecrets = missing.map(m => ({ name: m.name, env: environments.find(e => e.variables?.some((v: any) => v.key === m.name && v.type === 'secret' && v.enabled !== false && !v.initialValue && !v.currentValue && !v.value)) }))
     .filter((x): x is { name: string; env: NonNullable<typeof x.env> } => !!x.env);
-  // Personal is per-user, so it is the only scope a viewer may change.
-  const disabledReason = (s: Scope): string | null => {
-    if (s === 'profile') return null;
-    if (!canWrite) return 'view-only access';
-    if (s === 'collection' && !collectionId) return 'request is not in a collection';
-    if (s === 'environment' && !environments.length) return 'no environments';
-    return null;
-  };
+  const activeEnvName = environments.find(e => e._id === activeEnvironmentId)?.name;
+  const hasEnvironment = !!activeEnvironmentId && !!activeEnvName;
+  const scopeOpts = missingScopes({ hasEnvironment, hasCollection: !!collectionId, canWrite });
+  const scopeLabel = (s: Scope) => s === 'environment' ? `${activeEnvName} (this environment)`
+    : s === 'collection' ? `${collection?.name ?? 'This collection'} (this collection)`
+    : s === 'global' ? 'All environments (Global)' : 'Only me (Personal)';
 
   // Other (inactive) environments ranked by how many of the missing variables they define (ties keep sidebar order).
   const ranked = environments
     .filter(e => e._id !== activeEnvironmentId)
-    .map(e => ({ env: e, names: missing.map(m => m.name).filter(n => e.variables?.some((v: any) => v.key === n && v.enabled !== false)) }))
+    .map(e => ({ env: e, names: names.filter(n => e.variables?.some((v: any) => v.key === n && v.enabled !== false)) }))
     .filter(x => x.names.length > 0)
     // Environments attached to the collection come first among those that cover as many (collection-environment-spec).
     .sort((x, y) => y.names.length - x.names.length || Number(attachedIds.includes(y.env._id)) - Number(attachedIds.includes(x.env._id)));
@@ -141,47 +141,44 @@ function WorkspaceMissingVariables({ missing, used = [], collectionId, action = 
     const e = environments.find(x => x._id === envId)!;
     if (!lostBy(e).length) { useEnvironmentStore.getState().setActiveEnvironmentId(envId); onCreated(); return; }
     // Copy the values it defines into the active environment (Personal for a viewer), keeping the active one.
-    const scope: Scope = canWrite && activeEnvironmentId ? 'environment' : 'profile';
+    const copyScope: Scope = canWrite && activeEnvironmentId ? 'environment' : 'profile';
     const items: [string, Row][] = missing.filter(m => has(e.variables, m.name)).map(m => {
       const v: any = e.variables.find((x: any) => x.key === m.name && x.enabled !== false);
-      return [m.name, { scope, envId: activeEnvironmentId || '', value: String(v.currentValue ?? v.initialValue ?? v.value ?? ''), secret: v.type === 'secret' }];
+      return [m.name, { scope: copyScope, envId: activeEnvironmentId || '', value: String(v.currentValue ?? v.initialValue ?? v.value ?? ''), secret: v.type === 'secret' }];
     });
     setBusy(true);
-    try { await saveScope(scope, items); setBusy(false); onCreated(); }
+    try { await saveScope(copyScope, items); setBusy(false); onCreated(); }
     catch { setBusy(false); setFormOpen(true); setError(`Couldn't copy the values from ${e.name}. Try again or create them yourself.`); }
   };
-  const activeEnvName = environments.find(e => e._id === activeEnvironmentId)?.name;
   const [formOpen, setFormOpen] = useState(!best);
   // Without a recommendation the form is the only thing to do, so it is never collapsible.
   const Wrap: any = best ? 'details' : 'div';
 
-  const [rows, setRows] = useState<Record<string, Row>>(() => Object.fromEntries(missing.map(m => [
-    m.name, { scope: 'profile' as Scope, envId: defaultEnvId, value: '', secret: /key|token|secret|password|auth/i.test(m.name) },
-  ])));
+  // One shared target and secret flag for every missing variable; the default is the first usable option.
+  const [scope, setScope] = useState<Scope>(() => defaultMissingScope({ hasEnvironment, hasCollection: !!collectionId, canWrite }));
+  const [secret, setSecret] = useState(() => names.some(n => /key|token|secret|password|auth/i.test(n)));
+  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(names.map(n => [n, ''])));
   const [show, setShow] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [failed, setFailed] = useState<Set<string>>(new Set());
-  const done = useRef(new Set<string>()); // saved on an earlier attempt; a retry must not add them twice
+  const allTyped = allValuesTyped(names, values);
 
   useEscape(busy ? undefined : onCancel);
 
-  const patch = (name: string, p: Partial<Row>) => setRows(r => ({ ...r, [name]: { ...r[name], ...p } }));
-
-  const saveScope = async (scope: Scope, items: [string, Row][]) => {
+  const saveScope = async (target: Scope, items: [string, Row][]) => {
     const env = useEnvironmentStore.getState();
     const envVar = ([k, r]: [string, Row]) => ({ key: k, initialValue: r.value, currentValue: r.value, type: r.secret ? 'secret' : 'default', enabled: true });
-    if (scope === 'profile') {
+    if (target === 'profile') {
       const vars = [...env.userProfileVariables, ...items.map(([k, r]) => ({ key: k, value: r.value, type: r.secret ? 'secret' as const : 'default' as const, enabled: true }))];
       const res = await api.put('/user-profile-variables', { variables: vars });
       env.setUserProfileVariables(res.data.variables || vars);
-    } else if (scope === 'environment') {
+    } else if (target === 'environment') {
       for (const id of new Set(items.map(([, r]) => r.envId))) {
         const cur = env.environments.find(e => e._id === id)!;
         const res = await api.put(`/environments/${cur._id}`, { name: cur.name, variables: [...cur.variables, ...items.filter(([, r]) => r.envId === id).map(envVar)] });
         env.applyEnvironmentUpserted(res.data);
       }
-    } else if (scope === 'global') {
+    } else if (target === 'global') {
       const workspaceId = useAuthStore.getState().activeWorkspace!._id;
       const res = await api.put(`/workspaces/${workspaceId}/global-environment`, { variables: [...(env.globalEnvironment?.variables || []), ...items.map(envVar)] });
       env.setGlobalEnvironment({ ...res.data, isGlobal: true });
@@ -194,33 +191,41 @@ function WorkspaceMissingVariables({ missing, used = [], collectionId, action = 
   };
 
   const create = async () => {
+    if (!allTyped || busy) return;
     setBusy(true);
     setError('');
-    const bad = new Set<string>();
-    for (const scope of SCOPES) {
-      const items = valuesToCreate(rows).filter(([k, r]) => r.scope === scope && !done.current.has(k));
-      if (!items.length) continue;
-      try { await saveScope(scope, items); items.forEach(([k]) => done.current.add(k)); }
-      catch { items.forEach(([k]) => bad.add(k)); }
+    try {
+      await saveScope(scope, names.map(n => [n, { scope, envId: activeEnvironmentId || '', value: values[n], secret }] as [string, Row]));
+      setBusy(false);
+      useToastStore.getState().addToast('success', `${names.join(', ')} saved to ${scopeLabel(scope)}.`, undefined, 'Saved and sent');
+      onCreated();
+    } catch {
+      setBusy(false);
+      setError(`Couldn't save ${single ? 'this variable' : 'these variables'}. They weren't saved and the ${verb} didn't start. Try again or choose another scope.`);
     }
-    setBusy(false);
-    if (!bad.size) { onCreated(); return; }
-    setFailed(bad);
-    setError(`Couldn't create ${bad.size} variable${bad.size > 1 ? 's' : ''}. They weren't saved and the run didn't start. Try again or choose another scope.`);
   };
 
-  const setAll = (scope: Scope) => setRows(r => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, { ...v, scope, envId: v.envId || defaultEnvId }])));
+  const sendAsWritten = () => {
+    useToastStore.getState().addToast('warning', `Variables that are not set went out as ${names.map(n => `{{${n}}}`).join(', ')}.`, undefined, 'Sent as written');
+    onRunAnyway();
+  };
+
+  const withoutLabel = `${verb === 'run' ? 'Run' : 'Send'} without ${single ? 'it' : 'them'}`;
+  const title = single ? `${names[0]} is not set` : `${names.length} values are not set`;
+  const lead = requestName
+    ? <>Enter {single ? 'the value' : 'these values'} to {verb} <strong>{requestName}</strong>.</>
+    : <>Enter {single ? 'the value' : 'these values'} to {verb}.</>;
 
   return (
     <ModalOverlay>
-      <div role="dialog" aria-modal="true" aria-labelledby="missing-vars-title" aria-describedby="missing-vars-sub" data-testid="missing-variables-modal"
+      <div role="dialog" aria-modal="true" aria-labelledby="missing-vars-title" aria-describedby="missing-vars-sub" data-testid="missing-vars-dialog"
         className="bg-background rounded-lg shadow-xl w-full max-w-[720px] max-h-full flex flex-col border border-border">
         <div className="flex items-center justify-between p-4 border-b border-border">
           <div>
-            <h2 id="missing-vars-title" className="text-lg font-bold">Missing variables</h2>
-            <p id="missing-vars-sub" className="text-sm text-text-muted">{missing.length} variable{missing.length > 1 ? 's' : ''} used in this run {missing.length > 1 ? "aren't" : "isn't"} defined in any scope.</p>
+            <h2 id="missing-vars-title" className="text-lg font-bold">{title}</h2>
+            {single && <p id="missing-vars-sub" className="text-sm text-text-muted">used in {missingUsedIn(missing[0].usedIn)}</p>}
           </div>
-          <button type="button" onClick={onCancel} disabled={busy} aria-label="Close" className="p-1 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
+          <button type="button" onClick={onCancel} disabled={busy} aria-label="Close" data-testid="dialog-close" className="p-1 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
         <div className="p-4 overflow-y-auto space-y-3">
           {hiddenSecrets.map(({ name, env }) => (
@@ -233,8 +238,8 @@ function WorkspaceMissingVariables({ missing, used = [], collectionId, action = 
             <div data-testid="missing-var-best" className="bg-surface border border-border rounded-lg p-3 flex items-center gap-3 max-sm:flex-col max-sm:items-stretch">
               <div className="min-w-0 flex-1 text-sm">
                 <div>
-                  <strong>{best.env.name}</strong>{collection && attachedIds.includes(best.env._id) && <> is attached to <bdi>{collection.name}</bdi> and</>} defines {best.names.length === missing.length ? (missing.length === 1 ? <>
-                    <span className="font-mono" translate="no">{best.names[0]}</span></> : (missing.length === 2 ? 'both variables' : `all ${missing.length} variables`)) : <>{best.names.length} of {missing.length} variables: {best.names.map((n, i) => <span key={n}>{i > 0 && ', '}<span className="font-mono" translate="no">{n}</span></span>)}</>}
+                  <strong>{best.env.name}</strong>{collection && attachedIds.includes(best.env._id) && <> is attached to <bdi>{collection.name}</bdi> and</>} defines {best.names.length === names.length ? (single ? <>
+                    <span className="font-mono" translate="no">{best.names[0]}</span></> : (names.length === 2 ? 'both variables' : `all ${names.length} variables`)) : <>{best.names.length} of {names.length} variables: {best.names.map((n, i) => <span key={n}>{i > 0 && ', '}<span className="font-mono" translate="no">{n}</span></span>)}</>}
                 </div>
                 <div className="text-xs text-text-muted">{activeEnvName ? `Active environment: ${activeEnvName}.` : 'You have no active environment.'}</div>
                 {bestLost.length > 0 && <div className="text-xs text-text-muted" data-testid="missing-var-copy-note">
@@ -242,66 +247,53 @@ function WorkspaceMissingVariables({ missing, used = [], collectionId, action = 
                 </div>}
               </div>
               <Button variant="primary" data-testid={bestLost.length ? 'missing-var-copy-env' : 'missing-var-activate-env'} autoFocus disabled={busy} onClick={() => activate(best.env._id)}
-                className="max-sm:h-11 max-sm:w-full whitespace-normal">{bestLost.length ? `Copy from ${best.env.name} and ${action}` : `Use ${best.env.name} and ${action}`} <ArrowRight size={14} aria-hidden="true" /></Button>
+                className="max-sm:h-11 max-sm:w-full whitespace-normal">{bestLost.length ? `Copy from ${best.env.name} and ${verb}` : `Use ${best.env.name} and ${verb}`} <ArrowRight size={14} aria-hidden="true" /></Button>
             </div>
           )}
           {others.length > 0 && (
-            <p className="text-xs text-text-muted">Also possible: {others.map(({ env, names }, i) => (
-              <span key={env._id}>{i > 0 && '; '}<button type="button" data-testid="missing-var-activate-alt" disabled={busy} onClick={() => activate(env._id)} className="underline text-text hover:text-primary-strong">{env.name}</button> defines {names.map((n, j) => <span key={n}>{j > 0 && ', '}<span className="font-mono" translate="no">{n}</span></span>)} only</span>
+            <p className="text-xs text-text-muted">Also possible: {others.map(({ env, names: covered }, i) => (
+              <span key={env._id}>{i > 0 && '; '}<button type="button" data-testid="missing-var-activate-alt" disabled={busy} onClick={() => activate(env._id)} className="underline text-text hover:text-primary-strong">{env.name}</button> defines {covered.map((n, j) => <span key={n}>{j > 0 && ', '}<span className="font-mono" translate="no">{n}</span></span>)} only</span>
             ))}.</p>
           )}
           <Wrap {...(best ? { open: formOpen, onToggle: (e: React.SyntheticEvent<HTMLDetailsElement>) => setFormOpen(e.currentTarget.open) } : {})} className="space-y-3">
             {best && <summary className="cursor-pointer text-sm text-text-muted hover:text-text mb-3">Or create these variables yourself</summary>}
-          <div className="flex items-center gap-2 text-sm">
-            <label htmlFor="mv-all">Set scope for all</label>
-            <select id="mv-all" defaultValue="" onChange={e => e.target.value && setAll(e.target.value as Scope)} disabled={busy} className="p-1 border border-border rounded bg-surface text-text">
-              <option value="" disabled>Choose…</option>
-              {SCOPES.map(s => <option key={s} value={s} disabled={!!disabledReason(s)}>{SCOPE_LABEL[s]}{disabledReason(s) ? ` (${disabledReason(s)})` : ''}</option>)}
-            </select>
-          </div>
-          <table className="w-full text-sm">
-            <thead><tr className="text-left text-text-muted"><th className="py-1 pr-2">Variable</th><th className="pr-2">Used in</th><th className="pr-2">Scope</th><th>Value</th></tr></thead>
-            <tbody>
-              {missing.map(m => {
-                const r = rows[m.name];
-                return (
-                  <tr key={m.name} className="border-t border-border align-top" data-testid={`missing-var-${m.name}`}>
-                    <td className="py-2 pr-2 font-mono" translate="no">{m.name}</td>
-                    <td className="py-2 pr-2 text-text-muted" title={m.usedIn.join('\n')}>{m.usedIn[0]}{m.usedIn.length > 1 && ` +${m.usedIn.length - 1} more`}</td>
-                    <td className="py-2 pr-2">
-                      <select aria-label={`Scope for ${m.name}`} value={r.scope} disabled={busy} onChange={e => patch(m.name, { scope: e.target.value as Scope })} className="p-1 border border-border rounded bg-surface text-text">
-                        {SCOPES.map(s => <option key={s} value={s} disabled={!!disabledReason(s)}>{SCOPE_LABEL[s]}{disabledReason(s) ? ` (${disabledReason(s)})` : ''}</option>)}
-                      </select>
-                      {r.scope === 'environment' && (
-                        <select aria-label={`Environment for ${m.name}`} value={r.envId} disabled={busy} onChange={e => patch(m.name, { envId: e.target.value })} className="mt-1 p-1 border border-border rounded bg-surface text-text block">
-                          {environments.map(e => <option key={e._id} value={e._id}>{e.name}</option>)}
-                        </select>
-                      )}
-                    </td>
-                    <td className="py-2">
-                      <input aria-label={`Value for ${m.name}`} data-testid={`missing-var-value-${m.name}`} type={r.secret && !show[m.name] ? 'password' : 'text'} autoComplete="off" spellCheck={false}
-                        value={r.value} disabled={busy} onChange={e => patch(m.name, { value: e.target.value })}
-                        className="w-full p-1 border border-border rounded bg-surface font-mono" />
-                      <div className="flex gap-3 mt-1 text-xs text-text-muted">
-                        <label className="flex items-center gap-1"><input type="checkbox" className="accent-primary" aria-label={`Mark ${m.name} as secret`} checked={r.secret} disabled={busy} onChange={e => patch(m.name, { secret: e.target.checked })} />Secret</label>
-                        {r.secret && <button type="button" aria-label={`${show[m.name] ? 'Hide' : 'Show'} value of ${m.name}`} onClick={() => setShow(s => ({ ...s, [m.name]: !s[m.name] }))} className="underline">{show[m.name] ? 'Hide' : 'Show'}</button>}
-                        {failed.has(m.name) && <span role="alert" className="text-danger">Couldn't save</span>}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          <p className="text-xs text-text-muted">A variable left empty is not created: it is sent as written and asked for again next time.</p>
-          <div aria-live="polite">{error && <div role="alert" className="bg-danger-subtle border border-danger/30 text-danger p-2 rounded text-sm">{error}</div>}</div>
+            <form id="mv-form" onSubmit={e => { e.preventDefault(); create(); }} className="space-y-3">
+              <p data-testid="mv-lead" className="text-sm">{lead}</p>
+              {missing.map(m => (
+                <div key={m.name} className="flex flex-col gap-1">
+                  <label htmlFor={`mv-value-${m.name}`} className="text-sm">
+                    <span className="font-mono" translate="no">{`{{${m.name}}}`}</span>
+                    {!single && <span className="text-xs text-text-muted"> used in {missingUsedIn(m.usedIn)}</span>}
+                  </label>
+                  <div className="flex gap-2">
+                    <input id={`mv-value-${m.name}`} data-testid={`mv-value-${m.name}`} placeholder="Type the value" type={secret && !show[m.name] ? 'password' : 'text'} autoComplete="off" spellCheck={false}
+                      value={values[m.name] ?? ''} disabled={busy} onChange={e => setValues(v => ({ ...v, [m.name]: e.target.value }))}
+                      className="w-full p-2 border border-border rounded bg-surface font-mono" />
+                    {secret && <button type="button" aria-label={`${show[m.name] ? 'Hide' : 'Show'} value of ${m.name}`} onClick={() => setShow(s => ({ ...s, [m.name]: !s[m.name] }))} className="px-2 text-sm underline">{show[m.name] ? 'Hide' : 'Show'}</button>}
+                  </div>
+                </div>
+              ))}
+              <label className="flex flex-col gap-1 text-sm">
+                {single ? 'Save it to' : 'Save them to'}
+                <select data-testid="mv-scope" value={scope} disabled={busy} onChange={e => setScope(e.target.value as Scope)} className="p-2 border border-border rounded bg-surface text-text">
+                  {scopeOpts.map(o => <option key={o.value} value={o.value} disabled={!o.enabled}>{scopeLabel(o.value)}</option>)}
+                </select>
+                <span className="text-xs text-text-muted">Every request in that scope can use it. You can change it later in Environments.</span>
+              </label>
+              <label className="flex flex-col gap-1 text-sm">
+                <span className="flex items-center gap-2"><input type="checkbox" data-testid="mv-secret" className="accent-primary" checked={secret} disabled={busy} onChange={e => setSecret(e.target.checked)} />{single ? 'Hide the value (secret)' : 'Hide the values (secret)'}</span>
+                <span className="text-xs text-text-muted pl-6">Shown as ••••• in the app. It is still sent.</span>
+              </label>
+              <p data-testid="mv-anyway-note" className="text-xs text-text-muted">{verb === 'run' ? 'Run' : 'Send'} {single ? 'without it' : 'without them'} sends <span className="font-mono" translate="no">{names.map(n => `{{${n}}}`).join(', ')}</span> exactly as written.</p>
+              <div aria-live="polite">{error && <div role="alert" className="bg-danger-subtle border border-danger/30 text-danger p-2 rounded text-sm">{error}</div>}</div>
+            </form>
           </Wrap>
         </div>
         <div className="flex justify-end gap-2 p-4 border-t border-border max-sm:flex-wrap">
-          <Button variant="ghost" onClick={onCancel} disabled={busy}>Cancel</Button>
-          <Button variant="secondary" onClick={onRunAnyway} disabled={busy} title="Requests that use these variables will send the text as written, for example {{apiKey}}.">Run Anyway</Button>
-          {formOpen && <Button variant="primary" data-testid="missing-variables-create" onClick={create} disabled={busy}>
-            {busy ? 'Creating…' : `Create & Run (${valuesToCreate(rows).length})`}
+          <Button variant="ghost" data-testid="mv-cancel" onClick={onCancel} disabled={busy}>Cancel</Button>
+          <Button variant="secondary" data-testid="mv-send-anyway" onClick={sendAsWritten} disabled={busy} title={`Requests that use these variables will send the text as written, for example {{${names[0]}}}.`}>{withoutLabel}</Button>
+          {formOpen && <Button type="submit" form="mv-form" variant="primary" data-testid="mv-save-send" disabled={busy || !allTyped}>
+            {busy ? 'Saving…' : `Save and ${verb}`}
           </Button>}
         </div>
       </div>

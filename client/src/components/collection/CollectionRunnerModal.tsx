@@ -881,6 +881,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           missing={missing}
           used={usedNames.current}
           collectionId={collectionId}
+          requestName={runCollection?.name}
           action="run"
           onCreated={() => { setMissing(null); startRun(); }}
           onRunAnyway={() => { setMissing(null); startRun(); }}

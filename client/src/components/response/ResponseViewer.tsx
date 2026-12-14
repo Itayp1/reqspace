@@ -51,24 +51,48 @@ const autoDownloaded = new WeakSet<object>();
 // Responses saved under their request: the button says "Response saved" until the next Send brings a new response.
 const savedResponses = new WeakSet<object>();
 
-/** The text of describeNetworkError (UrlBar): "Could not reach <url>" or "Blocked by CORS: <url>", then paragraphs split by blank lines. */
+/** The text of describeNetworkError (UrlBar): cause, advice, the https mixed-content note (optional), then "Why?" paragraphs. */
 function NetworkErrorPanel({ body, canRetry }: { body: string; canRetry: boolean }) {
   const [first, ...paragraphs] = body.split('\n\n');
-  const cors = first.startsWith('Blocked by CORS');
-  const url = first.replace(/^(Could not reach |Blocked by CORS: )/, '');
+  const buttons = (
+    <div className="flex flex-wrap gap-2">
+      {/* The URL bar owns sending: press its Send button, so both behave the same. */}
+      {canRetry && <button type="button" data-testid="network-error-retry" onClick={() => document.querySelector<HTMLElement>('[data-testid="request-send-btn"]')?.click()}
+        className="px-4 py-1.5 rounded-md bg-primary-strong hover:bg-primary-strong-hover text-white font-medium pointer-coarse:min-h-11">Try again</button>}
+      <button type="button" data-testid="network-error-copy" onClick={() => { void navigator.clipboard.writeText(body); useToastStore.getState().addToast('success', 'Error details copied'); }}
+        className="px-4 py-1.5 rounded-md border border-border hover:bg-hover pointer-coarse:min-h-11">Copy details</button>
+    </div>
+  );
+  if (first.startsWith('Blocked by CORS')) {
+    const url = first.replace(/^Blocked by CORS: /, '');
+    return (
+      <div data-testid="network-error" className="h-full overflow-auto p-4 text-sm text-text">
+        <div className="max-w-2xl flex flex-col gap-3">
+          <h3 className="text-lg font-semibold">Blocked by CORS</h3>
+          <div dir="ltr" className="font-mono text-xs bg-surface border border-border rounded px-2 py-1.5 [overflow-wrap:anywhere]">{url}</div>
+          {paragraphs.map((p, i) => <p key={i} className={`whitespace-pre-line [overflow-wrap:anywhere] ${i === 0 ? 'font-semibold' : 'text-text-muted'}`}>{p}</p>)}
+          {buttons}
+        </div>
+      </div>
+    );
+  }
+  // Cause first (host and port), then the advice. The mixed-content note shows only on an https app; the rest is under "Why?".
+  const [advice, ...rest] = paragraphs;
+  const mixed = rest.find((p) => p.startsWith('This app runs on https'));
+  const why = rest.filter((p) => p !== mixed).join('\n\n');
   return (
     <div data-testid="network-error" className="h-full overflow-auto p-4 text-sm text-text">
       <div className="max-w-2xl flex flex-col gap-3">
-        <h3 className="text-lg font-semibold">{cors ? 'Blocked by CORS' : 'Could not reach the server'}</h3>
-        <div dir="ltr" className="font-mono text-xs bg-surface border border-border rounded px-2 py-1.5 [overflow-wrap:anywhere]">{url}</div>
-        {paragraphs.map((p, i) => <p key={i} className={`whitespace-pre-line [overflow-wrap:anywhere] ${i === 0 ? 'font-semibold' : 'text-text-muted'}`}>{p}</p>)}
-        <div className="flex flex-wrap gap-2">
-          {/* The URL bar owns sending: press its Send button, so both behave the same. */}
-          {canRetry && <button type="button" data-testid="network-error-retry" onClick={() => document.querySelector<HTMLElement>('[data-testid="request-send-btn"]')?.click()}
-            className="px-4 py-1.5 rounded-md bg-primary-strong hover:bg-primary-strong-hover text-white font-medium pointer-coarse:min-h-11">Try again</button>}
-          <button type="button" data-testid="network-error-copy" onClick={() => { void navigator.clipboard.writeText(body); useToastStore.getState().addToast('success', 'Error details copied'); }}
-            className="px-4 py-1.5 rounded-md border border-border hover:bg-hover pointer-coarse:min-h-11">Copy details</button>
-        </div>
+        <h3 data-testid="net-cause" className="text-lg font-semibold [overflow-wrap:anywhere]">{first}</h3>
+        {advice && <p className="text-text-muted">{advice}</p>}
+        {mixed && <p data-testid="net-mixed" className="text-warning">{mixed}</p>}
+        {why && (
+          <details data-testid="net-why" className="text-text-muted">
+            <summary className="cursor-pointer hover:text-text">Why?</summary>
+            <p className="whitespace-pre-line mt-2 [overflow-wrap:anywhere]">{why}</p>
+          </details>
+        )}
+        {buttons}
       </div>
     </div>
   );
@@ -226,7 +250,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
   };
 
   // The request never got an answer: the body is our own explanation (UrlBar describeNetworkError), shown as text, not code.
-  const networkError = !sample && status === 0 && statusText === 'Network Error';
+  const networkError = !sample && status === 0 && statusText === 'Could not send';
 
   const contentType = (headers?.['content-type'] || headers?.['Content-Type'] || '').toLowerCase();
   const isHtml = contentType.includes('html') || (body && !activeResponse?.isBase64 && body.trim().startsWith('<!DOCTYPE html>'));

@@ -9,14 +9,17 @@ import { registerUser } from '../helpers';
 async function openSeededRequest(page: Page, prefix: string, url: string, beforeReload?: () => Promise<void>) {
   await seedRequest(page, prefix, url, beforeReload);
   await page.getByTestId('request-send-btn').click();
-  await expect(page.getByTestId('response-status')).toContainText('Network Error');
+  await expect(page.getByTestId('response-status')).toContainText('Could not send');
 }
 
 
 test.describe('I4.4 mixed content error explanation', () => {
-  test('[I4.4] a blocked plain-HTTP request mentions mixed content, not only CORS', async ({ page }) => {
+  // The mixed-content note only shows when the app itself is served over https; this app runs on http.
+  test('[I4.4] on an http app a plain-HTTP failure gives the cause, and no mixed-content note', async ({ page }) => {
     await openSeededRequest(page, 'i44', 'http://127.0.0.1:1/x');
-    await expect(page.getByTestId('network-error')).toContainText(/mixed\s+content/i);
+    await expect(page.getByTestId('net-cause')).toHaveText('127.0.0.1:1 refused the connection.');
+    await expect(page.getByTestId('net-mixed')).toHaveCount(0);
+    await expect(page.getByTestId('net-why')).toContainText('Your computer tried to open a connection to 127.0.0.1:1');
   });
 });
 
@@ -54,12 +57,12 @@ test.describe('unreachable and canceled requests', () => {
   test('[I4.2] connection refused (closed port) gives an explanatory message', async ({ page }) => {
     await scene(page, { url: 'http://127.0.0.1:1/x' });
     await send(page);
-    await expect(status(page)).toContainText('Network Error');
+    await expect(status(page)).toContainText('Could not send');
     const panel = page.getByTestId('network-error');
-    await expect(panel.getByRole('heading')).toHaveText('Could not reach the server');
-    await expect(panel).toContainText('http://127.0.0.1:1/x');
+    await expect(panel.getByTestId('net-cause')).toHaveText('127.0.0.1:1 refused the connection.');
+    await expect(panel).toContainText('Nothing is listening on that address.');
     // No code editor, no "0", and none of the body controls for a request that got no answer.
-    await expect(status(page)).toHaveText('Network Error');
+    await expect(status(page)).toHaveText('Could not send');
     await expect(panel.locator('.monaco-editor')).toHaveCount(0);
     await expect(page.getByTestId('response-meta')).toHaveCount(0);
     await expect(page.getByTestId('response-save-snapshot')).toHaveCount(0);
@@ -81,7 +84,7 @@ test.describe('unreachable and canceled requests', () => {
     // Port 1 has no listener, so the browser's cross-origin fetch fails before any response arrives.
     await scene(page, { url: 'http://127.0.0.1:1/x' });
     await send(page);
-    await expect(status(page)).toContainText('Network Error');
+    await expect(status(page)).toContainText('Could not send');
     await expect(page.getByTestId('network-error')).toContainText(/extension/i);
   });
 
@@ -141,8 +144,8 @@ test.describe('undefined variable', () => {
   test('QA-109: the response pane names the undefined variable', async ({ page }) => {
     await scene(page, { url: '{{nohost}}/get' });
     await page.getByTestId('request-send-btn').click();
-    await page.getByRole('button', { name: 'Run Anyway' }).click();
-    await expect(page.getByTestId('response-status')).toHaveText('Network Error');
+    await page.getByRole('button', { name: 'Send without it' }).click();
+    await expect(page.getByTestId('response-status')).toHaveText('Could not send');
     await expect(page.getByTestId('network-error')).toContainText('nohost');
     await expect(page.getByTestId('network-error')).toContainText('not defined');
     await expect(page.getByTestId('network-error')).not.toContainText(/CORS/);

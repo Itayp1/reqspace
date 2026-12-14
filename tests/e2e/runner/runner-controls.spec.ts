@@ -680,10 +680,10 @@ test('runner asks to create variables that have no record, then runs; a second r
   await page.getByTestId('action-menu-run-collection').click();
   await page.getByTestId('collection-runner-run-btn').click();
 
-  const dialog = page.getByTestId('missing-variables-modal');
+  const dialog = page.getByTestId('missing-vars-dialog');
   await expect(dialog).toContainText('segment');
-  await page.getByTestId('missing-var-value-segment').fill('abc');
-  await page.getByTestId('missing-variables-create').click();
+  await page.getByTestId('mv-value-segment').fill('abc');
+  await page.getByTestId('mv-save-send').click();
   await expect(dialog).toHaveCount(0);
   const runner = page.getByTestId('collection-runner-modal');
   await expect(runner).toContainText('Passed1');

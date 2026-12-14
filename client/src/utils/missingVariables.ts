@@ -71,6 +71,36 @@ export function valuesToCreate<R extends { value: string }>(rows: Record<string,
   return Object.entries(rows).filter(([, r]) => r.value !== '');
 }
 
+export type MissingScope = 'environment' | 'collection' | 'global' | 'profile';
+
+/** The "Save it to" options in dialog order. Environment is offered only with an active environment; viewers may only write Personal. */
+export function missingScopes(o: { hasEnvironment: boolean; hasCollection: boolean; canWrite: boolean }): { value: MissingScope; enabled: boolean }[] {
+  const list: { value: MissingScope; enabled: boolean }[] = [
+    { value: 'environment', enabled: o.canWrite },
+    { value: 'collection', enabled: o.canWrite && o.hasCollection },
+    { value: 'global', enabled: o.canWrite },
+    { value: 'profile', enabled: true },
+  ];
+  return list.filter(x => x.value !== 'environment' || o.hasEnvironment);
+}
+
+/** The default target: the first option that can be used (active environment, collection, Global, Personal). */
+export function defaultMissingScope(o: { hasEnvironment: boolean; hasCollection: boolean; canWrite: boolean }): MissingScope {
+  return missingScopes(o).find(x => x.enabled)!.value;
+}
+
+/** "used in" text for the dialog: the first request that uses the variable, plus "and N more" for the others. */
+export function missingUsedIn(usedIn: string[]): string {
+  const names = [...new Set(usedIn.map(s => s.split(' › ')[0]))];
+  if (!names.length) return '';
+  return names.length === 1 ? names[0] : `${names[0]} and ${names.length - 1} more`;
+}
+
+/** The primary button is enabled only when every named variable has a non-blank value. */
+export function allValuesTyped(names: string[], values: Record<string, string>): boolean {
+  return names.every(n => (values[n] ?? '').trim() !== '');
+}
+
 /** A request as the scans below read it (a saved one or an open tab). */
 interface Scanned { url?: unknown; params?: unknown; headers?: unknown; body?: any }
 

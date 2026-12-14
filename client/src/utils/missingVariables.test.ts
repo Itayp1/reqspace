@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables, originOf, leadingVariable, hostVariableOf, onAddress, serverCoverage, withHostVariable, pickedServer, needsLiveConfirm, valuesToCreate, withBlanks } from './missingVariables';
+import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables, originOf, leadingVariable, hostVariableOf, onAddress, serverCoverage, withHostVariable, pickedServer, needsLiveConfirm, valuesToCreate, withBlanks, missingScopes, defaultMissingScope, missingUsedIn, allValuesTyped } from './missingVariables';
 import { summarizeView, diffSharedViews, changeCounts, planCopyUpdate, copyFields, rememberShareAccess, shareAccessToken } from './shareDrafts';
 import { useCollectionStore } from '../store/collectionStore';
 const useCollectionStoreCols = (collections: any[]) => useCollectionStore.setState({ collections });
@@ -391,6 +391,40 @@ describe('[R5-SHARE-SAVE-ACCOUNT] registrationOpen', () => {
     const { registrationOpen } = await import('./guestMode');
     expect(registrationOpen({ emailRegistration: false })).toBe(false);
     expect(registrationOpen({ emailRegistration: true })).toBe(true);
+  });
+});
+
+describe('[UX6-1] Missing variables dialog helpers', () => {
+  it('lists the scopes in dialog order: environment only when one is active, Personal always', () => {
+    expect(missingScopes({ hasEnvironment: true, hasCollection: true, canWrite: true }).map(o => o.value))
+      .toEqual(['environment', 'collection', 'global', 'profile']);
+    expect(missingScopes({ hasEnvironment: false, hasCollection: true, canWrite: true }).map(o => o.value))
+      .toEqual(['collection', 'global', 'profile']);
+  });
+
+  it('defaults to the active environment, then the collection, then Global, then Personal', () => {
+    expect(defaultMissingScope({ hasEnvironment: true, hasCollection: true, canWrite: true })).toBe('environment');
+    expect(defaultMissingScope({ hasEnvironment: false, hasCollection: true, canWrite: true })).toBe('collection');
+    expect(defaultMissingScope({ hasEnvironment: false, hasCollection: false, canWrite: true })).toBe('global');
+  });
+
+  it('a viewer can only save to Personal, so that is the default and the only enabled option', () => {
+    const opts = missingScopes({ hasEnvironment: true, hasCollection: true, canWrite: false });
+    expect(opts.filter(o => o.enabled).map(o => o.value)).toEqual(['profile']);
+    expect(defaultMissingScope({ hasEnvironment: true, hasCollection: true, canWrite: false })).toBe('profile');
+  });
+
+  it('names the first request that uses a variable and counts the others', () => {
+    expect(missingUsedIn(['Get order › URL'])).toBe('Get order');
+    expect(missingUsedIn(['Get order › URL', 'Get order › Headers', 'Get profile › URL'])).toBe('Get order and 1 more');
+    expect(missingUsedIn([])).toBe('');
+  });
+
+  it('the primary button is enabled only when every value is typed (spaces count as nothing)', () => {
+    expect(allValuesTyped(['apiKey'], { apiKey: 'abc' })).toBe(true);
+    expect(allValuesTyped(['apiKey'], { apiKey: '' })).toBe(false);
+    expect(allValuesTyped(['a', 'b'], { a: 'x' })).toBe(false);
+    expect(allValuesTyped(['a', 'b'], { a: 'x', b: '   ' })).toBe(false);
   });
 });
 
