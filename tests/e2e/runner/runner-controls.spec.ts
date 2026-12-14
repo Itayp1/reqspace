@@ -369,7 +369,7 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
         { name: 'Big', url: 'http://runner-test.local/big' }]);
       await page.route('http://runner-test.local/**', (r) => r.request().url().endsWith('/big')
         ? r.fulfill({ status: 200, body: 'x'.repeat(300 * 1024), headers: { 'content-type': 'text/plain' } })
-        : r.fulfill({ status: 200, body: '{"name":"Rex","tags":["a"]}', headers: { 'content-type': 'application/json', 'x-resp': 'yes' } }));
+        : r.fulfill({ status: 200, body: '{"name":"Rex","tags":["a"]}', headers: { 'content-type': 'application/json', 'x-resp': 'yes', 'access-control-allow-origin': '*', 'access-control-expose-headers': 'x-resp' } }));
       await loginAndOpenRunner(page, u.email, 'RunCol');
       await page.getByTestId('collection-runner-data-file').setInputFiles({ name: 'd.json', mimeType: 'application/json', buffer: Buffer.from('[{"id":7}]') });
       await page.getByTestId('collection-runner-run-btn').click();
