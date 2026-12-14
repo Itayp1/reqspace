@@ -96,13 +96,13 @@ export function toHeaderSafeValue(value: string): string {
 }
 
 /** What a plain browser fetch() cannot honor for this request - shown to the user instead of failing silently. */
-export function getBrowserTransportWarnings(req: Pick<TransportRequest, 'headers' | 'verifySsl' | 'localProxy'>): string[] {
+export function getBrowserTransportWarnings(req: Pick<TransportRequest, 'headers' | 'verifySsl' | 'url' | 'localProxy'>): string[] {
   const warnings: string[] = [];
   const dropped = Object.keys(req.headers || {}).filter((k) => FORBIDDEN_HEADERS.has(k.toLowerCase()) || /^(sec-|proxy-)/i.test(k));
   if (dropped.length) {
     warnings.push(`The browser does not allow setting these headers, so they were not sent: ${dropped.join(', ')}. Use the reqSpace Desktop App or Browser Extension to send them.`);
   }
-  if (req.verifySsl === false) {
+  if (req.verifySsl === false && !/^http:/i.test(req.url ?? '')) { // only https has a certificate to check
     warnings.push('"Verify SSL" is off, but a web browser cannot skip certificate checks, so self-signed/invalid certificates will still fail. Use the Desktop App.');
   }
   if (req.localProxy && !req.localProxy.system) { // the system proxy is what a browser uses anyway
