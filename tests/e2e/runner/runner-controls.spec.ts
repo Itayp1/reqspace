@@ -359,6 +359,32 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await expect(rows).toHaveCount(4);
       for (const i of [0, 1, 2]) await expect(rows.nth(i)).toContainText('200');
       await expect(page.getByTestId('collection-runner-rerun-failed-btn')).toHaveCount(0);
+      await expect(page.getByTestId('collection-runner-summary')).toHaveText('Reran 1 failed: 1 passed, 0 failed');
+    });
+
+    test('[R4-RERUN-PENDING] after a stop, Rerun failed keeps "Not run (stopped)" on the rows that never ran and says what happened', async ({ page }) => {
+      const u = await newUser('rerunstop');
+      await mkCollection(u.ctx, u.wsId, 'RunCol', [
+        { name: 'A', url: 'http://runner-test.local/a' }, { name: 'B', url: 'http://runner-test.local/b' }, { name: 'C', url: 'http://runner-test.local/c' }]);
+      const hits: string[] = [];
+      let failB = true;
+      await page.route('http://runner-test.local/*', async (r) => {
+        const path = new URL(r.request().url()).pathname;
+        hits.push(path);
+        await r.fulfill({ status: path === '/b' && failB ? 401 : 200, body: 'ok' });
+      });
+      await loginAndOpenRunner(page, u.email, 'RunCol');
+      await page.getByTestId('collection-runner-bail').check();
+      await page.getByTestId('collection-runner-run-btn').click();
+      const rows = page.getByTestId('collection-runner-row');
+      await expect(rows.nth(2)).toContainText('Not run (stopped)');
+      await expect(page.getByTestId('collection-runner-summary')).toHaveText('Stopped after 2 of 3 · 1 not run');
+      failB = false;
+      await page.getByTestId('collection-runner-rerun-failed-btn').click();
+      await expect(rows.nth(1)).toContainText('200');
+      await expect(rows.nth(2)).toContainText('Not run (stopped)');
+      await expect(page.getByTestId('collection-runner-summary')).toHaveText('Stopped after 2 of 3 · 1 not run · Reran 1 failed: 1 passed, 0 failed');
+      expect(hits).toEqual(['/a', '/b', '/b']);
     });
 
     test('[RUNNER-DETAILS] a result row opens what was sent and received: resolved URL, headers, pretty body, tests', async ({ page }) => {

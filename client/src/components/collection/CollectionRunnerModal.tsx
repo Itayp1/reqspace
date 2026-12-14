@@ -259,6 +259,10 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   // What the last run used, so Rerun failed runs those rows the same way (requests, data rows, environment).
   const lastRunRef = useRef<{ runList: ApiRequest[]; data: Record<string, any>[]; envId: string } | null>(null);
   const [currentRow, setCurrentRow] = useState(-1);
+  // The last full run ended early (Stop, Stop on first failure): rows without a result never ran, also during a rerun.
+  const [stopped, setStopped] = useState(false);
+  // The rows the last Rerun failed took, for its summary line.
+  const [rerunRows, setRerunRows] = useState<number[] | null>(null);
   const [openRow, setOpenRow] = useState<number | null>(null); // the result row whose details are open
 
   interface RunCtx { collection: any; folders: Folder[]; localVariables: Map<string, string>; abortController: AbortController }
@@ -414,6 +418,8 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     }
     setResults(allRuns);
     setOpenRow(null);
+    setStopped(false);
+    setRerunRows(null);
     const ctx = await beginRun(); // localVariables persist across the entire runner session
 
     for (let iter = 0; iter < iterations; iter++) {
@@ -423,7 +429,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         if (stopRequestedRef.current) break;
         // The row of this request in this iteration (setNextRequest jumps `i`).
         const outcome = await runOne(runList[i], iterationData, iter * runList.length + i, ctx);
-        if (outcome.halt) { setIsRunning(false); return; }
+        if (outcome.halt) { setStopped(true); setIsRunning(false); return; }
         if (outcome.next === null) break; // Stop iteration
         i = jumpIndex(runList, i, outcome.next); // will be incremented by loop
 
@@ -433,6 +439,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       if (stopRequestedRef.current) break;
     }
 
+    if (stopRequestedRef.current) setStopped(true);
     setIsRunning(false);
   };
 
@@ -441,6 +448,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     const last = lastRunRef.current;
     if (!last) return;
     const rows = failedRows(results);
+    setRerunRows(rows);
     applyRunEnv(last.envId);
     try {
       const ctx = await beginRun();
@@ -657,6 +665,18 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           </div>
         )}
 
+        {!isRunning && (stopped || rerunRows) && results.length > 0 && (
+          <p data-testid="collection-runner-summary" className="px-3 py-1.5 text-xs text-text border-b border-border">
+            {stopped && `Stopped after ${completedCount} of ${results.length} · ${results.length - completedCount} not run`}
+            {stopped && rerunRows && ' · '}
+            {rerunRows && (() => {
+              const ran = rerunRows.filter(i => results[i]?.status !== undefined);
+              const passed = ran.filter(i => results[i].passed).length;
+              return `Reran ${ran.length} failed: ${passed} passed, ${ran.length - passed} failed`;
+            })()}
+          </p>
+        )}
+
         {completedCount > 0 && failedCount > 0 && (
           <p data-testid="collection-runner-fail-hint" className="px-3 py-1.5 text-2xs text-text-muted border-b border-border">
             Requests without tests count as failed on a 4xx/5xx status or a network error.
@@ -729,7 +749,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                     ) : isRunning && currentRow === idx ? (
                       <Loader2 size={14} className="animate-spin text-primary-strong dark:text-primary" />
                     ) : results.length > 0 ? (
-                      <span className="text-text-muted">{!isRunning && stopRequestedRef.current ? 'Not run (stopped)' : 'Pending'}</span>
+                      <span className="text-text-muted">{stopped ? 'Not run (stopped)' : 'Pending'}</span>
                     ) : null}
                   </div>
                   {/* EXPLORE-R2-RUN-WHY: a failed row says why (the first failed test, or the error), without opening the request. */}
@@ -773,7 +793,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           {results.length > 0 && !isRunning && (
             <button
               data-testid="collection-runner-reset-btn"
-              onClick={() => { setResults([]); setOpenRow(null); }}
+              onClick={() => { setResults([]); setOpenRow(null); setStopped(false); setRerunRows(null); }}
               className="px-4 py-1.5 text-xs rounded border border-border text-text-muted hover:bg-surface"
             >
               Clear results
