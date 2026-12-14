@@ -5,6 +5,8 @@ import { useToastStore } from '../../store/toastStore';
 import { exportCollection } from '../../utils/exportFiles';
 import { startEnvironmentExport } from '../environment/EnvTransfer';
 import { useCanEditCollection } from '../../utils/collectionAccess';
+import { useAuthStore } from '../../store/authStore';
+import { environmentFileName } from '../../utils/collectionEnvironments';
 import { ciVariable, newmanCommand, newmanGaps, reqSpaceOnlyScript, runnerCommand } from '../../utils/runReport';
 
 const DOCS_URL = 'https://reqspace-docs.aidigitalservices.org/command-line-runner';
@@ -39,7 +41,11 @@ export const RunnerCliPanel: React.FC<{ id: string; collectionId: string; collec
   const collection = useCollectionStore((s) => s.collections.find((c) => c._id === collectionId));
   const hasGlobals = !!globals?.variables?.some((v) => v.enabled !== false && v.key);
   const canEdit = useCanEditCollection(collectionId);
-  const settings = { environment: !!environment, globals: hasGlobals, dataFile, iterations, bail };
+  const envFile = environment ? environmentFileName(environment.name) : undefined;
+  const isDefault = !!environment && collection?.environmentIds?.[0] === environment._id;
+  // Viewers and limited members get secret values blank from the server: the exported file leaves them empty.
+  const seesSecrets = useAuthStore((s) => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
+  const settings = { environment: !!environment, environmentFile: envFile, globals: hasGlobals, dataFile, iterations, bail };
   const secrets = { environment: environment ? secretKeys(environment.variables) : [], globals: hasGlobals ? secretKeys(globals!.variables) : [] };
   const NEWMAN = newmanCommand({ ...settings, secrets });
   // The Docker image of this very version ships the command (README, "Command-line runner").
@@ -53,11 +59,15 @@ export const RunnerCliPanel: React.FC<{ id: string; collectionId: string; collec
   return (
     <div id={id} data-testid="collection-runner-cli-panel" className="shrink-0 max-h-72 overflow-y-auto border-t border-border bg-surface p-3 text-xs space-y-2">
       <h3 className="font-semibold text-text">Run this collection without the browser</h3>
-      <p className="text-text-muted">1. Export the collection{environment ? ', the environment' : ''}{hasGlobals ? ' and the globals' : ''} as collection.json{environment ? ', environment.json' : ''}{hasGlobals ? ', globals.json' : ''}{dataFile ? ` (keep ${dataFile} next to them)` : ''}. 2. Run the command in that folder.</p>
+      <p className="text-text-muted">1. Export the collection{environment ? <>, the environment <bdi>{environment.name}</bdi>{isDefault ? ' (the default of this collection)' : ''}</> : ''}{hasGlobals ? ' and the globals' : ''} as collection.json{envFile ? `, ${envFile}` : ''}{hasGlobals ? ', globals.json' : ''}{dataFile ? ` (keep ${dataFile} next to them)` : ''}. 2. Run the command in that folder.</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={button} onClick={() => void exportCollection(collectionId, collectionName, canEdit)}>Export collection</button>
-        <button type="button" className={button} disabled={!environment} title={environment ? undefined : 'Select an environment first'}
-          onClick={() => environment && startEnvironmentExport(environment.name, false, environment.variables)}>Export environment</button>
+        <button type="button" data-testid="runner-cli-export-env" className={button} disabled={!environment} title={environment ? undefined : 'Select an environment first'}
+          onClick={() => {
+            if (!environment) return;
+            startEnvironmentExport(environment.name, false, environment.variables, envFile);
+            if (!seesSecrets && environment.variables.some((v) => v.isSecret)) useToastStore.getState().addToast('info', 'Secret values are left empty: you can\'t see them.');
+          }}>Export environment</button>
         {hasGlobals && <button type="button" data-testid="collection-runner-cli-export-globals" className={button}
           onClick={() => startEnvironmentExport(globals!.name || 'Globals', true, globals!.variables)}>Export globals</button>}
       </div>

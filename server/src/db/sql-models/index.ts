@@ -59,6 +59,7 @@ export class SqlCollection extends Model {
   declare testScript: string;
   declare roles: string; // JSON: the people list [{ userId | email, role: 'viewer' | 'editor' }]
   declare access: string; // 'everyone' | 'listed' (docs/plans/collection-access-spec.md)
+  declare environmentIds: string | null; // JSON: attached environment ids, default first (collection-environment-spec)
   declare order: number;
   declare createdBy: string;
   declare createdAt: Date;
@@ -491,6 +492,8 @@ export function initSqlModels() {
     roles: { type: DataTypes.TEXT, defaultValue: '[]' },
     // Who can open it: everyone in the workspace (by workspace role) or only the people in `roles`. See migration 041.
     access: { type: DataTypes.STRING(16), allowNull: false, defaultValue: 'everyone' },
+    // The environments attached to it, in order (the first is its default). See migration 042.
+    environmentIds: { type: DataTypes.TEXT, allowNull: true, defaultValue: '[]' },
     order: { type: DataTypes.INTEGER, defaultValue: 0 },
     createdBy: { type: DataTypes.STRING(36), allowNull: false },
   }, {

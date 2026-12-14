@@ -20,7 +20,7 @@ import { fileFromBase64 } from './FileVariableRow';
 export const EXPORT_FILES_MAX = 50 * 1024 * 1024;
 
 type View =
-  | { kind: 'export'; name: string; isGlobal: boolean; variables: EnvironmentVariable[]; include: boolean; busy?: boolean }
+  | { kind: 'export'; name: string; isGlobal: boolean; variables: EnvironmentVariable[]; include: boolean; busy?: boolean; fileName?: string }
   | { kind: 'quota'; doc: any; need: number }
   | { kind: 'progress'; name: string; i: number; n: number; bytes: number; total: number }
   | { kind: 'done'; label: string; scopeId: string; name: string; variables: number; files: number; size: number; notes: string[]; isGlobal: boolean };
@@ -32,9 +32,9 @@ export const useNotImported = () => useTransfer((s) => s.notImported);
 const fileRows = (variables: EnvironmentVariable[]) => variables.filter((v) => v.type === 'file' && v.key && v.file?.sha256);
 
 /** The Export button of the editor: at once when there are no files, else the dialog (Include files / too many). */
-export function startEnvironmentExport(name: string, isGlobal: boolean, variables: EnvironmentVariable[]) {
-  if (!fileRows(variables).length) return void exportEnvironment(name, variables, isGlobal);
-  show({ kind: 'export', name, isGlobal, variables, include: true });
+export function startEnvironmentExport(name: string, isGlobal: boolean, variables: EnvironmentVariable[], fileName?: string) {
+  if (!fileRows(variables).length) return void exportEnvironment(name, variables, isGlobal, false, undefined, fileName);
+  show({ kind: 'export', name, isGlobal, variables, include: true, fileName });
 }
 
 async function toBase64(blob: Blob): Promise<string> {
@@ -48,7 +48,7 @@ async function toBase64(blob: Blob): Promise<string> {
 async function download(view: Extract<View, { kind: 'export' }>, withFiles: boolean) {
   const toast = useToastStore.getState().addToast;
   if (!withFiles) {
-    exportEnvironment(view.name, view.variables, view.isGlobal, true);
+    exportEnvironment(view.name, view.variables, view.isGlobal, true, undefined, view.fileName);
     toast('success', 'File variables were exported by name only.', undefined, 'Exported');
     return show(null);
   }
@@ -61,7 +61,7 @@ async function download(view: Extract<View, { kind: 'export' }>, withFiles: bool
     if (!blob) { toast('error', `The file of {{${v.key}}} is no longer stored. Choose it again.`, undefined, 'Not exported'); return show({ ...view, busy: false }); }
     files[sha] = { contentType: v.file!.contentType, data: await toBase64(blob) };
   }
-  exportEnvironment(view.name, view.variables, view.isGlobal, true, files);
+  exportEnvironment(view.name, view.variables, view.isGlobal, true, files, view.fileName);
   toast('success', 'The environment was downloaded as JSON.', undefined, 'Exported');
   show(null);
 }

@@ -101,6 +101,8 @@ export const ciVariable = (key: string) => key.replace(/[^A-Za-z0-9_]+/g, '_').r
 
 export interface CliOptions {
   environment?: boolean; globals?: boolean; dataFile?: string; iterations?: number; bail?: boolean;
+  /** The environment file `-e` reads (default environment.json), e.g. `dev.postman_environment.json`. */
+  environmentFile?: string;
   /** Secret variables of the environment / Globals: their values come from the CI's secrets, not from the file. */
   secrets?: { environment?: string[]; globals?: string[] };
 }
@@ -113,7 +115,7 @@ export function newmanCommand(o: CliOptions): string {
   const secret = (flag: string, key: string) => `${flag} ${arg(`${key}=`)}"$${ciVariable(key)}"`;
   return [
     'npx newman run collection.json',
-    o.environment && '-e environment.json',
+    o.environment && `-e ${arg(o.environmentFile || 'environment.json')}`,
     o.globals && '-g globals.json',
     o.dataFile && `-d ${arg(o.dataFile)}`,
     (o.iterations || 1) > 1 && `-n ${o.iterations}`,
@@ -164,10 +166,10 @@ export function newmanGaps(requests: CliRequest[], fileVariables: string[] = [])
 }
 
 /** The runner's "Run in CI" command for its current settings: the Docker image of `version` runs the exported files. */
-export function runnerCommand(version: string, o: { environment?: boolean; globals?: boolean; dataFile?: string; iterations?: number; bail?: boolean }): string {
+export function runnerCommand(version: string, o: { environment?: boolean; environmentFile?: string; globals?: boolean; dataFile?: string; iterations?: number; bail?: boolean }): string {
   return [
     `docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work itayp/reqspace:${version} reqspace run collection.json`,
-    o.environment && '-e environment.json',
+    o.environment && `-e ${arg(o.environmentFile || 'environment.json')}`,
     o.globals && '-g globals.json',
     o.dataFile && `-d ${arg(o.dataFile)}`,
     (o.iterations || 1) > 1 && `-n ${o.iterations}`,

@@ -432,6 +432,35 @@ test.describe('realtime access changes', () => {
     await expect(treeNode(mpage, 'Live Col')).toBeVisible();
     await mctx.close();
   });
+
+  test('[COLLECTION-ENV] a limited member gains an attached environment live and loses it on detach, its tab closing', async ({ page, browser }) => {
+    const { owner, wsId, mpage, mctx, memberId } = await setup(browser, page, 'editor');
+    const col = await colId(owner, wsId, 'Live Col');
+    const env = await (await owner.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'dev', variables: [{ key: 'apiKey', value: 's3cret', initialValue: 's3cret', isSecret: true, enabled: true }] } })).json();
+    const other = await (await owner.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'prod', variables: [] } })).json();
+    expect((await owner.put(`/api/workspaces/${wsId}/members/${memberId}`, { data: { role: 'limited' } })).ok()).toBeTruthy();
+    expect((await owner.put(`/api/collections/${col}/access/people`, { data: { userId: memberId, role: 'viewer' } })).ok()).toBeTruthy();
+    await expect(treeNode(mpage, 'Live Col')).toBeVisible({ timeout: 8000 });
+    await mpage.getByTestId('tab-environments').click();
+    await expect(mpage.getByTestId('side-env-empty')).toContainText('No environments shared with you');
+
+    expect((await owner.put(`/api/collections/${col}/environments`, { data: { environmentIds: [env._id] } })).ok()).toBeTruthy();
+    await expect(mpage.getByTestId('toast-info').filter({ hasText: 'It was attached to Live Col.' }).first()).toBeVisible({ timeout: 8000 });
+    await expect(mpage.getByTestId('env-node-dev')).toBeVisible();
+    await expect(mpage.getByTestId('env-node-prod')).toHaveCount(0);
+    // Read like a viewer: the secret's value never reaches them.
+    const seen = (await (await mctx.request.get(`${API_URL}/api/workspaces/${wsId}/environments`)).json()) as any[];
+    expect(seen.map((e) => e.name)).toEqual(['dev']);
+    expect(JSON.stringify(seen)).not.toContain('s3cret');
+    expect(seen.some((e) => e._id === other._id)).toBe(false);
+    await mpage.getByTestId('env-node-dev').click();
+
+    expect((await owner.put(`/api/collections/${col}/environments`, { data: { environmentIds: [] } })).ok()).toBeTruthy();
+    await expect(mpage.getByTestId('toast-info').filter({ hasText: 'It was detached from Live Col.' }).first()).toBeVisible({ timeout: 8000 });
+    await expect(mpage.getByTestId('env-node-dev')).toHaveCount(0);
+    await expect(mpage.getByTestId('side-env-empty')).toBeVisible();
+    await mctx.close();
+  });
 });
 
 // ── SEC02 (moved from sec-sec02.spec.ts) ──

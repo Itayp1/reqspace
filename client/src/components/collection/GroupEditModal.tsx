@@ -15,13 +15,16 @@ import { useCanEditCollection } from '../../utils/collectionAccess';
 import { DescriptionEditor, DESCRIPTION_TOO_LONG, type DescriptionMode } from '../common/Description';
 import { DESCRIPTION_LIMIT } from '../../utils/markdown';
 import ConfirmModal from '../common/ConfirmModal';
+import { useEnvironmentStore } from '../../store/environmentStore';
+import { useRequestStore } from '../../store/requestStore';
+import { MAX_COLLECTION_ENVIRONMENTS, attachEnvironment, attachedEnvironments, canAttachEnvironments, detachEnvironment, makeDefaultEnvironment, missingIn, usedNamesOfCollection } from '../../utils/collectionEnvironments';
 
 interface GroupEditModalProps {
   type: 'collection' | 'folder';
   id: string;
   name: string;
   /** Open on this tab (the Body tab's "Open WSDL source"); else Description. */
-  initialTab?: 'wsdl' | 'description';
+  initialTab?: 'wsdl' | 'description' | 'environments';
   onClose: () => void;
 }
 
@@ -36,7 +39,8 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
     : allFolders.find(f => f._id === id);
 
   const tabsFade = useScrollFade();
-  const [activeTab, setActiveTab] = useState<'description' | 'variables' | 'auth' | 'prerequest' | 'test' | 'wsdl'>(initialTab ?? 'description');
+  const [activeTab, setActiveTab] = useState<'description' | 'variables' | 'environments' | 'auth' | 'prerequest' | 'test' | 'wsdl'>(initialTab === 'environments' && type !== 'collection' ? 'description' : initialTab ?? 'description');
+  const environments = useEnvironmentStore((s) => s.environments);
   const wsdls = useCollectionSchemas((s) => (type === 'collection' ? s.byCollection[id] : undefined));
   useEffect(() => { if (type === 'collection') void useCollectionSchemas.getState().load(id); }, [type, id]);
   const [variables, setVariables] = useState<any[]>(type === 'collection' && item ? (item as any).variables || [] : []);
@@ -148,6 +152,18 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
               Variables
             </button>
           )}
+          {type === 'collection' && (() => {
+            const n = attachedEnvironments(item as any, environments).length;
+            return (
+              <button
+                data-testid="group-edit-tab-Environments"
+                className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${activeTab === 'environments' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
+                onClick={() => setActiveTab('environments')}
+              >
+                Environments{n > 0 && <span className="ml-1.5 text-text-muted">{n}</span>}
+              </button>
+            );
+          })()}
           <button
             data-testid="group-edit-auth-tab"
             className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${activeTab === 'auth' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
@@ -230,6 +246,10 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
             </div>
           )}
 
+          {activeTab === 'environments' && type === 'collection' && (
+            <CollectionEnvironmentsTab collectionId={id} onOpenEnvironment={onClose} />
+          )}
+
           {activeTab === 'auth' && (
             <div className="flex flex-col gap-3" data-testid="group-auth-editor">
               <p className="text-xs text-text-muted">
@@ -269,7 +289,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
           )}
         </div>
 
-        {activeTab === 'wsdl' ? (
+        {activeTab === 'wsdl' || activeTab === 'environments' ? (
           // UX P3: what this tab changes (URL, refresh) applies at once: nothing to save here.
           <div className="px-5 py-3 border-t border-border flex items-center justify-end gap-2 shrink-0">
             <span className="mr-auto text-xs text-text-muted">Changes on this tab apply at once.</span>
@@ -303,6 +323,81 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
     </>
   );
 };
+
+/**
+ * Edit settings > Environments (docs/plans/collection-environment-spec.md): the environments this collection runs on,
+ * default first. Changes apply at once (no Save). Read-only for anyone but a workspace editor with Can edit on it.
+ */
+function CollectionEnvironmentsTab({ collectionId, onOpenEnvironment }: { collectionId: string; onOpenEnvironment: () => void }) {
+  const collection = useCollectionStore((s) => s.collections.find((c) => c._id === collectionId));
+  const environments = useEnvironmentStore((s) => s.environments);
+  const globals = useEnvironmentStore((s) => s.globalEnvironment);
+  const [used, setUsed] = useState<string[]>([]);
+  const [pick, setPick] = useState('');
+  const [busy, setBusy] = useState(false);
+  const pickRef = useRef<HTMLSelectElement>(null);
+  useEffect(() => { void usedNamesOfCollection(collectionId).then(setUsed); }, [collectionId]);
+  if (!collection) return null;
+  const attached = attachedEnvironments(collection, environments);
+  const editable = canAttachEnvironments(collectionId);
+  const others = environments.filter((e) => !attached.includes(e));
+  const usedHere = used.filter((n) => !(globals?.variables ?? []).some((v) => v.key === n && v.enabled !== false));
+  const full = attached.length >= MAX_COLLECTION_ENVIRONMENTS;
+  const run = async (fn: () => Promise<unknown>) => { setBusy(true); try { await fn(); } finally { setBusy(false); } };
+  const attach = () => {
+    const env = others.find((e) => e._id === pick);
+    if (!env) { pickRef.current?.focus(); useToastStore.getState().addToast('info', 'Choose an environment first'); return; }
+    void run(async () => { if (await attachEnvironment(collectionId, env)) setPick(''); });
+  };
+  const chip = (n: string) => <code key={n} className="font-mono text-2xs px-1 rounded bg-surface border border-border">{`{{${n}}}`}</code>;
+  const chips = (names: string[]) => names.map((n, i) => <span key={n}>{i > 0 && ', '}{chip(n)}</span>);
+  return (
+    <div data-testid="col-env-tab" className="flex flex-col gap-3 text-sm">
+      <p className="text-xs text-text-muted">The environments this collection runs on. Everyone who can open the collection can pick them, limited members too. Secret values stay hidden from viewers and limited members.</p>
+      {attached.length === 0 ? (
+        <div data-testid="col-env-empty" className="rounded border border-dashed border-border bg-background p-3 flex flex-col gap-1">
+          <b>No environments attached</b>
+          <span className="text-xs text-text-muted">{usedHere.length ? <>Requests here use {chips(usedHere)}. Attach the environment that defines them, so everyone who opens this collection can send right away.</> : 'Attach an environment so everyone who opens this collection can send right away.'}</span>
+        </div>
+      ) : (
+        <ul data-testid="col-env-list" className="flex flex-col gap-1.5">
+          {attached.map((env, i) => {
+            const miss = missingIn(env, used, globals);
+            return (
+              <li key={env._id} data-testid={`col-env-row-${env.name}`} className="rounded border border-border bg-background px-3 py-2 flex flex-wrap items-center gap-2">
+                <b className="truncate"><bdi>{env.name}</bdi></b>
+                {i === 0 && <span data-testid="col-env-default-badge" className="text-2xs px-1.5 rounded bg-primary/10 text-primary-strong dark:text-primary border border-primary/30">Default</span>}
+                <span className="flex-1" />
+                {editable && i > 0 && <button type="button" disabled={busy} data-testid={`col-env-make-default-${env.name}`} onClick={() => void run(() => makeDefaultEnvironment(collectionId, env))} className="h-7 px-2 rounded text-xs hover:bg-hover disabled:opacity-50">Make default</button>}
+                <button type="button" data-testid={`col-env-open-${env.name}`} onClick={() => { onOpenEnvironment(); useRequestStore.getState().openEnvironmentTab(env._id, env.name); }} className="h-7 px-2 rounded text-xs hover:bg-hover">Open</button>
+                {editable && <button type="button" disabled={busy} data-testid={`col-env-detach-${env.name}`} aria-label={`Detach ${env.name}`} title={`Detach ${env.name}`} onClick={() => void run(() => detachEnvironment(collectionId, env))} className="p-1 rounded text-text-muted hover:text-text hover:bg-hover disabled:opacity-50"><X size={14} aria-hidden="true" /></button>}
+                <span data-testid={`col-env-coverage-${env.name}`} className={`basis-full text-xs ${miss.length ? 'text-warning' : 'text-text-muted'}`}>
+                  {miss.length ? <>Missing {chips(miss)}</> : 'Has every variable the requests use'}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {editable && (others.length ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <select ref={pickRef} data-testid="col-env-attach-select" aria-label="Environment to attach" value={pick} onChange={(e) => setPick(e.target.value)}
+            className="h-8 min-w-0 flex-1 px-2 rounded border border-border bg-background text-sm">
+            <option value="">Choose an environment…</option>
+            {others.map((e) => { const m = missingIn(e, used, globals); return <option key={e._id} value={e._id}>{e.name}{m.length ? ` (missing ${m.join(', ')})` : ''}</option>; })}
+          </select>
+          <button type="button" data-testid="col-env-attach" disabled={busy || full} title={full ? `Up to ${MAX_COLLECTION_ENVIRONMENTS} environments per collection` : undefined} onClick={attach}
+            className="h-8 px-3 rounded bg-primary-strong hover:bg-primary-strong-hover text-white text-sm inline-flex items-center gap-1 disabled:opacity-50">
+            <Plus size={14} aria-hidden="true" /> Attach
+          </button>
+          {full && <span className="basis-full text-xs text-text-muted">Up to {MAX_COLLECTION_ENVIRONMENTS} environments per collection</span>}
+        </div>
+      ) : environments.length > 0 && <p className="text-xs text-text-muted">Every environment in this workspace is attached.</p>)}
+      {attached.length > 0 && <p data-testid="col-env-default-help" className="text-xs text-text-muted">The default is picked for you when you open a request here with no environment selected, and the runner and its command line start with it.</p>}
+      {!editable && <p data-testid="col-env-readonly" className="text-xs text-text-muted">Only workspace editors who can edit this collection can change this.</p>}
+    </div>
+  );
+}
 
 const fmtWhen = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 

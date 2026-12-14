@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest';
 import { compareVersions, listedVersions, parseChangelog, unseenVersions, whatsNewOnOpen } from '../../utils/changelog';
 import { looksImportable } from '../../utils/importable';
 import { parseCsv } from '../../utils/dataFile';
+import { environmentFileName } from '../../utils/collectionEnvironments';
 import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, truncatedNote, runnerCommand, newmanCommand, newmanGaps, type RunReport } from '../../utils/runReport';
 import { runCollection } from '../../cli/run';
 import { environmentFile } from '../../utils/exportFiles';
@@ -114,6 +115,13 @@ describe('NEWMAN: the exported files run under Newman, Postman\'s command-line r
     expect(newmanCommand({})).toBe('npx newman run collection.json -r cli,junit --reporter-junit-export results.xml');
     expect(newmanCommand({ environment: true, globals: true, dataFile: 'my data.csv', iterations: 3, bail: true, secrets: { environment: ['apiKey', 'db pass'], globals: ['org-token'] } }))
       .toBe(`npx newman run collection.json -e environment.json -g globals.json -d 'my data.csv' -n 3 --bail --env-var apiKey="$APIKEY" --env-var 'db pass='"$DB_PASS" --global-var org-token="$ORG_TOKEN" -r cli,junit --reporter-junit-export results.xml`);
+  });
+
+  it('COLLECTION-ENV: -e names the selected environment\'s file', () => {
+    expect(environmentFileName('dev')).toBe('dev.postman_environment.json');
+    expect(environmentFileName('a/b: c')).toBe('a_b_ c.postman_environment.json');
+    expect(newmanCommand({ environment: true, environmentFile: 'dev.postman_environment.json' })).toBe('npx newman run collection.json -e dev.postman_environment.json -r cli,junit --reporter-junit-export results.xml');
+    expect(runnerCommand('1.2.3', { environment: true, environmentFile: 'my env.postman_environment.json' })).toContain(` -e 'my env.postman_environment.json' --reporter junit`);
   });
 
   it('lists the requests that use what only reqSpace has', () => {

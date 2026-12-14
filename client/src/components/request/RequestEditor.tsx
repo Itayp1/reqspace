@@ -15,6 +15,7 @@ import { useConflictBanner, savedByLabel, serverFields } from '../../store/confl
 import { confirmDiscardEdits } from '../../utils/dialog';
 import { toRequestPayload } from '../../utils/requestPayload';
 import { UrlBar } from './UrlBar';
+import { EnvMismatchHint } from '../environment/CollectionEnvironmentHint';
 import { KeyValueEditor } from './KeyValueEditor';
 import { BodyEditor } from './BodyEditor';
 import { ScriptEditor } from './ScriptEditor';
@@ -220,6 +221,7 @@ export function RequestEditor() {
   return (
     <div className="flex flex-col h-full bg-background">
       <UrlBar />
+      <EnvMismatchHint />
       {!canEdit && (
         <div data-testid="view-only-note" className="px-4 py-1 text-xs bg-warning-subtle text-warning border-b border-warning/30">
           View only: you can send this request and comment, but changes are not saved.

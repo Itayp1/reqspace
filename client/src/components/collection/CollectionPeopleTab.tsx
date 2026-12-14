@@ -4,6 +4,9 @@ import api from '../../api/axios';
 import { useToastStore } from '../../store/toastStore';
 import { useAuthStore } from '../../store/authStore';
 import { ConfirmModal } from '../common/ConfirmModal';
+import { useCollectionStore } from '../../store/collectionStore';
+import { useEnvironmentStore } from '../../store/environmentStore';
+import { attachedEnvironments, openCollectionEnvironments, usedNamesOfCollection } from '../../utils/collectionEnvironments';
 
 // Share > People (docs/plans/collection-access-spec.md): who in the workspace can open this collection.
 
@@ -21,8 +24,13 @@ const field = 'p-2 pointer-coarse:min-h-11 border border-border rounded bg-backg
 const keyOf = (p: { userId?: string; email: string }) => p.userId ?? p.email;
 const verb = (r: Access) => (r === 'editor' ? 'edit' : 'view');
 
-export function CollectionPeopleTab({ collectionId }: { collectionId: string }) {
+export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: string; onLeave?: () => void }) {
   const me = useAuthStore((s) => s.user?.id);
+  // What a limited member gets here: only the environments attached to this collection (collection-environment-spec).
+  const attachedEnvs = attachedEnvironments(useCollectionStore((s) => s.collections.find((c) => c._id === collectionId)), useEnvironmentStore((s) => s.environments));
+  const [usedNames, setUsedNames] = useState<string[]>([]);
+  useEffect(() => { void usedNamesOfCollection(collectionId).then(setUsedNames); }, [collectionId]);
+  const manageEnvs = () => { onLeave?.(); openCollectionEnvironments(collectionId); };
   const [view, setView] = useState<View | null>(null);
   const [loadError, setLoadError] = useState('');
   const [text, setText] = useState('');
@@ -219,6 +227,17 @@ export function CollectionPeopleTab({ collectionId }: { collectionId: string }) 
         <p data-testid="share-else-line" className="text-xs text-text-muted mt-2">{view.access === 'listed'
           ? 'No one else can open it.'
           : `Everyone else in ${ws} gets their workspace role. Limited members see it only if they are in the list.`}</p>
+        {attachedEnvs.length ? (
+          <p data-testid="share-env-note" className="text-xs text-text-muted mt-2">
+            Limited members see only the environments attached to this collection: <bdi>{attachedEnvs.map((e) => e.name).join(', ')}</bdi>.{' '}
+            <button type="button" data-testid="share-env-manage" onClick={manageEnvs} className="underline hover:text-text">Manage environments</button>
+          </p>
+        ) : (
+          <p data-testid="share-env-note" className="text-xs text-warning mt-2">
+            Limited members have no environment for this collection.{usedNames.length ? <> Requests use <span className="font-mono" translate="no">{usedNames.map((n) => `{{${n}}}`).join(', ')}</span>, so they will have to type the values.</> : ''}{' '}
+            <button type="button" data-testid="share-env-manage" onClick={manageEnvs} className="underline hover:text-text">Attach an environment</button>
+          </p>
+        )}
       </section>
 
       {removing && (

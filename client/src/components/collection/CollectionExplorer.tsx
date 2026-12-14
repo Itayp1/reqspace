@@ -18,6 +18,8 @@ import { useIsGuest, isGuestUser } from '../../utils/guestMode';
 import { MoveRequestModal } from '../request/MoveRequestModal';
 import { CollectionRunnerModal } from './CollectionRunnerModal';
 import { GroupEditModal } from './GroupEditModal';
+import { takePendingGroupEdit, attachedEnvironments, exportEnvironmentFiles } from '../../utils/collectionEnvironments';
+import { useEnvironmentStore } from '../../store/environmentStore';
 import { CopyToWorkspaceModal } from './CopyToWorkspaceModal';
 import { DocumentationModal } from './DocumentationModal';
 import { ShareLinkModal } from './ShareLinkModal';
@@ -1314,7 +1316,7 @@ export const CollectionExplorer: React.FC = () => {
     collectionId: '',
     collectionName: '',
   });
-  const [variablesConfig, setVariablesConfig] = useState<{ isOpen: boolean; collectionId: string; collectionName: string; type: 'collection' | 'folder'; tab?: 'wsdl' | 'description' }>({
+  const [variablesConfig, setVariablesConfig] = useState<{ isOpen: boolean; collectionId: string; collectionName: string; type: 'collection' | 'folder'; tab?: 'wsdl' | 'description' | 'environments' }>({
     isOpen: false,
     collectionId: '',
     collectionName: '',
@@ -1332,6 +1334,8 @@ export const CollectionExplorer: React.FC = () => {
     collectionId: '',
     collectionName: '',
   });
+  const [exportAsk, setExportAsk] = useState<{ id: string; name: string; withEnvs: boolean } | null>(null);
+  const exportEnvs = attachedEnvironments(useCollectionStore(s => s.collections.find(c => c._id === exportAsk?.id)), useEnvironmentStore(s => s.environments));
   const [forkConfig, setForkConfig] = useState<{ isOpen: boolean; collectionId: string; collectionName: string }>({ isOpen: false, collectionId: '', collectionName: '' });
   const [shareConfig, setShareConfig] = useState<{ isOpen: boolean; collectionId: string; collectionName: string; section?: 'people' | 'link' }>({
     isOpen: false,
@@ -1380,6 +1384,9 @@ export const CollectionExplorer: React.FC = () => {
     };
     const handleExportCollection = (e: Event) => {
       const ev = e as CustomEvent;
+      // With attached environments, a dialog offers them too (collection-environment-spec); without, it downloads at once.
+      const col = useCollectionStore.getState().collections.find(c => c._id === ev.detail.id);
+      if (attachedEnvironments(col, useEnvironmentStore.getState().environments).length) { setExportAsk({ id: ev.detail.id, name: ev.detail.name, withEnvs: true }); return; }
       void exportCollection(ev.detail.id, ev.detail.name, canEditCollection(ev.detail.id));
     };
     const handleRunCollection = (e: Event) => {
@@ -1388,6 +1395,7 @@ export const CollectionExplorer: React.FC = () => {
     };
     const handleEditVariables = (e: Event) => {
       const ev = e as CustomEvent;
+      takePendingGroupEdit(); // handled here: not again when the panel mounts next
       setVariablesConfig({ isOpen: true, collectionId: ev.detail.id, collectionName: ev.detail.name, type: ev.detail.type, tab: ev.detail.tab });
     };
     const handleCopyToWorkspace = (e: Event) => {
@@ -1413,6 +1421,9 @@ export const CollectionExplorer: React.FC = () => {
     window.addEventListener('export-collection', handleExportCollection);
     window.addEventListener('run-collection', handleRunCollection);
     window.addEventListener('edit-group', handleEditVariables);
+    // Asked for while another sidebar panel was showing (the environment page's "Attached to" chips).
+    const pendingEdit = takePendingGroupEdit();
+    if (pendingEdit) handleEditVariables(new CustomEvent('edit-group', { detail: pendingEdit }));
     window.addEventListener('copy-to-workspace', handleCopyToWorkspace);
     window.addEventListener('view-documentation', handleViewDocumentation);
     window.addEventListener('share-collection', handleShareCollection);
@@ -1717,6 +1728,27 @@ export const CollectionExplorer: React.FC = () => {
         />
       )}
 
+      {exportAsk && (
+        <ConfirmModal
+          testId="export-dialog"
+          title={`Export ${exportAsk.name}`}
+          tone="primary"
+          confirmLabel="Export"
+          confirmTestId="export-confirm"
+          message={exportEnvs.length ? (
+            <label className="flex items-start gap-2 cursor-pointer">
+              <input type="checkbox" data-testid="export-with-envs" className="accent-primary mt-1" checked={exportAsk.withEnvs} onChange={e => setExportAsk(a => a && { ...a, withEnvs: e.target.checked })} />
+              <span><span className="block">Also export its environments: <bdi>{exportEnvs.map(e => e.name).join(', ')}</bdi></span><span className="block text-xs text-text-muted">Each environment is a separate file. Secret values are left empty.</span></span>
+            </label>
+          ) : <span data-testid="export-no-envs">No environments are attached to this collection.</span>}
+          onCancel={() => setExportAsk(null)}
+          onConfirm={() => {
+            const a = exportAsk; setExportAsk(null);
+            void exportCollection(a.id, a.name, canEditCollection(a.id));
+            if (a.withEnvs && exportEnvs.length) void exportEnvironmentFiles(exportEnvs);
+          }}
+        />
+      )}
       {forkConfig.isOpen && (
         <ForkModal
           collectionId={forkConfig.collectionId}

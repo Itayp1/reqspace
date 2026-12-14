@@ -102,6 +102,19 @@ describe('local backend', () => {
     expect((await call('POST', `/environments/${env._id}/duplicate`)).data.name).toBe('Dev (Copy 2)');
   });
 
+  it('COLLECTION-ENV: attaches environments to a collection (default first); deleting one detaches it', async () => {
+    const { call, store } = setup();
+    const col = (await call('POST', `${WS}/collections`, { name: 'C' })).data;
+    const dev = (await call('POST', `${WS}/environments`, { name: 'dev', variables: [] })).data;
+    const stg = (await call('POST', `${WS}/environments`, { name: 'staging', variables: [] })).data;
+    const r = await call('PUT', `/collections/${col._id}/environments`, { environmentIds: [stg._id, dev._id, stg._id] });
+    expect(r.data.environmentIds).toEqual([stg._id, dev._id]);
+    expect((await call('PUT', `/collections/${col._id}/environments`, { environmentIds: ['nope'] })).status).toBe(404);
+    expect((await call('PUT', `/collections/${col._id}/environments`, { environmentIds: Array.from({ length: 11 }, (_, i) => `e${i}`) })).status).toBe(400);
+    await call('DELETE', `/environments/${stg._id}`);
+    expect((await store.get('collections', col._id))!.environmentIds).toEqual([dev._id]);
+  });
+
   it('creates the global environment on first read and answers STALE on an old baseVersion', async () => {
     const { call } = setup();
     const g = (await call('GET', `${WS}/global-environment`)).data;

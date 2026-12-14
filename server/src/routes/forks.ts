@@ -31,7 +31,7 @@ import { z } from 'zod';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { requireWorkspaceRole, getUserWorkspaceRole, canSave } from '../middleware/rbac';
-import { accessRow, atLeast, emitCollection, emitToCollection, forClient, roleOnCollection, viewOfCollection, viewOfRequest, type CollectionRole } from '../utils/collectionAccess';
+import { accessRow, atLeast, canReadEnvironment, emitCollection, emitEnvironment, emitToCollection, forClient, roleOnCollection, viewOfCollection, viewOfRequest, type CollectionRole } from '../utils/collectionAccess';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository, StaleVersionError } from '../repositories/RequestRepository';
@@ -137,6 +137,8 @@ const forkSchema = z.object({
   targetWorkspaceId: z.string(),
   name: z.string().optional(),
   copyEnvironmentId: z.string().optional(),
+  // The attached environments to copy (collection-environment-spec): the copies are attached to the fork, in this order.
+  copyEnvironmentIds: z.array(z.string().max(36)).max(10).optional(),
   copyVariables: z.boolean().optional(),
 });
 
@@ -144,7 +146,7 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
   try {
     const sourceId = req.params.id;
     const userId = String(req.user!._id);
-    const { targetWorkspaceId, name, copyEnvironmentId, copyVariables } = req.body;
+    const { targetWorkspaceId, name, copyEnvironmentId, copyEnvironmentIds, copyVariables } = req.body;
     const shouldCopyVariables = copyVariables !== false;
 
     if (!targetWorkspaceId) return res.status(400).json({ message: 'targetWorkspaceId is required' });
@@ -294,24 +296,30 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
     // 5. Save all hash entries in bulk
     await SqlForkItemHash.bulkCreate(hashEntries);
 
-    // 6. Copy environment if requested
-    if (copyEnvironmentId) {
-      // EnvironmentRepository parses the JSON `variables` column into an array.
-      const sourceEnv = await EnvironmentRepository.findById(copyEnvironmentId);
-      // IDOR guard: only copy an environment the caller can actually see — it
-      // must belong to the source collection's workspace (the one they were
-      // just checked against above), not an arbitrary workspace they can name.
-      if (sourceEnv && sourceEnv.workspaceId === sourceCol.workspaceId) {
+    // 6. Copy the environments asked for. Only ones the caller can read: of the source workspace, and (a limited member)
+    // attached to a collection they can open. Secret values are copied only if they can see them.
+    const wanted = [...new Set([...(copyEnvironmentIds ?? []), ...(copyEnvironmentId ? [copyEnvironmentId] : [])])];
+    if (wanted.length) {
+      const wsRole = req.user!.isSuperAdmin ? 'owner' : (await getUserWorkspaceRole(userId, sourceCol.workspaceId)) ?? undefined;
+      const copies: string[] = [];
+      for (const id of wanted) {
+        // EnvironmentRepository parses the JSON `variables` column into an array.
+        const sourceEnv = await EnvironmentRepository.findById(id);
+        // IDOR guard: another workspace's environment, or one the caller cannot read, is skipped.
+        if (!sourceEnv || sourceEnv.workspaceId !== sourceCol.workspaceId || !(await canReadEnvironment(req.user, sourceEnv))) continue;
         // Its file variables come along (a viewer may download them anyway).
-        await EnvironmentRepository.create({
+        const made = await EnvironmentRepository.create({
           workspaceId: targetWorkspaceId,
           name: `${sourceEnv.name} (Fork)`,
-          // Same masking as GET /environments: a viewer of the source workspace gets secret values blanked.
-          // Environments follow the workspace role (a limited member reads them masked too), not the collection access.
-          variables: maskSecretVariables(sourceEnv.variables, req.user!.isSuperAdmin ? 'owner' : (await getUserWorkspaceRole(userId, sourceCol.workspaceId)) ?? undefined),
+          // Same masking as GET /environments: a viewer or a limited member of the source workspace gets secret values blanked.
+          variables: maskSecretVariables(sourceEnv.variables, wsRole),
           createdBy: userId,
         }, { from: sourceCol.workspaceId });
+        await emitEnvironment(targetWorkspaceId, made._id, 'environment:created', { ...made, variables: maskSecretVariables(made.variables, 'viewer') });
+        // Only the attached ones the fork carries are attached to it (the old single select attaches nothing).
+        if ((copyEnvironmentIds ?? []).includes(id)) copies.push(made._id);
       }
+      if (copies.length) Object.assign(forkedCol, await CollectionRepository.update(forkedCol._id, { environmentIds: copies }));
     }
 
     logAudit(userId, 'collection.fork', { targetType: 'Workspace', targetId: String(targetWorkspaceId), details: { collectionId: forkedCol._id, name: forkedCol.name, sourceCollectionId: sourceId } }).catch(() => {});

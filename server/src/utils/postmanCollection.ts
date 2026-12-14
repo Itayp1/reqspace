@@ -63,6 +63,8 @@ export interface ParsedCollection {
   items: Array<ParsedFolder | ParsedRequest>;
   /** `_reqspace.schemas` as found in the file: not validated yet (the server's import does that). */
   schemas?: unknown[];
+  /** `_reqspace.environments`: the names of the environments attached to it (re-attached by name on import). */
+  environments?: string[];
 }
 
 const RAW_LANGUAGES = new Set(['json', 'text', 'xml', 'html', 'javascript']);
@@ -358,6 +360,7 @@ export function parsePostmanCollection(json: any): ParsedCollection {
     testScript: scriptOf(c.event, 'test'),
     items: parseItems(c.item, counter),
     schemas: Array.isArray(c._reqspace?.schemas) ? c._reqspace.schemas : [],
+    environments: (Array.isArray(c._reqspace?.environments) ? c._reqspace.environments : []).filter((n: unknown) => typeof n === 'string' && n).slice(0, 10).map((n: string) => clip(n, 255)),
   };
 }
 
@@ -472,7 +475,7 @@ export function toPostmanCollection(
   collection: any,
   folders: any[],
   requests: any[],
-  opts: { includeSecrets: boolean; snapshots?: any[]; schemas?: ExportSchema[] },
+  opts: { includeSecrets: boolean; snapshots?: any[]; schemas?: ExportSchema[]; environments?: string[] },
 ) {
   const refs = new Map((opts.schemas ?? []).map((s, i) => [s.id, `s${i + 1}`]));
   const byParent = (parentFolderId: string | null) => {
@@ -534,5 +537,7 @@ export function toPostmanCollection(
   if (opts.schemas?.length) {
     out._reqspace = { schemas: opts.schemas.map(s => ({ key: refs.get(s.id), kind: s.kind, name: s.name, sourceUrl: s.sourceUrl, sourceKind: s.sourceKind, files: JSON.parse(s.files) })) };
   }
+  // The attached environments, by name only (collection-environment-spec): never their values.
+  if (opts.environments?.length) out._reqspace = { ...(out._reqspace ?? {}), environments: opts.environments };
   return out;
 }

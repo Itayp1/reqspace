@@ -596,4 +596,60 @@ test.describe('[COLLECTION-ACCESS] per-collection access', () => {
     await expect(page.getByTestId('share-add-input')).toHaveCount(0);
     await expect(page.getByTestId('share-general-listed')).toBeDisabled();
   });
+
+  test('[COLLECTION-ENV] the owner attaches environments in Edit settings; Share > People says what limited members get; a Can view editor sees it read-only', async ({ page, browser }) => {
+    const ownerEmail = await registerUser(page, 'ce_own', 'Dana');
+    const owner = await apiAs(ownerEmail);
+    const wsId = await activeWorkspaceId(page);
+    for (const name of ['dev', 'staging']) expect((await owner.post(`/api/workspaces/${wsId}/environments`, { data: { name, variables: [{ key: 'baseUrl', value: 'https://x.test', enabled: true }] } })).ok()).toBeTruthy();
+    await createCollectionUi(page, 'Orders API');
+    await page.reload();
+    await openNodeMenu(page, 'Orders API');
+    await page.getByTestId('action-menu-share').click();
+    await expect(page.getByTestId('share-env-note')).toContainText('Limited members have no environment for this collection.');
+    await page.getByTestId('share-done').click();
+
+    await openNodeMenu(page, 'Orders API');
+    await page.getByTestId('action-menu-edit-settings').click();
+    await page.getByTestId('group-edit-tab-Environments').click();
+    await expect(page.getByTestId('col-env-empty')).toContainText('No environments attached');
+    await page.getByTestId('col-env-attach-select').selectOption({ label: 'staging' });
+    await page.getByTestId('col-env-attach').click();
+    await page.getByTestId('col-env-attach-select').selectOption({ label: 'dev' });
+    await page.getByTestId('col-env-attach').click();
+    await expect(page.getByTestId('col-env-row-staging').getByTestId('col-env-default-badge')).toBeVisible();
+    await page.getByTestId('col-env-make-default-dev').click();
+    await expect(page.getByTestId('toast-success').filter({ hasText: 'dev is now the default for Orders API' }).first()).toBeVisible();
+    await expect(page.getByTestId('col-env-row-dev').getByTestId('col-env-default-badge')).toBeVisible();
+    const col = ((await (await owner.get(`/api/workspaces/${wsId}/collections`)).json()) as any[]).find((c) => c.name === 'Orders API');
+    const envs = (await (await owner.get(`/api/workspaces/${wsId}/environments`)).json()) as any[];
+    expect(col.environmentIds).toEqual(['dev', 'staging'].map((n) => envs.find((e) => e.name === n)._id));
+    await page.keyboard.press('Escape');
+
+    await openNodeMenu(page, 'Orders API');
+    await page.getByTestId('action-menu-share').click();
+    await expect(page.getByTestId('share-env-note')).toContainText('Limited members see only the environments attached to this collection: dev, staging.');
+    await page.getByTestId('share-done').click();
+
+    // A workspace editor with Can view on it reads the tab but cannot change it; the server refuses too.
+    const ed = await makeUser('ce_ed');
+    expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: ed.email, role: 'editor' } })).ok()).toBeTruthy();
+    await ed.ctx.get('/api/workspaces');
+    expect((await owner.put(`/api/collections/${col._id}/access/people`, { data: { userId: ed.id, role: 'viewer' } })).ok()).toBeTruthy();
+    expect((await ed.ctx.put(`/api/collections/${col._id}/environments`, { data: { environmentIds: [] } })).status()).toBe(403);
+    const ectx = await browser.newContext();
+    const epage = await ectx.newPage();
+    await loginUi(epage, ed.email);
+    await selectWorkspace(epage, wsId);
+    // Edit settings is not in their menu; the environment page's "Attached to" chip opens the tab.
+    await epage.getByTestId('tab-environments').click();
+    await epage.getByTestId('env-node-dev').click();
+    await expect(epage.getByTestId('env-attached-to')).toContainText('Orders API · default');
+    await epage.getByTestId(`env-attached-col-${col._id}`).click();
+    await expect(epage.getByTestId('col-env-tab')).toBeVisible();
+    await expect(epage.getByTestId('col-env-readonly')).toHaveText('Only workspace editors who can edit this collection can change this.');
+    await expect(epage.getByTestId('col-env-attach')).toHaveCount(0);
+    await expect(epage.getByTestId('col-env-detach-dev')).toHaveCount(0);
+    await ectx.close();
+  });
 });

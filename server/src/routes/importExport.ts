@@ -20,7 +20,8 @@ import { generatedMark, plannedAsRequest } from '../utils/wsdlRefresh';
 import { noteRouteError } from '../utils/errorReporter';
 import { parseCurl } from '../utils/curlParser';
 import { parseRawHttp } from '../utils/rawHttp';
-import { emitCollection, emitToCollection, forClient } from '../utils/collectionAccess';
+import { emitCollection, emitToCollection, forClient, readableEnvironmentIds } from '../utils/collectionAccess';
+import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
 import { getSequelize } from '../db/sequelize';
 import { logAudit } from '../repositories/AuditLogRepository';
 import { parsePostmanCollection, toPostmanCollection, ImportError, type ParsedCollection, type ParsedRequest } from '../utils/postmanCollection';
@@ -54,7 +55,13 @@ router.get('/collections/:id/export',
     const linked = [...new Set(requests.map(r => r.settings?.schema?.id).filter(Boolean))] as string[];
     const stored = await ApiSchemaRepository.findForExport(req.params.id, linked);
     const documents = includeSecrets ? stored : stored.map(s => maskRowSecrets('api_schemas', s));
-    res.json(toPostmanCollection(shown, folders, requests, { includeSecrets, snapshots, schemas: documents }));
+    // The names of the attached environments the caller can read (re-attached by name on import).
+    const readable = await readableEnvironmentIds(req.user, collection.workspaceId);
+    const envNames = collection.environmentIds.length
+      ? (await EnvironmentRepository.findByWorkspace(collection.workspaceId)).filter((e) => readable === 'all' || !!readable?.has(String(e._id)))
+      : [];
+    const environments = collection.environmentIds.map((id) => envNames.find((e) => String(e._id) === id)?.name).filter((n): n is string => !!n);
+    res.json(toPostmanCollection(shown, folders, requests, { includeSecrets, snapshots, schemas: documents, environments }));
   });
 
 // A collection file with embedded WSDL documents can be larger than MAX_BODY_SIZE (and export must stay importable).
@@ -129,6 +136,9 @@ router.post('/collections/import',
     let name = parsed.name;
     for (let n = 2; taken.has(name); n++) name = `${parsed.name} (${n})`;
     const order = await CollectionRepository.countByWorkspace(workspaceId);
+    // A reqSpace file names its attached environments: those that exist here by that name are attached (else nothing).
+    const workspaceEnvs = parsed.environments?.length ? await EnvironmentRepository.findByWorkspace(workspaceId) : [];
+    const environmentIds = [...new Set((parsed.environments ?? []).map((n) => workspaceEnvs.find((e) => e.name === n)?._id).filter((id): id is string => !!id))];
 
     let unlinked = 0;
     const settingsOf = ({ settings, schemaLink }: ParsedRequest) => {
@@ -150,6 +160,7 @@ router.post('/collections/import',
         preRequestScript: parsed.preRequestScript,
         testScript: parsed.testScript,
         order,
+        environmentIds,
       }, transaction);
 
       // The rows are built in memory (parents before children), then inserted in bulk.

@@ -14,10 +14,20 @@ export interface ICollectionRecord {
   testScript: string;
   roles: any[];
   access: 'everyone' | 'listed';
+  /** Attached environments, default first (collection-environment-spec). */
+  environmentIds: string[];
   order: number;
   createdBy: string;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/** The attached environment ids of a collection row (JSON text, an array, or NULL on rows from before migration 042). */
+export function parseEnvironmentIds(v: unknown): string[] {
+  let list: unknown = v;
+  if (typeof list === 'string') { try { list = JSON.parse(list || '[]'); } catch { list = []; } }
+  if (!Array.isArray(list)) return [];
+  return [...new Set(list.filter((x): x is string => typeof x === 'string' && !!x))];
 }
 
 function sqlToRecord(c: SqlCollection): ICollectionRecord {
@@ -32,6 +42,7 @@ function sqlToRecord(c: SqlCollection): ICollectionRecord {
     testScript: c.testScript,
     roles: typeof c.roles === 'string' ? JSON.parse(c.roles) : (c.roles || []),
     access: c.access === 'listed' ? 'listed' : 'everyone',
+    environmentIds: parseEnvironmentIds(c.environmentIds),
     order: c.order,
     createdBy: c.createdBy,
     createdAt: c.createdAt,
@@ -64,6 +75,7 @@ export const CollectionRepository = {
     order?: number;
     access?: 'everyone' | 'listed';
     roles?: unknown[];
+    environmentIds?: string[];
   }, transaction?: Transaction): Promise<ICollectionRecord> {
     return sqlToRecord(await SqlCollection.create({
       id: data.id ?? uuidv4(),
@@ -76,6 +88,7 @@ export const CollectionRepository = {
       testScript: data.testScript || '',
       roles: JSON.stringify(data.roles ?? []),
       ...(data.access ? { access: data.access } : {}),
+      environmentIds: JSON.stringify(data.environmentIds ?? []),
       order: data.order ?? 0,
       createdBy: data.createdBy,
     }, { transaction }));
@@ -92,6 +105,7 @@ export const CollectionRepository = {
     // included, is a real change and has to be stored.
     if (data.auth !== undefined) patch.auth = JSON.stringify(data.auth);
     if (data.roles !== undefined) patch.roles = JSON.stringify(data.roles);
+    if (data.environmentIds !== undefined) patch.environmentIds = JSON.stringify(data.environmentIds);
     await SqlCollection.update(patch, { where: { id } });
     return this.findById(id);
   },
