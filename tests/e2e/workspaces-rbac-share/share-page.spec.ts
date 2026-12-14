@@ -602,7 +602,7 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await expect(row.getByTestId('shared-snapshot-response-title')).toHaveText('Response · 200 OK');
   });
 
-  test('[EXPLORE-R3-DESC] the collection, folder and request descriptions show as plain text with their line breaks', async ({ browser }) => {
+  test('[EXPLORE-R3-DESC] [DESCRIPTIONS] the collection, folder and request descriptions are drawn as Markdown, line breaks kept', async ({ browser }) => {
     const { u, link, col } = await seed('shdesc', [], { accessCode: { enabled: false } });
     expect((await u.ctx.put(`/api/collections/${idOf(col)}`, { data: { description: 'Line one\n\n**Line two**' } })).ok()).toBeTruthy();
     const fol = await (await u.ctx.post(`/api/collections/${idOf(col)}/folders`, { data: { name: 'Orders', description: 'Folder line A\nFolder line B' } })).json();
@@ -610,14 +610,50 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     const page = await (await browser.newContext()).newPage();
     await page.goto(`/share/${link.shortId}`);
     const colDesc = page.getByTestId('share-description');
-    await expect(colDesc).toHaveCSS('white-space', 'pre-line');
-    expect(await colDesc.innerText()).toBe('Line one\n\n**Line two**'); // the line breaks are kept; no markdown is drawn
+    await expect(colDesc.locator('p')).toHaveCount(2); // a blank line starts a new paragraph
+    await expect(colDesc.locator('strong')).toHaveText('Line two');
     const folDesc = page.getByTestId('shared-folder').filter({ hasText: 'Orders' }).getByTestId('shared-folder-description');
     expect(await folDesc.innerText()).toBe('Folder line A\nFolder line B');
     const row = page.getByTestId('shared-request-row').filter({ hasText: 'Get order' });
     await expect(row.getByTestId('shared-request-description')).toHaveCount(0); // closed card: the summary only
     await row.getByTestId('shared-request-edit-toggle').click();
     expect(await row.getByTestId('shared-request-description').innerText()).toBe('Request line 1\nRequest line 2');
+  });
+
+  test('[DESCRIPTIONS] the share page draws tables and safe links, never runs HTML, loads no image and never resolves {{variables}}', async ({ browser }) => {
+    const { u, link, col } = await seed('shdmd', [], { accessCode: { enabled: false } });
+    const description = [
+      '# Orders API',
+      'Base: {{baseUrl}} · see [the team page](https://acme.test/team) · [bad](javascript:window.__xss=1)',
+      '![pixel](https://tracker.test/p.gif)',
+      '<img src=x onerror="window.__xss=2"><script>window.__xss=3</script>',
+      '',
+      '| Code | Meaning |',
+      '|:-----|--------:|',
+      '| 201 | **Created** |',
+    ].join('\n');
+    expect((await u.ctx.put(`/api/collections/${idOf(col)}`, { data: { description } })).ok()).toBeTruthy();
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    const images: string[] = [];
+    page.on('request', (r) => { if (r.url().includes('tracker.test')) images.push(r.url()); });
+    await page.goto(`/share/${link.shortId}`);
+    const d = page.getByTestId('share-description');
+    await expect(d.locator('h1')).toHaveText('Orders API');
+    await expect(d).toContainText('Base: {{baseUrl}}');
+    const team = d.getByRole('link', { name: 'the team page' });
+    await expect(team).toHaveAttribute('href', 'https://acme.test/team');
+    await expect(team).toHaveAttribute('target', '_blank');
+    await expect(team).toHaveAttribute('rel', 'noopener noreferrer nofollow');
+    await expect(d.getByRole('link', { name: 'bad' })).toHaveCount(0);
+    await expect(d.getByRole('link', { name: 'pixel' })).toHaveAttribute('href', 'https://tracker.test/p.gif');
+    await expect(d.locator('img, script')).toHaveCount(0);
+    await expect(d).toContainText('<img src=x onerror="window.__xss=2">');
+    await expect(d.locator('thead th')).toHaveText(['Code', 'Meaning']);
+    await expect(d.locator('tbody td strong')).toHaveText('Created');
+    expect(await page.evaluate(() => (window as any).__xss)).toBeUndefined();
+    expect(images).toEqual([]);
+    await ctx.close();
   });
 
   test('[SHARE-edit-vars] a variable added while editing is asked for and kept; a link secret is never shown; a changed original shows the stale banner', async ({ browser }) => {
