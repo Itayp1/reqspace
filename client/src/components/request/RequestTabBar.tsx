@@ -459,7 +459,7 @@ export const RequestTabBar: React.FC = () => {
             data-testid="open-tabs-btn"
             aria-haspopup="dialog"
             aria-expanded={listOpen}
-            title={`All open tabs (${count} of ${limit})`}
+            title={`${count} tabs open, up to ${limit}`}
             aria-label={`All open tabs, ${count} of ${limit}`}
             onClick={(e) => { e.stopPropagation(); setListOpen((o) => !o); }}
             className={`${toolBtn} inline-flex items-center gap-1 text-xs`}
@@ -470,7 +470,7 @@ export const RequestTabBar: React.FC = () => {
               className={`tabular-nums text-2xs px-1.5 h-[18px] rounded-full inline-flex items-center ${
                 level === 'full' ? 'bg-danger-subtle text-danger font-semibold' : level === 'near' ? 'bg-warning-subtle text-warning font-semibold' : 'bg-hover'
               }`}
-            >{level === 'normal' ? count : `${count}/${limit}`}</span>
+            >{`${count} of ${limit}`}</span>
             <ChevronDown size={12} aria-hidden="true" />
           </button>
           {listOpen && <OpenTabsList limit={limit} onClose={() => setListOpen(false)} closeOne={closeOne} />}

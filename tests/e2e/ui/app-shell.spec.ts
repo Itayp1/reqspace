@@ -821,7 +821,7 @@ test.describe('Tab reorder and limit', () => {
     await openFromTree(page, ['Get user']);
     await barTabs(page).first().click();
     const btn = page.getByTestId('open-tabs-btn');
-    await expect(btn.getByTestId('open-tabs-count')).toHaveText('19/20');
+    await expect(btn.getByTestId('open-tabs-count')).toHaveText('19 of 20');
     await expect(btn.getByTestId('open-tabs-count')).toHaveClass(/text-warning/);
     await btn.click();
     await expect(page.getByTestId('open-tabs-row')).toHaveCount(19);
@@ -835,13 +835,13 @@ test.describe('Tab reorder and limit', () => {
     await btn.click();
     await page.getByTestId('open-tabs-row').first().getByTestId('open-tabs-close').click();
     await expect(barTabs(page)).toHaveCount(18);
-    await expect(btn.getByTestId('open-tabs-count')).toHaveText('18/20');
+    await expect(btn.getByTestId('open-tabs-count')).toHaveText('18 of 20');
   });
 
   test('T8 TABS-AUTOCLOSE the 21st tab quietly closes the least recently used clean tab, with Reopen', async ({ page }) => {
     await registerUser(page, 'tabs_t8');
     await newTabs(page, 20);
-    await expect(page.getByTestId('open-tabs-count')).toHaveText('20/20');
+    await expect(page.getByTestId('open-tabs-count')).toHaveText('20 of 20');
     await expect(page.getByTestId('open-tabs-count')).toHaveClass(/text-danger/);
     // Tab 0 is the oldest unused clean tab; tabs 1 and 2 have unsaved changes.
     await dirty(page, 1);
@@ -1025,14 +1025,14 @@ test.describe('Tab reorder and limit', () => {
     await expect(page.getByTestId('max-open-tabs-hint')).toHaveText('You have 12 tabs open. Nothing is closed now; the next tab you open closes the 3 least recently used ones.');
     await closeSettings(page);
     await expect(barTabs(page)).toHaveCount(12);
-    await expect(page.getByTestId('open-tabs-count')).toHaveText('12/10');
+    await expect(page.getByTestId('open-tabs-count')).toHaveText('12 of 10');
     await page.getByTestId('new-tab-btn').click();
     await expect(dialog(page)).toBeHidden();
     await expect(page.getByText('Closed 3 tabs to stay under 10 tabs.')).toBeVisible();
     await expect(barTabs(page)).toHaveCount(10);
     // The limit is stored for the user.
     await page.reload();
-    await expect(page.getByTestId('open-tabs-count')).toHaveText('10/10');
+    await expect(page.getByTestId('open-tabs-count')).toHaveText('10 of 10');
   });
 });
 

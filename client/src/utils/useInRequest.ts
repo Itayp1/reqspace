@@ -10,7 +10,7 @@ export const saveRequestAction = { label: 'Save the request', run: () => window.
 export const addMenuWanted = { on: false };
 export function openGlobalsToAdd() {
   addMenuWanted.on = true;
-  useRequestStore.getState().openEnvironmentTab('global', 'Globals (Common)');
+  useRequestStore.getState().openEnvironmentTab('global', 'Global');
   setTimeout(() => window.dispatchEvent(new Event('reqspace:add-variable-menu')), 0);
 }
 

@@ -371,7 +371,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
                       <h4 className="text-text-muted uppercase font-bold text-2xs tracking-wider truncate">{activeEnv?.name || 'No Active Environment'}</h4>
                       <button
                         onClick={() => {
-                          openEnvironmentTab(activeEnv?._id || 'global', activeEnv?.name || 'Globals (Common)');
+                          openEnvironmentTab(activeEnv?._id || 'global', activeEnv?.name || 'Global');
                           setIsQuickLookOpen(false);
                         }}
                         className="text-primary-strong dark:text-primary hover:underline text-2xs flex items-center gap-1 pointer-coarse:min-h-8 max-sm:min-h-8 px-1"
@@ -398,7 +398,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
                       <h4 className="text-text-muted uppercase font-bold text-2xs tracking-wider">Globals</h4>
                       <button
                         onClick={() => {
-                          openEnvironmentTab('global', 'Globals (Common)');
+                          openEnvironmentTab('global', 'Global');
                           setIsQuickLookOpen(false);
                         }}
                         className="text-primary-strong dark:text-primary hover:underline text-2xs flex items-center gap-1 pointer-coarse:min-h-8 max-sm:min-h-8 px-1"
