@@ -208,6 +208,14 @@ describe('EnvironmentTabEditor refresh', () => {
       await act(async () => { root.render(<EnvironmentTabEditor />); });
       expect(unload()).toBe(false);
     } finally { delete (window as any).electron; }
+    // The desktop app without its bridge (automated UI runs) is still Electron: its user agent says so.
+    await act(async () => { root.unmount(); });
+    const ua = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 reqSpace/1.14 Chrome/130 Electron/33.0.0 Safari/537.36');
+    try {
+      root = createRoot(container);
+      await act(async () => { root.render(<EnvironmentTabEditor />); });
+      expect(unload()).toBe(false);
+    } finally { ua.mockRestore(); }
     mocks.activeRequest.isDirty = false;
   });
 });

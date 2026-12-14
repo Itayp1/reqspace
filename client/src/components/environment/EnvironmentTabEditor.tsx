@@ -115,7 +115,7 @@ export function EnvironmentTabEditor() {
   // Not in the desktop app: it shows no dialog, so a cancelled unload would silently block closing or reloading.
   const isDirtyNow = !!activeRequest?.isDirty;
   useEffect(() => {
-    if (!isDirtyNow || (window as any).electron) return;
+    if (!isDirtyNow || (window as any).electron || /\bElectron\//.test(navigator.userAgent)) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
