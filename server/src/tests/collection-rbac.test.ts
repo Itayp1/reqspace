@@ -249,6 +249,15 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
       return res.body as { collectionId: string; schemaId: string };
     };
 
+    // EXPLORE-R3-WSDL-4: the WSDL tab said "Last refreshed: Never" right after the import.
+    it('a WSDL import counts as its first refresh: refreshedAt / refreshedBy are set', async () => {
+      const before = Date.now();
+      const { collectionId } = await makeWsdlCollection('http://x.test/ping.wsdl');
+      const [row] = await schemasOf(collectionId);
+      expect(row.refreshedBy).toBeTruthy();
+      expect(new Date(row.refreshedAt).getTime()).toBeGreaterThanOrEqual(before - 1000);
+    });
+
     it('round trip: the document is in the file once, the imported requests link to a new copy and validation works', async () => {
       const { collectionId, schemaId } = await makeWsdlCollection();
       const file = (await as(request(server).get(`/api/collections/${collectionId}/export?includeSecrets=true`))).body;

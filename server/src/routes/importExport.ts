@@ -275,6 +275,9 @@ router.post('/import/wsdl', validate(schemas.importWsdlSchema), requireWorkspace
     sha256: plan.sha256,
     sizeBytes: plan.sizeBytes,
     createdBy: req.user!._id,
+    // EXPLORE-R3-WSDL-4: the import fetched it now, so it is as fresh as a refresh ("Last refreshed" is not "Never").
+    refreshedAt: new Date(),
+    refreshedBy: req.user!._id,
   });
 
   let requestCount = 0;

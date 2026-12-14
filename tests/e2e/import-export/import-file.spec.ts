@@ -1949,7 +1949,8 @@ ${body}
     test('preview diffs by operation key: changed / added / removed / same, address change, edited requests (stored hash or rebuilt sample)', async () => {
       const { u, collectionId, schemaId, ids } = await setup('wsdl_refresh_preview');
       const before = await schemaRow(u, collectionId);
-      expect(before).toMatchObject({ sourceKind: 'url', refreshedAt: null });
+      expect(before).toMatchObject({ sourceKind: 'url' });
+      expect(before.refreshedAt, 'EXPLORE-R3-WSDL-4: the import is the first refresh').toBeTruthy();
       const res = await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: { ...files(refreshWsdl(V2)), sourceUrl: SRC } });
       expect(res.status(), await res.text()).toBe(200);
       const p = await res.json();
@@ -2155,14 +2156,14 @@ ${body}
       expect(missing.status()).toBe(400);
       expect((await missing.json()).missingImports).toEqual(['quote.xsd']);
       const mid = await schemaRow(u, collectionId);
-      expect(mid).toMatchObject({ sha256: before.sha256, refreshedAt: null });
+      expect(mid).toMatchObject({ sha256: before.sha256, refreshedAt: before.refreshedAt });
 
       const same = await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files(refreshWsdl()) });
       expect(same.status(), await same.text()).toBe(200);
       expect(await same.json()).toMatchObject({ same: true });
       const after = await schemaRow(u, collectionId);
       expect(after.sha256).toBe(before.sha256);
-      expect(after.refreshedAt).toBeTruthy();
+      expect(after.refreshedAt).not.toBe(before.refreshedAt);
 
       const patch = await u.ctx.patch(`/api/schemas/${schemaId}`, { data: { sourceUrl: 'https://user:pw@new.example.test/q.svc?wsdl&token=SECRET' } });
       expect(patch.status(), await patch.text()).toBe(200);
@@ -2347,7 +2348,8 @@ ${body}
       const card = page.getByTestId('collection-wsdl-sources').getByTestId('wsdl-source-card');
       await expect(card).toHaveCount(1);
       await expect(card.getByTestId('wsdl-source-url')).toContainText('no URL');
-      await expect(card.getByTestId('wsdl-source-refreshed')).toContainText('Never');
+      // EXPLORE-R3-WSDL-4: the import is the first refresh, so the card never says Never after an import.
+      await expect(card.getByTestId('wsdl-source-refreshed')).not.toContainText('Never');
       await card.getByTestId('wsdl-source-refresh').click();
       const dlg = page.getByTestId('wsdl-refresh-dialog');
       await dlg.getByTestId('wsdl-refresh-mode-paste').check();
