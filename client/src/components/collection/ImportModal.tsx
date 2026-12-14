@@ -223,6 +223,8 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
     if (!file) return;
     setWsdlText(decodeXmlBytes(await file.arrayBuffer()));
     setWsdlFileName(file.name);
+    setWsdlUrl('');
+    setWsdlFailed([]);
     setWsdlExtras([]);
     setWsdlAllowRemote(false);
     setWsdlRemoteFound([]);
@@ -242,6 +244,9 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
     [wsdlText, wsdlExtras],
   );
   // Every absolute import waiting for the user's OK: one checkbox allows all of their hosts.
+  // Files that could not be loaded: all of them for a URL import; for a document, those on other hosts (the panel
+  // below already lists its relative imports).
+  const wsdlFailedShown = wsdlText.trim() ? wsdlFailed.filter((f) => /^https?:\/\//i.test(f.location)) : wsdlFailed;
   const wsdlRemote = useMemo(
     () => Array.from(new Set([...(wsdlText.trim() ? wsdlPlan?.remote ?? [] : []), ...wsdlRemoteFound])),
     [wsdlText, wsdlPlan, wsdlRemoteFound],
@@ -675,18 +680,22 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                 spellCheck={false}
                 className={`w-full ${inputClass}`}
                 value={wsdlUrl}
-                onChange={(e) => { setWsdlUrl(e.target.value); setWsdlFailed([]); setWsdlRemoteFound([]); setWsdlAllowRemote(false); }}
+                onChange={(e) => {
+                  // One source at a time (EXPLORE-R2-WSDL): a typed URL replaces a chosen or pasted document.
+                  if (e.target.value && wsdlText) { setWsdlText(''); setWsdlFileName(''); setWsdlExtras([]); }
+                  setWsdlUrl(e.target.value); setWsdlFailed([]); setWsdlRemoteFound([]); setWsdlAllowRemote(false);
+                }}
                 placeholder='http://www.dneonline.com/calculator.asmx?wsdl'
               />
-              {!wsdlText.trim() && wsdlFailed.length > 0 && (
+              {wsdlFailedShown.length > 0 && (
                 <div data-testid="import-wsdl-failed" className="mt-3 bg-warning-subtle border border-warning/40 rounded p-3 text-xs">
                   <h4 className="flex items-center gap-1.5 font-semibold text-text">
                     <TriangleAlert className="w-3.5 h-3.5 text-warning" aria-hidden="true" />
-                    {wsdlFailed.length === 1 ? '1 imported file could not be loaded' : `${wsdlFailed.length} imported files could not be loaded`}
+                    {wsdlFailedShown.length === 1 ? '1 imported file could not be loaded' : `${wsdlFailedShown.length} imported files could not be loaded`}
                   </h4>
                   <p className="text-text-muted mt-1">Add each one as a file (matched by file name), then import again.</p>
                   <ul className="mt-2 space-y-1">
-                    {wsdlFailed.map((f) => {
+                    {wsdlFailedShown.map((f) => {
                       const added = wsdlExtras.some((e) => e.name.toLowerCase() === (f.location.split(/[?#]/)[0].split('/').pop() || '').toLowerCase());
                       return (
                         <li key={f.location} data-testid="import-wsdl-missing-item" className="flex items-center justify-between gap-2">
@@ -715,7 +724,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                 spellCheck={false}
                 className={`h-24 resize-none ${inputClass}`}
                 value={wsdlText}
-                onChange={(e) => { setWsdlText(e.target.value); setWsdlRemoteFound([]); }}
+                onChange={(e) => { setWsdlText(e.target.value); setWsdlRemoteFound([]); if (e.target.value) setWsdlUrl(''); }}
                 placeholder="<definitions ...>"
               />
               {wsdlRemote.length > 0 && (

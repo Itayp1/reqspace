@@ -1247,6 +1247,29 @@ ${body}
       await expectToast(page, 'success', 'Imported “Deep”');
     });
 
+    // EXPLORE-R2-WSDL: an uploaded WSDL whose import on another host could not be fetched said "Add that file below"
+    // with nothing below; and a URL typed next to a chosen file was silently ignored.
+    test('an uploaded WSDL whose import on another host fails lists it with Add files; adding it imports', async ({ page }) => {
+      await serve(page, {});
+      await openWsdl(page, 'wsdl_remote_fail');
+      await page.getByTestId('import-wsdl-file').setInputFiles({ name: 'main.wsdl', mimeType: 'text/xml', buffer: Buffer.from(dwsdl({ types: IMPORT_A('https://deep.example.test/x/c.xsd') })) });
+      await allowOtherHosts(page);
+      const failedBox = page.getByTestId('import-wsdl-failed');
+      await expect(failedBox).toContainText('https://deep.example.test/x/c.xsd');
+      await page.getByTestId('import-wsdl-add-files').setInputFiles([{ name: 'c.xsd', mimeType: 'text/xml', buffer: Buffer.from(C_XSD) }]);
+      await expect(page.getByTestId('import-wsdl-missing-item').filter({ hasText: 'Added' })).toHaveCount(1);
+    });
+
+    test('the WSDL comes from one place: typing a URL clears a chosen file, choosing a file clears the URL', async ({ page }) => {
+      await openWsdl(page, 'wsdl_one_source');
+      await page.getByTestId('import-wsdl-file').setInputFiles({ name: 'main.wsdl', mimeType: 'text/xml', buffer: Buffer.from(dwsdl()) });
+      await expect(page.getByTestId('import-wsdl-text')).not.toHaveValue('');
+      await page.getByTestId('import-wsdl-input').fill('https://deep.example.test/svc/main.wsdl?wsdl');
+      await expect(page.getByTestId('import-wsdl-text')).toHaveValue('');
+      await page.getByTestId('import-wsdl-file').setInputFiles({ name: 'main.wsdl', mimeType: 'text/xml', buffer: Buffer.from(dwsdl()) });
+      await expect(page.getByTestId('import-wsdl-input')).toHaveValue('');
+    });
+
     // WSDL-UTF16: files saved as UTF-16 (BOM FF FE) were decoded as UTF-8, so they were not XML at all.
     test('UTF-16 files import: by URL (deep XSD) and by upload (WSDL and an added XSD)', async ({ page }) => {
       await serve(page, { ...DEEP_SITE, 'https://deep.example.test/svc/common/c.xsd': utf16(C_XSD) as unknown as string });
