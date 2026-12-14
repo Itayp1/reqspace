@@ -1367,6 +1367,22 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect(await restores('owner')).toHaveLength(2);
     });
 
+    it('R5-RESTORE-DUP-NAME restoring next to a same-named request or collection adds "(restored)"', async () => {
+      const col = await SqlCollection.create({ workspaceId: ws.id, name: `Dup ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id } as any);
+      const r = await SqlRequest.create({ collectionId: col.id, name: 'Same', method: 'GET', url: 'http://x.test/s', createdBy: U.owner.id });
+      await as('owner').del(`/api/requests/${r.id}`).expect(200);
+      await SqlRequest.create({ collectionId: col.id, name: 'Same', method: 'GET', url: 'http://x.test/s', createdBy: U.owner.id });
+      const entry = (await TrashRepository.list(ws.id)).find((e: any) => e.itemId === r.id)!;
+      await as('owner').post(`/api/workspaces/${ws.id}/trash/${entry._id}/restore`, {}).expect(200);
+      expect((await SqlRequest.findByPk(r.id))!.name).toBe('Same (restored)');
+      // A name with no twin is kept.
+      const solo = await SqlRequest.create({ collectionId: col.id, name: 'Solo', method: 'GET', url: 'http://x.test/s', createdBy: U.owner.id });
+      await as('owner').del(`/api/requests/${solo.id}`).expect(200);
+      const e2 = (await TrashRepository.list(ws.id)).find((e: any) => e.itemId === solo.id)!;
+      await as('owner').post(`/api/workspaces/${ws.id}/trash/${e2._id}/restore`, {}).expect(200);
+      expect((await SqlRequest.findByPk(solo.id))!.name).toBe('Solo');
+    });
+
     it('ACTIVITY-OLD-RESTORE an old restore of a request or folder (no collectionId logged) is shown only to people who can open its collection', async () => {
       const { SqlFolder } = await import('../db/sql-models');
       const { logAudit } = await import('../repositories/AuditLogRepository');

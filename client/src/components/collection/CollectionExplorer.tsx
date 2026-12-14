@@ -284,6 +284,13 @@ const pasteItems = (collectionId: string, folderId: string | null, here = '') =>
 
 // What is being dragged in the tree (dragover events cannot read the drag data).
 let dragged: { type: 'request' | 'folder'; id: string; name: string } | null = null;
+// R5-DRAG-OPENS-TAB: the mouse-up that ends a drag can still reach a row as a click (the moved row re-renders under
+// the pointer). A click this soon after a drag ends is not a request to open anything.
+let lastDragEnd = 0;
+if (typeof window !== 'undefined') {
+  for (const ev of ['dragend', 'drop']) window.addEventListener(ev, () => { lastDragEnd = Date.now(); }, true);
+}
+const justDragged = () => Date.now() - lastDragEnd < 500;
 // A cancelled drag (Escape, drop outside) sends no dragleave to the hovered row: clear its highlight when any drag ends.
 const useClearOnDragEnd = (active: boolean, clear: () => void) => {
   useEffect(() => {
@@ -438,6 +445,7 @@ const RequestNodeImpl = ({
   const handleClick = async (e?: React.MouseEvent) => {
     if (isRenaming) return;
     e?.stopPropagation();
+    if (justDragged()) return;
     await openTreeRequest(request, navigate);
   };
 

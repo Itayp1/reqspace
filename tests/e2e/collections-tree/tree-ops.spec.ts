@@ -198,6 +198,29 @@ test('[QA-44] drag request onto sibling reorders and persists', async ({ page })
   }).toPass();
 });
 
+// R5-FOLDER-PLUS / R5-DRAG-OPENS-TAB
+test('the folder "+" focuses the new-request name; a drag-and-drop move does not open a tab', async ({ page }) => {
+  await registerUser(page, 'r5plus');
+  const wsList = await (await page.request.get('/api/workspaces')).json();
+  const ws = (Array.isArray(wsList) ? wsList : wsList.workspaces).find((w: any) => w.isPersonal);
+  const col = await (await page.request.post(`/api/workspaces/${ws.id ?? ws._id}/collections`, { data: { name: 'R5 Col' } })).json();
+  const cid = col.id ?? col._id;
+  await page.request.post(`/api/collections/${cid}/folders`, { data: { name: 'R5 Folder' } });
+  await page.request.post(`/api/collections/${cid}/requests`, { data: { name: 'R5 Open', method: 'GET', url: 'https://mock.test/a' } });
+  await page.request.post(`/api/collections/${cid}/requests`, { data: { name: 'R5 Moved', method: 'GET', url: 'https://mock.test/b' } });
+  await page.reload();
+  await page.getByTestId('node-R5 Col').click();
+  await expect(page.getByTestId('node-R5 Moved')).toBeVisible();
+  // Drag: no tab opens for the moved request.
+  await page.getByTestId('node-R5 Moved').dragTo(page.getByTestId('node-R5 Folder'));
+  await expect(page.getByTestId('node-R5 Moved')).toBeVisible();
+  await expect(page.locator('[data-testid^="tab-"]').filter({ hasText: 'R5 Moved' })).toHaveCount(0);
+  // Folder "+" while another request is open: the name input has focus, typing does not reach the editor.
+  await treeNode(page, 'R5 Open').click();
+  await startNewRequest(page, 'R5 Folder');
+  await expect(page.getByTestId('prompt-input')).toBeFocused();
+});
+
 test.describe('Tree tabs, filter and duplicate (UI)', () => {
   test.use({ allowFpErrors: [/Network Error/] });
 
