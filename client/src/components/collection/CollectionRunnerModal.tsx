@@ -109,6 +109,10 @@ function RunRowDetails({ result }: { result: RunResult }) {
   );
 }
 
+/** The last finished run per collection, kept until the page reloads so closing and reopening the runner shows it again. */
+interface SavedRun { results: RunResult[]; stopped: boolean; rerunRows: number[] | null; last: { runList: ApiRequest[]; data: Record<string, any>[]; envId: string } | null }
+const savedRuns = new Map<string, SavedRun>();
+
 interface CollectionRunnerModalProps {
   collectionId: string;
   collectionName: string;
@@ -160,7 +164,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   // several ticks, and it needs to see a Stop click immediately on its next
   // iteration check rather than waiting for a re-render to read fresh state.
   const stopRequestedRef = useRef(false);
-  const [results, setResults] = useState<RunResult[]>([]);
+  const [results, setResults] = useState<RunResult[]>(() => savedRuns.get(collectionId)?.results ?? []);
   const [delayText, setDelayText] = useState('0');
   const [iterationsText, setIterationsText] = useState('1');
   const [bail, setBail] = useState(false); // Stop on first failure
@@ -266,12 +270,18 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   };
 
   // What the last run used, so Rerun failed runs those rows the same way (requests, data rows, environment).
-  const lastRunRef = useRef<{ runList: ApiRequest[]; data: Record<string, any>[]; envId: string } | null>(null);
+  const lastRunRef = useRef<{ runList: ApiRequest[]; data: Record<string, any>[]; envId: string } | null>(savedRuns.get(collectionId)?.last ?? null);
   const [currentRow, setCurrentRow] = useState(-1);
   // The last full run ended early (Stop, Stop on first failure): rows without a result never ran, also during a rerun.
-  const [stopped, setStopped] = useState(false);
+  const [stopped, setStopped] = useState(() => savedRuns.get(collectionId)?.stopped ?? false);
   // The rows the last Rerun failed took, for its summary line.
-  const [rerunRows, setRerunRows] = useState<number[] | null>(null);
+  const [rerunRows, setRerunRows] = useState<number[] | null>(() => savedRuns.get(collectionId)?.rerunRows ?? null);
+  // Keep the finished run for when the runner is opened again.
+  useEffect(() => {
+    if (isRunning) return;
+    if (results.length) savedRuns.set(collectionId, { results, stopped, rerunRows, last: lastRunRef.current });
+    else savedRuns.delete(collectionId);
+  }, [isRunning, results, stopped, rerunRows, collectionId]);
   const [openRow, setOpenRow] = useState<number | null>(null); // the result row whose details are open
 
   interface RunCtx { collection: any; folders: Folder[]; localVariables: Map<string, string>; abortController: AbortController }

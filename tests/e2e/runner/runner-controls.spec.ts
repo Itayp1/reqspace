@@ -379,6 +379,20 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await expect(page.getByTestId('collection-runner-summary')).toHaveText('Reran 1 failed: 1 passed, 0 failed');
     });
 
+    test('[R5-RUN-RESULTS-CLOSE] closing and reopening the runner keeps the last results and Rerun failed', async ({ page }) => {
+      const u = await newUser('r5close');
+      await mkCollection(u.ctx, u.wsId, 'RunCol', [{ name: 'Gone', url: 'http://runner-test.local/gone' }]);
+      await page.route('http://runner-test.local/*', (r) => r.fulfill({ status: 500, body: 'no' }));
+      await loginAndOpenRunner(page, u.email, 'RunCol');
+      await page.getByTestId('collection-runner-run-btn').click();
+      await expect(page.getByTestId('collection-runner-rerun-failed-btn')).toBeVisible();
+      await page.getByRole('button', { name: 'Close' }).click();
+      await expect(page.getByTestId('collection-runner-modal')).toHaveCount(0);
+      await openRunner(page, 'RunCol');
+      await expect(page.getByTestId('collection-runner-rerun-failed-btn')).toBeVisible();
+      await expect(page.getByText('Gone')).toBeVisible();
+    });
+
     test('[R4-RERUN-PENDING] after a stop, Rerun failed keeps "Not run (stopped)" on the rows that never ran and says what happened', async ({ page }) => {
       const u = await newUser('rerunstop');
       await mkCollection(u.ctx, u.wsId, 'RunCol', [

@@ -96,7 +96,7 @@ export function toHeaderSafeValue(value: string): string {
 }
 
 /** What a plain browser fetch() cannot honor for this request - shown to the user instead of failing silently. */
-export function getBrowserTransportWarnings(req: Pick<TransportRequest, 'headers' | 'verifySsl' | 'url' | 'localProxy'>): string[] {
+export function getBrowserTransportWarnings(req: Pick<TransportRequest, 'headers' | 'verifySsl' | 'localProxy'> & { url?: string }): string[] {
   const warnings: string[] = [];
   const dropped = Object.keys(req.headers || {}).filter((k) => FORBIDDEN_HEADERS.has(k.toLowerCase()) || /^(sec-|proxy-)/i.test(k));
   if (dropped.length) {
