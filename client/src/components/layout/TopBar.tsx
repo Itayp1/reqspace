@@ -231,6 +231,18 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
         >
           {menuOpen ? <X className="w-5 h-5" aria-hidden="true" /> : <Menu className="w-5 h-5" aria-hidden="true" />}
         </button>
+        {/* 768 to 999 px: the sidebar is an overlay, so this button shows it. */}
+        <button
+          onClick={onMenu}
+          data-testid="sidebar-open"
+          className="hidden md:flex min-[1000px]:hidden mr-auto p-1.5 hover:bg-border rounded text-text-muted hover:text-text shrink-0 items-center justify-center min-w-10 min-h-10"
+          aria-label="Show sidebar"
+          title="Show sidebar"
+          aria-expanded={menuOpen}
+          aria-controls="sidebar-nav"
+        >
+          <Menu className="w-5 h-5" aria-hidden="true" />
+        </button>
 
         {isGuest && (
           <div className="flex items-center gap-2 shrink-0">

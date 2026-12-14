@@ -775,7 +775,7 @@ export function UrlBar() {
           <nav aria-label="Breadcrumb" data-testid="request-breadcrumb" className="min-w-0">
             <ol className="flex items-center gap-1.5 min-w-0 text-sm text-text-muted">
               {crumbs.map((c, i) => (
-                <li key={c.id} className="flex items-center gap-1.5 min-w-0">
+                <li key={c.id} className={`flex items-center gap-1.5 min-w-0 ${c.kind === 'collection' ? 'md:max-[999px]:hidden' : ''}`}>
                   <button type="button" dir="auto" onClick={() => revealCrumb(i)} title={`Show ${c.name} in the tree`} className="truncate text-left max-w-[10rem] hover:text-text hover:underline rounded focus-visible:ring-1 focus-visible:ring-primary">{c.name}</button>
                   <span aria-hidden="true">/</span>
                 </li>

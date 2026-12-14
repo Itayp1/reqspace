@@ -14,6 +14,24 @@ test.describe('App shell', () => {
     await expect(page.getByTestId('workspace-select')).toBeVisible();
   });
 
+  test('[UX6-5] at 900 px the sidebar is an overlay opened by Show sidebar; at 1280 px it stays inline', async ({ page }) => {
+    await registerUser(page, 'shell_narrow');
+    await page.getByTestId('new-collection-btn').click();
+    await page.getByTestId('prompt-input').fill('Narrow Col');
+    await page.getByTestId('prompt-input').press('Enter');
+    await page.setViewportSize({ width: 900, height: 800 });
+    await expect(page.getByTestId('app')).toHaveClass(/narrow/);
+    await expect(page.getByTestId('sidebar-open')).toBeVisible();
+    await expect(page.getByTestId('sidebar')).not.toBeInViewport();
+    await page.getByTestId('sidebar-open').click();
+    await expect(page.getByTestId('app')).toHaveClass(/drawer/);
+    await expect(page.getByTestId('sidebar')).toBeInViewport();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(page.getByTestId('app')).not.toHaveClass(/narrow/);
+    await expect(page.getByTestId('sidebar-open')).toBeHidden();
+    await expect(page.getByTestId('sidebar')).toBeInViewport();
+  });
+
   test('[UI-P1-4] sidebar tab strip never overflows and the tree starts high (1280 and 1440)', async ({ page }) => {
     await registerUser(page, 'shell_tabs');
     await page.getByTestId('new-collection-btn').click();
