@@ -1,4 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import api from '../api/axios';
+import { useFileStore } from './fileStore';
 import { uniqueName } from './collectionStore';
 import { useEnvironmentStore } from './environmentStore';
 import { hasChosenEnvironment, chooseEnvironment } from '../utils/collectionEnvironments';
@@ -22,5 +24,18 @@ describe('R5-ENV-DELETED-ACTIVE', () => {
     useEnvironmentStore.getState().applyEnvironmentDeleted('e1');
     expect(useEnvironmentStore.getState().activeEnvironmentId).toBeNull();
     expect(hasChosenEnvironment('ws-d')).toBe(false);
+  });
+});
+
+describe('R5-ENV-LIMITED-FILES-403', () => {
+  it('a limited member never asks for the workspace file limits', async () => {
+    const get = vi.spyOn(api, 'get').mockResolvedValue({ data: {} } as any);
+    useAuthStore.setState({ activeWorkspace: { _id: 'ws-l', myRole: 'limited' } as any });
+    await useFileStore.getState().loadLimits();
+    expect(get).not.toHaveBeenCalled();
+    useAuthStore.setState({ activeWorkspace: { _id: 'ws-l', myRole: 'editor' } as any });
+    await useFileStore.getState().loadLimits();
+    expect(get).toHaveBeenCalledTimes(1);
+    get.mockRestore();
   });
 });
