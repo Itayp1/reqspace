@@ -89,7 +89,7 @@ describe('SaveRequestModal autoselect', () => {
     mocks.post.mockReset();
   });
 
-  it('enables submit for the only collection without clicking it and posts the request', async () => {
+  it('preselects nothing for an unsaved request, even with one collection; choosing it enables submit and posts (EXPLORE-R3-SAVEPICK)', async () => {
     mocks.post.mockResolvedValue({
       data: {
         _id: 'req-1',
@@ -111,6 +111,10 @@ describe('SaveRequestModal autoselect', () => {
 
     const submit = document.body.querySelector('[data-testid="save-req-submit-btn"]') as HTMLButtonElement | null;
     expect(submit).toBeTruthy();
+    expect(submit!.disabled).toBe(true);
+    await act(async () => {
+      Array.from(document.body.querySelectorAll('button')).find(el => el.textContent === 'Only Collection')!.click();
+    });
     expect(submit!.disabled).toBe(false);
 
     await act(async () => {

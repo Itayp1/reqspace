@@ -109,6 +109,9 @@ describe('SaveRequestModal expand', () => {
       root.render(<SaveRequestModal onClose={() => {}} />);
     });
 
+    await act(async () => {
+      Array.from(document.body.querySelectorAll('button')).find(el => el.textContent === 'Collection One')!.click();
+    });
     const submit = document.body.querySelector('[data-testid="save-req-submit-btn"]') as HTMLButtonElement | null;
     expect(submit).toBeTruthy();
     expect(submit!.disabled).toBe(false);
