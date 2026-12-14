@@ -141,7 +141,7 @@ test.describe('undefined variable', () => {
   test('QA-109: the response pane names the undefined variable', async ({ page }) => {
     await scene(page, { url: '{{nohost}}/get' });
     await page.getByTestId('request-send-btn').click();
-    await page.getByRole('button', { name: 'Run Anyway' }).click();
+    await page.getByRole('button', { name: 'Send without it' }).click();
     await expect(page.getByTestId('response-status')).toHaveText('Network Error');
     await expect(page.getByTestId('network-error')).toContainText('nohost');
     await expect(page.getByTestId('network-error')).toContainText('not defined');

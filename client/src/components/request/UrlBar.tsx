@@ -1023,6 +1023,7 @@ export function UrlBar() {
           missing={missing}
           used={usedNames.current}
           collectionId={activeRequest.collectionId || ''}
+          requestName={activeRequest.name}
           onCreated={() => { setMissing(null); doSend(); }}
           onRunAnyway={() => { missing.forEach(m => IGNORED_MISSING.add(m.name)); setMissing(null); doSend(); }}
           onCancel={() => setMissing(null)}

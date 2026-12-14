@@ -1168,7 +1168,7 @@ test.describe('Theme follows the system and the editor', () => {
     for (let i = 0; i < 2; i++) {
       const saved = page.waitForResponse(r => /\/history$/.test(r.url()) && r.request().method() === 'POST');
       await page.getByTestId('request-send-btn').click();
-      await page.getByRole('button', { name: 'Run Anyway' }).click({ timeout: 1500 }).catch(() => {});
+      await page.getByRole('button', { name: 'Send without it' }).click({ timeout: 1500 }).catch(() => {});
       await saved;
     }
     await page.getByTestId('close-tab-btn').first().click();

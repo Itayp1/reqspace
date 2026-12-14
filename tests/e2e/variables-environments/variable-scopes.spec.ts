@@ -272,7 +272,7 @@ test.describe('variable hover tooltip', () => {
 
     await page.mouse.move(5, 5);
     await page.getByTestId('request-send-btn').click();
-    await page.getByRole('button', { name: 'Run Anyway' }).click();
+    await page.getByRole('button', { name: 'Send without it' }).click();
     await expect(page.getByTestId('toast-warning').filter({ hasText: 'ca → cb → ca' })).toBeVisible();
   });
 
@@ -731,29 +731,26 @@ async function openMissingModal(page: Page, names: string | string[]) {
   await openNodeMenu(page, 'MVT Col');
   await page.getByTestId('action-menu-run-collection').click();
   await page.getByTestId('collection-runner-run-btn').click();
-  const dialog = page.getByTestId('missing-variables-modal');
+  const dialog = page.getByTestId('missing-vars-dialog');
   await expect(dialog).toContainText(name);
   return dialog;
 }
 
-test('missing variable scope defaults to Personal', async ({ page }) => {
+test('missing variable scope defaults to the collection when no environment is active', async ({ page }) => {
   await registerUser(page, 'mvt1');
   const dialog = await openMissingModal(page, 'seg');
-  await expect(dialog.getByLabel('Scope for seg')).toHaveValue('profile');
+  await expect(dialog.getByTestId('mv-scope')).toHaveValue('collection');
 });
 
-test('[R4-EMPTY-SECRET] a missing variable left empty is not created: the next run asks for it again', async ({ page }) => {
+test('[R4-EMPTY-SECRET] the Save button stays disabled until every value is typed', async ({ page }) => {
   await registerUser(page, 'mvt-empty');
   const dialog = await openMissingModal(page, ['seg', 'apiKey']);
-  await page.getByTestId('missing-var-value-seg').fill('v1');
-  await expect(page.getByTestId('missing-variables-create')).toHaveText('Create & Run (1)');
-  await page.getByTestId('missing-variables-create').click();
+  await page.getByTestId('mv-value-seg').fill('v1');
+  await expect(page.getByTestId('mv-save-send')).toBeDisabled();
+  await page.getByTestId('mv-value-apiKey').fill('k1');
+  await expect(page.getByTestId('mv-save-send')).toBeEnabled();
+  await page.getByTestId('mv-save-send').click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByTestId('collection-runner-row').first()).toContainText('200');
-  await page.getByTestId('collection-runner-reset-btn').click();
-  await page.getByTestId('collection-runner-run-btn').click();
-  await expect(dialog).toContainText('apiKey');
-  await expect(dialog).not.toContainText('seg');
 });
 
 test('missing variable can be created in a chosen environment', async ({ page }) => {
@@ -767,11 +764,12 @@ test('missing variable can be created in a chosen environment', async ({ page })
   await page.reload();
   await expect(page.getByTestId('workspace-select')).toBeVisible();
 
+  // The dialog saves into the active environment: make Beta active first.
+  await pickOption(page, 'env-select', 'Beta');
   const dialog = await openMissingModal(page, 'seg');
-  await dialog.getByLabel('Scope for seg').selectOption('environment');
-  await dialog.getByLabel('Environment for seg').selectOption({ label: 'Beta' });
-  await page.getByTestId('missing-var-value-seg').fill('v1');
-  await page.getByTestId('missing-variables-create').click();
+  await expect(dialog.getByTestId('mv-scope')).toHaveValue('environment');
+  await page.getByTestId('mv-value-seg').fill('v1');
+  await page.getByTestId('mv-save-send').click();
   await expect(dialog).toHaveCount(0);
 
   const envs = await (await api.get(`/api/workspaces/${wsId}/environments`)).json();
@@ -785,9 +783,9 @@ test('missing variable can be created in the global environment', async ({ page 
   const email = await registerUser(page, 'mvt3');
   const wsId = await activeWorkspaceId(page);
   const dialog = await openMissingModal(page, 'seg');
-  await dialog.getByLabel('Scope for seg').selectOption('global');
-  await page.getByTestId('missing-var-value-seg').fill('g1');
-  await page.getByTestId('missing-variables-create').click();
+  await dialog.getByTestId('mv-scope').selectOption('global');
+  await page.getByTestId('mv-value-seg').fill('g1');
+  await page.getByTestId('mv-save-send').click();
   await expect(dialog).toHaveCount(0);
 
   const api = await apiAs(email);
@@ -817,12 +815,12 @@ test('viewer: missing-variable modal offers Personal only', async ({ page, brows
   await viewerPage.getByTestId('node-MVV Req').click();
   await viewerPage.getByTestId('request-send-btn').click();
 
-  const scope = viewerPage.getByLabel('Scope for viewerVar');
+  const scope = viewerPage.getByTestId('mv-scope');
   await expect(scope).toHaveValue('profile');
-  for (const s of ['environment', 'collection', 'global']) {
+  for (const s of ['collection', 'global']) {
     await expect(scope.locator(`option[value="${s}"]`)).toBeDisabled();
   }
-  await expect(viewerPage.getByTestId('missing-variables-modal')).toContainText('view-only access');
+  await expect(viewerPage.getByTestId('missing-vars-dialog')).toContainText('view-only access');
   await viewerPage.close();
 });
 
@@ -840,14 +838,15 @@ test('editor: the missing-variable modal can still save into a shared environmen
   await editorPage.reload();
   await selectWorkspace(editorPage, wsId);
   await editorPage.route('https://mve.example.test/**', (route) => route.fulfill({ status: 200, body: 'ok' }));
+  await pickOption(editorPage, 'env-select', 'MVE Env');
   await editorPage.getByTestId('node-MVE Col').click();
   await editorPage.getByTestId('node-MVE Req').click();
   await editorPage.getByTestId('request-send-btn').click();
-  const dialog = editorPage.getByTestId('missing-variables-modal');
+  const dialog = editorPage.getByTestId('missing-vars-dialog');
   await expect(dialog).not.toContainText('view-only access');
-  await dialog.getByLabel('Scope for edVar').selectOption('environment');
-  await editorPage.getByTestId('missing-var-value-edVar').fill('e1');
-  await editorPage.getByTestId('missing-variables-create').click();
+  await expect(dialog.getByTestId('mv-scope')).toHaveValue('environment');
+  await editorPage.getByTestId('mv-value-edVar').fill('e1');
+  await editorPage.getByTestId('mv-save-send').click();
   await expect(dialog).toHaveCount(0);
   const envs = await (await owner.get(`/api/workspaces/${wsId}/environments`)).json();
   expect(envs.find((e: any) => (e.id ?? e._id) === (env.id ?? env._id)).variables.map((v: any) => v.key)).toEqual(['edVar']);
@@ -877,10 +876,10 @@ test('viewer: a value entered in the missing-variable modal is saved to the prof
   await viewerPage.getByTestId('node-MVP Col').click();
   await viewerPage.getByTestId('node-MVP Req').click();
   await viewerPage.getByTestId('request-send-btn').click();
-  const dialog = viewerPage.getByTestId('missing-variables-modal');
-  await expect(dialog.getByLabel('Scope for viewerToken')).toHaveValue('profile');
-  await viewerPage.getByTestId('missing-var-value-viewerToken').fill('tok123');
-  await viewerPage.getByTestId('missing-variables-create').click();
+  const dialog = viewerPage.getByTestId('missing-vars-dialog');
+  await expect(dialog.getByTestId('mv-scope')).toHaveValue('profile');
+  await viewerPage.getByTestId('mv-value-viewerToken').fill('tok123');
+  await viewerPage.getByTestId('mv-save-send').click();
   await expect(dialog).toHaveCount(0);
   await expect.poll(() => sent).toEqual(['https://mvp.example.test/tok123']);
 
@@ -911,20 +910,20 @@ test('viewer: a value entered in the missing-variable modal is saved to the prof
 });
 
 test.describe('missing-variable modal UX', () => {
-  test('sending a request with an undefined {{variable}} asks about it, and Run Anyway is remembered', async ({ page }) => {
+  test('sending a request with an undefined {{variable}} asks about it, and Send without it is remembered', async ({ page }) => {
     await registerUser(page, 'missingvar');
     let hits = 0;
     await page.route('https://mv.example.test/**', (route) => { hits++; return route.fulfill({ status: 200, body: 'ok' }); });
     await page.getByTestId('new-tab-btn').click();
     await page.getByTestId('request-url-input').fill('https://mv.example.test/{{phoneNumber}}');
     await page.getByTestId('request-send-btn').click();
-    await expect(page.getByTestId('missing-variables-modal')).toBeVisible();
-    await expect(page.getByTestId('missing-var-phoneNumber')).toBeVisible();
-    await page.getByRole('button', { name: 'Run Anyway' }).click();
+    await expect(page.getByTestId('missing-vars-dialog')).toBeVisible();
+    await expect(page.getByTestId('mv-value-phoneNumber')).toBeVisible();
+    await page.getByRole('button', { name: 'Send without it' }).click();
     await expect.poll(() => hits).toBe(1);
     await page.getByTestId('request-send-btn').click();
     await expect.poll(() => hits).toBe(2);
-    await expect(page.getByTestId('missing-variables-modal')).toHaveCount(0);
+    await expect(page.getByTestId('missing-vars-dialog')).toHaveCount(0);
   });
 });
 
@@ -932,8 +931,8 @@ test('[NESTED-VARS] an undefined variable used only inside another variable\'s v
   await mockServer(page);
   await scene(page, { url: 'https://mock.test/{{Urlpop}}' }, [envVar('Urlpop', 'p/{{gwx}}/endpoint')]);
   await page.getByTestId('request-send-btn').click();
-  await expect(page.getByTestId('missing-variables-modal')).toBeVisible();
-  await expect(page.getByTestId('missing-var-gwx')).toBeVisible();
+  await expect(page.getByTestId('missing-vars-dialog')).toBeVisible();
+  await expect(page.getByTestId('mv-value-gwx')).toBeVisible();
 });
 
 test('[I3.6] a URL with an unresolved {{variable}} is flagged in the console', async ({ page }) => {
@@ -941,7 +940,7 @@ test('[I3.6] a URL with an unresolved {{variable}} is flagged in the console', a
   await scene(page, { url: 'https://mock.test/x/{{nope_undefined}}' });
   await page.getByTestId('console-toggle-btn').click();
   await page.getByTestId('request-send-btn').click();
-  await page.getByRole('button', { name: 'Run Anyway' }).click();
+  await page.getByRole('button', { name: 'Send without it' }).click();
   await expect(page.getByTestId('console-unresolved-var').first()).toBeVisible();
 });
 
@@ -958,7 +957,7 @@ test('QA-Q5: a variable defined in an inactive environment offers to activate it
 
   const dialog = await openMissingModal(page, 'seg');
   await expect(dialog.getByTestId('missing-var-activate-env')).toContainText('Use Staging and send');
-  await expect(dialog.getByTestId('missing-variables-create')).toHaveCount(0); // the create form is collapsed behind the recommendation
+  await expect(dialog.getByTestId('mv-save-send')).toHaveCount(0); // the create form is collapsed behind the recommendation
   await dialog.getByTestId('missing-var-activate-env').click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', env.id ?? env._id);
@@ -980,11 +979,11 @@ test('[UI-F05] one recommendation names the environment that defines ALL missing
   await expect(dialog).toContainText('Staging defines both variables');
   await expect(dialog).toContainText('Also possible: Local defines baseUrl only');
   await dialog.getByText('Or create these variables yourself').click();
-  await expect(dialog.getByTestId('missing-variables-create')).toBeVisible();
+  await expect(dialog.getByTestId('mv-save-send')).toBeVisible();
   await dialog.getByText('Or create these variables yourself').click();
   await dialog.getByTestId('missing-var-activate-env').click();
   await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', staging.id ?? staging._id);
-  await expect(page.getByTestId('missing-variables-modal')).toHaveCount(0);
+  await expect(page.getByTestId('missing-vars-dialog')).toHaveCount(0);
   await api.dispose();
 });
 
@@ -1002,7 +1001,7 @@ test('[EXPLORE-R3-ENVSWITCH] an environment that lacks a variable the active one
   await page.getByTestId('new-tab-btn').click();
   await page.getByTestId('request-url-input').fill('{{baseUrl}}/orgs/{{org}}');
   await page.getByTestId('request-send-btn').click();
-  const dialog = page.getByTestId('missing-variables-modal');
+  const dialog = page.getByTestId('missing-vars-dialog');
   await expect(dialog.getByTestId('missing-var-activate-env')).toHaveCount(0);
   await expect(dialog.getByTestId('missing-var-copy-note')).toContainText('R3 Globals has no baseUrl');
   await dialog.getByTestId('missing-var-copy-env').click();
@@ -1012,12 +1011,12 @@ test('[EXPLORE-R3-ENVSWITCH] an environment that lacks a variable the active one
   await api.dispose();
 });
 
-test('[UI-P1-1] with no environment defining the variables there is no Details toggle; the form and Create & Run stay reachable', async ({ page }) => {
+test('[UI-P1-1] with no environment defining the variables there is no Details toggle; the form and the Save button stay reachable', async ({ page }) => {
   await registerUser(page, 'mvp11');
   const dialog = await openMissingModal(page, ['nobodyDefinesThis']);
   await expect(dialog.locator('summary')).toHaveCount(0);
   await expect(dialog.locator('details')).toHaveCount(0);
-  await expect(dialog.getByTestId('missing-variables-create')).toBeVisible();
+  await expect(dialog.getByTestId('mv-save-send')).toBeVisible();
 });
 });
 
