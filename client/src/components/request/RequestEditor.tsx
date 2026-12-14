@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
 import api from '../../api/axios';
 import { useCollectionStore, useLoadedTree } from '../../store/collectionStore';
 import { useFindReplace, useCanBulkEdit, type FrOpen } from '../collection/FindReplaceDialog';
@@ -207,14 +207,18 @@ export function RequestEditor() {
   const descMode: DescriptionMode = requestDescriptionMode.get(descKey) ?? (hasDescription ? 'preview' : 'write');
   if (activeTab === 'Description' && descKey && !requestDescriptionMode.has(descKey)) requestDescriptionMode.set(descKey, descMode);
 
-  const tabBadge = (tab: TabType): string | null => {
+  // A small outlined-free grey dot marks a tab that has content (not the unsaved marker, which is warning-coloured).
+  const contentDot = (label = 'Has content') => (
+    <span role="img" aria-label={label} title={label} className="inline-block w-1.5 h-1.5 rounded-full bg-text-muted align-middle" />
+  );
+  const tabBadge = (tab: TabType): ReactNode => {
     if (tab === 'Params' && activeParamCount > 0) return String(activeParamCount);
     if (tab === 'Headers' && activeHeaderCount > 0) return String(activeHeaderCount);
-    if (tab === 'Authorization' && hasAuth) return '●';
-    if (tab === 'Body' && hasBody) return '●';
-    if (tab === 'Pre-request Script' && hasPreScript) return '●';
-    if (tab === 'Tests' && hasTests) return '●';
-    if (tab === 'Description' && hasDescription) return '●';
+    if (tab === 'Authorization' && hasAuth) return contentDot(activeRequest.auth?.type === 'inherit' ? 'Inherited from parent' : 'Has content');
+    if (tab === 'Body' && hasBody) return contentDot();
+    if (tab === 'Pre-request Script' && hasPreScript) return contentDot();
+    if (tab === 'Tests' && hasTests) return contentDot();
+    if (tab === 'Description' && hasDescription) return contentDot();
     return null;
   };
 
@@ -246,7 +250,7 @@ export function RequestEditor() {
       {/* Tabs */}
       <div className="flex flex-wrap bg-background">
         <Tabs ariaLabel="Request sections" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} className="px-4 flex-1 min-w-0"
-          items={TABS.map((tab) => ({ id: tab, label: tab, badge: tabBadge(tab) || undefined, testId: tab === 'Description' ? 'rtab-Description' : `req-tab-${tab.toLowerCase().replace(/\s+/g, '-')}` }))} />
+          items={TABS.map((tab) => ({ id: tab, label: tab, badge: tabBadge(tab) ?? undefined, testId: tab === 'Description' ? 'rtab-Description' : `req-tab-${tab.toLowerCase().replace(/\s+/g, '-')}` }))} />
         <BulkEditLink tab={activeTab} />
       </div>
 

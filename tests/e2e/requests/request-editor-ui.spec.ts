@@ -653,6 +653,13 @@ test.describe('[DESCRIPTIONS] request description', () => {
   }
   const stored = async (page: import('@playwright/test').Page, id: string) => (await (await page.request.get(`/api/requests/${id}`)).json()).description;
 
+  test('R6-CONTENT-DOTS: a tab with content shows a grey dot labelled Has content, not a text bullet', async ({ page }) => {
+    await openSavedRequest(page, 'dotsx', 'Some notes');
+    const tab = page.getByTestId('rtab-Description');
+    await expect(tab.getByRole('img', { name: 'Has content' })).toHaveCount(1);
+    await expect(tab).not.toContainText('●');
+  });
+
   test('an editor writes Markdown in the Description tab, saves it with Cmd/Ctrl+S, previews it and sees its first line next to the breadcrumb', async ({ page }) => {
     const { id } = await openSavedRequest(page, 'descw');
     // The tab sits between Tests and Comments.
