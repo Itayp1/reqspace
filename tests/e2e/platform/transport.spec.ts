@@ -236,7 +236,9 @@ test.describe('browser transport warnings', () => {
       await openSettings(page);
       await page.locator('#verifySsl').uncheck();
       await closeSettings(page);
-      await setUrl(page, `${base()}/ssl`);
+      // Only https has a certificate to check (R5-SSL-WARNING): the warning is for an https address.
+      await page.route('https://ssl.test/**', (r) => r.fulfill({ status: 200, contentType: 'text/plain', body: 'ok' }));
+      await setUrl(page, 'https://ssl.test/ssl');
       await send(page);
       await openConsole(page);
       await expect(page.getByTestId('console-log-warn').filter({ hasText: /Verify SSL/i }).first()).toBeVisible();
@@ -248,7 +250,9 @@ test.describe('browser transport warnings', () => {
       await openSettings(page);
       await page.locator('#verifySsl').uncheck();
       await closeSettings(page);
-      await setUrl(page, `${base()}/ssl`);
+      // Only https has a certificate to check (R5-SSL-WARNING): the warning is for an https address.
+      await page.route('https://ssl.test/**', (r) => r.fulfill({ status: 200, contentType: 'text/plain', body: 'ok' }));
+      await setUrl(page, 'https://ssl.test/ssl');
       await send(page);
       await send(page);
       await openConsole(page);
