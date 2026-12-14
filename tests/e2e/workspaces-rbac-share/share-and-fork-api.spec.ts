@@ -91,6 +91,23 @@ test.describe('Share links and forks (API + share page)', () => {
     expect(onlyF.requests[0].folder).toBeNull();
   });
 
+  test('[EXPLORE-R3-DESC] the public view and the docs export carry folder descriptions (none when empty)', async () => {
+    const u = await newUser('desc');
+    const { colId } = await mkCollection(u.ctx, u.wsId, 'Described');
+    const fol = await (await u.ctx.post(`/api/collections/${colId}/folders`, { data: { name: 'Orders', description: 'Everything about orders.\nRead first.' } })).json();
+    const sub = await (await u.ctx.post(`/api/collections/${colId}/folders`, { data: { name: 'Plain', parentFolderId: idOf(fol) } })).json();
+    await u.ctx.post(`/api/collections/${colId}/requests`, { data: { name: 'Get order', method: 'GET', url: 'http://x.test/o', folderId: idOf(sub), description: 'Returns one order.' } });
+    const view = await (await (await newCtx()).get(`/api/share/${await share(u.ctx, colId)}`)).json();
+    expect(view.folders.find((f: any) => f.name === 'Orders').description).toBe('Everything about orders.\nRead first.');
+    expect(view.folders.find((f: any) => f.name === 'Plain')).not.toHaveProperty('description');
+    expect(view.requests[0].description).toBe('Returns one order.');
+    const doc = await (await u.ctx.get(`/api/share/collection/${colId}/docs-export`)).json();
+    expect(doc.folders.find((f: any) => f.name === 'Orders').description).toBe('Everything about orders.\nRead first.');
+    // A folder's own export: its description is the top level's.
+    const onlyF = await (await u.ctx.get(`/api/share/collection/${colId}/docs-export?folderId=${idOf(fol)}`)).json();
+    expect(onlyF.collection.description).toBe('Everything about orders.\nRead first.');
+  });
+
   test('[M1.3] anonymous holder of a share link cannot write', async () => {
     const u = await newUser('m13');
     const { colId, reqs } = await mkCollection(u.ctx, u.wsId, 'Shared', [{ name: 'S', url: 'http://x.test' }]);

@@ -283,6 +283,7 @@
     var path = []; for (var p = f; p; p = p.parent == null ? null : data.folders.find(function (x) { return x.key === p.parent; })) path.unshift(p.name);
     nav.append(h('div', { class: 'group', text: path.join(' / ') }));
     main.append(h('h2', { class: 'folder', 'data-testid': 'doc-folder-' + f.name, text: path.join(' / ') }));
+    if (f.description) main.append(h('p', { class: 'desc', 'data-testid': 'doc-folder-description', text: f.description }));
     data.requests.filter(function (r) { return r.folder === key; }).sort(byOrder).forEach(add);
     data.folders.filter(function (x) { return x.parent === key; }).sort(byOrder).forEach(function (x) { folder(x.key, depth + 1); });
   }

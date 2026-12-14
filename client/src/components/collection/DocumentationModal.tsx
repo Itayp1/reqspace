@@ -18,6 +18,10 @@ interface DocumentationModalProps {
   folderName?: string;
 }
 
+/** A description as the reader wrote it: plain text, line breaks kept (no markdown is drawn). */
+const Description: React.FC<{ text?: string | null; testId: string; className?: string }> = ({ text, testId, className = '' }) =>
+  text ? <p data-testid={testId} dir="auto" className={`text-sm text-text-muted whitespace-pre-line break-words ${className}`}>{text}</p> : null;
+
 const SENSITIVE_KEY = /authorization|cookie|token|secret|password|passwd|api[-_]?key|apikey|auth/i;
 
 // Secrets in the generated docs stay masked until the reader asks for them.
@@ -111,7 +115,8 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
           }`}>{request.method || 'GET'}</span>
           {request.name}
         </h3>
-        
+        <Description text={request.description} testId="doc-request-description" className="mb-3" />
+
         <div className="bg-surface border border-border rounded p-3 mb-4 font-mono text-xs text-text whitespace-nowrap overflow-x-auto sm:whitespace-normal sm:break-all">
           {request.url || 'No URL specified'}
         </div>
@@ -179,6 +184,7 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
           <FolderIcon size={18} className="text-text-muted shrink-0" aria-hidden="true" />
           {folder.name}
         </h2>
+        <Description text={(folder as { description?: string }).description} testId="doc-folder-description" className="-mt-2 mb-4" />
         {childFolders.map(f => renderFolderDocs(f._id, level + 1))}
         {childRequests.map(r => renderRequestDocs(r, level + 1))}
       </div>
@@ -244,6 +250,7 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
 
         <div className="p-4 sm:p-8 overflow-y-auto flex-1 bg-background">
           <div className="max-w-3xl mx-auto">
+            <Description text={(folderId ? folders.find(f => f._id === folderId) as { description?: string } | undefined : collection as { description?: string })?.description} testId="doc-description" className="mb-6" />
             {rootFolders.map(f => renderFolderDocs(f._id, 0))}
             {rootRequests.map(r => renderRequestDocs(r, 0))}
             

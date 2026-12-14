@@ -394,6 +394,8 @@ async function buildPublicView(link: SqlSharedLink, collection: any) {
     name: f.name,
     parent: f.parentFolderId != null ? (folderIndex.get(f.parentFolderId) ?? null) : null,
     order: f.order ?? 0,
+    // Only when it has one, so the version of a link whose folders have none stays what it was.
+    ...(f.description ? { description: f.description } : {}),
   }));
   // Saved responses are listed read-only under their request; the page reads one at a time (GET /:shortId/snapshots/:key).
   const snapshots = await SnapshotRepository.listSummariesByCollection(String(collection.id));
@@ -760,10 +762,12 @@ router.get('/collection/:id/docs-export', authenticate, async (req: AuthRequest,
   // One folder: it and everything under it, with that folder as the top level.
   const rootId = typeof req.query.folderId === 'string' && req.query.folderId ? req.query.folderId : null;
   let rootName: string | null = null;
+  let rootDescription: string | null = null;
   if (rootId) {
     const root = rawFolders.find(f => String(f.id) === rootId);
     if (!root) return res.status(404).json({ message: 'Folder not found' });
     rootName = root.name;
+    rootDescription = root.description || null;
     const inside = new Set([String(root.id)]);
     for (let grew = true; grew;) {
       grew = false;
@@ -790,8 +794,8 @@ router.get('/collection/:id/docs-export', authenticate, async (req: AuthRequest,
     return { key, value: v && !secret ? envEffective(v) : '', secret };
   });
   return res.json({
-    collection: rootName ? { name: `${collection.name} / ${rootName}`, description: null } : { name: collection.name, description: collection.description },
-    folders: rawFolders.map((f, i) => ({ key: i, name: f.name, parent: f.parentFolderId != null ? (folderIndex.get(f.parentFolderId) ?? null) : null, order: f.order ?? 0 })),
+    collection: rootName ? { name: `${collection.name} / ${rootName}`, description: rootDescription } : { name: collection.name, description: collection.description },
+    folders: rawFolders.map((f, i) => ({ key: i, name: f.name, parent: f.parentFolderId != null ? (folderIndex.get(f.parentFolderId) ?? null) : null, order: f.order ?? 0, ...(f.description ? { description: f.description } : {}) })),
     requests,
     variables,
     environmentName: env?.name ?? null,

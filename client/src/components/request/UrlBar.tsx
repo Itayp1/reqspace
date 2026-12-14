@@ -827,7 +827,7 @@ export function UrlBar() {
               aria-label="Request URL"
               multilineOnFocus
               mono
-              readOnly={!!activeWorkspace && !['editor', 'owner'].includes(activeWorkspace.myRole) && !useAuthStore.getState().user?.isSuperAdmin}
+              readOnly={!!activeRequest._id && !!activeWorkspace && !['editor', 'owner'].includes(activeWorkspace.myRole) && !useAuthStore.getState().user?.isSuperAdmin}
               value={activeRequest.url}
               onChange={(val) => handleUrlChange(val)}
               onPaste={handleUrlPaste}

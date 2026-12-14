@@ -1325,6 +1325,25 @@ test.describe('Collection documentation and Copy to Workspace (UI)', () => {
     await expect(page.getByTestId('doc-request-Outside')).toHaveCount(0);
   });
 
+  test('[EXPLORE-R3-DESC] the documentation preview and the downloaded file show collection, folder and request descriptions with their line breaks', async ({ page }) => {
+    const { api, wsId } = await seedTreeUser(page, 'docsdesc');
+    const col = await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'DocsDesc', description: 'Collection line 1\nCollection line 2' } })).json();
+    const folder = await (await api.post(`/api/collections/${idOf(col)}/folders`, { data: { name: 'Orders', description: 'Folder line A\nFolder line B' } })).json();
+    await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Get order', method: 'GET', url: 'https://o.test/orders/1', folderId: idOf(folder), description: 'Request line 1\nRequest line 2' } });
+    await page.reload();
+    await openNodeMenu(page, 'DocsDesc');
+    await menuItem(page, /documentation/i).click();
+    const modal = page.getByTestId('documentation-modal');
+    expect(await modal.getByTestId('doc-description').innerText()).toBe('Collection line 1\nCollection line 2');
+    expect(await modal.getByTestId('doc-folder-Orders').getByTestId('doc-folder-description').innerText()).toBe('Folder line A\nFolder line B');
+    expect(await modal.getByTestId('doc-request-Get order').getByTestId('doc-request-description').innerText()).toBe('Request line 1\nRequest line 2');
+    const [download] = await Promise.all([page.waitForEvent('download'), modal.getByTestId('docs-download-html-btn').click()]);
+    const file = test.info().outputPath('desc-docs.html');
+    await download.saveAs(file);
+    await page.goto('file://' + file);
+    expect(await page.getByTestId('doc-folder-description').innerText()).toBe('Folder line A\nFolder line B');
+  });
+
   test('[C10.5] a failure part-way through Copy to Workspace leaves no partial collection', async ({ page }) => {
     const { api, wsId } = await seedTreeUser(page, 'c105');
     const target = await (await api.post('/api/workspaces', { data: { name: uniq('Target') } })).json();

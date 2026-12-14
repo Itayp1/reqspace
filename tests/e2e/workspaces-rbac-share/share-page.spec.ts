@@ -586,6 +586,24 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     expect((await dflt.innerText()).match(/200/g)).toHaveLength(1);
   });
 
+  test('[EXPLORE-R3-DESC] the collection, folder and request descriptions show as plain text with their line breaks', async ({ browser }) => {
+    const { u, link, col } = await seed('shdesc', [], { accessCode: { enabled: false } });
+    expect((await u.ctx.put(`/api/collections/${idOf(col)}`, { data: { description: 'Line one\n\n**Line two**' } })).ok()).toBeTruthy();
+    const fol = await (await u.ctx.post(`/api/collections/${idOf(col)}/folders`, { data: { name: 'Orders', description: 'Folder line A\nFolder line B' } })).json();
+    expect((await u.ctx.post(`/api/collections/${idOf(col)}/requests`, { data: { method: 'GET', name: 'Get order', url: 'https://api.example.test/o', folderId: idOf(fol), description: 'Request line 1\nRequest line 2' } })).ok()).toBeTruthy();
+    const page = await (await browser.newContext()).newPage();
+    await page.goto(`/share/${link.shortId}`);
+    const colDesc = page.getByTestId('share-description');
+    await expect(colDesc).toHaveCSS('white-space', 'pre-line');
+    expect(await colDesc.innerText()).toBe('Line one\n\n**Line two**'); // the line breaks are kept; no markdown is drawn
+    const folDesc = page.getByTestId('shared-folder').filter({ hasText: 'Orders' }).getByTestId('shared-folder-description');
+    expect(await folDesc.innerText()).toBe('Folder line A\nFolder line B');
+    const row = page.getByTestId('shared-request-row').filter({ hasText: 'Get order' });
+    await expect(row.getByTestId('shared-request-description')).toHaveCount(0); // closed card: the summary only
+    await row.getByTestId('shared-request-edit-toggle').click();
+    expect(await row.getByTestId('shared-request-description').innerText()).toBe('Request line 1\nRequest line 2');
+  });
+
   test('[SHARE-edit-vars] a variable added while editing is asked for and kept; a link secret is never shown; a changed original shows the stale banner', async ({ browser }) => {
     const { u, link, col } = await seed('shpev', [
       { name: 'Login', url: 'https://api.example.test/login?k={{apiKey}}' },

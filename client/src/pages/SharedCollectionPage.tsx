@@ -567,7 +567,7 @@ export default function SharedCollectionPage() {
   }
 
   const byOrder = (a: { order?: number }, b: { order?: number }) => (a.order ?? 0) - (b.order ?? 0);
-  const folders: { key: number; name: string; parent: number | null; order?: number }[] = data.folders ?? [];
+  const folders: { key: number; name: string; parent: number | null; order?: number; description?: string }[] = data.folders ?? [];
 
   // The panel lists the link's variables, then any name the requests need, as edited in this tab, that nobody provided.
   const neededNames = [...new Set(requests.flatMap(r => usedIn(drafts.effective(r)).map(u => u.name)))];
@@ -647,6 +647,8 @@ export default function SharedCollectionPage() {
 
         {!open && <RequestSummary req={req} />}
 
+        {open && req.description && <p data-testid="shared-request-description" dir="auto" className="px-4 py-3 text-sm text-text-muted whitespace-pre-line break-words border-b border-border">{req.description}</p>}
+
         {open && (
           <SharedRequestEditor
             draft={drafts.draftOf(orig)}
@@ -715,6 +717,7 @@ export default function SharedCollectionPage() {
               <FolderIcon size={16} className="text-text-muted shrink-0" aria-hidden="true" />
               {f.name}
             </h2>
+            {f.description && <p data-testid="shared-folder-description" dir="auto" className="-mt-2 mb-3 text-sm text-text-muted whitespace-pre-line break-words">{f.description}</p>}
             <div className="space-y-4 ml-1 sm:ml-2 pl-3 sm:pl-4 border-l border-border">{renderLevel(f.key, depth + 1)}</div>
           </section>
         ))}
@@ -795,7 +798,7 @@ export default function SharedCollectionPage() {
             </p>
           )}
           {data.note && <p data-testid="share-note" className="mt-2 border-l-4 border-primary pl-3 text-sm break-words">{data.note}</p>}
-          {data.collection.description && <p data-testid="share-description" className="mt-2 text-sm text-text-muted break-words">{data.collection.description}</p>}
+          {data.collection.description && <p data-testid="share-description" dir="auto" className="mt-2 text-sm text-text-muted whitespace-pre-line break-words">{data.collection.description}</p>}
           {isAuthenticated && activeWorkspace && (
             <button
               data-testid="share-page-fork"

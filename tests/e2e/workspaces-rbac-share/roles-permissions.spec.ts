@@ -111,6 +111,26 @@ test.describe('viewer UI after reload', () => {
     await expect(page.getByTestId('request-url-input')).toHaveAttribute('readonly', '');
   });
 
+  // EXPLORE-R3-VIEWER-SCRATCH: a viewer's new (unsaved) request tab had a read-only URL box, so the ad-hoc request the
+  // note promised could not be typed or sent. Only saving into the workspace is not theirs to do.
+  test('a viewer can type and edit an unsaved new request tab', async ({ page }) => {
+    await registerUser(page, 'r3scratch');
+    await page.route(/\/api\/workspaces$/, async (route) => {
+      const res = await route.fetch();
+      const list = await res.json();
+      await route.fulfill({ response: res, json: list.map((w: any) => ({ ...w, myRole: 'viewer' })) });
+    });
+    await page.reload();
+    await page.getByTestId('new-tab-btn').click();
+    const url = page.getByTestId('request-url-input');
+    await expect(url).not.toHaveAttribute('readonly', '');
+    await url.click();
+    await page.keyboard.type('https://example.test/ping');
+    await expect(url).toContainText('https://example.test/ping');
+    await expect(page.getByTestId('view-only-note')).toHaveCount(0);
+    await expect(page.getByTestId('request-send-btn')).toBeEnabled();
+  });
+
   // UX P3: a viewer's environment values and checkboxes looked editable.
   test('a viewer sees environment values read-only, checkboxes disabled, and a "View only" note', async ({ page }) => {
     await registerUser(page, 'envview');

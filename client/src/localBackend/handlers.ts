@@ -185,7 +185,7 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
     const f = (view.folders ?? []).find((x: any) => x.key === key);
     if (!f) return null;
     const parentFolderId = await copyFolder(collectionId, view, f.parent, made);
-    const row = withId({ _id: newId(), collectionId, parentFolderId, name: f.name, description: '', auth: { type: 'inherit' }, scripts: {}, preRequestScript: '', testScript: '', order: f.order ?? 0, shareKey: key, createdAt: clock(), updatedAt: clock() });
+    const row = withId({ _id: newId(), collectionId, parentFolderId, name: f.name, description: f.description || '', auth: { type: 'inherit' }, scripts: {}, preRequestScript: '', testScript: '', order: f.order ?? 0, shareKey: key, createdAt: clock(), updatedAt: clock() });
     await store.put('folders', row);
     made.set(key, row._id);
     return row._id;
