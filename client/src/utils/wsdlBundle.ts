@@ -54,6 +54,20 @@ const isWellKnownSchemaFile = (loc: string) => { const n = basenameOf(loc).toLow
 // Windows-style locations (..\\xsd\\types.xsd, C:\\wsdl\\types.xsd) name their file after the last \\ too.
 const basenameOf = (s: string) => { const b = (s.split(/[?#]/)[0].split(/[\\/]/).pop() || '').trim(); try { return decodeURIComponent(b); } catch { return b; } };
 
+/** The file name an absolute import is matched by when the user adds it as a file (http://h/Service.svc?wsdl=wsdl0 -> Service.svc). */
+export const remoteFileName = (u: string): string => { try { return basenameOf(new URL(u).pathname); } catch { return basenameOf(u); } };
+
+/** Which added file stands for each absolute import: matched by file name, each file for the first import that names it. */
+export function matchRemoteExtras(urls: string[], extras: { name: string }[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const taken = new Set<string>();
+  for (const u of urls) {
+    const e = extras.find((x) => x.name.toLowerCase() === remoteFileName(u).toLowerCase());
+    if (e && !taken.has(e.name)) { taken.add(e.name); out.set(u, e.name); }
+  }
+  return out;
+}
+
 /**
  * What an uploaded / pasted WSDL still needs: every relative reference, followed through the files the user added
  * (matched by file name). Absolute http(s) references are fetched at import time and are not listed.
@@ -67,7 +81,14 @@ export function planWsdlBundle(main: { content: string; url?: string }, extras: 
   while (queue.length) {
     const content = queue.shift()!;
     for (const loc of listWsdlRefs(content)) {
-      if (isHttp(loc)) { if (!isWellKnownSchemaUrl(loc) && !remote.includes(loc)) remote.push(loc); continue; }
+      if (isHttp(loc)) {
+        if (isWellKnownSchemaUrl(loc) || remote.includes(loc)) continue;
+        remote.push(loc);
+        // An added file of its name stands for it (EXPLORE-R3-WSDL-3): followed, and not "unused".
+        const extra = extras.find((e) => e.name === matchRemoteExtras(remote, extras).get(loc));
+        if (extra && !seenDocs.has(extra.name)) { seenDocs.add(extra.name); used.add(extra.name); queue.push(extra.content); }
+        continue;
+      }
       if (rows.some((r) => r.location === loc)) continue;
       const extra = extras.find((e) => e.name.toLowerCase() === basenameOf(loc).toLowerCase());
       if (!extra && isWellKnownSchemaFile(loc)) continue;
@@ -143,6 +164,14 @@ export async function collectWsdlBundle(input: CollectInput): Promise<{ files: B
   }
   const extraByName = new Map((input.extras ?? []).map((e) => [e.name.toLowerCase(), e]));
   const addedExtras = new Set<string>();
+  // An added file stands for one absolute import only (WCF names every one of them Service.svc).
+  const remoteExtras = new Set<string>();
+  const extraForRemote = (name: string) => {
+    const e = extraByName.get(name.toLowerCase());
+    if (!e || remoteExtras.has(e.name)) return undefined;
+    remoteExtras.add(e.name);
+    return e;
+  };
 
   while (queue.length) {
     const parent = queue.shift()!;
@@ -153,12 +182,18 @@ export async function collectWsdlBundle(input: CollectInput): Promise<{ files: B
         abs = strip(abs);
         if (byUrl.has(abs) || isWellKnownSchemaUrl(abs)) continue;
         // A host the user has not allowed (loopback, an intranet address, any other host): no request goes out until they do.
-        if (!allowed.has(new URL(abs).host.toLowerCase())) { if (!remote.includes(abs)) remote.push(abs); continue; }
-        byUrl.add(abs);
         const name = basenameOf(new URL(abs).pathname) || `file${files.length}.xsd`;
+        if (!allowed.has(new URL(abs).host.toLowerCase())) {
+          // ...unless the user added it as a file (matched by file name): that file is used, nothing is fetched.
+          const extra = extraForRemote(name);
+          if (extra) { byUrl.add(abs); queue.push(add({ name: extra.name, url: abs, content: extra.content })); continue; }
+          if (!remote.includes(abs)) remote.push(abs);
+          continue;
+        }
+        byUrl.add(abs);
         let content: string;
         try { content = await fetchText(abs); } catch (e) {
-          const extra = extraByName.get(name.toLowerCase());
+          const extra = extraForRemote(name);
           if (extra) { queue.push(add({ name: extra.name, url: abs, content: extra.content })); continue; }
           failed.push({ location: abs, reason: (e as Error)?.message || `Could not load ${abs}` });
           continue;

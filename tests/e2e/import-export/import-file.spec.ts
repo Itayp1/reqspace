@@ -1277,6 +1277,35 @@ ${body}
       await expect(reason).toHaveCount(0);
     });
 
+    // EXPLORE-R3-WSDL-3: "Add files" appeared only after a failed fetch; the import on another host did not say which
+    // file name it is matched by; the added file was then also "not referenced ... will be ignored"; and the two
+    // "Add files" inputs shared one DOM id.
+    test('an import on another host can be added as a file from the first message, by the file name shown, and imports', async ({ page }) => {
+      const hits = await serve(page, {});
+      await openWsdl(page, 'wsdl_remote_add');
+      await page.getByTestId('import-wsdl-file').setInputFiles({ name: 'main.wsdl', mimeType: 'text/xml', buffer: Buffer.from(dwsdl({ imports: WCF_IMPORT, types: IMPORT_A('a.xsd') })) });
+      const remote = page.getByTestId('import-wsdl-remote');
+      const item = remote.getByTestId('import-wsdl-remote-item');
+      await expect(item).toContainText('http://wcf.test/Service.svc?wsdl=wsdl0');
+      await expect(item).toContainText('Service.svc');
+      await expect(item).toContainText('Missing');
+      await expect(remote.getByTestId('import-wsdl-add-files-btn')).toBeVisible();
+      await expect(page.getByTestId('import-wsdl-missing')).toBeVisible();
+      await expect(page.locator('[id="import-wsdl-add-files"]')).toHaveCount(1);
+      await page.getByTestId('import-wsdl-add-files').setInputFiles([
+        { name: 'Service.svc', mimeType: 'text/xml', buffer: Buffer.from('<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" targetNamespace="urn:a"/>') },
+        { name: 'a.xsd', mimeType: 'text/xml', buffer: Buffer.from(A_XSD('b.xsd')) },
+        { name: 'b.xsd', mimeType: 'text/xml', buffer: Buffer.from(B_XSD('c.xsd')) },
+        { name: 'c.xsd', mimeType: 'text/xml', buffer: Buffer.from(C_XSD) },
+      ]);
+      await expect(item).toContainText('Added');
+      await expect(page.getByTestId('import-wsdl-extra')).toHaveCount(0);
+      await expect(page.getByTestId('import-wsdl-blocked')).toHaveCount(0);
+      await page.getByTestId('import-submit').click();
+      await expectToast(page, 'success', 'Imported “Deep”');
+      expect(hits).toEqual([]);
+    });
+
     // EXPLORE-R3-WSDL-1: a file chosen before a URL stayed shown; pasted text and a chosen file were both kept. Each of
     // the three sources (URL, file, pasted text) clears the other two, in state and on screen.
     test('the WSDL comes from one place: URL, file and pasted text each clear the other two', async ({ page }) => {

@@ -7,7 +7,7 @@ import { filePart, binaryBody, fileProblem } from './fileBody';
 import { useAuthStore } from '../store/authStore';
 import { attachFile, savedHash, hasFile, useFileStore, fileBytes, byteCacheKeys, BYTE_CACHE_MAX } from '../store/fileStore';
 import { objectToJson, detectState, bodyIndent, type ObjectToJsonResult } from './objectToJson';
-import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes } from './wsdlBundle';
+import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes, matchRemoteExtras, remoteFileName } from './wsdlBundle';
 import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker';
 import { decodeResponseText } from '../transport/browser';
 import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml } from '../validation/soap';
@@ -282,6 +282,25 @@ describe('WSDL bundle collection (pure parts)', () => {
     expect(more.remote).toEqual(['http://127.0.0.1:8080/b.xsd']);
     const pasted = await collectWsdlBundle({ text: docs['https://h.test/main.wsdl'].replace('a.xsd"/><xs:import', 'x"/><xs:import'), extras: [{ name: 'x', content: xsd('') }], fetchText, allowHosts: ['a.test'] });
     expect(pasted.remote).toEqual(['http://127.0.0.1:8080/b.xsd']);
+  });
+
+  // EXPLORE-R3-WSDL-3: an import on another host could be added as a file only after a failed fetch, and the added file
+  // was then also called "not referenced ... will be ignored".
+  it('an import on a host not allowed is taken from an added file of its name (one import per file), not called unused', async () => {
+    const X = 'xmlns:xs="http://www.w3.org/2001/XMLSchema"';
+    const W = 'xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"';
+    const main = `<wsdl:definitions ${W}><wsdl:import namespace="http://tempuri.org/" location="http://wcf.test/Service.svc?wsdl=wsdl0"/></wsdl:definitions>`;
+    const wsdl0 = `<wsdl:definitions ${W} ${X}><wsdl:types><xs:schema><xs:import schemaLocation="http://wcf.test/Service.svc?xsd=xsd0"/></xs:schema></wsdl:types></wsdl:definitions>`;
+    const extras = [{ name: 'Service.svc', content: wsdl0 }];
+    expect(remoteFileName('http://wcf.test/Service.svc?wsdl=wsdl0')).toBe('Service.svc');
+    const plan = planWsdlBundle({ content: main }, extras);
+    expect(plan.unused).toEqual([]);
+    expect(plan.remote).toEqual(['http://wcf.test/Service.svc?wsdl=wsdl0', 'http://wcf.test/Service.svc?xsd=xsd0']);
+    expect(matchRemoteExtras(plan.remote, extras)).toEqual(new Map([['http://wcf.test/Service.svc?wsdl=wsdl0', 'Service.svc']]));
+    const fetchText = async (u: string): Promise<string> => { throw new Error(`fetched ${u}`); };
+    const out = await collectWsdlBundle({ text: main, extras, fetchText });
+    expect(out.files.map((f) => [f.name, f.url])).toEqual([['service.wsdl', undefined], ['Service.svc', 'http://wcf.test/Service.svc?wsdl=wsdl0']]);
+    expect(out.remote).toEqual(['http://wcf.test/Service.svc?xsd=xsd0']);
   });
 
   // WSDL-M5: one unreachable import (often a W3C/OASIS schema from an intranet) failed the whole URL import.

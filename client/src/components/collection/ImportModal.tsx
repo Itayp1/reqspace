@@ -14,7 +14,7 @@ import { LockPanel } from '../common/GuestLock';
 import { useRequestStore } from '../../store/requestStore';
 import { useCollectionStore } from '../../store/collectionStore';
 import { useToastStore } from '../../store/toastStore';
-import { collectWsdlBundle, planWsdlBundle, decodeXmlBytes, isLocalAddress } from '../../utils/wsdlBundle';
+import { collectWsdlBundle, planWsdlBundle, decodeXmlBytes, isLocalAddress, matchRemoteExtras, remoteFileName } from '../../utils/wsdlBundle';
 
 // Follows an internal `#/a/b` reference. External refs are never fetched (no
 // SSRF, no hanging): they resolve to undefined and the caller falls back.
@@ -254,7 +254,16 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
 
   // Every import on another host still waits for the user's OK: Import cannot go on, and says so next to the button.
   const wsdlOtherHosts = (n: number) => `This WSDL imports ${n === 1 ? 'a file' : `${n} files`} from other hosts. Check "Fetch them from this machine" to load ${n === 1 ? 'it' : 'them'} from your machine, or add ${n === 1 ? 'it' : 'them'} as files.`;
-  const wsdlBlocked = activeTab === 'wsdl' && !wsdlResult && wsdlRemote.length > 0 && !wsdlAllowRemote ? wsdlOtherHosts(wsdlRemote.length) : '';
+  // An added file of the same name stands for an import on another host (EXPLORE-R3-WSDL-3): that one needs no fetch.
+  const wsdlRemoteAdded = useMemo(() => matchRemoteExtras(wsdlRemote, wsdlExtras), [wsdlRemote, wsdlExtras]);
+  const wsdlRemotePending = wsdlRemote.filter((u) => !wsdlRemoteAdded.has(u)).length;
+  const wsdlBlocked = activeTab === 'wsdl' && !wsdlResult && wsdlRemotePending > 0 && !wsdlAllowRemote ? wsdlOtherHosts(wsdlRemotePending) : '';
+  const addFilesButton = (
+    <button type="button" data-testid="import-wsdl-add-files-btn" onClick={() => document.getElementById('import-wsdl-add-files')?.click()}
+      className="h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+      <FilePlus className="w-3.5 h-3.5" aria-hidden="true" />Add files…
+    </button>
+  );
 
   const importReqSpaceCollection = async (json: any) => {
     if (!activeWorkspace) return;
@@ -711,13 +720,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                       );
                     })}
                   </ul>
-                  <div className="mt-2 flex items-center gap-2">
-                    <input id="import-wsdl-add-files" data-testid="import-wsdl-add-files" type="file" multiple accept=".wsdl,.xsd,.xml" tabIndex={-1} className="sr-only" aria-label="Add the files that could not be loaded" onChange={handleWsdlExtras} />
-                    <button type="button" data-testid="import-wsdl-add-files-btn" onClick={() => document.getElementById('import-wsdl-add-files')?.click()}
-                      className="h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-                      <FilePlus className="w-3.5 h-3.5" aria-hidden="true" />Add files…
-                    </button>
-                  </div>
+                  <div className="mt-2 flex items-center gap-2">{addFilesButton}</div>
                 </div>
               )}
               <label htmlFor="import-wsdl-file" className={`${labelClass} mt-3`}>Or upload / paste a WSDL document</label>
@@ -741,17 +744,27 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                     <TriangleAlert className="w-3.5 h-3.5 text-warning" aria-hidden="true" />
                     This WSDL imports {wsdlRemote.length === 1 ? 'a file' : `${wsdlRemote.length} files`} from other hosts
                   </h4>
+                  <p className="text-text-muted mt-1">Fetch them from this machine, or add each one as a file (matched by the file name shown).</p>
                   <ul className="mt-2 space-y-1">
                     {wsdlRemote.map((u) => (
-                      <li key={u} className="font-mono truncate" title={u}>
-                        {u}{isLocalAddress(u) && <span className="ml-1.5 font-sans text-warning">(local or private network address)</span>}
+                      <li key={u} data-testid="import-wsdl-remote-item" className="flex items-center justify-between gap-2">
+                        <span className="min-w-0 truncate" title={u}>
+                          <span className="font-mono">{u}</span>{isLocalAddress(u) && <span className="ml-1.5 text-warning">(local or private network address)</span>}
+                          <span className="block text-text-muted">file name: <span className="font-mono">{remoteFileName(u) || '—'}</span></span>
+                        </span>
+                        {wsdlRemoteAdded.has(u)
+                          ? <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-success-subtle text-success"><CircleCheck className="w-3 h-3" aria-hidden="true" />Added</span>
+                          : <span className="shrink-0 px-1.5 py-0.5 rounded bg-warning-subtle border border-warning/40 text-warning">Missing</span>}
                       </li>
                     ))}
                   </ul>
-                  <label className="mt-2 flex items-center gap-2 text-text">
-                    <input type="checkbox" data-testid="import-wsdl-allow-remote" checked={wsdlAllowRemote} onChange={(e) => setWsdlAllowRemote(e.target.checked)} />
-                    Fetch them from this machine
-                  </label>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+                    <label className="flex items-center gap-2 text-text">
+                      <input type="checkbox" data-testid="import-wsdl-allow-remote" checked={wsdlAllowRemote} onChange={(e) => setWsdlAllowRemote(e.target.checked)} />
+                      Fetch them from this machine
+                    </label>
+                    {addFilesButton}
+                  </div>
                 </div>
               )}
               {wsdlPlan && (wsdlPlan.rows.length > 0 || wsdlPlan.unused.length > 0) && (
@@ -793,15 +806,11 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                       </>
                     );
                   })()}
-                  <div className="mt-2 flex items-center gap-2">
-                    <input id="import-wsdl-add-files" data-testid="import-wsdl-add-files" type="file" multiple accept=".wsdl,.xsd,.xml" tabIndex={-1} className="sr-only" aria-label="Add referenced files" onChange={handleWsdlExtras} />
-                    <button type="button" data-testid="import-wsdl-add-files-btn" onClick={() => document.getElementById('import-wsdl-add-files')?.click()}
-                      className="h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-                      <FilePlus className="w-3.5 h-3.5" aria-hidden="true" />Add files…
-                    </button>
-                  </div>
+                  <div className="mt-2 flex items-center gap-2">{addFilesButton}</div>
                 </div>
               )}
+              {/* One input for every "Add files…" button above (EXPLORE-R3-WSDL-3: two inputs shared this id). */}
+              <input id="import-wsdl-add-files" data-testid="import-wsdl-add-files" type="file" multiple accept=".wsdl,.xsd,.xml,.svc,.asmx" tabIndex={-1} className="sr-only" aria-label="Add the imported files" onChange={handleWsdlExtras} />
               <p className="text-xs text-text-muted mt-3">
                 Creates a collection named after the WSDL, with a folder per port and a request per operation. Imported xsd/wsdl files are fetched and kept for validation.
               </p>
