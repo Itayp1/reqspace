@@ -93,9 +93,78 @@ export function failedRows(results: RunResult[]): number[] {
   return results.flatMap((r, i) => (r.status !== undefined && r.passed === false ? [i] : []));
 }
 
+/** A shell word: as it is when safe, otherwise in single quotes. */
+const arg = (s: string) => (/^[\w./=-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+
+/** The CI variable a secret comes from: `api-key` -> `$API_KEY`. */
+export const ciVariable = (key: string) => key.replace(/[^A-Za-z0-9_]+/g, '_').replace(/^(?=\d)/, '_').toUpperCase() || 'SECRET';
+
+export interface CliOptions {
+  environment?: boolean; globals?: boolean; dataFile?: string; iterations?: number; bail?: boolean;
+  /** Secret variables of the environment / Globals: their values come from the CI's secrets, not from the file. */
+  secrets?: { environment?: string[]; globals?: string[] };
+}
+
+/**
+ * The runner's "Run in CI" command for Newman, Postman's own command-line runner: the exported collection,
+ * environment and Globals are Postman files, so Newman runs them as they are.
+ */
+export function newmanCommand(o: CliOptions): string {
+  const secret = (flag: string, key: string) => `${flag} ${arg(`${key}=`)}"$${ciVariable(key)}"`;
+  return [
+    'npx newman run collection.json',
+    o.environment && '-e environment.json',
+    o.globals && '-g globals.json',
+    o.dataFile && `-d ${arg(o.dataFile)}`,
+    (o.iterations || 1) > 1 && `-n ${o.iterations}`,
+    o.bail && '--bail',
+    ...(o.secrets?.environment ?? []).map((k) => secret('--env-var', k)),
+    ...(o.secrets?.globals ?? []).map((k) => secret('--global-var', k)),
+    '-r cli,junit --reporter-junit-export results.xml',
+  ].filter(Boolean).join(' ');
+}
+
+/** What a script can call here but not under Newman (the Postman sandbox). */
+const REQSPACE_SCRIPT_APIS: Array<[RegExp, string]> = [
+  [/(?<![\w$.])(?:app\.)?use\s*\(/, 'use() middleware'],
+  [/(?<![\w$.])axios\b/, 'axios'],
+  [/(?<![\w$.])fetch\s*\(/, 'fetch()'],
+  [/(?<![\w$.])reqSpace\./, 'reqSpace.setNextRequest'],
+  [/(?<![\w$.])req\.(?:headers|variables)\b/, 'req.headers / req.variables'],
+  [/(?<![\w$.])xpath\s*\(/, 'xpath()'],
+  [/\bpm\.require\s*\(/, 'pm.require() (write require())'],
+];
+
+interface CliRequest {
+  name?: string; url?: string; params?: unknown; headers?: unknown; body?: any; auth?: unknown;
+  preRequestScript?: string; testScript?: string; settings?: { connection?: unknown } | null;
+}
+
+/** Why a script will not run under Newman, or []. */
+export function reqSpaceOnlyScript(script: string | undefined): string[] {
+  return script ? REQSPACE_SCRIPT_APIS.filter(([re]) => re.test(script)).map(([, what]) => `script uses ${what}`) : [];
+}
+
+/**
+ * The requests that use what only reqSpace has, so they will not run under Newman as exported, with the reasons.
+ * `fileVariables`: the keys of the run's file variables (their bytes never travel in the exported files).
+ */
+export function newmanGaps(requests: CliRequest[], fileVariables: string[] = []): Array<{ name: string; reasons: string[] }> {
+  return requests.flatMap((r) => {
+    const reasons: string[] = [];
+    if (r.settings?.connection) reasons.push('a WebSocket / Socket.IO / SSE connection');
+    if (r.body?.mode === 'form-data' && (r.body.formData ?? []).some((f: any) => f?.type === 'file' && f.enabled !== false)) reasons.push('a file field');
+    if (r.body?.mode === 'binary') reasons.push('a file body');
+    const text = JSON.stringify([r.url, r.params, r.headers, r.body, r.auth]);
+    if (/\{\{temp\./.test(text)) reasons.push('a temporary file ({{temp.…}})');
+    for (const key of fileVariables) if (text.includes(`{{${key}}}`)) reasons.push(`the file variable {{${key}}}`);
+    reasons.push(...reqSpaceOnlyScript(`${r.preRequestScript ?? ''}\n${r.testScript ?? ''}`));
+    return reasons.length ? [{ name: r.name || r.url || 'Request', reasons: [...new Set(reasons)] }] : [];
+  });
+}
+
 /** The runner's "Run in CI" command for its current settings: the Docker image of `version` runs the exported files. */
 export function runnerCommand(version: string, o: { environment?: boolean; globals?: boolean; dataFile?: string; iterations?: number; bail?: boolean }): string {
-  const arg = (s: string) => (/^[\w./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
   return [
     `docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work itayp/reqspace:${version} reqspace run collection.json`,
     o.environment && '-e environment.json',

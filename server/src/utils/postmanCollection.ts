@@ -513,6 +513,8 @@ export function toPostmanCollection(
 
   const out: any = {
     info: {
+      // Postman and Newman name a collection by this id (Newman's reporters, Postman's re-import).
+      ...(collection._id ? { _postman_id: String(collection._id) } : {}),
       name: collection.name,
       schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json',
     },

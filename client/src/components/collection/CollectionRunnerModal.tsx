@@ -767,7 +767,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           )}
         </div>
 
-        {showCli && <RunnerCliPanel id="collection-runner-cli" collectionId={collectionId} collectionName={collectionName} envId={runEnvId} dataFile={dataFileName || undefined} iterations={iterationsValid ? iterations : 1} bail={bail} />}
+        {showCli && <RunnerCliPanel id="collection-runner-cli" collectionId={collectionId} collectionName={collectionName} requests={collectionRequests} envId={runEnvId} dataFile={dataFileName || undefined} iterations={iterationsValid ? iterations : 1} bail={bail} />}
 
         {/* Footer */}
         <div className="relative sm:static p-3 border-t border-border flex flex-wrap justify-end gap-2">

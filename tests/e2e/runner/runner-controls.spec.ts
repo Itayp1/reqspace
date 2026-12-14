@@ -144,6 +144,9 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await page.getByTestId('collection-runner-bail').check();
       await page.getByTestId('collection-runner-iterations').fill('3');
       await expect(command).toContainText('reqspace run collection.json -n 3 --bail --reporter junit --out results.xml');
+      // NEWMAN: Newman first, built from the same settings; nothing here is reqSpace-only.
+      await expect(page.getByTestId('collection-runner-cli-newman')).toHaveText('npx newman run collection.json -n 3 --bail -r cli,junit --reporter-junit-export results.xml');
+      await expect(page.getByTestId('collection-runner-cli-gaps')).toHaveCount(0);
       await expect(panel.getByRole('button', { name: 'Export environment' })).toBeDisabled();
       const dl = page.waitForEvent('download');
       await panel.getByRole('button', { name: 'Export collection' }).click();
@@ -825,6 +828,9 @@ test('[FILE-VARS][CLI-PANEL] what the command-line runner needs is in the export
   await page.getByTestId('action-menu-run-collection').click();
   await page.getByTestId('collection-runner-cli-btn').click();
   const panel = page.getByTestId('collection-runner-cli-panel');
+  // NEWMAN: a collection file carries no files, so Newman cannot send this one; the panel says so.
+  await expect(page.getByTestId('collection-runner-cli-gaps')).toContainText("won't run under Newman");
+  await expect(page.getByTestId('collection-runner-cli-gaps')).toContainText('a file field');
   let dl = page.waitForEvent('download');
   await panel.getByRole('button', { name: 'Export collection' }).click();
   const collection = JSON.parse(fs.readFileSync((await (await dl).path())!, 'utf8'));

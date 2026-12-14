@@ -1,9 +1,19 @@
+/// <reference types="node" />
 import { describe, it, expect } from 'vitest';
 import { compareVersions, listedVersions, parseChangelog, unseenVersions, whatsNewOnOpen } from '../../utils/changelog';
 import { looksImportable } from '../../utils/importable';
 import { parseCsv } from '../../utils/dataFile';
-import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, truncatedNote, runnerCommand, type RunReport } from '../../utils/runReport';
+import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, truncatedNote, runnerCommand, newmanCommand, newmanGaps, type RunReport } from '../../utils/runReport';
 import { runCollection } from '../../cli/run';
+import { environmentFile } from '../../utils/exportFiles';
+import { toPostmanCollection } from '../../../../server/src/utils/postmanCollection';
+import { createRequire } from 'node:module';
+import { execFile } from 'node:child_process';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 describe('parseCsv', () => {
   it('handles quoted commas, escaped quotes, CRLF, BOM, blank lines and Hebrew', () => {
@@ -97,6 +107,139 @@ describe('run reports', () => {
     const list = [{ name: 'a', _id: '1' }, { name: 'b', _id: '2' }];
     expect([jumpIndex(list, 0, 'b'), jumpIndex(list, 1, '1'), jumpIndex(list, 1, 'nope'), jumpIndex(list, 1, undefined)]).toEqual([0, -1, 1, 1]);
   });
+});
+
+describe('NEWMAN: the exported files run under Newman, Postman\'s command-line runner', () => {
+  it('the Run in CI command follows the runner settings and passes secrets from the CI', () => {
+    expect(newmanCommand({})).toBe('npx newman run collection.json -r cli,junit --reporter-junit-export results.xml');
+    expect(newmanCommand({ environment: true, globals: true, dataFile: 'my data.csv', iterations: 3, bail: true, secrets: { environment: ['apiKey', 'db pass'], globals: ['org-token'] } }))
+      .toBe(`npx newman run collection.json -e environment.json -g globals.json -d 'my data.csv' -n 3 --bail --env-var apiKey="$APIKEY" --env-var 'db pass='"$DB_PASS" --global-var org-token="$ORG_TOKEN" -r cli,junit --reporter-junit-export results.xml`);
+  });
+
+  it('lists the requests that use what only reqSpace has', () => {
+    expect(newmanGaps([
+      { name: 'plain', url: '{{baseUrl}}/a', testScript: 'pm.test("ok", () => pm.response.to.have.status(200)); const x = require("lodash");' },
+      { name: 'upload', body: { mode: 'form-data', formData: [{ key: 'f', type: 'file', var: 'doc' }] } },
+      { name: 'raw file', body: { mode: 'binary' } },
+      { name: 'temp', body: { mode: 'raw', raw: '{"a":"{{temp.pic}}"}' } },
+      { name: 'filevar', body: { mode: 'raw', raw: '{{logo}}' } },
+      { name: 'ws', settings: { connection: { kind: 'ws' } } },
+      { name: 'scripts', preRequestScript: 'use((req, res, next) => next()); req.headers.set("a", "1")', testScript: 'const r = await axios.get("x"); reqSpace.setNextRequest(null); xpath("//a", x); pm.require("lodash")' },
+    ], ['logo'])).toEqual([
+      { name: 'upload', reasons: ['a file field'] },
+      { name: 'raw file', reasons: ['a file body'] },
+      { name: 'temp', reasons: ['a temporary file ({{temp.…}})'] },
+      { name: 'filevar', reasons: ['the file variable {{logo}}'] },
+      { name: 'ws', reasons: ['a WebSocket / Socket.IO / SSE connection'] },
+      { name: 'scripts', reasons: ['script uses use() middleware', 'script uses axios', 'script uses reqSpace.setNextRequest', 'script uses req.headers / req.variables', 'script uses xpath()', 'script uses pm.require() (write require())'] },
+    ]);
+  });
+
+  it('the files are Postman\'s formats', () => {
+    const c = toPostmanCollection({ _id: 'c1', name: 'C', variables: [] }, [], [], { includeSecrets: true });
+    expect(c.info).toMatchObject({ _postman_id: 'c1', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' });
+    const env = environmentFile('Staging', [{ key: 'a', currentValue: '1' }, { key: 'k', currentValue: 's', isSecret: true }]);
+    expect(env).toMatchObject({ name: 'Staging', _postman_variable_scope: 'environment', values: [{ key: 'a', value: '1', type: 'default', enabled: true }, { key: 'k', value: 's', type: 'secret', enabled: true }] });
+    expect(env.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(environmentFile(undefined, [], true)).toMatchObject({ name: 'Globals', _postman_variable_scope: 'globals', _reqSpace_variable_scope: 'globals' });
+  });
+
+  // Newman itself (a devDependency of the client): skipped only where it is not installed yet.
+  const newmanBin = (() => { try { return createRequire(import.meta.url).resolve('newman/bin/newman.js'); } catch { return ''; } })();
+  it.skipIf(!newmanBin)('a collection like real users have runs under Newman with every assertion passing', async () => {
+    // The API under test: a login that wants the secret key, then calls that need its token.
+    const server = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => { body += c; });
+      req.on('end', () => {
+        const url = new URL(req.url!, 'http://x');
+        const send = (status: number, data: unknown) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
+        const token = /^Bearer tok-(\w+)$/.exec(String(req.headers.authorization))?.[1];
+        if (req.method === 'POST' && url.pathname === '/login') {
+          const { user, key } = JSON.parse(body);
+          return key === 's3cret' ? send(200, { token: `tok-${user}` }) : send(401, { error: 'bad key' });
+        }
+        // Items take the org key (the request's own auth, from Globals) in place of the token.
+        const item = /^\/items\/(\w+)$/.exec(url.pathname);
+        if (req.method === 'POST' && item) {
+          return req.headers['x-org'] === 'acme' && !token ? send(201, { id: item[1], qty: new URLSearchParams(body).get('qty') }) : send(401, { error: 'org key only' });
+        }
+        if (!token) return send(401, { error: 'no token' });
+        if (req.method === 'GET' && url.pathname === '/me') return send(200, { user: token, name: url.searchParams.get('name'), trace: req.headers['x-trace'] });
+        if (req.method === 'POST' && url.pathname === '/graphql') {
+          const { query, variables } = JSON.parse(body);
+          return send(200, { data: { hello: `${query.includes('hello') ? 'hi' : '?'} ${variables.name}` } });
+        }
+        send(404, {});
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const dir = mkdtempSync(join(tmpdir(), 'reqspace-newman-'));
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const collection = {
+        _id: 'col-1', name: 'Shop API', description: 'The shop',
+        auth: { type: 'bearer', bearer: { token: '{{token}}' } },
+        variables: [{ key: 'user', value: 'ada', enabled: true }],
+        preRequestScript: "pm.variables.set('startedAt', Date.now());",
+        testScript: "pm.test('answers in time', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+      };
+      const folders = [
+        { _id: 'f-auth', name: 'Auth', parentFolderId: null, order: 0, auth: { type: 'none' } },
+        { _id: 'f-shop', name: 'Shop', parentFolderId: null, order: 1, auth: { type: 'inherit' }, preRequestScript: "pm.environment.set('trace', 'run-' + pm.iterationData.get('name'));" },
+      ];
+      const requests = [
+        {
+          _id: 'r-login', folderId: 'f-auth', order: 0, name: 'Login', method: 'POST', url: '{{baseUrl}}/login', params: [], headers: [],
+          auth: { type: 'inherit' }, body: { mode: 'raw', rawLanguage: 'json', raw: '{"user":"{{user}}","key":"{{apiKey}}"}' },
+          testScript: "pm.test('logged in', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().token).to.equal('tok-ada'); });\npm.environment.set('token', pm.response.json().token);",
+        },
+        {
+          _id: 'r-me', folderId: 'f-shop', order: 0, name: 'Me', method: 'GET', url: '{{baseUrl}}/me?name={{name}}', params: [{ key: 'name', value: '{{name}}', enabled: true }, { key: 'debug', value: '1', enabled: false }],
+          headers: [{ key: 'X-Trace', value: '{{trace}}', enabled: true }], auth: { type: 'inherit' }, body: { mode: 'none' },
+          testScript: "const b = pm.response.json();\npm.test('the token from Login', () => pm.expect(b.user).to.equal('ada'));\npm.test('the data row', () => pm.expect(b.name).to.equal(pm.iterationData.get('name')));\npm.test('the folder script', () => pm.expect(b.trace).to.equal('run-' + pm.iterationData.get('name')));",
+        },
+        {
+          _id: 'r-item', folderId: 'f-shop', order: 1, name: 'Add item', method: 'POST', url: '{{baseUrl}}/items/:id', params: [],
+          headers: [], auth: { type: 'header', header: { key: 'X-Org', value: '{{org}}' } }, body: { mode: 'urlencoded', urlencoded: [{ key: 'qty', value: '{{qty}}', enabled: true }] },
+          settings: { pathVariables: [{ key: 'id', value: '{{itemId}}' }] },
+          testScript: "pm.test('created', () => pm.response.to.have.status(201));\npm.test('the path variable and form', () => pm.expect(pm.response.json()).to.include({ id: String(pm.iterationData.get('itemId')), qty: String(pm.iterationData.get('qty')) }));",
+        },
+        {
+          _id: 'r-gql', folderId: null, order: 0, name: 'GraphQL', method: 'POST', url: '{{baseUrl}}/graphql', params: [], headers: [], auth: { type: 'inherit' },
+          body: { mode: 'graphql', graphql: { query: 'query { hello(name: $name) }', variables: '{"name":"{{name}}"}' } },
+          testScript: "pm.test('graphql', () => pm.expect(pm.response.json().data.hello).to.equal('hi ' + pm.iterationData.get('name')));",
+        },
+      ];
+      const files = {
+        'collection.json': toPostmanCollection(collection, folders, requests, { includeSecrets: true }),
+        // The secret is not in the file (a viewer's export): the command passes it with --env-var.
+        'environment.json': environmentFile('Local', [{ key: 'baseUrl', currentValue: `http://127.0.0.1:${port}` }, { key: 'apiKey', currentValue: '', isSecret: true }]),
+        'globals.json': environmentFile(undefined, [{ key: 'org', currentValue: 'acme' }], true),
+      };
+      for (const [name, json] of Object.entries(files)) writeFileSync(join(dir, name), JSON.stringify(json));
+      writeFileSync(join(dir, 'data.csv'), 'name,itemId,qty\nAda,7,2\nGrace,9,5\n');
+      // The panel's own command (secrets from the CI's variables), run as a shell would, with a JSON report to check.
+      const command = newmanCommand({ environment: true, globals: true, dataFile: 'data.csv', iterations: 2, bail: true, secrets: { environment: ['apiKey'] } })
+        .replace('npx newman', `"${process.execPath}" "${newmanBin}"`)
+        .replace('-r cli,junit', '-r json,junit --reporter-json-export run.json');
+      const out = await new Promise<{ code: number; text: string }>((resolve) => {
+        execFile('/bin/sh', ['-c', command], { cwd: dir, env: { ...process.env, APIKEY: 's3cret' } }, (err, stdout, stderr) => resolve({ code: err ? Number((err as any).code ?? 1) : 0, text: stdout + stderr }));
+      });
+      expect(out.text).toBe('');
+      const run = JSON.parse(readFileSync(join(dir, 'run.json'), 'utf8')).run;
+      expect(run.failures.map((f: any) => `${f.source?.name}: ${f.error?.message}`)).toEqual([]);
+      expect(out.code).toBe(0);
+      expect(run.stats.iterations).toMatchObject({ total: 2, failed: 0 });
+      expect(run.stats.requests).toMatchObject({ total: 8, failed: 0 });
+      // 1 + 3 + 2 + 1 tests of the requests, and the collection's own test on each of the 4: 11 per iteration.
+      expect(run.stats.assertions).toMatchObject({ total: 22, failed: 0 });
+      expect(readFileSync(join(dir, 'results.xml'), 'utf8')).toContain('<testsuites');
+    } finally {
+      server.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
 
 describe('RUNNER-BAIL: the command-line run with --bail', () => {

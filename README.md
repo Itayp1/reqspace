@@ -84,7 +84,16 @@ Download for [Windows](https://github.com/Itayp1/reqspace/releases/latest/downlo
 
 ## ⌨️ Command-line runner
 
-`reqspace run` runs a collection in CI and exits non-zero when a test fails. [Guide](https://reqspace-docs.aidigitalservices.org/command-line-runner)
+The exported collection, environment and globals are Postman files, so **Newman** (Postman's own command-line runner) runs them in CI as they are and exits non-zero when a test fails. The runner's "Run in CI" panel builds the command from its settings. [Guide](https://reqspace-docs.aidigitalservices.org/command-line-runner)
+
+```bash
+npx newman run collection.json -e environment.json -g globals.json -d data.csv -n 3 --bail \
+  --env-var apiKey="$APIKEY" -r cli,junit --reporter-junit-export results.xml
+```
+
+Pass secret variables from your CI's secrets with `--env-var` / `--global-var`. For an HTML report add `newman-reporter-htmlextra` and `-r cli,junit,htmlextra`. Requests that use reqSpace-only features (file fields and file bodies, `{{temp.x}}` files, WebSocket / Socket.IO / SSE connections, and scripts that call `use()` middleware, `axios`, `fetch`, `reqSpace.*`, `req.*`, `xpath()` or `pm.require()`) do not run under Newman; the panel lists them.
+
+Without Node.js, or for those requests, use reqSpace's own runner in Docker:
 
 ```bash
 docker run --rm -v "$PWD:/work" -w /work itayp/reqspace:<version> reqspace run collection.json -e environment.json -r junit -o results.xml
