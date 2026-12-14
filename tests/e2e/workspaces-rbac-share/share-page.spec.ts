@@ -220,16 +220,14 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
 
     await page.getByTestId('share-code-input').fill(wrong);
     await page.getByTestId('share-code-submit').click();
-    await expect(page.getByTestId('share-code-status')).toContainText('Too many wrong codes from this browser. Try again in');
-    // Another browser is not affected: no "locked for everyone".
+    await expect(page.getByTestId('share-code-status')).toContainText('Too many wrong codes from this network. Try again in');
+    // The wait follows the network, not a browser-chosen id: a second browser here waits too, and the link is not "locked for everyone".
     const other = await (await browser.newContext()).newPage();
     await other.goto(`/share/${link.shortId}`);
-    await expect(other.getByTestId('share-code-status')).toHaveText('');
-    await other.getByTestId('share-code-input').fill(link.accessCode);
-    await other.getByTestId('share-code-submit').click();
-    await expect(other.getByTestId('shared-collection-name')).toHaveText('Coded');
+    await expect(other.getByTestId('share-code-gate')).toBeVisible();
+    await expect(other.getByTestId('shared-collection-name')).toHaveCount(0);
 
-    // The creator's reset lifts this browser's wait.
+    // The creator's reset lifts the wait.
     expect((await u.ctx.post(`/api/share/${link.shortId}/reset`, { data: { action: 'unlock' } })).ok()).toBeTruthy();
     await page.reload();
     await page.getByTestId('share-code-input').fill(link.accessCode);
