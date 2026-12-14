@@ -501,6 +501,27 @@ test.describe('guest mode', () => {
     await expect(page.getByTestId('env-select')).toHaveText('Production');
   });
 
+  test('[EXPLORE-R3-NOSRVVARS] a copy of a link without servers keeps the values the link shares, in an environment named after the link', async ({ page, context }) => {
+    const email = await makeAccount('nosrv');
+    const owner = await pwRequest.newContext({ baseURL: API_URL });
+    await owner.post('/api/auth/login', { data: { email, password: 'password123' } });
+    const list = await (await owner.get('/api/workspaces')).json();
+    const ws = (Array.isArray(list) ? list : list.workspaces)[0];
+    const col = await (await owner.post(`/api/workspaces/${ws._id ?? ws.id}/collections`, { data: { name: 'No Servers' } })).json();
+    await owner.post(`/api/collections/${col._id ?? col.id}/requests`, { data: { name: 'Get item', method: 'GET', url: '{{baseUrl}}/items/7' } });
+    const link = await (await owner.post(`/api/share/collection/${col._id ?? col.id}`, { data: { expiresInDays: 7, accessCode: { enabled: false }, label: 'Partner link',
+      variables: { mode: 'custom', items: [{ key: 'baseUrl', value: 'https://nosrv.guest.example.test' }] } } })).json();
+    await owner.dispose();
+
+    await guestServer(context);
+    await page.goto('/');
+    await expect(page.getByTestId('guest-identity')).toBeVisible();
+    await page.goto(`/share/${link.shortId}`);
+    await page.getByTestId('share-page-save-local').click();
+    await expect(page.getByText(/No Servers is in your Local workspace, with 1 environment: Partner link, and will get/)).toBeVisible();
+    await expect(page.getByTestId('env-select')).toHaveText('Partner link');
+  });
+
   test('[GUEST-3] [SHARE-COPY] the saved copy offers the sharer\'s changes, applies them only on Get updates, and says when the link is off', async ({ page, context }) => {
     const email = await makeAccount('follow');
     const owner = await pwRequest.newContext({ baseURL: API_URL });

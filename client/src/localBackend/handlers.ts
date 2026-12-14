@@ -201,12 +201,19 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
     const others = (view.variables ?? []).filter((v: any) => v?.key && v.key !== hostVar && v.value && !v.secret && !v.notShared)
       .map((v: any) => ({ key: v.key, value: String(v.value), initialValue: String(v.value), enabled: true, type: 'default' }));
     const out: any[] = [];
-    for (const srv of servers) {
+    const put = async (name: string, variables: any[], shareServer?: string) => {
       const now = clock();
-      const row = withId({ _id: newId(), workspaceId: LOCAL_WORKSPACE_ID, name: String(srv.name), variables: [{ key: hostVar, value: String(srv.address), initialValue: String(srv.address), enabled: true, type: 'default' }, ...others],
-        shareCopyOf: collectionId, shareServer: String(srv.name), createdBy: GUEST_ID, version: 0, updatedBy: null, updatedBySession: null, createdAt: now, updatedAt: now });
+      const row = withId({ _id: newId(), workspaceId: LOCAL_WORKSPACE_ID, name, variables,
+        shareCopyOf: collectionId, ...(shareServer ? { shareServer } : {}), createdBy: GUEST_ID, version: 0, updatedBy: null, updatedBySession: null, createdAt: now, updatedAt: now });
       await store.put('environments', row);
       out.push(row);
+    };
+    for (const srv of servers) await put(String(srv.name), [{ key: hostVar, value: String(srv.address), initialValue: String(srv.address), enabled: true, type: 'default' }, ...others], String(srv.name));
+    // EXPLORE-R3-NOSRVVARS: no servers, but values the link shares (baseUrl among them): one environment, named after the link.
+    if (!servers.length) {
+      const all = (view.variables ?? []).filter((v: any) => v?.key && v.value && !v.secret && !v.notShared)
+        .map((v: any) => ({ key: v.key, value: String(v.value), initialValue: String(v.value), enabled: true, type: 'default' }));
+      if (all.length) await put(String(view.note || view.collection.name), all);
     }
     return out;
   };

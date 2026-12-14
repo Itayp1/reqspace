@@ -445,6 +445,23 @@ describe('a copy of a shared link that follows it (SHARE-COPY)', () => {
     expect(plain.environments).toEqual([]);
   });
 
+  it('[EXPLORE-R3-NOSRVVARS] a link without servers brings the values it shares in one environment named after the link (no secrets, no files)', async () => {
+    const { call } = setup();
+    const v = { ...view('v1', [req('a', 'A', '{{baseUrl}}/a')]), note: 'Orders for partners', variables: [
+      { key: 'baseUrl', value: 'https://api.acme.test', secret: false }, { key: 'token', value: 'S3CRET', secret: true },
+      { key: 'cert', value: null, secret: false, notShared: true, file: { name: 'c.pem', size: 3 } }, { key: 'empty', value: null, secret: false },
+    ] };
+    const col = (await call('POST', `${WS}/share-copy`, { view: v, origin: { shortId: 'S3' } })).data;
+    expect(col.environments.map((e: any) => e.name)).toEqual(['Orders for partners']);
+    const env = (await call('GET', `${WS}/environments`)).data.find((e: any) => e.name === 'Orders for partners');
+    expect(env.variables.map((x: any) => [x.key, x.initialValue])).toEqual([['baseUrl', 'https://api.acme.test']]);
+    expect(env.shareCopyOf).toBe(col._id);
+    expect(JSON.stringify(env)).not.toContain('S3CRET');
+    // No note: the environment is named after the collection.
+    const named = (await call('POST', `${WS}/share-copy`, { view: { ...v, note: null }, origin: { shortId: 'S4' } })).data;
+    expect(named.environments.map((e: any) => e.name)).toEqual(['Orders API']);
+  });
+
   it('answers 404 for a collection that is not a copy', async () => {
     const { call } = setup();
     const col = (await call('POST', `${WS}/collections`, { name: 'C' })).data;
