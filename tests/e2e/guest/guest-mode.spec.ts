@@ -534,7 +534,7 @@ test.describe('guest mode', () => {
     // The link's page lists the changes and says the saved copy gets them too.
     await page.goto(`/share/${link.shortId}`);
     await expect(page.getByTestId('share-update-summary')).toContainText('1 request added, 2 changed.');
-    await expect(page.getByTestId('share-copy-line')).toHaveText('Your saved copy in Local workspace gets these changes too.');
+    await expect(page.getByTestId('share-copy-line')).toHaveText('Your synced copy in Local workspace offers these changes too: open it and choose Get updates.');
     await page.goto('/');
     await expandNode(page, 'Follow Copy');
     await expect(page.getByTestId('copy-follow-dot')).toBeVisible();

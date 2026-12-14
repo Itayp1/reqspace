@@ -772,7 +772,7 @@ export default function SharedCollectionPage() {
                     <button type="button" data-testid="share-changes-ok" onClick={acknowledge} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">OK</button>
                   </div>
                 </div>
-                {hasCopy && <p data-testid="share-copy-line" className="mt-1 text-text-muted">Your saved copy in Local workspace gets these changes too.</p>}
+                {hasCopy && <p data-testid="share-copy-line" className="mt-1 text-text-muted">Your synced copy in Local workspace offers these changes too: open it and choose Get updates.</p>}
                 {showChanges && (
                   <ul data-testid="share-change-list" className="mt-2 space-y-1">
                     {diff.changes.map(c => (
