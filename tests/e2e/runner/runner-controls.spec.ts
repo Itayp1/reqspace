@@ -521,6 +521,27 @@ test.describe('Runner, empty URL, code snippets', () => {
     await expect(modal).toContainText('Failed1');
     await expect(modal.getByText('Pending')).toHaveCount(0);
   });
+
+  // EXPLORE-R2-RUN2: a request that got no answer (host down) showed as "500 · 0 ms", like a server error.
+  test('a request that got no answer shows No response with the reason, not a made-up 500', async ({ page }) => {
+    await page.route('https://rcu.example.test/down', (route) => route.abort('connectionrefused'));
+    await createCollectionUi(page, 'Down Col');
+    await addViaMenu(page, 'Down Col', 'new-request', 'Down');
+    await treeNode(page, 'Down').click();
+    await page.getByTestId('request-url-input').fill('https://rcu.example.test/down');
+    await page.getByTestId('request-save-btn').click();
+    await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
+    await openNodeMenu(page, 'Down Col');
+    await page.getByTestId('action-menu-run-collection').click();
+    await page.getByTestId('collection-runner-run-btn').click();
+    const modal = page.getByTestId('collection-runner-modal');
+    await expect(modal).toContainText('1 / 1');
+    await expect(modal).toContainText('Failed1');
+    const row = modal.getByTestId('runner-no-response');
+    await expect(row).toHaveText('No response');
+    await expect(row).toHaveAttribute('title', /.+/);
+    await expect(modal).not.toContainText('500');
+  });
 });
 });
 

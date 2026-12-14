@@ -283,9 +283,10 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             if (idx === rowIdx) {
               return {
                 ...item,
-                status: err.response?.status || 500,
-                statusText: 'Error',
-                time: 0,
+                // No answer at all (host down, refused, CORS): status 0, shown as "No response", never a made-up 500.
+                status: err.response?.status || 0,
+                statusText: err.response ? 'Error' : 'No response',
+                time: Date.now() - startTime,
                 passed: false,
                 error: err.message,
               };
@@ -524,9 +525,13 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                   <div className="flex items-center gap-3 shrink-0 ml-2">
                     {res?.status !== undefined ? (
                       <>
-                        <span className={`font-mono font-semibold ${res.passed ? 'text-get' : 'text-delete'}`}>
-                          {res.status}
-                        </span>
+                        {res.status === 0 ? (
+                          <span data-testid="runner-no-response" title={res.error || 'The request got no answer'} className="font-semibold text-delete">No response</span>
+                        ) : (
+                          <span className={`font-mono font-semibold ${res.passed ? 'text-get' : 'text-delete'}`}>
+                            {res.status}
+                          </span>
+                        )}
                         <span className="text-text-muted w-14 text-right">{res.time} ms</span>
                         {res.passed ? (
                           <CheckCircle size={15} className="text-success" aria-label="Passed" />
