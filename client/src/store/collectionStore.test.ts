@@ -393,3 +393,18 @@ describe('R6-OWN-DELETE-UNSAVED: the delete confirm counts the unsaved tabs that
     expect(unsavedTabsNote('f1', [{ _id: 'a', isDirty: true }])).toBe(' 1 open tab with unsaved changes stays open, so you can save it as a new request.');
   });
 });
+
+describe('FOLDER-REQUEST-FOR-GOOD: a folder or request delete says it is deleted for good, and counts its requests', () => {
+  it('counts the requests under a folder at any depth and words the confirm without the recycle bin', async () => {
+    const { requestCountUnder, forGoodDeleteTail } = await import('./collectionStore');
+    useCollectionStore.setState({
+      foldersByCollection: { c1: [{ _id: 'f1' } as any], f1: [{ _id: 'f2' } as any], f2: [] },
+      requestsByFolder: { f1: [{ _id: 'a' } as any], f2: [{ _id: 'b' } as any, { _id: 'c' } as any] },
+    });
+    expect(requestCountUnder('f1')).toBe(3);
+    expect(requestCountUnder('f2')).toBe(2);
+    expect(forGoodDeleteTail(0)).toBe('? It is deleted for good: it does not go to the recycle bin.');
+    expect(forGoodDeleteTail(1)).toBe(' with 1 request? It is deleted for good: it does not go to the recycle bin.');
+    expect(forGoodDeleteTail(3)).toBe(' with 3 requests? It is deleted for good: it does not go to the recycle bin.');
+  });
+});

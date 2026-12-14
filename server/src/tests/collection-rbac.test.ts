@@ -1,7 +1,7 @@
 import { loopbackServer } from './setupEnv';
 import request from 'supertest';
 import { app, _setDbStatusForTest, io } from '../index';
-import { SqlUser, SqlWorkspace, SqlCollection, SqlRequest, initSqlModels } from '../db/sql-models';
+import { SqlUser, SqlWorkspace, SqlCollection, SqlRequest, SqlFolder, SqlTrashEntry, initSqlModels } from '../db/sql-models';
 import { TrashRepository } from '../repositories/TrashRepository';
 import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
 import { getSequelize, initSequelize } from '../db/sequelize';
@@ -399,45 +399,23 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
       return { col, folder, inner, req };
     };
 
-    it('keeps a deleted folder with everything inside, and restores it as it was', async () => {
+    it('a deleted folder is deleted for good: its requests go too, and it is not in the bin', async () => {
       const { col, folder, inner, req } = await make('Bin folder');
-      const before = (await api('get', `/api/requests/${req}`).expect(200)).body;
       await api('delete', `/api/folders/${folder}`).expect(200);
       await api('get', `/api/requests/${req}`).expect(404);
-
-      const entry = (await bin()).find((e) => e.itemId === folder);
-      expect(entry).toMatchObject({ itemType: 'folder', name: 'Outer', location: 'Bin folder', requestCount: 1, deletedByName: 'Editor User' });
-      await restore(entry._id).expect(200);
-
-      const after = (await api('get', `/api/requests/${req}`).expect(200)).body;
-      expect(after).toMatchObject({ name: 'Deep', folderId: inner, auth: before.auth, createdAt: before.createdAt });
-      const folders = (await api('get', `/api/collections/${col}/folders`).expect(200)).body;
-      expect(folders.map((f: any) => f.name).sort()).toEqual(['Inner', 'Outer']);
-      expect((await bin()).find((e) => e.itemId === folder)).toBeUndefined();
-      await restore(entry._id).expect(404);
+      expect(await SqlFolder.count({ where: { id: [folder, inner] } })).toBe(0);
+      expect((await api('get', `/api/collections/${col}/folders`).expect(200)).body).toEqual([]);
+      expect((await bin()).some((e) => [folder, inner, req].includes(e.itemId))).toBe(false);
     });
 
-    it('restores a request to the collection root when its folder is gone, and a collection before what was in it', async () => {
-      const { col, folder, req } = await make('Bin collection');
+    it('a deleted request is deleted for good, and it is not in the bin', async () => {
+      const { req } = await make('Bin request');
       await api('delete', `/api/requests/${req}`).expect(200);
-      await api('delete', `/api/folders/${folder}`).expect(200);
-      const reqEntry = (await bin()).find((e) => e.itemId === req);
-      expect(reqEntry.location).toBe('Bin collection / Outer / Inner');
-      await restore(reqEntry._id).expect(200);
-      expect((await api('get', `/api/requests/${req}`).expect(200)).body.folderId ?? null).toBeNull();
-
-      await api('delete', `/api/requests/${req}`).expect(200);
-      await api('delete', `/api/collections/${col}`).expect(200);
-      const entries = await bin();
-      const inCol = entries.find((e) => e.itemId === req);
-      const refused = await restore(inCol._id).expect(409);
-      expect(refused.body.message).toContain('Bin collection');
-      await restore(entries.find((e) => e.itemId === col)._id).expect(200);
-      await restore(inCol._id).expect(200);
-      expect((await api('get', `/api/requests/${req}`).expect(200)).body.name).toBe('Deep');
+      await api('get', `/api/requests/${req}`).expect(404);
+      expect((await bin()).some((e) => e.itemId === req)).toBe(false);
     });
 
-    it('keeps the attached files of a deleted request through the file cleanup', async () => {
+    it('a deleted request releases its attached file', async () => {
       const col = (await SqlCollection.create({ workspaceId: workspace.id, name: 'Bin files', createdBy: editorUser.id, roles: '[]' })).id as string;
       const data = Buffer.from('attachment');
       const sha256 = createHash('sha256').update(data).digest('hex');
@@ -446,19 +424,42 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
       const id = (await api('post', `/api/collections/${col}/requests`).send({ name: 'With file', method: 'POST', url: 'http://x.test', body }).expect(201)).body._id;
       await api('delete', `/api/requests/${id}`).expect(200);
       await FileRepository.collectGarbage(0);
-      expect(await FileRepository.get(workspace.id, sha256)).not.toBeNull();
-      await restore((await bin()).find((e) => e.itemId === id)._id).expect(200);
-      await FileRepository.collectGarbage(0);
-      expect(await FileRepository.get(workspace.id, sha256)).not.toBeNull();
-      expect([...(await FileRepository.refHashes('request', id))]).toEqual([sha256]);
+      expect(await FileRepository.get(workspace.id, sha256)).toBeNull();
+    });
+
+    it('a deleted collection stays in the bin with everything in it, and restores as it was', async () => {
+      const { col, inner, req } = await make('Bin collection');
+      await api('delete', `/api/collections/${col}`).expect(200);
+      const entry = (await bin()).find((e) => e.itemId === col);
+      expect(entry).toMatchObject({ itemType: 'collection', name: 'Bin collection', requestCount: 1, deletedByName: 'Editor User' });
+      await restore(entry._id).expect(200);
+
+      const after = (await api('get', `/api/requests/${req}`).expect(200)).body;
+      expect(after).toMatchObject({ name: 'Deep', folderId: inner });
+      const folders = (await api('get', `/api/collections/${col}/folders`).expect(200)).body;
+      expect(folders.map((f: any) => f.name).sort()).toEqual(['Inner', 'Outer']);
+      expect((await bin()).find((e) => e.itemId === col)).toBeUndefined();
+      await restore(entry._id).expect(404);
+    });
+
+    it('the bin lists collections only: folder and request entries left from before are hidden and cannot be restored', async () => {
+      const { col, folder, req } = await make('Old entries');
+      const old = (itemType: string, itemId: string, name: string) => SqlTrashEntry.create({
+        id: randomUUID(), workspaceId: workspace.id, itemType, itemId, name, collectionId: col, location: 'Old entries',
+        requestCount: 0, deletedBy: editorUser.id, deletedAt: new Date(),
+      } as any);
+      const oldFolder = await old('folder', folder, 'Outer');
+      const oldRequest = await old('request', req, 'Deep');
+      expect((await bin()).some((e) => e._id === oldFolder.id || e._id === oldRequest.id)).toBe(false);
+      await restore(oldFolder.id).expect(404);
+      await restore(oldRequest.id).expect(404);
     });
 
     it('keeps the last 100 deletions, and only an owner removes them for good', async () => {
-      const col = (await SqlCollection.create({ workspaceId: workspace.id, name: 'Bin rotate', createdBy: editorUser.id, roles: '[]' })).id as string;
       for (let i = 0; i < 101; i++) {
         // Straight to the repository: 200 API calls would hit the write rate limit.
-        const row = await SqlRequest.create({ collectionId: col, name: `r${i}`, createdBy: editorUser.id });
-        await TrashRepository.moveToTrash('request', row.getDataValue('id'), editorUser.id);
+        const row = await SqlCollection.create({ workspaceId: workspace.id, name: `r${i}`, createdBy: editorUser.id, roles: '[]' });
+        await TrashRepository.moveToTrash(row.getDataValue('id'), editorUser.id);
       }
       const entries = await bin();
       expect(entries).toHaveLength(100);
@@ -975,13 +976,15 @@ describe('COLLECTION-ACCESS per-collection access', () => {
     it('the activity log and the recycle bin show every collection to full members, and nothing to a limited member', async () => {
       const gone = await SqlRequest.create({ collectionId: shut.id, name: 'To bin', method: 'GET', url: 'http://x.test/b', createdBy: U.owner.id });
       await as('owner').del(`/api/requests/${gone.id}`).expect(200);
+      const binned = await SqlCollection.create({ workspaceId: ws.id, name: 'Binned', createdBy: U.owner.id, roles: '[]' });
+      await as('owner').del(`/api/collections/${binned.id}`).expect(200);
       await new Promise((r) => setTimeout(r, 50));
       // A limited member has no Activity or Recycle bin; every full member sees every collection's entries.
       expect((await as('limited2').get(`/api/workspaces/${ws.id}/activity`)).status).toBe(403);
       expect((await as('limited2').get(`/api/workspaces/${ws.id}/trash`)).status).toBe(403);
       for (const who of ['viewer', 'owner']) {
         expect((await as(who).get(`/api/workspaces/${ws.id}/activity`).expect(200)).body.some((a: any) => a.details?.collectionId === shut.id)).toBe(true);
-        expect((await as(who).get(`/api/workspaces/${ws.id}/trash`).expect(200)).body.some((e: any) => e.itemId === gone.id)).toBe(true);
+        expect((await as(who).get(`/api/workspaces/${ws.id}/trash`).expect(200)).body.some((e: any) => e.itemId === binned.id)).toBe(true);
       }
     });
     it('a limited member reads environments and Globals like a viewer: secret values blank, no changes', async () => {
@@ -1379,36 +1382,32 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect((await as('viewer').post(`/api/collections/${col.id}/requests`, { name: 'x', method: 'GET', url: 'http://x.test' })).status).toBe(201);
     });
 
-    it('R4-ACTIVITY-COPY a restore from the bin of a collection (or an item in it) is in the activity of every full member', async () => {
+    it('R4-ACTIVITY-COPY a restore from the bin of a collection is in the activity of every full member', async () => {
       const pay = await SqlCollection.create({ workspaceId: ws.id, name: `Payroll ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, roles: '[]' } as any);
-      const r = await SqlRequest.create({ collectionId: pay.id, name: 'Salaries', method: 'GET', url: 'http://x.test/s', createdBy: U.owner.id });
-      await as('owner').del(`/api/requests/${r.id}`).expect(200);
-      let entry = (await TrashRepository.list(ws.id)).find((e: any) => e.itemId === r.id)!;
-      await as('owner').post(`/api/workspaces/${ws.id}/trash/${entry._id}/restore`, {}).expect(200);
       await as('owner').del(`/api/collections/${pay.id}`).expect(200);
-      entry = (await TrashRepository.list(ws.id)).find((e: any) => e.itemId === pay.id)!;
+      const entry = (await TrashRepository.list(ws.id)).find((e: any) => e.itemId === pay.id)!;
       await as('owner').post(`/api/workspaces/${ws.id}/trash/${entry._id}/restore`, {}).expect(200);
       await new Promise((res) => setTimeout(res, 50));
       const restores = async (who: string) => (await as(who).get(`/api/workspaces/${ws.id}/activity?limit=200`).expect(200)).body
-        .filter((a: any) => a.action === 'trash.restore' && (a.details?.itemId === pay.id || a.details?.itemId === r.id));
-      expect(await restores('editor2')).toHaveLength(2);
-      expect(await restores('owner')).toHaveLength(2);
+        .filter((a: any) => a.action === 'trash.restore' && a.details?.itemId === pay.id);
+      expect(await restores('editor2')).toHaveLength(1);
+      expect(await restores('owner')).toHaveLength(1);
     });
 
-    it('R5-RESTORE-DUP-NAME restoring next to a same-named request or collection adds "(restored)"', async () => {
-      const col = await SqlCollection.create({ workspaceId: ws.id, name: `Dup ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id } as any);
-      const r = await SqlRequest.create({ collectionId: col.id, name: 'Same', method: 'GET', url: 'http://x.test/s', createdBy: U.owner.id });
-      await as('owner').del(`/api/requests/${r.id}`).expect(200);
-      await SqlRequest.create({ collectionId: col.id, name: 'Same', method: 'GET', url: 'http://x.test/s', createdBy: U.owner.id });
-      const entry = (await TrashRepository.list(ws.id)).find((e: any) => e.itemId === r.id)!;
+    it('R5-RESTORE-DUP-NAME restoring next to a same-named collection adds "(restored)"', async () => {
+      const name = `Dup ${randomUUID().slice(0, 4)}`;
+      const col = await SqlCollection.create({ workspaceId: ws.id, name, createdBy: U.owner.id } as any);
+      await as('owner').del(`/api/collections/${col.id}`).expect(200);
+      await SqlCollection.create({ workspaceId: ws.id, name, createdBy: U.owner.id } as any);
+      const entry = (await TrashRepository.list(ws.id)).find((e: any) => e.itemId === col.id)!;
       await as('owner').post(`/api/workspaces/${ws.id}/trash/${entry._id}/restore`, {}).expect(200);
-      expect((await SqlRequest.findByPk(r.id))!.name).toBe('Same (restored)');
+      expect((await SqlCollection.findByPk(col.id))!.name).toBe(`${name} (restored)`);
       // A name with no twin is kept.
-      const solo = await SqlRequest.create({ collectionId: col.id, name: 'Solo', method: 'GET', url: 'http://x.test/s', createdBy: U.owner.id });
-      await as('owner').del(`/api/requests/${solo.id}`).expect(200);
+      const solo = await SqlCollection.create({ workspaceId: ws.id, name: 'Solo', createdBy: U.owner.id } as any);
+      await as('owner').del(`/api/collections/${solo.id}`).expect(200);
       const e2 = (await TrashRepository.list(ws.id)).find((e: any) => e.itemId === solo.id)!;
       await as('owner').post(`/api/workspaces/${ws.id}/trash/${e2._id}/restore`, {}).expect(200);
-      expect((await SqlRequest.findByPk(solo.id))!.name).toBe('Solo');
+      expect((await SqlCollection.findByPk(solo.id))!.name).toBe('Solo');
     });
 
     it('ACTIVITY-OLD-RESTORE an old restore of a request or folder (no collectionId logged) is shown to full members, and an unplaceable one only to owners', async () => {
@@ -1418,7 +1417,6 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       const open = await SqlCollection.create({ workspaceId: ws.id, name: `Old Open ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id } as any);
       const r = await SqlRequest.create({ collectionId: pay.id, name: 'Old salaries', method: 'GET', url: 'http://x.test/s', createdBy: U.owner.id });
       const binned = await SqlFolder.create({ collectionId: pay.id, name: 'Old binned', createdBy: U.owner.id } as any);
-      await as('owner').del(`/api/folders/${binned.id}`).expect(200);
       const seen = await SqlRequest.create({ collectionId: open.id, name: 'Old open', method: 'GET', url: 'http://x.test/o', createdBy: U.owner.id });
       const purged = randomUUID();
       const old = (itemType: string, itemId: string, name: string) => logAudit(U.owner.id, 'trash.restore', { targetType: 'Workspace', targetId: ws.id, details: { itemType, itemId, name } });

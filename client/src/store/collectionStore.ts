@@ -343,6 +343,17 @@ export function unsavedTabsNote(rootId: string, tabs: { _id?: string; isDirty?: 
   return n ? ` ${n} open tab${n === 1 ? '' : 's'} with unsaved changes stay${n === 1 ? 's' : ''} open, so you can save ${n === 1 ? 'it' : 'them'} as ${n === 1 ? 'a new request' : 'new requests'}.` : '';
 }
 
+/** FOLDER-REQUEST-FOR-GOOD: the loaded requests under a folder, at any depth (the folder delete confirm counts them). */
+export function requestCountUnder(rootId: string): number {
+  return requestIdsUnder(rootId, useCollectionStore.getState()).length;
+}
+
+/** FOLDER-REQUEST-FOR-GOOD: the part of a folder or request delete confirm after the name. Nothing goes to the recycle bin. */
+export function forGoodDeleteTail(requestCount: number): string {
+  const withRequests = requestCount ? ` with ${requestCount} request${requestCount === 1 ? '' : 's'}` : '';
+  return `${withRequests}? It is deleted for good: it does not go to the recycle bin.`;
+}
+
 /** Ids of the loaded requests under a collection or folder, at any depth (read before the store drops them). */
 /** The id and every folder id below it (a collection or a folder). */
 function subtreeIds(rootId: string, foldersByCollection: CollectionStore['foldersByCollection']): string[] {

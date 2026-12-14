@@ -2,7 +2,7 @@ import React, { Fragment, startTransition, useState, useRef, useEffect, useMemo,
 import { CopyFollowIcon } from '../share/ShareCopyBar';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { useCollectionStore, findFolder, placePath, treeOpenSaving, unsavedTabsNote } from '../../store/collectionStore';
+import { useCollectionStore, findFolder, placePath, treeOpenSaving, unsavedTabsNote, requestCountUnder, forGoodDeleteTail } from '../../store/collectionStore';
 import type { Collection, Folder, ApiRequest } from '../../store/collectionStore';
 import { useRequestStore } from '../../store/requestStore';
 import type { ActiveRequest } from '../../store/requestStore';
@@ -1366,7 +1366,7 @@ export const CollectionExplorer: React.FC = () => {
         title: 'Delete folder',
         message: useAuthStore.getState().user?.isGuest
           ? <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>" with all its folders and requests? In this browser there is no recycle bin, so this can't be undone.</>
-          : <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>"? It moves to the recycle bin with all its folders and requests.{unsavedTabsNote(ev.detail.id, useRequestStore.getState().tabs)}</>,
+          : <>Delete “<bdi className="font-semibold text-text">{ev.detail.name}</bdi>”{forGoodDeleteTail(requestCountUnder(ev.detail.id))}{unsavedTabsNote(ev.detail.id, useRequestStore.getState().tabs)}</>,
         onConfirm: () => { setConfirmConfig(c => ({ ...c, isOpen: false })); deleteFolder(ev.detail.id); },
       });
     };
@@ -1375,10 +1375,10 @@ export const CollectionExplorer: React.FC = () => {
       setConfirmConfig({
         isOpen: true,
         title: 'Delete request',
-        // EXPLORE-R3-DEL-COPY: say where it goes, like the folder and collection dialogs.
+        // EXPLORE-R3-DEL-COPY: say where it goes, like the folder and collection dialogs (FOLDER-REQUEST-FOR-GOOD: not the bin).
         message: useAuthStore.getState().user?.isGuest
           ? <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>"? In this browser there is no recycle bin, so this can't be undone.</>
-          : <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>"? It moves to the recycle bin.</>,
+          : <>Delete “<bdi className="font-semibold text-text">{ev.detail.name}</bdi>”{forGoodDeleteTail(0)}</>,
         onConfirm: () => { setConfirmConfig(c => ({ ...c, isOpen: false })); deleteRequest(ev.detail.id); },
       });
     };
