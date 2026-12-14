@@ -10,7 +10,7 @@ import { useExtensionStore } from '../store/extensionStore';
 import { Badge } from '../components/ui/Badge';
 import { SharedRequestEditor, METHOD_STYLE } from '../components/share/SharedRequestEditor';
 import { SharedSnapshots } from '../components/share/SharedSnapshots';
-import { useShareDrafts, summarizeView, diffSharedViews, changeCounts, readSeen, writeSeen, type SharedSummary, type ShareChange } from '../utils/shareDrafts';
+import { useShareDrafts, summarizeView, diffSharedViews, changeCounts, readSeen, writeSeen, rememberShareAccess, type SharedSummary, type ShareChange } from '../utils/shareDrafts';
 import { customConfirm } from '../utils/dialog';
 import { MissingVariablesModal } from '../components/collection/MissingVariablesModal';
 import { ModalOverlay, CONFIRM_Z } from '../components/common/ModalOverlay';
@@ -380,7 +380,7 @@ export default function SharedCollectionPage() {
     setUnlocking(true);
     try {
       const res = await api.post('/share/' + shortId + '/unlock', { code: code.trim() }, { headers: authHeaders() });
-      write(tokenKey(shortId), res.data.token);
+      rememberShareAccess(shortId, res.data.token);
       setCode('');
       (document.activeElement as HTMLElement | null)?.blur?.();
       await load();

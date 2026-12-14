@@ -115,6 +115,20 @@ export function changeCounts(changes: ShareChange[]): string {
   return parts.length ? parts.join(', ') + '.' : '';
 }
 
+const shareTokenKey = (shortId: string) => `reqspace.share.${shortId}.token`;
+/**
+ * The share page keeps an access code's token in its own tab (sessionStorage), and also for this browser
+ * (localStorage), so the synced copy can get its updates from any tab once the code was entered (R4-GETUPDATES-WHERE).
+ * The token carries its own expiry; the server refuses it after that, or once the code changes.
+ */
+export function rememberShareAccess(shortId: string, token: string) {
+  try { sessionStorage.setItem(shareTokenKey(shortId), token); localStorage.setItem(shareTokenKey(shortId), token); } catch { /* private mode */ }
+}
+/** This tab's token for a link, else the one this browser remembers. */
+export function shareAccessToken(shortId: string): string | null {
+  try { return sessionStorage.getItem(shareTokenKey(shortId)) ?? localStorage.getItem(shareTokenKey(shortId)); } catch { return null; }
+}
+
 export const shareSeenKey = (shortId: string) => `reqspace.share.${shortId}.seen`;
 export interface ShareSeen { v: string; at: number; view: SharedSummary; /** When this browser saw the current version arrive, if it did. */ changedAt?: number }
 export function readSeen(shortId: string): ShareSeen | null {

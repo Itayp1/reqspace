@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables, originOf, leadingVariable, hostVariableOf, onAddress, serverCoverage, withHostVariable, pickedServer, needsLiveConfirm, valuesToCreate } from './missingVariables';
-import { summarizeView, diffSharedViews, changeCounts, planCopyUpdate, copyFields } from './shareDrafts';
+import { summarizeView, diffSharedViews, changeCounts, planCopyUpdate, copyFields, rememberShareAccess, shareAccessToken } from './shareDrafts';
 
 describe('findMissingVariables', () => {
   it('reports only names with no record; empty values and disabled records count as defined', () => {
@@ -198,6 +198,18 @@ describe('[SHARE-LIVE] diffSharedViews: what the sharer changed, per request key
     const { changes } = diffSharedViews(JSON.parse(JSON.stringify(before)), after);
     expect(changes.find(c => c.key === 'a')).toEqual({ kind: 'changed', key: 'a', name: 'Get order', parts: ['auth'] });
     expect(changes.filter(c => c.kind === 'removed').map(c => c.key)).toEqual(['b', 'c', 'd']);
+  });
+});
+
+describe('[R4-GETUPDATES-WHERE] the access code entered on the share page serves the synced copy in any tab', () => {
+  it('a token the page stored is read by another tab (localStorage), this tab first', () => {
+    sessionStorage.clear(); localStorage.clear();
+    rememberShareAccess('lnk1', 'tok-A');
+    sessionStorage.clear(); // another tab of the same browser
+    expect(shareAccessToken('lnk1')).toBe('tok-A');
+    sessionStorage.setItem('reqspace.share.lnk1.token', 'tok-tab');
+    expect(shareAccessToken('lnk1')).toBe('tok-tab');
+    expect(shareAccessToken('other')).toBeNull();
   });
 });
 

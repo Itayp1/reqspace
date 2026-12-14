@@ -6,7 +6,7 @@ import api from '../../api/axios';
 import { useRequestStore } from '../../store/requestStore';
 import { useCollectionStore, type Collection } from '../../store/collectionStore';
 import { useToastStore } from '../../store/toastStore';
-import { changeCounts, type ShareChange, type ShareOrigin } from '../../utils/shareDrafts';
+import { changeCounts, shareAccessToken, type ShareChange, type ShareOrigin } from '../../utils/shareDrafts';
 
 /**
  * The bar on a copy of a shared link (public-link-clarity §3). A guest's Local-workspace copy follows the link
@@ -32,8 +32,8 @@ export const useCopyStore = create<{ byId: Record<string, CopyState> }>(() => ({
 const put = (id: string, s: CopyState) => useCopyStore.setState(st => ({ byId: { ...st.byId, [id]: s } }));
 
 const lastCheck = new Map<string, number>();
-// The share page keeps an access code's token in this tab's sessionStorage.
-const shareToken = (shortId: string) => { try { return sessionStorage.getItem(`reqspace.share.${shortId}.token`); } catch { return null; } };
+// The access code's token from the share page: this tab's, else the one this browser remembers.
+const shareToken = shareAccessToken;
 
 /** Has the link changed since the copy last took it? fetch, not the api client: a failed check is not an app fault. */
 export async function checkCopy(col: CopyCollection) {
@@ -155,7 +155,7 @@ export function ShareCopyBar() {
     return (
       <div data-testid="copy-link-code" className={BAR + ' bg-surface text-text-muted'}>
         <Info size={14} className="shrink-0" aria-hidden="true" />
-        <span className="flex-1 min-w-48">The shared link asks for its access code. Open the link again to get its updates.</span>
+        <span className="flex-1 min-w-48">The shared link asks for its access code. Open the link, enter the code, then come back here to get its updates.</span>
         <button type="button" data-testid="copy-open-link" onClick={() => navigate(`/share/${origin.shortId}`)} className="underline text-text hover:text-primary-strong">Open the link</button>
       </div>
     );
