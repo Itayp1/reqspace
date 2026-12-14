@@ -1282,6 +1282,22 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect(JSON.stringify(varsOf((await as('editor').get(`/api/workspaces/${ws.id}/collections`).expect(200)).body))).not.toMatch(SECRET);
     });
 
+    it('R4-DUP-ACCESS a duplicate in the same workspace keeps "Who can open it" and the people list', async () => {
+      const src = await SqlCollection.create({ workspaceId: ws.id, name: `Payroll ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, access: 'listed',
+        roles: list({ userId: U.editor.id, role: 'editor' }, { userId: U.viewer.id, role: 'viewer' }) } as any);
+      // An editor in its list duplicates it, as the client does: create, then copy the requests in.
+      const made = await as('editor').post(`/api/workspaces/${ws.id}/collections`, { name: 'Copy of Payroll', copyAccessFrom: src.id });
+      expect(made.status).toBe(201);
+      await as('editor').post(`/api/collections/${made.body._id}/requests`, { name: 'Salaries', method: 'GET', url: 'http://x.test/s' }).expect(201);
+      expect((await as('editor2').get(`/api/collections/${made.body._id}/requests`)).status).toBe(404);
+      expect((await as('viewer').get(`/api/collections/${made.body._id}/requests`)).status).toBe(200);
+      expect((await as('viewer').post(`/api/collections/${made.body._id}/requests`, { name: 'x', method: 'GET', url: 'http://x.test' })).status).toBe(403);
+      const row = (await SqlCollection.findByPk(made.body._id, { raw: true })) as any;
+      expect(row.access).toBe('listed');
+      // A collection the caller cannot open gives nothing away (and is refused).
+      expect((await as('editor2').post(`/api/workspaces/${ws.id}/collections`, { name: 'x', copyAccessFrom: src.id })).status).toBe(404);
+    });
+
     it('R4-TREE-SECRETS live collection events reach Can view people with secret variables blank', async () => {
       const { col } = await secretCol('Live');
       const sockets = ['owner', 'editor', 'viewer'].map((k) => ({ id: `s-${k}`, data: { userId: U[k].id } }));

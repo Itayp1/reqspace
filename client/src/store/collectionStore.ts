@@ -828,6 +828,8 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
       variables: source.variables,
       preRequestScript: source.preRequestScript,
       testScript: source.testScript,
+      // R4-DUP-ACCESS: a copy in the same workspace keeps "Who can open it" and the people list.
+      copyAccessFrom: workspaceId === loadedWorkspaceId ? id : undefined,
     }));
     let newCol: Collection = newColRes.data;
     // The create endpoint doesn't accept auth, so it goes in a follow-up update.

@@ -16,7 +16,9 @@ export const createCollectionSchema = z.object({
   description: z.string().optional(),
   variables: z.any().optional(),
   preRequestScript: z.string().optional(),
-  testScript: z.string().optional()
+  testScript: z.string().optional(),
+  // A duplicate: the collection whose "Who can open it" and people list the copy keeps (same workspace only).
+  copyAccessFrom: z.string().optional()
 }).strict();
 
 export const updateCollectionSchema = z.object({

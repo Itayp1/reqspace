@@ -1,12 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { apiGet, toArray, bulkPut } = vi.hoisted(() => ({
+const { apiGet, apiPost, toArray, bulkPut } = vi.hoisted(() => ({
   apiGet: vi.fn(),
+  apiPost: vi.fn(),
   toArray: vi.fn(),
   bulkPut: vi.fn(),
 }));
 
-vi.mock('../api/axios', () => ({ default: { get: apiGet } }));
+vi.mock('../api/axios', () => ({ default: { get: apiGet, post: apiPost } }));
 
 const table = (rows: () => unknown) => ({
   where: () => ({
@@ -272,5 +273,22 @@ describe('R4-LIMITED-STALE-TAB: a restored tab of a collection the user can no l
     expect(s.activeRequest?.lostAccess).toBe('Salaries');
     expect(s.tabs[1].lostAccess).toBeUndefined();
     expect(useToastStore.getState().toasts.some((x) => /no longer have access to “Salaries”/.test(`${x.title ?? ''} ${x.message}`))).toBe(true);
+  });
+});
+
+describe('R4-DUP-ACCESS: a duplicate keeps who can open the original', () => {
+  it('a copy in the same workspace asks the server to keep the access; a copy into another workspace does not', async () => {
+    apiGet.mockReset();
+    toArray.mockReset();
+    toArray.mockResolvedValue([]);
+    apiGet.mockResolvedValue(tree([{ _id: 'pay', name: 'Payroll', order: 0, access: 'listed' }]));
+    await useCollectionStore.getState().loadWorkspace('ws-dup');
+    apiPost.mockReset();
+    apiPost.mockResolvedValue({ data: { _id: 'copy', name: 'Copy of Payroll' } });
+    await useCollectionStore.getState().duplicateCollection('pay', 'ws-dup');
+    expect(apiPost).toHaveBeenCalledWith('/workspaces/ws-dup/collections', expect.objectContaining({ name: 'Copy of Payroll', copyAccessFrom: 'pay' }));
+    apiPost.mockClear();
+    await useCollectionStore.getState().duplicateCollection('pay', 'ws-other');
+    expect(apiPost.mock.calls[0][1].copyAccessFrom).toBeUndefined();
   });
 });

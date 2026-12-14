@@ -214,10 +214,21 @@ router.get('/workspaces/:workspaceId/collections', requireWorkspaceRole('limited
 });
 
 router.post('/workspaces/:workspaceId/collections', validate(schemas.createCollectionSchema), requireWorkspaceRole('editor'), async (req: AuthRequest, res: Response) => {
-  const { name, description, variables, preRequestScript, testScript } = req.body;
+  const { name, description, variables, preRequestScript, testScript, copyAccessFrom } = req.body;
   if (!name) return res.status(400).json({ message: 'name required' });
+  // R4-DUP-ACCESS: a duplicate keeps who can open the original, so its content reaches no one new.
+  let copied: { access?: 'everyone' | 'listed'; roles?: AccessEntry[] } = {};
+  if (copyAccessFrom) {
+    const from = await accessRow(String(copyAccessFrom));
+    if (!from || String(from.workspaceId) !== String(req.params.workspaceId) || !(await roleOnCollection(req.user, from))) {
+      return res.status(404).json({ message: 'Collection not found' });
+    }
+    const me = String(req.user!._id);
+    // The person duplicating it fills the copy, so they edit it.
+    copied = { access: isListed(from) ? 'listed' : 'everyone', roles: peopleOf(from).map((e) => (e.userId === me ? { ...e, role: 'editor' as const } : e)) };
+  }
   const order = await CollectionRepository.countByWorkspace(req.params.workspaceId);
-  const collection = await CollectionRepository.create({ workspaceId: req.params.workspaceId, name, description, variables, preRequestScript, testScript, order, createdBy: String(req.user!._id) });
+  const collection = await CollectionRepository.create({ workspaceId: req.params.workspaceId, name, description, variables, preRequestScript, testScript, order, createdBy: String(req.user!._id), ...copied });
   logAudit(String(req.user!._id), 'collection.create', { targetType: 'Workspace', targetId: String(req.params.workspaceId), details: { collectionId: collection._id, name: collection.name } });
   await emitCollection(req.params.workspaceId, collection, 'collection:created');
   return res.status(201).json(forClient(collection, req.user!.isSuperAdmin ? 'owner' : (req as any).workspaceRole));

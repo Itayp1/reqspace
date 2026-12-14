@@ -62,6 +62,8 @@ export const CollectionRepository = {
     preRequestScript?: string;
     testScript?: string;
     order?: number;
+    access?: 'everyone' | 'listed';
+    roles?: unknown[];
   }, transaction?: Transaction): Promise<ICollectionRecord> {
     return sqlToRecord(await SqlCollection.create({
       id: data.id ?? uuidv4(),
@@ -72,7 +74,8 @@ export const CollectionRepository = {
       auth: JSON.stringify(data.auth || { type: 'none' }),
       preRequestScript: data.preRequestScript || '',
       testScript: data.testScript || '',
-      roles: '[]',
+      roles: JSON.stringify(data.roles ?? []),
+      ...(data.access ? { access: data.access } : {}),
       order: data.order ?? 0,
       createdBy: data.createdBy,
     }, { transaction }));
