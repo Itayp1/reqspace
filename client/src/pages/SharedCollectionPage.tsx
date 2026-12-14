@@ -924,6 +924,9 @@ export default function SharedCollectionPage() {
             ) : (
               <p data-testid="share-server-address" className="text-text-muted">Requests go to <span className="font-mono text-text">{chosen?.address}</span></p>
             )}
+            {servers.some(x => x.live) && !(chosen && chosen !== 'other' && chosen.live) && (
+              <p data-testid="share-server-live-legend" className="text-xs text-text-muted">Live marks a server with real data. Sending to it asks you to confirm first.</p>
+            )}
             {chosen && chosen !== 'other' && chosen.live && (
               <p data-testid="share-server-live-note" role="note" className="text-warning flex gap-1.5"><TriangleAlert size={16} className="shrink-0 mt-0.5" aria-hidden="true" />{chosen.name} is a live server. Requests here use real data.</p>
             )}

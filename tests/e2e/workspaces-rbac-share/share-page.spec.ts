@@ -843,6 +843,7 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await expect(page.getByTestId('share-server-Test')).toHaveAttribute('aria-checked', 'true'); // the default: the first one
     await expect(page.getByTestId('share-server-address')).toHaveText('Requests go to http://127.0.0.1:9');
     await expect(page.getByTestId('share-server-live-note')).toHaveCount(0);
+    await expect(page.getByTestId('share-server-live-legend')).toHaveText('Live marks a server with real data. Sending to it asks you to confirm first.'); // R5-SHARE-LIVE-LEGEND
     await expect(page.getByTestId('share-var-input-baseUrl')).toHaveCount(0); // chosen above, not under Variables
     await expect(row('Get order').getByTestId('shared-resolved-url')).toHaveText('Will send to: http://127.0.0.1:9/orders/7');
     await expect(row('Health').getByTestId('shared-fixed-tag')).toHaveText('Same on every server');
