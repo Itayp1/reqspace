@@ -155,6 +155,52 @@ describe('ShareLinkModal revoke', () => {
   });
 
   // COLLECTION-ACCESS: Share opens on People; owners change who can open it, editors read it.
+
+  it('[R4-MANUAL-SECRET] a secret value typed under Choose values myself is shared only after the same confirmation, before it is sent', async () => {
+    mocks.post.mockResolvedValue({ data: { url: '/share/s9', shortId: 's9' } });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => { root.render(<ShareLinkModal collectionId="col-1" collectionName="Shared" initialSection="link" onClose={() => {}} />); });
+    const $ = (id: string) => document.body.querySelector(`[data-testid="${id}"]`) as HTMLInputElement;
+    const type = async (el: HTMLInputElement, value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, value);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+    await act(async () => { $('share-vars-custom').click(); });
+    await type($('share-var-new'), 'clientSecret');
+    await act(async () => { $('share-var-new').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    await type($('share-var-value-clientSecret'), 'csec_123');
+    await act(async () => { $('share-link-generate-btn').click(); });
+    expect(mocks.post).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('Share a secret value?');
+    await act(async () => { $('confirm-btn').click(); });
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+    expect(mocks.post.mock.calls[0][1].variables.allowSecretKeys).toEqual(['clientSecret']);
+  });
+
+  it('[R4-MANUAL-SECRET] the What is shared note lists the secret values the owner chose', async () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => { root.render(<ShareLinkModal collectionId="col-1" collectionName="Shared" initialSection="link" onClose={() => {}} />); });
+    const $ = (id: string) => document.body.querySelector(`[data-testid="${id}"]`) as HTMLInputElement;
+    expect($('share-link-exposure').textContent).not.toContain('Secret values you chose');
+    await act(async () => { $('share-vars-custom').click(); });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call($('share-var-new'), 'apiToken');
+      $('share-var-new').dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { $('share-var-new').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call($('share-var-value-apiToken'), 't0k');
+      $('share-var-value-apiToken').dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect($('share-link-exposure').textContent).toContain('Secret values you chose to share: apiToken.');
+  });
+
   describe('People tab', () => {
     const view = (over: Record<string, unknown> = {}) => ({
       collectionId: 'col-1', name: 'Payments API', workspaceId: 'w1', workspaceName: 'Acme team', access: 'everyone', canManage: true, activeLinks: 1,
