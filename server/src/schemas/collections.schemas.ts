@@ -36,7 +36,9 @@ export const updateCollectionSchema = z.object({
   auth: requestAuthSchema.optional(),
   preRequestScript: z.string().optional(),
   testScript: z.string().optional(),
-  order: z.number().optional()
+  order: z.number().optional(),
+  // R5-SETTINGS-LOST-UPDATE: the version the client edited. Sent: a newer version from another user or session is a 409 STALE.
+  baseVersion: z.number().int().min(0).optional(),
 }).strict();
 
 export const createFolderSchema = z.object({
@@ -55,7 +57,9 @@ export const updateFolderSchema = z.object({
   auth: requestAuthSchema.optional(),
   preRequestScript: z.string().optional(),
   testScript: z.string().optional(),
-  order: z.number().optional()
+  order: z.number().optional(),
+  // R5-SETTINGS-LOST-UPDATE: the version the client edited. Sent: a newer version from another user or session is a 409 STALE.
+  baseVersion: z.number().int().min(0).optional(),
 }).strict();
 
 // Not .strict(): a row can legitimately carry client-side extras — the

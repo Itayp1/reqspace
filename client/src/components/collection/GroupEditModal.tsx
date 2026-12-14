@@ -15,6 +15,7 @@ import { useCanEditCollection } from '../../utils/collectionAccess';
 import { DescriptionEditor, DESCRIPTION_TOO_LONG, type DescriptionMode } from '../common/Description';
 import { DESCRIPTION_LIMIT } from '../../utils/markdown';
 import ConfirmModal from '../common/ConfirmModal';
+import { confirmDiscardEdits } from '../../utils/dialog';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useRequestStore } from '../../store/requestStore';
 import { MAX_COLLECTION_ENVIRONMENTS, attachEnvironment, attachedEnvironments, canAttachEnvironments, detachEnvironment, makeDefaultEnvironment, missingIn, usedNamesOfCollection } from '../../utils/collectionEnvironments';
@@ -64,6 +65,29 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
   if (initial.current === null) initial.current = snapshot();
   const dirty = snapshot() !== initial.current;
   const requestClose = () => { if (dirty) setAskDiscard(true); else onClose(); };
+  // R5-SETTINGS-LOST-UPDATE: the settings version this draft started from. Someone else's newer save (live, or the
+  // server's 409 on Save) shows a banner; Save never overwrites it silently.
+  const live = item as { version?: number; updatedByName?: string } | undefined;
+  const baseVersion = useRef<number>(live?.version ?? 0);
+  const [stale, setStale] = useState<{ by: string; current: any } | null>(null);
+  const [, rerender] = useState(0);
+  const newest: any = stale && (stale.current.version ?? 0) >= (live?.version ?? 0) ? stale.current : live;
+  const newerBy: string = (newest === stale?.current ? stale?.by : live?.updatedByName) || 'someone';
+  const hasNewer = (newest?.version ?? 0) > baseVersion.current;
+  const loadServerVersion = async () => {
+    if (dirty && !(await confirmDiscardEdits())) return;
+    const src = newest;
+    const d: string = src.description ?? '';
+    const v: any[] = type === 'collection' ? src.variables || [] : [];
+    const a: RequestAuth = src.auth || { type: type === 'folder' ? 'inherit' : 'none' };
+    const pre: string = src.preRequestScript || '';
+    const test: string = src.testScript || '';
+    setDescription(d); setDescMode(d.trim() ? 'preview' : 'write'); setVariables(v); setAuth(a); setPreRequestScript(pre); setTestScript(test);
+    initial.current = JSON.stringify([d, v, a, pre, test]);
+    baseVersion.current = src.version ?? 0;
+    setStale(null);
+  };
+  const keepMyEdits = () => { baseVersion.current = newest?.version ?? baseVersion.current; setStale(null); rerender((n) => n + 1); };
   const requestCloseRef = useRef(requestClose);
   requestCloseRef.current = requestClose;
 
@@ -102,14 +126,15 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
       const payload: any = {
         auth,
         preRequestScript,
-        testScript
+        testScript,
+        baseVersion: baseVersion.current,
       };
       if (descriptionChanged) payload.description = description;
       
       if (type === 'collection') {
         payload.variables = variables.filter(v => v.key.trim() !== '');
         const res = await api.put(`/collections/${id}`, payload);
-        setCollections(collections.map(c => c._id === id ? { ...c, description: res.data.description, variables: res.data.variables, auth: res.data.auth, preRequestScript: res.data.preRequestScript, testScript: res.data.testScript } : c));
+        setCollections(collections.map(c => c._id === id ? { ...c, description: res.data.description, variables: res.data.variables, auth: res.data.auth, preRequestScript: res.data.preRequestScript, testScript: res.data.testScript, version: res.data.version } : c));
       } else {
         const res = await api.put(`/folders/${id}`, payload);
         applyFolderUpserted(res.data);
@@ -117,6 +142,11 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
       onClose();
     } catch (err: any) {
       if (err?.response?.data?.code === 'DESCRIPTION_TOO_LONG') { tooLong(); return; }
+      if (err?.response?.status === 409 && err.response.data?.code === 'STALE' && err.response.data.current) {
+        const cur = err.response.data.current;
+        setStale({ by: cur.updatedByName || 'someone', current: cur });
+        return;
+      }
       console.error('Failed to save', err);
     } finally {
       setLoading(false);
@@ -135,13 +165,21 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
           <button aria-label="Close" onClick={requestClose} className="p-1 pointer-coarse:p-2.5 rounded text-text-muted hover:text-text hover:bg-surface outline-none focus-visible:ring-2 focus-visible:ring-primary/40"><X size={16} aria-hidden="true" /></button>
         </div>
 
+        {hasNewer && (
+          <div data-testid="group-conflict-banner" role="status" className="px-4 py-1.5 text-xs bg-warning-subtle text-text border-b border-warning/30 flex flex-wrap items-center gap-2">
+            <span className="mr-auto">A newer version was saved by {newerBy}. Your unsaved edits are still here; saving asks before overwriting it.</span>
+            <button type="button" data-testid="group-conflict-load" onClick={() => void loadServerVersion()} className="h-7 px-2.5 rounded bg-primary-strong text-white">Load server version</button>
+            <button type="button" data-testid="group-conflict-keep" onClick={keepMyEdits} className="h-7 px-2.5 rounded border border-border hover:bg-hover">Keep my edits</button>
+          </div>
+        )}
+
         <div {...tabsFade} className="flex border-b border-border px-4 pt-2 overflow-x-auto scrollbar-hide">
           <button
             data-testid="group-tab-Description"
             className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${activeTab === 'description' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
             onClick={() => setActiveTab('description')}
           >
-            Description{description.trim() ? <span className="ml-1.5 text-text-muted" aria-hidden="true">●</span> : null}
+            Description
           </button>
           {type === 'collection' && (
             <button
@@ -149,7 +187,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
               className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${activeTab === 'variables' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
               onClick={() => setActiveTab('variables')}
             >
-              Variables
+              Variables{variables.filter((v) => v.key?.trim()).length > 0 && <span data-testid="group-variables-count" className="ml-1.5 text-text-muted">{variables.filter((v) => v.key?.trim()).length}</span>}
             </button>
           )}
           {type === 'collection' && (() => {

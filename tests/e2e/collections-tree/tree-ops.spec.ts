@@ -991,6 +991,34 @@ test.describe('[DESCRIPTIONS] collection and folder description in Edit settings
     expect(await folderDescription(page, colId, folderId)).toBe('');
   });
 
+  // R5-SETTINGS-LOST-UPDATE / R5-SETTINGS-STALE-DRAFT / R5-DOT-MEANING
+  test('a settings dialog shows the newer-version banner after another save, Save asks instead of overwriting, and reopening drops the draft', async ({ page }) => {
+    const { wsId, colId } = await seedDocs(page);
+    await openNodeMenu(page, 'Orders API');
+    await page.getByTestId('action-menu-edit-settings').click();
+    const dialog = page.getByRole('dialog', { name: 'Edit collection Orders API' });
+    await dialog.getByTestId('group-desc-input').fill('My draft');
+    // Someone else saves settings meanwhile (no baseVersion = an unversioned writer, like another tool).
+    expect((await page.request.put(`/api/collections/${colId}`, { data: { description: 'Theirs' } })).status()).toBe(200);
+    await expect(dialog.getByTestId('group-conflict-banner')).toContainText('A newer version was saved by');
+    await expect(dialog.getByTestId('group-desc-input')).toHaveValue('My draft');
+    // Load server version replaces the draft.
+    await dialog.getByTestId('group-conflict-load').click();
+    await page.getByTestId('discard-confirm').click();
+    await expect(dialog.getByTestId('group-desc-input')).toHaveValue('Theirs');
+    await expect(dialog.getByTestId('group-conflict-banner')).toHaveCount(0);
+    // A tab marker is never the unsaved dot.
+    await expect(dialog.getByTestId('group-tab-Description')).not.toContainText('●');
+    // Discard drops the draft: reopening shows the server text.
+    await dialog.getByTestId('group-desc-input').fill('Unsaved again');
+    await dialog.getByTestId('group-edit-cancel').click();
+    await page.getByTestId('discard-confirm').click();
+    await openNodeMenu(page, 'Orders API');
+    await page.getByTestId('action-menu-edit-settings').click();
+    await expect(dialog.getByTestId('group-desc-preview')).toContainText('Theirs');
+    expect(await collectionDescription(page, wsId, colId)).toBe('Theirs');
+  });
+
   test('View Documentation shows "No description yet." and Add a description to an editor, which opens Edit settings on Description', async ({ page }) => {
     const { colId, folderId } = await seedDocs(page);
     await openNodeMenu(page, 'Orders API');

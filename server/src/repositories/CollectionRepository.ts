@@ -1,5 +1,6 @@
 ﻿import type { Transaction } from 'sequelize';
 import { SqlCollection } from '../db/sql-models';
+import { getSequelize } from '../db/sequelize';
 import { v4 as uuidv4 } from 'uuid';
 
 export interface ICollectionRecord {
@@ -18,8 +19,15 @@ export interface ICollectionRecord {
   environmentIds: string[];
   order: number;
   createdBy: string;
+  /** Settings version: bumped by every settings save (R5-SETTINGS-LOST-UPDATE). */
+  version: number;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/** A settings save named a base version, the stored one is newer and was not written by the same user + session. */
+export class SettingsStaleError extends Error {
+  constructor(public current: any, public updatedBy: string | null) { super('STALE'); }
 }
 
 /** The attached environment ids of a collection row (JSON text, an array, or NULL on rows from before migration 042). */
@@ -45,6 +53,7 @@ function sqlToRecord(c: SqlCollection): ICollectionRecord {
     environmentIds: parseEnvironmentIds(c.environmentIds),
     order: c.order,
     createdBy: c.createdBy,
+    version: c.version ?? 0,
     createdAt: c.createdAt,
     updatedAt: c.updatedAt,
   };
@@ -98,15 +107,32 @@ export const CollectionRepository = {
     return SqlCollection.count({ where: { workspaceId } });
   },
 
-  async update(id: string, data: Partial<ICollectionRecord>): Promise<ICollectionRecord | null> {
+  async update(id: string, data: Partial<ICollectionRecord>, opts?: { origin: { userId: string; session: string | null }; baseVersion?: number }): Promise<ICollectionRecord | null> {
     const patch: any = { ...data };
+    delete patch.version;
+    const where: any = { id };
+    if (opts) {
+      // A settings write: stamp who wrote it and bump the version in the same UPDATE; with a base version it is compare-and-set
+      // (the version the client edited, or a newer one written by this same user + session).
+      patch.updatedBy = opts.origin.userId;
+      patch.updatedBySession = opts.origin.session;
+      patch.version = getSequelize().literal('version + 1');
+      if (opts.baseVersion !== undefined) {
+        const { Op } = await import('sequelize');
+        where[Op.or] = [{ version: opts.baseVersion }, ...(opts.origin.session ? [{ updatedBy: opts.origin.userId, updatedBySession: opts.origin.session }] : [])];
+      }
+    }
     if (data.variables) patch.variables = JSON.stringify(data.variables);
     // `undefined` means "not supplied"; an explicit auth of any shape, {}
     // included, is a real change and has to be stored.
     if (data.auth !== undefined) patch.auth = JSON.stringify(data.auth);
     if (data.roles !== undefined) patch.roles = JSON.stringify(data.roles);
     if (data.environmentIds !== undefined) patch.environmentIds = JSON.stringify(data.environmentIds);
-    await SqlCollection.update(patch, { where: { id } });
+    const [count] = await SqlCollection.update(patch, { where });
+    if (!count && opts?.baseVersion !== undefined) {
+      const row = await SqlCollection.findByPk(id);
+      if (row) throw new SettingsStaleError(sqlToRecord(row), row.updatedBy ?? null);
+    }
     return this.findById(id);
   },
 

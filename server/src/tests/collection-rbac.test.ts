@@ -1541,6 +1541,24 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect(calls.filter((c) => c.event === 'collection:updated').length).toBeGreaterThan(0);
     });
 
+    it('R5-SETTINGS-LOST-UPDATE a collection or folder settings save from an older version is refused with 409 STALE', async () => {
+      const { SqlFolder } = await import('../db/sql-models');
+      const col = await SqlCollection.create({ workspaceId: ws.id, name: `Ver ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, roles: '[]' });
+      const folder = await SqlFolder.create({ collectionId: col.id, name: 'Ver folder' });
+      for (const [url, field] of [[`/api/collections/${col.id}`, 'description'], [`/api/folders/${folder.id}`, 'description']]) {
+        const first = (await as('owner').put(url, { [field]: 'Alice text', baseVersion: 0 }).expect(200)).body;
+        expect(first.version).toBe(1);
+        const stale = await as('editor').put(url, { [field]: 'Bob text', baseVersion: 0 });
+        expect(stale.status).toBe(409);
+        expect(stale.body.code).toBe('STALE');
+        expect(stale.body.current).toEqual(expect.objectContaining({ [field]: 'Alice text', version: 1, updatedByName: 'CA owner' }));
+        expect(JSON.stringify(stale.body)).not.toContain('updatedBySession');
+        expect((await as('editor').put(url, { [field]: 'Bob text', baseVersion: 1 }).expect(200)).body.version).toBe(2);
+        // An old client that sends no version still saves.
+        expect((await as('editor').put(url, { [field]: 'Bob again' }).expect(200)).body[field]).toBe('Bob again');
+      }
+    });
+
     it('R5-ACTIVITY-DETACHED-LEAK an environment.delete entry does not list the collections the viewer cannot open', async () => {
       const { SqlEnvironment } = await import('../db/sql-models');
       const temp = await SqlEnvironment.create({ workspaceId: ws.id, name: 'ce-leak', createdBy: U.owner.id, variables: '[]' } as any);

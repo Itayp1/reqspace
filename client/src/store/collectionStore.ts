@@ -46,6 +46,9 @@ export interface Collection extends CollectionItem {
   auth?: any; // Inherit Auth Support
   createdAt?: string;
   updatedAt?: string;
+  /** Settings version (bumped by every settings save) and who saved it last, from live updates. */
+  version?: number;
+  updatedByName?: string;
 }
 
 export interface Folder extends CollectionItem {
@@ -54,6 +57,9 @@ export interface Folder extends CollectionItem {
   preRequestScript?: string;
   testScript?: string;
   auth?: any; // Inherit Auth Support
+  description?: string;
+  version?: number;
+  updatedByName?: string;
 }
 
 export interface ApiRequest extends CollectionItem {

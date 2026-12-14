@@ -1316,7 +1316,7 @@ export const CollectionExplorer: React.FC = () => {
     collectionId: '',
     collectionName: '',
   });
-  const [variablesConfig, setVariablesConfig] = useState<{ isOpen: boolean; collectionId: string; collectionName: string; type: 'collection' | 'folder'; tab?: 'wsdl' | 'description' | 'environments' }>({
+  const [variablesConfig, setVariablesConfig] = useState<{ isOpen: boolean; collectionId: string; collectionName: string; type: 'collection' | 'folder'; tab?: 'wsdl' | 'description' | 'environments'; seq?: number }>({
     isOpen: false,
     collectionId: '',
     collectionName: '',
@@ -1396,7 +1396,7 @@ export const CollectionExplorer: React.FC = () => {
     const handleEditVariables = (e: Event) => {
       const ev = e as CustomEvent;
       takePendingGroupEdit(); // handled here: not again when the panel mounts next
-      setVariablesConfig({ isOpen: true, collectionId: ev.detail.id, collectionName: ev.detail.name, type: ev.detail.type, tab: ev.detail.tab });
+      setVariablesConfig((prev) => ({ isOpen: true, collectionId: ev.detail.id, collectionName: ev.detail.name, type: ev.detail.type, tab: ev.detail.tab, seq: (prev.seq ?? 0) + 1 }));
     };
     const handleCopyToWorkspace = (e: Event) => {
       const ev = e as CustomEvent;
@@ -1696,6 +1696,7 @@ export const CollectionExplorer: React.FC = () => {
 
       {variablesConfig.isOpen && (
         <GroupEditModal
+          key={variablesConfig.seq ?? 0}
           type={variablesConfig.type}
           id={variablesConfig.collectionId}
           name={variablesConfig.collectionName}
