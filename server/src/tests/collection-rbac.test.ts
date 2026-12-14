@@ -1217,4 +1217,53 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect(roles).toEqual([{ userId: person.id, role: 'viewer' }]);
     });
   });
+
+  describe('round 4: secrets never reach Can view', () => {
+    const SECRET = /COLVAR-SECRET|HDR-SECRET|AUTH-SECRET|PARAM-SECRET/;
+    const secretCol = async (name: string) => {
+      const col = await SqlCollection.create({ workspaceId: ws.id, name: `${name} ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, roles: '[]',
+        variables: JSON.stringify([{ key: 'sdSecret', value: 'COLVAR-SECRET-888', type: 'secret' }, { key: 'plain', value: 'plain-value' }]) } as any);
+      const r = await as('owner').post(`/api/collections/${col.id}/requests`, { name: 'Pay', method: 'POST', url: 'http://x.test/pay?api_key=PARAM-SECRET-1',
+        auth: { type: 'bearer', bearer: { token: 'AUTH-SECRET-1' } }, headers: [{ key: 'Authorization', value: 'Bearer HDR-SECRET-1' }, { key: 'Accept', value: 'json' }] }).expect(201);
+      return { col, reqId: r.body._id as string };
+    };
+    const personalOf = async (who: string) => {
+      const p = await SqlWorkspace.create({ name: `mine ${who}`, ownerId: U[who].id, isPersonal: true } as any);
+      await writeWorkspaceMembers(p.id, [{ userId: U[who].id, role: 'owner' }]);
+      return p;
+    };
+    const forkContent = async (forkColId: string) => {
+      const { SqlFolder } = await import('../db/sql-models');
+      const rows = [await SqlCollection.findByPk(forkColId, { raw: true }), ...(await SqlRequest.findAll({ where: { collectionId: forkColId }, raw: true })),
+        ...(await SqlFolder.findAll({ where: { collectionId: forkColId }, raw: true }))];
+      return JSON.stringify(rows);
+    };
+
+    it('R4-FORK-SECRETS a fork by Can view is masked like their export, also when the fork syncs; an editor keeps them', async () => {
+      const { col, reqId } = await secretCol('Forked');
+      const vp = await personalOf('viewer');
+      const vf = (await as('viewer').post(`/api/collections/${col.id}/fork`, { targetWorkspaceId: vp.id }).expect(201)).body.fork.collection._id;
+      const seen = await forkContent(vf);
+      expect(seen).not.toMatch(SECRET);
+      expect(seen).toContain('plain-value');
+      expect(seen).toContain('Accept');
+      // An editor's fork is a full copy.
+      const ep = await personalOf('editor2');
+      const ef = (await as('editor2').post(`/api/collections/${col.id}/fork`, { targetWorkspaceId: ep.id }).expect(201)).body.fork.collection._id;
+      expect(await forkContent(ef)).toMatch(/AUTH-SECRET-1/);
+      // Source changes reach the viewer's fork (sync still works), without the new secrets.
+      const { syncForksOfCollection } = await import('../routes/forks');
+      await SqlRequest.update({ url: 'http://x.test/pay2', headers: JSON.stringify([{ key: 'Authorization', value: 'Bearer HDR-SECRET-2' }]) } as any, { where: { id: reqId } });
+      await SqlCollection.update({ variables: JSON.stringify([{ key: 'sdSecret', value: 'COLVAR-SECRET-999', type: 'secret' }, { key: 'plain', value: 'plain-2' }]) } as any, { where: { id: col.id } });
+      await SqlRequest.create({ collectionId: col.id, name: 'Added', method: 'GET', url: 'http://x.test/new', createdBy: U.owner.id,
+        auth: JSON.stringify({ type: 'bearer', bearer: { token: 'AUTH-SECRET-NEW' } }) } as any);
+      await syncForksOfCollection(col.id);
+      const synced = await forkContent(vf);
+      expect(synced).not.toMatch(SECRET);
+      expect(synced).toContain('http://x.test/pay2');
+      expect(synced).toContain('plain-2');
+      expect(synced).toContain('http://x.test/new');
+      expect(await forkContent(ef)).toMatch(/HDR-SECRET-2/);
+    });
+  });
 });

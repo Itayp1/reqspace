@@ -3,6 +3,7 @@ import { readWorkspaceMembers } from '../db/workspaceMembersSync';
 import { getUserWorkspaceRole } from '../middleware/rbac';
 import { superAdminCache } from './cache';
 import { io } from '../index';
+import { maskRowSecrets } from './secretMasks';
 
 /**
  * Collection access (docs/plans/collection-access-spec.md).
@@ -62,6 +63,19 @@ export async function accessRow(collectionId: string | null | undefined): Promis
   if (!collectionId) return null;
   const c = await SqlCollection.findByPk(collectionId, { attributes: ['id', 'workspaceId', 'name', 'access', 'roles'], raw: true }) as any;
   return c ? { ...c, _id: c.id } : null;
+}
+
+/**
+ * What a person with Can view gets of a collection's content: secret values blank, as in their export (owner decision:
+ * a viewer's fork, tree and live events carry no credential). Other roles get it as stored.
+ */
+export function viewOfCollection<T extends { variables?: unknown }>(c: T, role: CollectionRole | null | undefined): T {
+  return role === 'viewer' && c.variables !== undefined ? { ...c, variables: maskRowSecrets('collections', { variables: c.variables }).variables } : c;
+}
+export function viewOfRequest<T extends Record<string, any>>(r: T, role: CollectionRole | null | undefined): T {
+  if (role !== 'viewer') return r;
+  const { url, params, headers, auth, body } = r;
+  return { ...r, ...maskRowSecrets('requests', { url, params, headers, auth, body }) };
 }
 
 /** A collection as clients get it: the people list stays on the server (GET /collections/:id/access shows it). */
