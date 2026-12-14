@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables } from './missingVariables';
-import { summarizeView, diffSharedViews, changeCounts } from './shareDrafts';
+import { summarizeView, diffSharedViews, changeCounts, planCopyUpdate, copyFields } from './shareDrafts';
 
 describe('findMissingVariables', () => {
   it('reports only names with no record; empty values and disabled records count as defined', () => {
@@ -180,5 +180,31 @@ describe('[SHARE-LIVE] diffSharedViews: what the sharer changed, per request key
     const { changes } = diffSharedViews(JSON.parse(JSON.stringify(before)), after);
     expect(changes.find(c => c.key === 'a')).toEqual({ kind: 'changed', key: 'a', name: 'Get order', parts: ['auth'] });
     expect(changes.filter(c => c.kind === 'removed').map(c => c.key)).toEqual(['b', 'c', 'd']);
+  });
+});
+
+describe('[SHARE-COPY] planCopyUpdate: what Get updates does to a copy that follows a link', () => {
+  const shared = (key: string, name: string, url: string) => ({ key, name, method: 'GET', url, headers: [], params: [], body: { mode: 'none' }, auth: { type: 'none' } });
+  const row = (r: any, mine: Partial<any> = {}) => ({ _id: 'id-' + r.key, ...copyFields(r), ...mine });
+
+  it('nothing changed upstream: nothing to do, even for requests the visitor edited', () => {
+    const a = shared('a', 'A', 'https://x/a');
+    expect(planCopyUpdate([row(a, { url: 'https://mine' })], ['a'], { requests: [a] }).changes).toEqual([]);
+  });
+
+  it('a change upstream updates an unchanged request but keeps an edited one, and says so', () => {
+    const a = shared('a', 'A', 'https://x/a'), b = shared('b', 'B', 'https://x/b');
+    const plan = planCopyUpdate([row(a), row(b, { name: 'My B' })], ['a', 'b'], { requests: [shared('a', 'A', 'https://x/a2'), shared('b', 'B', 'https://x/b2')] });
+    expect(plan.update.map(u => u.row._id)).toEqual(['id-a']);
+    expect(plan.kept).toEqual(['My B']);
+    expect(changeCounts(plan.changes)).toBe('2 requests changed.');
+  });
+
+  it('new upstream is added unless the visitor deleted it; removed upstream is deleted when unchanged', () => {
+    const a = shared('a', 'A', 'https://x/a');
+    const plan = planCopyUpdate([row(a)], ['a', 'gone'], { requests: [shared('gone', 'G', 'u'), shared('n', 'N', 'u')] });
+    expect(plan.add.map(r => r.key)).toEqual(['n']);
+    expect(plan.remove.map(r => r._id)).toEqual(['id-a']);
+    expect(changeCounts(plan.changes)).toBe('1 request added, 1 removed.');
   });
 });

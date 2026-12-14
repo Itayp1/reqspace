@@ -199,3 +199,55 @@ export function useShareDrafts(shortId: string, requests: { key: string }[]) {
 
   return { draftOf, hasEdit, sectionsChanged, isEdited, isStale, effective, save, reset, restore, resetAll, keepMine, editedCount };
 }
+
+/**
+ * Where a guest's Local-workspace copy of a shared link came from (option B of public-link-clarity §3: the copy
+ * follows the link). `keys` are the request keys the copy last took, so a request the guest deleted is not added back.
+ */
+export interface ShareOrigin { shortId: string; v: string; savedAt: string; sharedBy: string | null; updatedAt?: string; keys?: string[] }
+
+/** What a copy's fields would be for one shared request, and the fingerprint it is compared by. */
+export const copyFields = (r: any) => ({
+  name: String(r.name ?? ''), method: r.method || 'GET', url: r.url || '', description: r.description || '',
+  params: Array.isArray(r.params) ? r.params : [], headers: Array.isArray(r.headers) ? r.headers : [],
+  body: r.body && r.body.mode ? r.body : { mode: 'none' }, auth: r.auth && r.auth.type ? r.auth : { type: 'none' },
+  shareKey: r.key, shareBase: hashDraft(toDraft(r)), shareName: String(r.name ?? ''),
+});
+
+export interface CopyPlan { changes: ShareChange[]; update: { row: any; req: any }[]; add: any[]; remove: any[]; keep: { row: any; req: any | null }[]; kept: string[] }
+
+/**
+ * "Get updates" on a copy, item by item (the same rule as fork sync): changed only upstream → update; new → add;
+ * removed upstream and unchanged here → delete; changed here too → keep it (the copy's owner is told).
+ */
+export function planCopyUpdate(rows: any[], keys: string[] | undefined, view: any): CopyPlan {
+  const plan: CopyPlan = { changes: [], update: [], add: [], remove: [], keep: [], kept: [] };
+  const mine = (row: any) => hashDraft(toDraft(row)) !== row.shareBase || row.name !== row.shareName;
+  const known = new Set(keys ?? []);
+  const inView = new Set<string>();
+  for (const r of Array.isArray(view?.requests) ? view.requests : []) {
+    if (!r?.key) continue;
+    inView.add(r.key);
+    const row = rows.find(x => x.shareKey === r.key);
+    if (!row) {
+      if (known.has(r.key)) continue; // deleted in the copy: stays deleted
+      plan.add.push(r);
+      plan.changes.push({ kind: 'added', key: r.key, name: String(r.name ?? '') });
+      continue;
+    }
+    const renamed = String(r.name ?? '') !== row.shareName;
+    const changed = hashDraft(toDraft(r)) !== row.shareBase;
+    if (!renamed && !changed) continue;
+    if (renamed) plan.changes.push({ kind: 'renamed', key: r.key, name: String(r.name ?? ''), from: row.shareName });
+    if (changed) plan.changes.push({ kind: 'changed', key: r.key, name: String(r.name ?? '') });
+    if (mine(row)) { plan.keep.push({ row, req: r }); plan.kept.push(row.name); } else plan.update.push({ row, req: r });
+  }
+  for (const row of rows) {
+    if (!row.shareKey || inView.has(row.shareKey)) continue;
+    plan.changes.push({ kind: 'removed', key: row.shareKey, name: row.shareName ?? row.name });
+    if (mine(row)) { plan.keep.push({ row, req: null }); plan.kept.push(row.name); } else plan.remove.push(row);
+  }
+  const rank = { added: 0, renamed: 1, changed: 2, removed: 3 };
+  plan.changes.sort((a, b) => rank[a.kind] - rank[b.kind]);
+  return plan;
+}

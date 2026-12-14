@@ -8,6 +8,7 @@ import { parseCurl } from '../../../server/src/utils/curlParser';
 import { parseRawHttp } from '../../../server/src/utils/rawHttp';
 import { sanitizeRequestSnapshot } from '../../../server/src/utils/historySnapshot';
 import { MAX_SNAPSHOTS_PER_REQUEST, maskSnapshot, sanitizeSnapshot, type SnapshotInput } from '../../../server/src/utils/snapshotSanitize';
+import { copyFields, planCopyUpdate, type ShareOrigin } from '../utils/shareDrafts';
 
 export type LocalTable = 'collections' | 'folders' | 'requests' | 'environments' | 'kv' | 'history' | 'snapshots';
 
@@ -124,6 +125,7 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
       settings: body.settings || {}, preRequestScript: body.preRequestScript || '', testScript: body.testScript || '', description: body.description || '',
       order: body.order ?? await countIn('requests', collectionId, body.folderId ?? null, 'folderId'), comments: [],
       createdBy: GUEST_ID, updatedBy: GUEST_ID, updatedBySession: null, version: 0, createdAt: now, updatedAt: now,
+      ...pick(body, ['shareKey', 'shareBase', 'shareName']), // a copy of a shared link's request (share-copy)
     });
     await store.put('requests', row);
     return row;
@@ -171,6 +173,64 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
       await store.del('collections', id);
     });
     return ok({ message: 'Collection deleted' });
+  });
+
+  // ── a copy of a shared link that follows it (public-link-clarity §3, option B; plan phase 1) ──
+  /** The copy's folder for a shared folder `key`, made (with its parents) if the copy has none yet. */
+  const copyFolder = async (collectionId: string, view: any, key: number | null | undefined, made: Map<number, string>): Promise<string | null> => {
+    if (key == null) return null;
+    if (made.has(key)) return made.get(key)!;
+    const have = (await children('folders', 'collectionId', collectionId)).find((f) => f.shareKey === key);
+    if (have) { made.set(key, have._id); return have._id; }
+    const f = (view.folders ?? []).find((x: any) => x.key === key);
+    if (!f) return null;
+    const parentFolderId = await copyFolder(collectionId, view, f.parent, made);
+    const row = withId({ _id: newId(), collectionId, parentFolderId, name: f.name, description: '', auth: { type: 'inherit' }, scripts: {}, preRequestScript: '', testScript: '', order: f.order ?? 0, shareKey: key, createdAt: clock(), updatedAt: clock() });
+    await store.put('folders', row);
+    made.set(key, row._id);
+    return row._id;
+  };
+  const viewKeys = (view: any) => (view.requests ?? []).map((r: any) => r.key).filter(Boolean);
+  on('POST', '/workspaces/:id/share-copy', async (c) => {
+    const { view, origin } = c.body ?? {};
+    if (!view?.collection?.name || !origin?.shortId) return fail(400, 'view and origin required');
+    return ok(await store.tx(async () => {
+      const now = clock();
+      const shareOrigin: ShareOrigin = { shortId: origin.shortId, v: String(view.version ?? ''), savedAt: now, updatedAt: now, sharedBy: view.sharedBy ?? null, keys: viewKeys(view) };
+      const collection = { ...(await createCollection({ name: view.collection.name, description: view.collection.description || '' })), shareOrigin };
+      await store.put('collections', collection);
+      const made = new Map<number, string>();
+      for (const f of view.folders ?? []) await copyFolder(collection._id, view, f.key, made);
+      for (const r of view.requests ?? []) await newRequest(collection._id, { ...copyFields(r), folderId: await copyFolder(collection._id, view, r.folder, made), order: r.order ?? 0 });
+      return collection;
+    }), 201);
+  });
+  /** `dryRun` answers what Get updates would do; without it the copy takes the link's view (never on its own). */
+  on('POST', '/collections/:id/share-update', async (c, [id]) => {
+    const col = await store.get('collections', id);
+    if (!col?.shareOrigin) return fail(404, 'Not a copy of a shared link');
+    const view = c.body?.view;
+    if (!Array.isArray(view?.requests)) return fail(400, 'view required');
+    const rows = await children('requests', 'collectionId', id);
+    const plan = planCopyUpdate(rows, col.shareOrigin.keys, view);
+    const answer = { changes: plan.changes, kept: plan.kept };
+    if (c.body.dryRun) return ok(answer);
+    const collection = await store.tx(async () => {
+      const now = clock();
+      const made = new Map<number, string>();
+      for (const { row, req } of plan.update) await store.put('requests', { ...row, ...copyFields(req), ...stamp(c), version: (row.version ?? 0) + 1, updatedAt: now });
+      for (const req of plan.add) await newRequest(id, { ...copyFields(req), folderId: await copyFolder(id, view, req.folder, made), order: req.order ?? 0 });
+      for (const row of plan.remove) await dropRequest(row._id);
+      // Kept as the guest has it; the next change upstream is compared with this version of the link.
+      for (const { row, req } of plan.keep) {
+        const { shareKey: _k, shareBase: _b, shareName: _n, ...detached } = row;
+        await store.put('requests', req ? { ...row, shareBase: copyFields(req).shareBase, shareName: String(req.name ?? '') } : detached);
+      }
+      const next = { ...col, shareOrigin: { ...col.shareOrigin, v: String(view.version ?? ''), updatedAt: now, sharedBy: view.sharedBy ?? col.shareOrigin.sharedBy ?? null, keys: viewKeys(view) } };
+      await store.put('collections', next);
+      return next;
+    });
+    return ok({ ...answer, collection });
   });
 
   /**

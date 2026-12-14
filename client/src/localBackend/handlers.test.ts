@@ -364,3 +364,65 @@ describe('backup', () => {
     expect(p.requests[0]).not.toHaveProperty('version');
   });
 });
+
+describe('a copy of a shared link that follows it (SHARE-COPY)', () => {
+  const req = (key: string, name: string, url: string, folder: number | null = null) => ({ key, name, method: 'GET', url, params: [], headers: [], body: { mode: 'none' }, auth: { type: 'none' }, folder, order: 0 });
+  const view = (v: string, requests: any[]) => ({ version: v, sharedBy: 'Dana Levi', collection: { name: 'Orders API', description: '' }, folders: [{ key: 0, name: 'F', parent: null, order: 0 }], requests });
+  const copy = async (call: ReturnType<typeof setup>['call']) => {
+    const col = (await call('POST', `${WS}/share-copy`, { view: view('v1', [req('a', 'A', 'https://x/a', 0), req('b', 'B', 'https://x/b'), req('c', 'C', 'https://x/c')]), origin: { shortId: 'S1' } })).data;
+    const rows = async () => (await call('GET', `/collections/${col._id}/requests`)).data as any[];
+    return { col, rows };
+  };
+
+  it('saves the view with folders and remembers the link and each request', async () => {
+    const { call } = setup();
+    const { col, rows } = await copy(call);
+    expect(col.shareOrigin).toMatchObject({ shortId: 'S1', v: 'v1', sharedBy: 'Dana Levi', keys: ['a', 'b', 'c'] });
+    const folders = (await call('GET', `/collections/${col._id}/folders`)).data;
+    expect(folders.map((f: any) => f.name)).toEqual(['F']);
+    const a = (await rows()).find((r) => r.name === 'A');
+    expect(a.folderId).toBe(folders[0]._id);
+    expect(a.shareKey).toBe('a');
+    expect(typeof a.shareBase).toBe('string');
+  });
+
+  it('Get updates: unchanged → updated, new → added, removed → deleted, changed here → kept and named', async () => {
+    const { call } = setup();
+    const { col, rows } = await copy(call);
+    const mine = (await rows()).find((r) => r.name === 'C');
+    await call('PUT', `/requests/${mine._id}`, { url: 'https://mine/c' });
+    const next = view('v2', [req('a', 'A2', 'https://x/a2', 0), req('c', 'C', 'https://x/c-new'), req('d', 'D', 'https://x/d')]);
+
+    const dry = (await call('POST', `/collections/${col._id}/share-update`, { view: next, dryRun: true })).data;
+    expect(dry.changes.map((c: any) => c.kind)).toEqual(['added', 'renamed', 'changed', 'changed', 'removed']);
+    expect(dry.kept).toEqual(['C']);
+    expect((await rows()).map((r) => r.name).sort()).toEqual(['A', 'B', 'C']); // a dry run changes nothing
+
+    const done = (await call('POST', `/collections/${col._id}/share-update`, { view: next })).data;
+    expect(done.collection.shareOrigin.v).toBe('v2');
+    const after = await rows();
+    expect(after.map((r) => r.name).sort()).toEqual(['A2', 'C', 'D']);
+    expect(after.find((r) => r.name === 'A2').url).toBe('https://x/a2');
+    expect(after.find((r) => r.name === 'C').url).toBe('https://mine/c');
+    // The same view again has nothing left to do.
+    expect((await call('POST', `/collections/${col._id}/share-update`, { view: next, dryRun: true })).data.changes).toEqual([]);
+  });
+
+  it('a request deleted in the copy is not added back; a removed one the guest changed is kept', async () => {
+    const { call } = setup();
+    const { col, rows } = await copy(call);
+    const all = await rows();
+    await call('DELETE', `/requests/${all.find((r) => r.name === 'A')._id}`);
+    await call('PUT', `/requests/${all.find((r) => r.name === 'B')._id}`, { name: 'My B' });
+    const next = view('v2', [req('a', 'A', 'https://x/a', 0), req('c', 'C', 'https://x/c')]);
+    const done = (await call('POST', `/collections/${col._id}/share-update`, { view: next })).data;
+    expect(done.kept).toEqual(['My B']);
+    expect((await rows()).map((r) => r.name).sort()).toEqual(['C', 'My B']);
+  });
+
+  it('answers 404 for a collection that is not a copy', async () => {
+    const { call } = setup();
+    const col = (await call('POST', `${WS}/collections`, { name: 'C' })).data;
+    expect((await call('POST', `/collections/${col._id}/share-update`, { view: view('v', []) })).status).toBe(404);
+  });
+});
