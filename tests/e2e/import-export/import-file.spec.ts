@@ -1260,6 +1260,23 @@ ${body}
       await expect(page.getByTestId('import-wsdl-missing-item').filter({ hasText: 'Added' })).toHaveCount(1);
     });
 
+    // EXPLORE-R3-WSDL-2: a WSDL whose import is on another host (a WCF ?wsdl=wsdl0), "Fetch them from this machine"
+    // unchecked: Import did nothing visible. The reason is shown next to the button, before and after the click.
+    const WCF_IMPORT = '<wsdl:import namespace="urn:a" location="http://wcf.test/Service.svc?wsdl=wsdl0"/>';
+    test('an import on another host not allowed yet: the reason is shown next to Import', async ({ page }) => {
+      const hits = await serve(page, {});
+      await openWsdl(page, 'wsdl_blocked_reason');
+      await page.getByTestId('import-wsdl-file').setInputFiles({ name: 'main.wsdl', mimeType: 'text/xml', buffer: Buffer.from(dwsdl({ imports: WCF_IMPORT })) });
+      const reason = page.getByTestId('import-wsdl-blocked');
+      await expect(reason).toContainText('Fetch them from this machine');
+      await page.getByTestId('import-submit').click();
+      await expect(reason).toBeInViewport();
+      await expect(reason).toContainText('Fetch them from this machine');
+      expect(hits).toEqual([]);
+      await page.getByTestId('import-wsdl-allow-remote').check();
+      await expect(reason).toHaveCount(0);
+    });
+
     // EXPLORE-R3-WSDL-1: a file chosen before a URL stayed shown; pasted text and a chosen file were both kept. Each of
     // the three sources (URL, file, pasted text) clears the other two, in state and on screen.
     test('the WSDL comes from one place: URL, file and pasted text each clear the other two', async ({ page }) => {

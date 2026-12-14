@@ -252,6 +252,10 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
     [wsdlText, wsdlPlan, wsdlRemoteFound],
   );
 
+  // Every import on another host still waits for the user's OK: Import cannot go on, and says so next to the button.
+  const wsdlOtherHosts = (n: number) => `This WSDL imports ${n === 1 ? 'a file' : `${n} files`} from other hosts. Check "Fetch them from this machine" to load ${n === 1 ? 'it' : 'them'} from your machine, or add ${n === 1 ? 'it' : 'them'} as files.`;
+  const wsdlBlocked = activeTab === 'wsdl' && !wsdlResult && wsdlRemote.length > 0 && !wsdlAllowRemote ? wsdlOtherHosts(wsdlRemote.length) : '';
+
   const importReqSpaceCollection = async (json: any) => {
     if (!activeWorkspace) return;
     const { loadWorkspace, openCollection } = useCollectionStore.getState();
@@ -462,9 +466,9 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
         if (!wsdlUrl.trim() && !wsdlText.trim()) { setError('Please enter a WSDL URL or provide a WSDL document.'); setLoading(false); return; }
         // Everything is fetched from the user's own machine (not the server) so internal hosts work and the server is not a request relay.
         const useText = !!wsdlText.trim();
-        const otherHosts = (n: number) => `This WSDL imports ${n === 1 ? 'a file' : `${n} files`} from other hosts. Check "Fetch them from this machine" to load ${n === 1 ? 'it' : 'them'} from your machine, or add ${n === 1 ? 'it' : 'them'} as files.`;
-        if (wsdlRemote.length && !wsdlAllowRemote) {
-          setError(otherHosts(wsdlRemote.length));
+        const otherHosts = wsdlOtherHosts;
+        if (wsdlBlocked) {
+          setError(wsdlBlocked);
           setLoading(false);
           return;
         }
@@ -806,7 +810,8 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 border-t border-border flex justify-end gap-2">
+        <div className="px-5 py-3 border-t border-border flex items-center justify-end gap-2">
+          {wsdlBlocked && <p data-testid="import-wsdl-blocked" role="status" className="mr-auto min-w-0 text-xs text-warning">{wsdlBlocked}</p>}
           {activeTab === 'wsdl' && wsdlResult ? (
             <>
               <Button data-testid="import-done" variant="secondary" size="sm" onClick={() => { useToastStore.getState().addToast('success', `Imported “${wsdlResult.name}”: ${wsdlResult.requestCount} requests in ${wsdlResult.folderCount} folders`); onClose(); }}>Done</Button>
