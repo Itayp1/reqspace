@@ -659,6 +659,7 @@ test('[BUG-3] a tab saved from New Request receives live updates', async ({ page
   await page.getByTestId('request-save-btn').click();
   const created = page.waitForResponse((r) => /\/requests$/.test(r.url()) && r.request().method() === 'POST');
   await page.getByTestId('save-req-name-input').fill('B3Req');
+  await page.getByTestId('save-req-submit-btn').locator('xpath=ancestor::form').getByRole('button', { name: 'B3Col', exact: true }).click(); // nothing is preselected (EXPLORE-R3-SAVEPICK)
   await page.getByTestId('save-req-submit-btn').click();
   const saved = await (await created).json();
   await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
@@ -722,6 +723,7 @@ test.describe('Conflict Resolution', () => {
     await pageA.getByTestId('request-url-input').fill('https://httpbin.org/get');
     await pageA.getByTestId('request-save-btn').click();
     await pageA.getByTestId('save-req-name-input').fill('Conflict Request');
+    await pageA.getByTestId('save-req-submit-btn').locator('xpath=ancestor::form').getByRole('button', { name: 'Conflict Collection', exact: true }).click(); // nothing is preselected (EXPLORE-R3-SAVEPICK)
     await pageA.getByTestId('save-req-submit-btn').click();
 
     // 7. User B opens the request. The collection socket-synced in collapsed

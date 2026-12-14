@@ -57,13 +57,14 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    // Select first collection by default if available
+    // Preselect where the request (or the one this is a copy of) lives; otherwise nothing, so Enter cannot
+    // save into a collection the user never chose.
     if (collections.length > 0 && !selectedLocation) {
-      // Default to where the request (or the one this is a copy of) lives, else the first collection.
       const colId = activeRequest?.collectionId ?? activeRequest?.copyFromCollectionId;
       const folderId = activeRequest?.collectionId ? activeRequest.folderId : activeRequest?.copyFromFolderId;
-      const home = collections.find(c => c._id === colId) ?? collections[0];
-      setSelectedLocation(home._id === colId && folderId ? { type: 'folder', id: folderId } : { type: 'collection', id: home._id });
+      const home = collections.find(c => c._id === colId);
+      if (!home) return;
+      setSelectedLocation(folderId ? { type: 'folder', id: folderId } : { type: 'collection', id: home._id });
       expand(home._id);
     }
   }, [collections]);
@@ -288,7 +289,8 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
             </div>
           </div>
 
-          <div className="p-4 border-t border-border flex justify-end gap-2">
+          <div className="p-4 border-t border-border flex justify-end items-center gap-2">
+            {!selectedLocation && collections.length > 0 && <span data-testid="save-req-choose-hint" className="mr-auto text-xs text-text-muted">Choose a collection or folder.</span>}
             <Button variant="secondary" onClick={onClose}>
               Cancel
             </Button>

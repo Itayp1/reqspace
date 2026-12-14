@@ -287,6 +287,7 @@ test.describe('URL, headers and body of a sent request', () => {
   async function saveAndReopen(page: Page, name: string) {
     await page.getByTestId('request-save-btn').click();
     await page.getByTestId('save-req-name-input').fill(name);
+    await page.getByTestId('save-req-submit-btn').locator('xpath=ancestor::form').getByRole('button', { name: 'FormCol', exact: true }).click(); // nothing is preselected (EXPLORE-R3-SAVEPICK)
     await page.getByTestId('save-req-submit-btn').click();
     await expect(page.getByTestId('save-req-name-input')).toBeHidden();
     await page.reload();
@@ -329,6 +330,7 @@ test.describe('URL, headers and body of a sent request', () => {
     await expect(warn.getByTestId('save-temps-row-0')).toContainText('big.txt · 1.0 MB');
     await warn.getByTestId('save-temps-without').click(); // Save the request without the file
     await page.getByTestId('save-req-name-input').fill('BigFileReq');
+    await page.getByTestId('save-req-submit-btn').locator('xpath=ancestor::form').getByRole('button', { name: 'FormCol', exact: true }).click(); // nothing is preselected (EXPLORE-R3-SAVEPICK)
     await page.getByTestId('save-req-submit-btn').click();
     await expect(page.getByTestId('save-req-name-input')).toBeHidden();
     await page.reload();

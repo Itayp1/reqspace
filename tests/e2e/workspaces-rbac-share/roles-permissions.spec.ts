@@ -35,6 +35,7 @@ test.describe('RBAC Roles', () => {
     await pageA.getByTestId('request-url-input').fill('https://example.com');
     await pageA.getByTestId('request-save-btn').click();
     await pageA.getByTestId('save-req-name-input').fill('Test Request');
+    await pageA.getByTestId('save-req-submit-btn').locator('xpath=ancestor::form').getByRole('button', { name: 'Col 1', exact: true }).click(); // nothing is preselected (EXPLORE-R3-SAVEPICK)
     await pageA.getByTestId('save-req-submit-btn').click();
     await expect(pageA.getByTestId('save-req-name-input')).toBeHidden();
     // Save opens the target collection. A click on the row toggles it shut.

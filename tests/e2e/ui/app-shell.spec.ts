@@ -344,6 +344,7 @@ test.describe('Tab Operations', () => {
     }
     await page.getByTestId('request-save-btn').click();
     await page.getByTestId('save-req-name-input').fill('Request 1');
+    await page.getByTestId('save-req-submit-btn').locator('xpath=ancestor::form').getByRole('button', { name: 'Tab Collection', exact: true }).click(); // nothing is preselected (EXPLORE-R3-SAVEPICK)
     await page.getByTestId('save-req-submit-btn').click();
 
     // Create second request tab and save to same collection
@@ -351,6 +352,7 @@ test.describe('Tab Operations', () => {
     await page.getByTestId('request-url-input').fill('https://httpbin.org/post');
     await page.getByTestId('request-save-btn').click();
     await page.getByTestId('save-req-name-input').fill('Request 2');
+    await page.getByTestId('save-req-submit-btn').locator('xpath=ancestor::form').getByRole('button', { name: 'Tab Collection', exact: true }).click(); // nothing is preselected (EXPLORE-R3-SAVEPICK)
     await page.getByTestId('save-req-submit-btn').click();
 
     // Close all tabs
