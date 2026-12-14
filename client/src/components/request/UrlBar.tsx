@@ -170,7 +170,8 @@ function FindReplaceButton() {
 
 export function UrlBar() {
   const crumbCollections = useCollectionStore(st => st.collections);
-  const crumbFolders = useCollectionStore(st => st.foldersByCollection);
+  // Every loaded folder, not only the collection's top level: a nested request (or a folder moved into another) keeps its full path.
+  const crumbFolders = useLoadedTree().folders;
   // Favorites are personal (per user, per workspace), so viewers can star too.
   const favWsId = useAuthStore(s => s.activeWorkspace?._id);
   const favIds = useFavoriteIds('request', favWsId);
@@ -726,18 +727,15 @@ export function UrlBar() {
   if (activeRequest.collectionId) {
     const col = crumbCollections.find(c => c._id === activeRequest.collectionId);
     if (col) crumbs.push({ id: col._id, name: col.name, kind: 'collection' });
-    const folders = crumbFolders[activeRequest.collectionId];
-    if (Array.isArray(folders)) {
-      const chain: typeof crumbs = [];
-      let fid: string | null | undefined = (activeRequest as any).folderId;
-      for (let n = 0; fid && n < 20; n++) {
-        const f = folders.find(x => x._id === fid);
-        if (!f) break;
-        chain.unshift({ id: f._id, name: f.name, kind: 'folder' });
-        fid = f.parentFolderId;
-      }
-      crumbs.push(...chain);
+    const chain: typeof crumbs = [];
+    let fid: string | null | undefined = (activeRequest as any).folderId;
+    for (let n = 0; fid && n < 20; n++) {
+      const f = crumbFolders.find(x => x._id === fid);
+      if (!f) break;
+      chain.unshift({ id: f._id, name: f.name, kind: 'folder' });
+      fid = f.parentFolderId;
     }
+    crumbs.push(...chain);
   }
   const canFavorite = !!activeRequest._id && !!activeRequest.collectionId && (activeRequest.tabType ?? 'request') === 'request';
   const isFavorite = canFavorite && favIds.includes(activeRequest._id!);

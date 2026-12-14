@@ -280,7 +280,7 @@ async function syncOpenTabsLocation() {
 // A request renamed or deleted in the tree must be reflected in its open tab:
 // the tab title follows the new name (unsaved edits are untouched) and a tab of
 // a deleted request is closed so it cannot be "saved" back as a 404.
-async function syncOpenTabsRequest(id: string, change: { name: string } | 'deleted' | 'deleted-remotely') {
+async function syncOpenTabsRequest(id: string, change: { name: string; collectionId?: string; folderId?: string | null } | 'deleted' | 'deleted-remotely') {
   const { useRequestStore } = await import('./requestStore');
   const state = useRequestStore.getState();
   const isTarget = (t: { _id?: string; tabType?: string }) => t._id === id && t.tabType !== 'environment';
@@ -293,8 +293,16 @@ async function syncOpenTabsRequest(id: string, change: { name: string } | 'delet
     }
     return;
   }
-  const rename = <T extends { _id?: string; tabType?: string; name: string }>(t: T): T =>
-    isTarget(t) && t.name !== change.name ? { ...t, name: change.name } : t;
+  // EXPLORE-R3-MOVE-TAB: a move by someone else carries the new place; the tab follows it (breadcrumb, Bulk edit, next save).
+  const moved = (t: { collectionId?: string; folderId?: string | null }) =>
+    !!change.collectionId && change.folderId !== undefined && (t.collectionId !== change.collectionId || (t.folderId ?? null) !== (change.folderId ?? null));
+  const rename = <T extends { _id?: string; tabType?: string; name: string; collectionId?: string; folderId?: string | null }>(t: T): T => {
+    if (!isTarget(t)) return t;
+    const next = { ...t };
+    if (change.name && t.name !== change.name) next.name = change.name;
+    if (moved(t)) { next.collectionId = change.collectionId; next.folderId = change.folderId ?? null; }
+    return next.name !== t.name || moved(t) ? next : t;
+  };
   useRequestStore.setState((s) => ({
     tabs: s.tabs.map(rename),
     activeRequest: s.activeRequest ? rename(s.activeRequest) : s.activeRequest,
@@ -420,7 +428,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
     return { foldersByCollection: nextF, requestsByFolder: nextR };
   }),
   applyRequestUpserted: (r) => {
-    if (r.name) void syncOpenTabsRequest(r._id, { name: r.name });
+    if (r.name) void syncOpenTabsRequest(r._id, { name: r.name, collectionId: r.collectionId, folderId: r.folderId });
     set((state) => {
     const parentId = r.folderId || r.collectionId;
     // Same as folders: a moved request must leave its old bucket.

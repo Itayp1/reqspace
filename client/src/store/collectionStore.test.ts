@@ -182,3 +182,16 @@ describe('EXPLORE-R2-COUNT: a live delete takes the whole subtree out of the sto
     expect(useCollectionStore.getState().foldersByCollection).toEqual({});
   });
 });
+
+describe('EXPLORE-R3-MOVE-TAB: a request moved by someone else moves its open tab too', () => {
+  it('the tab and the active request take the new collection and folder (breadcrumb, Bulk edit label, next save)', async () => {
+    const { useRequestStore } = await import('./requestStore');
+    const tab = { tabId: 'r1', _id: 'r1', name: 'Req', collectionId: 'c1', folderId: 'f1', isDirty: true } as any;
+    useRequestStore.setState({ tabs: [tab], activeTabId: 'r1', activeRequest: { ...tab } });
+    useCollectionStore.getState().applyRequestUpserted({ _id: 'r1', name: 'Req', collectionId: 'c2', folderId: 'f2' } as any);
+    await flush();
+    const s = useRequestStore.getState();
+    expect(s.tabs[0]).toMatchObject({ collectionId: 'c2', folderId: 'f2', isDirty: true });
+    expect(s.activeRequest).toMatchObject({ collectionId: 'c2', folderId: 'f2' });
+  });
+});

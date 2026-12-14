@@ -214,6 +214,25 @@ test('a request and a folder moved by a teammate appear once, in their new place
 });
 
 
+// EXPLORE-R3-MOVE-TAB: a teammate's move left the open tab's breadcrumb and "Bulk edit … in" label on the old path until reload.
+test('[EXPLORE-R3-MOVE-TAB] a request or folder moved by a teammate updates the open tab breadcrumb and Bulk edit label', async ({ page }) => {
+  const { id, bob } = await openTeamRequest(page, 'movetab');
+  const open = await (await bob.get(`/api/requests/${id}`)).json();
+  const dest = await (await bob.post(`/api/collections/${open.collectionId}/folders`, { data: { name: 'DestFolder' } })).json();
+  const outer = await (await bob.post(`/api/collections/${open.collectionId}/folders`, { data: { name: 'OuterFolder' } })).json();
+  await expect(page.getByTestId('node-OuterFolder')).toBeVisible();
+  const crumb = page.getByTestId('request-breadcrumb');
+  await expect(crumb).not.toContainText('DestFolder');
+
+  expect((await bob.put(`/api/requests/${id}`, { data: { folderId: dest._id } })).ok()).toBeTruthy();
+  await expect(crumb).toContainText('DestFolder');
+  await expect(page.getByTestId('bulk-edit-link')).toContainText('in DestFolder');
+
+  expect((await bob.put(`/api/folders/${dest._id}`, { data: { parentFolderId: outer._id } })).ok()).toBeTruthy();
+  await expect(crumb).toContainText(/OuterFolder.*DestFolder/);
+  await bob.dispose();
+});
+
 /** FILE-VARS: a file variable saved by a teammate shows up live, and the event carries its description only. */
 test('[FILE-VARS] a teammate adds a file variable: the open editor shows it, and the socket event has no file content', async ({ page, browser }) => {
   const ts = Date.now();
