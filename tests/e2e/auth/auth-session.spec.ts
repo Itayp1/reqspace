@@ -305,6 +305,20 @@ test.describe('A — auth & accounts (UI / sockets)', () => {
     await expect(page).toHaveURL(/\/$/);
   });
 
+  test('[LOGOUT-OFFLINE-DESKTOP] in the desktop app\'s offline mode, logout returns to the start screen instead of signing straight back in', async ({ page }) => {
+    await registerUser(page, 'lo1');
+    await page.evaluate(() => { (window as any).electron = { changeConnection: () => { (window as any).__changed = true; } }; });
+    await page.route('**/api/auth/config', async (route) => {
+      const res = await route.fetch();
+      await route.fulfill({ response: res, json: { ...(await res.json()), mode: 'offline' } });
+    });
+    let loggedOut = false;
+    await page.route('**/api/auth/logout', (route) => { loggedOut = true; return route.continue(); });
+    await page.getByTestId('logout-btn').click();
+    await expect.poll(() => page.evaluate(() => (window as any).__changed)).toBe(true);
+    expect(loggedOut).toBe(false);
+  });
+
   test('[A4.6] logging out while offline still clears the session and lands on /login', async ({ page }) => {
     await registerUser(page, 'a46');
     // The logout request fails at the network level (server unreachable).
