@@ -6,12 +6,20 @@ const fs = require('fs');
 const { fileURLToPath } = require('url');
 
 let mainWindow;
-// Port of the embedded server: 3005 when free, else another free one (see startLocalServer).
+// Port of the embedded server: the one it used last time when free, else 3005, 3006, ... (see freePort).
 let localPort = 3005;
 
-// Only one copy: a second one would fight the first over the port and the database file.
-if (!app.requestSingleInstanceLock()) { app.quit(); } else {
-  app.on('second-instance', () => { if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); } });
+// ── Single instance (T10.1) ──
+// A second copy would start a second server on the same SQLite file. app.exit, not app.quit: quit is
+// asynchronous and whenReady below would still run in the losing copy. Hand over to the running one instead.
+if (!app.requestSingleInstanceLock()) {
+  app.exit(0);
+} else {
+  app.on('second-instance', () => {
+    if (!mainWindow) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  });
 }
 
 // The hosted reqSpace server ("Sign in / Register" on the start screen). One constant; the env var is a test hook.
@@ -59,23 +67,11 @@ function attachOfflineSecret(session) {
     }
     // The API docs window reads the API description and nothing else: "Try it out" there stays refused.
     if (docsWindow && details.webContentsId === docsWindow.webContents.id && details.method === 'GET'
-      && new URL(details.url).pathname === '/api/openapi.json' && localServerOrigin()) {
+      && new URL(details.url).pathname === '/api/openapi.json' && localServerOrigin()
+      && details.url.startsWith(appOrigin() + '/')) {
       details.requestHeaders['X-Reqspace-Offline'] = OFFLINE_SECRET;
     }
     callback({ requestHeaders: details.requestHeaders });
-  });
-}
-
-// ── Single instance (T10.1) ──────────────────────────────────────────────────
-// A second launch would open a second window and, in local mode, a second server on the
-// same port. Hand over to the running instance instead.
-if (!app.requestSingleInstanceLock()) {
-  app.quit();
-} else {
-  app.on('second-instance', () => {
-    if (!mainWindow) return;
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
   });
 }
 
@@ -211,7 +207,10 @@ function writeConfig(cfg) {
 // On Windows a bind only conflicts with the exact same address: 127.0.0.1:3005 binds fine while another app
 // holds 0.0.0.0, :: or ::1 on 3005, and "localhost" in the window then reaches that app. So a port counts as
 // free only when every one of these addresses is free (no IPv6 on the machine is not a conflict).
-async function freePort(preferred) {
+// The port is part of the window's origin, which keys its localStorage (parked requests, cookie jar, active
+// environment), so it must not change between launches: the last one used first, then 3005, 3006, ... in order.
+// A random port only when all of those are taken. 0 = none found.
+async function freePort(candidates) {
   const net_ = require('net');
   const bindOnce = (p, host) => new Promise((resolve) => {
     const srv = net_.createServer();
@@ -222,7 +221,7 @@ async function freePort(preferred) {
     for (const host of ['127.0.0.1', '0.0.0.0', '::', '::1']) if ((await bindOnce(p, host)) === 0) return false;
     return true;
   };
-  if (await isFree(preferred)) return preferred;
+  for (const p of candidates) if (await isFree(p)) return p;
   for (let i = 0; i < 20; i++) {
     const p = await bindOnce(0, '127.0.0.1');
     if (p > 0 && await isFree(p)) return p;
@@ -248,8 +247,15 @@ async function startLocalServer(onReady) {
     return;
   }
 
-  localPort = await freePort(3005);
-  const port = localPort;
+  const saved = Number((readConfig() || {}).localPort) || 0;
+  const candidates = [...new Set([saved, ...Array.from({ length: 20 }, (_, i) => 3005 + i)].filter((p) => p > 0 && p < 65536))];
+  const port = await freePort(candidates);
+  if (!port) {
+    showStartupError('No free port was found for the local server (tried ' + candidates.join(', ') + ' and 20 random ones).');
+    return;
+  }
+  localPort = port;
+  if (port !== saved) writeConfig({ ...(readConfig() || {}), localPort: port });
   const dbDir = resolveDbDir(readConfig());
   const sqliteDbPath = path.join(dbDir, DB_FILE_NAME);
   const keys = loadServerKeys(dbDir);
@@ -313,7 +319,11 @@ async function startLocalServer(onReady) {
 
   // The message can be missed (buffering); the health endpoint cannot.
   const poll = setInterval(() => {
-    net.fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(1500) }).then(() => fireReady()).catch(() => {});
+    // Ready only when it says so: a 503 while the database starts, or another program's page, is not ready.
+    net.fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(1500) })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => { if (body && body.status === 'ok') fireReady(); })
+      .catch(() => {});
   }, 500);
   const giveUp = setTimeout(() => fail('The server did not answer within 60 seconds.'), 60000);
 }
