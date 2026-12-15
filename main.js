@@ -208,14 +208,26 @@ function writeConfig(cfg) {
 }
 
 // ── Start embedded local server (SQLite mode) ─────────────────────────────────
-function freePort(preferred) {
+// On Windows a bind only conflicts with the exact same address: 127.0.0.1:3005 binds fine while another app
+// holds 0.0.0.0, :: or ::1 on 3005, and "localhost" in the window then reaches that app. So a port counts as
+// free only when every one of these addresses is free (no IPv6 on the machine is not a conflict).
+async function freePort(preferred) {
   const net_ = require('net');
-  const tryPort = (p) => new Promise((resolve) => {
+  const bindOnce = (p, host) => new Promise((resolve) => {
     const srv = net_.createServer();
-    srv.once('error', () => resolve(0));
-    srv.listen(p, '127.0.0.1', () => { const got = srv.address().port; srv.close(() => resolve(got)); });
+    srv.once('error', (e) => resolve(e.code === 'EADDRNOTAVAIL' || e.code === 'EAFNOSUPPORT' ? -1 : 0));
+    srv.listen(p, host, () => { const got = srv.address().port; srv.close(() => resolve(got)); });
   });
-  return tryPort(preferred).then((p) => p || tryPort(0));
+  const isFree = async (p) => {
+    for (const host of ['127.0.0.1', '0.0.0.0', '::', '::1']) if ((await bindOnce(p, host)) === 0) return false;
+    return true;
+  };
+  if (await isFree(preferred)) return preferred;
+  for (let i = 0; i < 20; i++) {
+    const p = await bindOnce(0, '127.0.0.1');
+    if (p > 0 && await isFree(p)) return p;
+  }
+  return 0;
 }
 
 function showStartupError(detail) {
