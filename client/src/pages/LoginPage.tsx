@@ -1,13 +1,14 @@
 import { takeReturnTo } from '../utils/returnTo';
 import { useState, useEffect, useRef } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import api from '../api/axios';
 import { apiErrorMessage } from '../utils/apiError';
 import { useAuthStore } from '../store/authStore';
 import OAuthButtons, { enabledOAuthProviders } from '../components/common/OAuthButtons';
 import SecretsSetup from '../components/common/SecretsSetup';
 import { markSignedIn } from '../utils/localMove';
-import { LocalWorkNote, ContinueWithoutAccount } from '../components/common/LocalMove';
+import { LocalWorkNote } from '../components/common/LocalMove';
+import { enterGuestMode, guestModeAllowed } from '../utils/guestMode';
 import { sessionCookieStored, SESSION_COOKIE_BLOCKED_MESSAGE } from '../utils/sessionCookie';
 
 export default function LoginPage() {
@@ -30,7 +31,30 @@ export default function LoginPage() {
     first?.select();
   };
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const emailParam = params.get('email') || '';
+  const [showEmail, setShowEmail] = useState(!!emailParam);
+  const [forgotHint, setForgotHint] = useState(false);
+  // Desktop app only: blocks 2 (offline, with a folder confirm) and 3 (self-hosted server).
+  const setup = (window as any).reqspaceSetup;
+  const desktop = !!(setup && (window as any).electron?.workOffline);
+  const [offlineOpen, setOfflineOpen] = useState(false);
+  const [folder, setFolder] = useState('');
+  const [selfUrl, setSelfUrl] = useState('');
+  const [selfError, setSelfError] = useState('');
+  const [selfBusy, setSelfBusy] = useState(false);
+  const [selfEditing, setSelfEditing] = useState(false);
+  const [hostedHost, setHostedHost] = useState('');
   const setUser = useAuthStore((state) => state.setUser);
+
+  // /login?email=<email> (after a password reset): fill Email, the form is open, focus goes to Password.
+  useEffect(() => { if (emailParam) { setEmail(emailParam); setShowEmail(true); } }, [emailParam]);
+  useEffect(() => {
+    if (!desktop) return;
+    setup.hostedUrl?.().then((u: string) => setHostedHost(new URL(u).host)).catch(() => {});
+    setup.defaultDbDir?.().then((d: string) => setFolder(d || '')).catch(() => {});
+  }, [desktop]); // eslint-disable-line react-hooks/exhaustive-deps
+  const selfHost = desktop && hostedHost && window.location.host !== hostedHost ? window.location.host : '';
 
   useEffect(() => {
     api.get('/auth/config').then(res => setConfig(res.data)).catch(console.error);
@@ -44,7 +68,7 @@ export default function LoginPage() {
     if (submitting) return; // ignore double-clicks while a login is in flight (A1.10)
     // noValidate on the form: browser bubbles use the browser language (QA-54)
     if (!email.trim() || !password || (config?.needsSetup && !name.trim())) {
-      setError(config?.needsSetup ? 'Enter a name, an email and a password.' : 'Enter your username or email and your password.');
+      setError(config?.needsSetup ? 'Enter a name, an email and a password.' : 'Enter your email and your password.');
       flagInvalid([...(config?.needsSetup && !name.trim() ? ['name' as const] : []), ...(!email.trim() ? ['email' as const] : []), ...(!password ? ['password' as const] : [])]);
       return;
     }
@@ -65,132 +89,225 @@ export default function LoginPage() {
       navigate(takeReturnTo());
       window.location.reload(); // To fetch workspaces
     } catch (err: any) {
-      setError(apiErrorMessage(err, 'Login failed'));
+      const wrong = !config?.needsSetup && err?.response?.status === 401;
+      // The server keeps "Invalid credentials" on the wire; the page says it in plain words.
+      setError(wrong ? 'The email or password is wrong.' : apiErrorMessage(err, 'Login failed'));
       setSubmitting(false);
       // Wrong credentials: the server does not say which field, so both are marked and the password is retyped.
-      if (!config?.needsSetup && err?.response?.status === 401) flagInvalid(['password', 'email']);
+      if (wrong) { setPassword(''); flagInvalid(['password', 'email']); }
     }
   };
 
-  const oauthOnly = !!config?.adminLoginDisabled && !config.needsSetup && enabledOAuthProviders(config).length > 0;
-  const hideForm = oauthOnly && !showPassword;
+  const providers = enabledOAuthProviders(config);
+  const setupMode = !!config?.needsSetup;
+  const oauthOnly = !!config?.adminLoginDisabled && !setupMode && providers.length > 0;
+  // With no OAuth provider (or on the first-run screen) the email form is open from the start.
+  const formOpen = setupMode || providers.length === 0 || (showEmail && !oauthOnly) || (oauthOnly && showPassword);
+  const showBlocks = !!config && !setupMode;
+  const offlineBlock = showBlocks && (desktop || (!!config.guestMode && guestModeAllowed()));
+
+  // The form just opened from /login?email=: Password gets the focus.
+  useEffect(() => { if (emailParam && formOpen) passwordRef.current?.focus(); }, [emailParam, formOpen]);
+
+  const openEmail = () => { setError(''); setInvalid([]); oauthOnly ? setShowPassword(true) : setShowEmail(true); setTimeout(() => emailRef.current?.focus(), 0); };
+  const closeEmail = () => { setError(''); setInvalid([]); setShowEmail(false); setShowPassword(false); setForgotHint(false); };
+  const forgot = () => {
+    if (config?.passwordReset) navigate('/forgot-password', { state: { email: email.trim() } });
+    else setForgotHint(true);
+  };
+
+  const connectSelf = async () => {
+    if (selfBusy) return;
+    setSelfError('');
+    setSelfBusy(true);
+    try {
+      const res = await setup.checkServer('self', selfUrl);
+      if (res?.url) { setup.choose({ mode: 'remote', url: res.url }); return; } // the window reloads on that server's /login
+      setSelfError(res?.error || "Can't reach that server.");
+    } catch { setSelfError("Can't reach that server."); }
+    setSelfBusy(false);
+  };
+  const useOnline = async () => setup.choose({ mode: 'remote', url: await setup.hostedUrl() });
+  const pickFolder = async () => { const d = await setup.pickDbFolder?.(); if (d) setFolder(d); };
+  const startGuest = () => { if (!useAuthStore.getState().user?.isGuest) enterGuestMode(); navigate('/'); };
+
+  const input = 'w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 aria-[invalid=true]:border-danger dark:aria-[invalid=true]:border-danger';
+  const link = 'text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded';
+  const outlineBtn = 'w-full p-2 rounded border border-border bg-background text-text hover:bg-hover transition focus-visible:ring-2 focus-visible:ring-primary/40';
+  const blockTitle = 'font-semibold text-sm';
+  const blockLine = 'text-sm text-text-muted mt-1 mb-3';
 
   return (
-    <div className="flex h-screen items-center justify-center bg-surface">
-      <form onSubmit={handleSubmit} noValidate className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border">
+    <div className="flex min-h-screen justify-center bg-surface px-4 py-10 overflow-auto">
+      <main className="w-full max-w-[440px]" data-testid="login-page">
         <SecretsSetup />
-        <div className="flex flex-col items-center mb-6">
-          <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />
-          <h1 className="text-2xl font-bold text-center text-balance">{config?.needsSetup ? 'Create the admin account' : 'Sign in to reqSpace'}</h1>
-        </div>
-        
-        <LocalWorkNote kind="login" />
-        {error && <div id="login-error" data-testid="login-error" role="alert" className="bg-danger-subtle text-danger border border-danger p-2 rounded mb-4 text-sm">{error}</div>}
-
-        {config?.adminLoginDisabled && !config.needsSetup && (
-          <p role="status" className="text-xs text-text-muted text-center mb-4">
-            {oauthOnly ? 'Password sign-in is turned off for administrators.' : 'Administrator sign-in is disabled. Use a non-admin account.'}
-          </p>
-        )}
-
-        {hideForm ? <OAuthButtons config={config} onError={setError} /> : <>
-        {config?.needsSetup && (
-          <div className="mb-4">
-            <label htmlFor="login-name" className="block text-sm font-medium mb-1">Name</label>
-            <input
-              id="login-name"
-              name="name"
-              autoComplete="name"
-              data-testid="setup-name"
-              ref={nameRef}
-              aria-invalid={invalid.includes('name') || undefined}
-              aria-describedby={error ? 'login-error' : undefined}
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 aria-[invalid=true]:border-danger dark:aria-[invalid=true]:border-danger"
-              required
-            />
-          </div>
-        )}
-
-        <div className="mb-4">
-          <label htmlFor="login-email" className="block text-sm font-medium mb-1">{config?.needsSetup ? 'Email' : 'Username or Email'}</label>
-          <input
-            id="login-email"
-            name="username"
-            autoComplete="username"
-            spellCheck={false}
-            autoFocus={!config?.needsSetup}
-            data-testid="login-email"
-            ref={emailRef}
-            aria-invalid={invalid.includes('email') || undefined}
-            aria-describedby={error ? 'login-error' : undefined}
-            type="text"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 aria-[invalid=true]:border-danger dark:aria-[invalid=true]:border-danger"
-            placeholder="you@example.com"
-            required
-          />
+        <div className="flex flex-col items-center mb-5">
+          <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-14 w-14 rounded-xl object-cover border border-border shadow-sm mb-3" />
+          <h1 data-testid="login-title" className="text-2xl font-bold text-center text-balance">{setupMode ? 'Create the admin account' : selfHost ? `Sign in to ${selfHost}` : 'Welcome to reqSpace'}</h1>
         </div>
 
-        <div className="mb-6">
-          <label htmlFor="login-password" className="block text-sm font-medium mb-1">Password</label>
-          <input
-            id="login-password"
-            name="password"
-            autoComplete={config?.needsSetup ? 'new-password' : 'current-password'}
-            data-testid="login-password"
-            ref={passwordRef}
-            aria-invalid={invalid.includes('password') || undefined}
-            aria-describedby={error ? 'login-error' : undefined}
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 aria-[invalid=true]:border-danger dark:aria-[invalid=true]:border-danger"
-            required
-          />
-        </div>
-
-        <button data-testid="login-submit" type="submit" disabled={submitting} className="w-full bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover transition disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">
-          {submitting ? (config?.needsSetup ? 'Creating…' : 'Signing in…') : config?.needsSetup ? 'Create admin' : 'Sign in'}
-        </button>
-
-        {enabledOAuthProviders(config).length > 0 && <div className="mt-4"><OAuthButtons config={config} onError={setError} /></div>}
-        </>}
-
-        {oauthOnly && (
-          <button type="button" data-testid="login-show-password" onClick={() => setShowPassword(!showPassword)} className="w-full mt-2 text-sm text-text-muted hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">
-            {showPassword ? 'Back to other sign-in options' : 'Sign in with a password'}
-          </button>
-        )}
-
-        <ContinueWithoutAccount enabled={!!config?.guestMode && !config?.needsSetup} />
-
-        {(window as any).electron?.workOffline && (
-          <>
-            <p data-testid="login-server" className="mt-4 text-center text-xs text-text-muted">
-              Connected to <span className="font-mono">{window.location.host}</span> ·{' '}
-              <button type="button" data-testid="login-change-server" onClick={() => (window as any).electron.changeConnection()} className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Change</button>
+        <section aria-labelledby="blk-signin" data-testid="block-signin" className="bg-background p-6 rounded-lg shadow-md border border-border">
+          {!setupMode && <h2 id="blk-signin" className={blockTitle}>Sign in to your account</h2>}
+          {!setupMode && <p className={blockLine}>{selfHost ? `Use your account on this server. Your work is stored on ${selfHost}.` : 'Your work is saved in your account, on all your devices, and you can share it with your team.'}</p>}
+          <LocalWorkNote kind="login" />
+          {config?.adminLoginDisabled && !setupMode && (
+            <p role="status" className="text-xs text-text-muted text-center mb-4">
+              {oauthOnly ? 'Password sign-in is turned off for administrators.' : 'Administrator sign-in is disabled. Use a non-admin account.'}
             </p>
-            <button type="button" data-testid="login-work-offline" onClick={() => (window as any).electron.workOffline()} className="w-full mt-2 text-sm text-text-muted hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">
-              Continue offline instead
-            </button>
-          </>
+          )}
+          {error && <div id="login-error" data-testid="login-error" role="alert" className="bg-danger-subtle text-danger border border-danger p-2 rounded mb-4 text-sm">{error}</div>}
+
+          {!setupMode && providers.length > 0 && <OAuthButtons config={config} onError={setError} />}
+          {!setupMode && providers.length > 0 && !formOpen && (
+            <>
+              <div className="flex items-center gap-2 text-xs text-text-muted my-3" aria-hidden="true"><span className="flex-1 h-px bg-border" />or<span className="flex-1 h-px bg-border" /></div>
+              <button type="button" data-testid={oauthOnly ? 'login-show-password' : 'login-with-email'} onClick={openEmail} className={outlineBtn}>
+                {oauthOnly ? 'Sign in with a password' : 'Sign in with email'}
+              </button>
+            </>
+          )}
+          {!setupMode && providers.length > 0 && formOpen && <div className="flex items-center gap-2 text-xs text-text-muted my-3" aria-hidden="true"><span className="flex-1 h-px bg-border" />or<span className="flex-1 h-px bg-border" /></div>}
+
+          {formOpen && (
+            <form onSubmit={handleSubmit} noValidate data-testid="login-form">
+              {setupMode && (
+                <div className="mb-4">
+                  <label htmlFor="login-name" className="block text-sm font-medium mb-1">Name</label>
+                  <input
+                    id="login-name"
+                    name="name"
+                    autoComplete="name"
+                    data-testid="setup-name"
+                    ref={nameRef}
+                    aria-invalid={invalid.includes('name') || undefined}
+                    aria-describedby={error ? 'login-error' : undefined}
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    className={input}
+                    required
+                  />
+                </div>
+              )}
+
+              <div className="mb-4">
+                <label htmlFor="login-email" className="block text-sm font-medium mb-1">Email</label>
+                <input
+                  id="login-email"
+                  name="username"
+                  autoComplete="email"
+                  spellCheck={false}
+                  autoFocus={!setupMode && !emailParam && providers.length === 0}
+                  data-testid="login-email"
+                  ref={emailRef}
+                  aria-invalid={invalid.includes('email') || undefined}
+                  aria-describedby={error ? 'login-error' : undefined}
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className={input}
+                  placeholder="you@example.com"
+                  required
+                />
+              </div>
+
+              <div className="mb-6">
+                <div className="flex items-baseline justify-between mb-1">
+                  <label htmlFor="login-password" className="block text-sm font-medium">Password</label>
+                  {!setupMode && <button type="button" data-testid="login-forgot" onClick={forgot} className={`text-sm ${link}`}>Forgot password?</button>}
+                </div>
+                <input
+                  id="login-password"
+                  name="password"
+                  autoComplete={setupMode ? 'new-password' : 'current-password'}
+                  data-testid="login-password"
+                  ref={passwordRef}
+                  aria-invalid={invalid.includes('password') || undefined}
+                  aria-describedby={error ? 'login-error' : undefined}
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className={input}
+                  required
+                />
+                {forgotHint && !config?.passwordReset && <p role="status" data-testid="login-forgot-hint" className="text-sm text-text-muted mt-2">This server can't send email. Ask your workspace admin to reset your password.</p>}
+              </div>
+
+              <button data-testid="login-submit" type="submit" disabled={submitting} className="w-full bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover transition disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">
+                {submitting ? (setupMode ? 'Creating…' : 'Signing in…') : setupMode ? 'Create admin' : 'Sign in'}
+              </button>
+              {!setupMode && providers.length > 0 && (
+                <button type="button" data-testid="login-email-back" onClick={closeEmail} className="w-full mt-2 text-sm text-text-muted hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Back to other sign-in options</button>
+              )}
+            </form>
+          )}
+
+          {!setupMode && config?.emailRegistration && (
+            <div className="mt-4 text-center text-sm text-text-muted">
+              Don't have an account? <Link to="/register" data-testid="login-register" className={link}>Register</Link>
+            </div>
+          )}
+          {config && !setupMode && !config.emailRegistration && (
+            <div data-testid="login-no-signup-hint" className="mt-4 text-center text-sm text-text-muted">
+              Need an account? Ask your workspace admin for an invite link.
+            </div>
+          )}
+        </section>
+
+        {showBlocks && (offlineBlock || desktop) && <h2 data-testid="login-other-heading" className="mt-7 mb-3 text-xs font-semibold uppercase tracking-wide text-text-muted">Other ways to use reqSpace</h2>}
+
+        {offlineBlock && (
+          <section aria-labelledby="blk-off" data-testid="block-offline" className="p-5 rounded-lg border border-border">
+            <h3 id="blk-off" className={blockTitle}>Work offline</h3>
+            <p className={blockLine}>{desktop ? 'No account and no internet needed. Your work stays on this computer.' : 'No account needed. Your work stays in this browser.'}</p>
+            {desktop && offlineOpen ? (
+              <div data-testid="offline-confirm" className="bg-surface border border-border rounded p-3 text-sm">
+                Your work will be saved in
+                <div className="flex items-center gap-2 my-2">
+                  <code data-testid="offline-folder" title={folder} className="flex-1 min-w-0 truncate font-mono text-xs bg-background border border-border rounded px-2 py-1" dir="rtl" style={{ textAlign: 'left' }}>{folder}</code>
+                  <button type="button" data-testid="offline-change-folder" onClick={pickFolder} className="text-xs px-2 py-1 rounded border border-border hover:bg-hover whitespace-nowrap">Change folder…</button>
+                </div>
+                <span className="text-text-muted">You can switch to an account later from the File menu.</span>
+                <div className="flex justify-end gap-2 mt-3">
+                  <button type="button" data-testid="offline-cancel" onClick={() => setOfflineOpen(false)} className="px-3 py-1.5 rounded border border-border hover:bg-hover">Cancel</button>
+                  <button type="button" data-testid="offline-start" onClick={() => setup.choose({ mode: 'local', dbDir: folder || undefined, offline: true })} className="px-3 py-1.5 rounded bg-primary-strong text-white hover:bg-primary-strong-hover">Start offline</button>
+                </div>
+              </div>
+            ) : (
+              <button type="button" data-testid="login-work-offline" onClick={desktop ? () => setOfflineOpen(true) : startGuest} className={outlineBtn}>Continue offline</button>
+            )}
+          </section>
         )}
 
-        {!config?.needsSetup && config?.emailRegistration && (
-          <div className="mt-4 text-center text-sm text-text-muted">
-            Don't have an account? <Link to="/register" className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Register</Link>
-          </div>
+        {showBlocks && desktop && (
+          <section aria-labelledby="blk-self" data-testid="block-self" className="mt-3 p-5 rounded-lg border border-border">
+            <h3 id="blk-self" className={blockTitle}>Self-hosted server</h3>
+            <p className={blockLine}>Connect to a reqSpace server that you or your company runs.</p>
+            {selfHost && !selfEditing ? (
+              <>
+                <p data-testid="self-connected" className="text-sm text-success mb-2">Connected to <span className="font-mono">{selfHost}</span></p>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" data-testid="self-change" onClick={() => setSelfEditing(true)} className="px-3 py-1.5 text-sm rounded border border-border hover:bg-hover">Change</button>
+                  <button type="button" data-testid="self-online" onClick={useOnline} className="px-3 py-1.5 text-sm rounded hover:bg-hover">Disconnect, use reqSpace online</button>
+                </div>
+              </>
+            ) : (
+              <>
+                {selfError && <div id="self-error" data-testid="self-error" role="alert" className="bg-danger-subtle text-danger border border-danger p-2 rounded mb-3 text-sm">{selfError}</div>}
+                <label htmlFor="self-url" className="block text-sm font-medium mb-1">Server address</label>
+                <div className="flex gap-2">
+                  <input id="self-url" data-testid="self-url" type="url" spellCheck={false} autoComplete="url" placeholder="https://reqspace.example.com" value={selfUrl} disabled={selfBusy}
+                    aria-invalid={selfError ? true : undefined} aria-describedby={selfError ? 'self-error' : undefined}
+                    onChange={(e) => setSelfUrl(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void connectSelf(); } }}
+                    className={`${input} flex-1 min-w-0`} />
+                  <button type="button" data-testid="self-connect" onClick={connectSelf} disabled={selfBusy} className="px-3 rounded border border-border hover:bg-hover disabled:opacity-60">{selfBusy ? 'Connecting…' : 'Connect'}</button>
+                </div>
+                <p className="text-xs text-text-muted mt-1.5">You can leave out https://. You sign in on the next step.</p>
+              </>
+            )}
+          </section>
         )}
-        {config && !config.needsSetup && !config.emailRegistration && (
-          <div data-testid="login-no-signup-hint" className="mt-4 text-center text-sm text-text-muted">
-            Need an account? Ask your workspace admin for an invite link.
-          </div>
-        )}
-      </form>
+      </main>
     </div>
   );
 }

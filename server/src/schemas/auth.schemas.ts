@@ -17,6 +17,15 @@ export const completeRegistrationSchema = z.object({
   password: registerSchema.shape.password,
 }).strict();
 
+export const forgotPasswordSchema = z.object({
+  email: z.string().trim().email('Invalid email'),
+}).strict();
+
+export const resetPasswordSchema = z.object({
+  token: z.string().min(1).max(2000),
+  password: registerSchema.shape.password,
+}).strict();
+
 // Login accepts a bare username ("admin") as well as an email, so only values
 // that contain "@" must be well-formed emails (A1.7); surrounding spaces are
 // trimmed (A1.6).

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '../fixtures';
-import { startNewRequest, registerUser, createCollectionUi, addViaMenu, openNodeMenu, selectWorkspace, expectWorkspaceListed, openNewWorkspace, apiAs, expectToast, treeNode, expandNode } from '../helpers';
+import { startNewRequest, registerUser, createCollectionUi, addViaMenu, openNodeMenu, selectWorkspace, expectWorkspaceListed, openNewWorkspace, apiAs, expectToast, treeNode, expandNode, openEmailForm } from '../helpers';
 import { makeUser, makeWorkspace } from './invite-helpers';
 
 /**
@@ -70,6 +70,7 @@ test.describe('Shared page, viewer fork, fork options', () => {
 
   test('with two requests, a run only fills in its own row', async ({ page, context }) => {
     await page.goto('/login');
+    await openEmailForm(page);
     await page.getByTestId('login-email').fill(`sharepage_${ts}@example.com`);
     await page.getByTestId('login-password').fill('password123');
     await page.getByTestId('login-submit').click();
@@ -120,6 +121,7 @@ test.describe('Shared page, viewer fork, fork options', () => {
 
   test('a revoked link shows an error page, not a blank one', async ({ page, context }) => {
     await page.goto('/login');
+    await openEmailForm(page);
     await page.getByTestId('login-email').fill(`sharepage_${ts}@example.com`);
     await page.getByTestId('login-password').fill('password123');
     await page.getByTestId('login-submit').click();

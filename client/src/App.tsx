@@ -9,6 +9,8 @@ import { SocketSync } from './components/common/SocketSync';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 import CompleteRegistrationPage from './pages/CompleteRegistrationPage';
+import ForgotPasswordPage from './pages/ForgotPasswordPage';
+import ResetPasswordPage from './pages/ResetPasswordPage';
 import OAuthCallbackPage from './pages/OAuthCallbackPage';
 import AppScreen from './pages/AppScreen';
 import { ContextMenuProvider } from './components/common/ContextMenuProvider';
@@ -268,6 +270,8 @@ function App() {
             <Route path="/login" element={<GuestGuard><LoginPage /></GuestGuard>} />
             <Route path="/register" element={<GuestGuard><RegisterPage /></GuestGuard>} />
             <Route path="/register/complete" element={<GuestGuard><CompleteRegistrationPage /></GuestGuard>} />
+            <Route path="/forgot-password" element={<GuestGuard><ForgotPasswordPage /></GuestGuard>} />
+            <Route path="/reset-password" element={<GuestGuard><ResetPasswordPage /></GuestGuard>} />
             <Route path="/auth/:provider/callback" element={<OAuthCallbackPage />} />
             <Route path="/share/:shortId" element={<Suspense fallback={pageLoading}><SharedCollectionPage /></Suspense>} />
             

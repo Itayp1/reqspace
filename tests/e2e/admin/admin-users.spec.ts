@@ -1,6 +1,6 @@
 import { test, expect, request as pwRequest, API_URL, registerApi } from '../fixtures';
 import { type APIRequestContext } from '@playwright/test';
-import { loginAdminUi, apiAs, apiAsAdmin, expectToast } from '../helpers';
+import { loginAdminUi, apiAs, apiAsAdmin, expectToast, openEmailForm } from '../helpers';
 
 /**
  * The Super Admin Users tab and Add User modal (workspaces/logs, errors and settings live in sibling specs):
@@ -321,6 +321,7 @@ test.describe('Admin add-user modal', () => {
     const newEmail = `created_${ts}@example.com`;
 
     await page.goto('/login');
+    await openEmailForm(page);
     await page.getByTestId('login-email').fill('admin');
     await page.getByTestId('login-password').fill('admin123456');
     await page.getByTestId('login-submit').click();
@@ -350,6 +351,7 @@ test.describe('Admin add-user modal', () => {
     const ctx = await browser.newContext();
     const fresh = await ctx.newPage();
     await fresh.goto('/login');
+    await openEmailForm(fresh);
     await fresh.getByTestId('login-email').fill(newEmail);
     await fresh.getByTestId('login-password').fill('created-password-1');
     await fresh.getByTestId('login-submit').click();
@@ -367,6 +369,7 @@ test.describe('Admin add-user modal', () => {
 
   test('a duplicate email is rejected with a message, not silently', async ({ page }) => {
     await page.goto('/login');
+    await openEmailForm(page);
     await page.getByTestId('login-email').fill('admin');
     await page.getByTestId('login-password').fill('admin123456');
     await page.getByTestId('login-submit').click();

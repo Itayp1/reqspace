@@ -1,5 +1,5 @@
 import { expandAdminSections, test, expect, API_URL, registerApi } from '../fixtures';
-import { apiAsAdmin, loginAdminUi, expectToast, registerUser, apiAs, startNewRequest, expectWorkspaceListed, openNewWorkspace } from '../helpers';
+import { apiAsAdmin, loginAdminUi, expectToast, registerUser, apiAs, startNewRequest, expectWorkspaceListed, openNewWorkspace, openEmailForm } from '../helpers';
 import net, { type AddressInfo } from 'net';
 import fs from 'fs';
 import path from 'path';
@@ -17,6 +17,7 @@ test('Admin login and dashboard', async ({ page }) => {
   await page.goto('/login');
 
   // 2. Login as admin (the superadmin the harness creates)
+  await openEmailForm(page);
   await page.fill('[data-testid="login-email"]', 'admin');
   await page.fill('[data-testid="login-password"]', 'admin123456');
   let loginResPromise = page.waitForResponse(res => res.url().includes('/auth/login'));
@@ -766,6 +767,7 @@ test.describe('Import / Export', () => {
     // The Admin dashboard link only renders for a superadmin — a freshly
     // registered user can't reach it, so log in as the seeded admin instead.
     await page.goto('/login');
+    await openEmailForm(page);
     await page.getByTestId('login-email').fill('admin');
     await page.getByTestId('login-password').fill('admin123456');
     await page.getByTestId('login-submit').click();

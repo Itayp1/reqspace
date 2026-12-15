@@ -1,5 +1,5 @@
 import { test, expect, API_URL, registerApi } from '../fixtures';
-import { pickOption, registerUser, expectToast, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, apiAs, expandNode, openNodeMenu } from '../helpers';
+import { pickOption, registerUser, expectToast, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, apiAs, expandNode, openNodeMenu, openEmailForm } from '../helpers';
 import { mockServer, scene, envVar, fileVar } from '../scene';
 import { request as pwRequest } from '@playwright/test';
 import fs from 'fs';
@@ -30,6 +30,7 @@ test.describe('Environments Operations', () => {
     // Each test gets a fresh browser context — there's no session left over
     // from the previous test, so every test has to log in for itself.
     await page.goto('/login');
+    await openEmailForm(page);
     await page.getByTestId('login-email').fill('admin');
     await page.getByTestId('login-password').fill('admin123456');
     await page.getByTestId('login-submit').click();

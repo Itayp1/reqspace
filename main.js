@@ -22,7 +22,8 @@ if (!app.requestSingleInstanceLock()) {
   });
 }
 
-// The hosted reqSpace server ("Sign in / Register" on the start screen). One constant; the env var is a test hook.
+// The hosted reqSpace server: with no saved connection its /login page is the first screen. One constant; the env var is a test hook
+// (tests/e2e/platform/electron-app.spec.ts points it at the Vite client or at a stub server).
 const HOSTED_URL = process.env.REQSPACE_HOSTED_URL || 'https://reqspace.aidigitalservices.org';
 
 // IPC is answered only for the app's own top-level page, never for a sub-frame, another window, or another
@@ -97,6 +98,9 @@ function appOrigin() {
   const cfg = readConfig();
   try {
     if (cfg && cfg.mode === 'remote' && cfg.url) return new URL(cfg.url).origin;
+    // No connection saved yet: the window shows the hosted server's login page, which is then the app's own origin
+    // (so its sign-in and its "offline" / "self-hosted" blocks get the desktop bridge). Nothing else is trusted.
+    if (!cfg || !cfg.mode) return new URL(HOSTED_URL).origin;
   } catch { /* fall through */ }
   return `http://localhost:${localPort}`;
 }
@@ -385,23 +389,63 @@ function createWindow() {
     // Already configured — go straight to the app
     launchApp(savedConfig);
   } else {
-    // First run — show setup screen
-    // `pick` (set by a switch from the File menu or the login page) preselects that choice.
-    const { pick, ...kept } = savedConfig || {};
-    mainWindow.loadFile(path.join(__dirname, 'setup.html'), { hash: pick });
-
-    ipcMain.once('setup-choice', (_event, choice) => {
-      writeConfig({ ...kept, ...choice });
-      buildMenu();
-      launchApp(choice);
-    });
+    // First run, or a switch from the File menu / the login page: the start screen (see showStartScreen).
+    showStartScreen(savedConfig || {});
   }
+
+  // Nothing is saved while the user only looks at the hosted login page. Once they are signed in there (the session cookie
+  // exists, whether by email, an identity provider, or an already open session), the hosted connection is the saved one.
+  const adoptHosted = () => {
+    const cfg = readConfig();
+    if (!mainWindow || (cfg && cfg.mode)) return;
+    try { if (new URL(mainWindow.webContents.getURL()).origin !== new URL(HOSTED_URL).origin) return; } catch { return; }
+    mainWindow.webContents.session.cookies.get({ url: HOSTED_URL, name: 'token' }).then((found) => {
+      const now = readConfig();
+      if (!found.length || (now && now.mode)) return;
+      const { pick: _pick, selfUrl: _selfUrl, ...kept } = now || {};
+      writeConfig({ ...kept, mode: 'remote', url: HOSTED_URL });
+      buildMenu();
+    }).catch(() => {});
+  };
+  mainWindow.webContents.on('did-navigate', adoptHosted);
+  mainWindow.webContents.on('did-navigate-in-page', adoptHosted);
 
   mainWindow.on('closed', () => { mainWindow = null; docsWindow?.close(); });
   // A reload / navigation / renderer crash skips React's unmount cleanup, so close the live
   // connections here; a Kafka consumer left running would auto-commit messages the page never shows.
   mainWindow.webContents.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => { if (isMainFrame && !isInPlace) void require('./electron/connections').closeAll(); });
   mainWindow.webContents.on('render-process-gone', () => { void require('./electron/connections').closeAll(); });
+}
+
+// ── Start screen ─────────────────────────────────────────────────────────────
+// With no saved connection the first screen is the hosted server's /login (sign in, plus the offline and self-hosted blocks
+// the page shows because the desktop bridge is there). When the hosted server cannot be reached the local setup.html
+// shows the same layout without the sign-in block. A switch to Offline or Self-hosted (`pick`) skips the hosted page: a
+// user who is still signed in there would be sent straight back into the app, so setup.html shows the current connection.
+async function showStartScreen(cfg) {
+  const { pick, selfUrl } = cfg;
+  const local = (hostedDown) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const query = { dir: resolveDbDir(cfg) };
+    if (pick) query.pick = pick;
+    if (pick === 'self' && selfUrl) query.self = selfUrl;
+    if (hostedDown) query.down = '1';
+    mainWindow.loadFile(path.join(__dirname, 'setup.html'), { query }).catch(() => {});
+  };
+  if (pick === 'offline' || pick === 'self') return local(false);
+  const up = (await probeReqspace(HOSTED_URL)) === 'ok';
+  if (!up) return local(true);
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  // -3 = navigation superseded by another one (not a failure).
+  mainWindow.loadURL(HOSTED_URL.replace(/\/+$/, '') + '/login').catch((e) => { if (!e || e.errno !== -3) local(true); });
+}
+
+// The same answer for "is a reqSpace server there": 'ok', 'down' (no answer) or 'other' (answers, but is not reqSpace).
+async function probeReqspace(url) {
+  let res;
+  try { res = await net.fetch(url + '/api/health', { signal: AbortSignal.timeout(6000) }); } catch { return 'down'; }
+  try { if (res.ok && (await res.json()).status === 'ok') return 'ok'; } catch { /* not JSON */ }
+  return 'other';
 }
 
 // ── Database folder / offline mode (setup screen + File menu) ────────────────
@@ -486,9 +530,11 @@ function confirmSwitch(to, cfg) {
 // Back to the start screen with `pick` preselected. Only the connection is forgotten; the database
 // folder choice is kept so local data is never orphaned.
 function restartAtStartScreen(pick) {
-  const { mode: _mode, url: _url, offline: _offline, ...rest } = readConfig() || {};
+  const cfg = readConfig() || {};
+  const { mode: _mode, url: _url, offline: _offline, ...rest } = cfg;
   if (serverProcess) { serverProcess.kill(); serverProcess = null; }
-  writeConfig({ ...rest, pick });
+  // The self-hosted address is kept for the start screen to show; it is not a connection any more.
+  writeConfig({ ...rest, pick, ...(currentConnection(cfg) === 'self' ? { selfUrl: cfg.url } : {}) });
   app.relaunch();
   app.exit(0);
 }
@@ -504,7 +550,7 @@ ipcMain.on('reqspace:work-offline', () => {
   const cfg = readConfig() || {};
   if (currentConnection(cfg) !== 'offline' && !confirmSwitch('offline', cfg)) return;
   if (serverProcess) { serverProcess.kill(); serverProcess = null; }
-  const { url: _url, pick: _pick, ...rest } = cfg;
+  const { url: _url, pick: _pick, selfUrl: _selfUrl, ...rest } = cfg;
   writeConfig({ ...rest, mode: 'local', offline: true });
   app.relaunch();
   app.exit(0);
@@ -513,6 +559,26 @@ ipcMain.on('reqspace:work-offline', () => {
 // Start screen: validate the address and ask /api/health. Runs here (not in the page) so a company CA from the OS
 // store is trusted and no CORS rule applies. Resolves { url } or { error } with the text the page shows.
 ipcMain.handle('reqspace:hosted-url', () => HOSTED_URL);
+// The start screen's choice (offline + database folder, or a server address), from setup.html or from the login page of the
+// hosted / self-hosted server ("Connect", "Disconnect, use reqSpace online"). Only these two shapes are accepted.
+ipcMain.on('setup-choice', (_e, choice) => {
+  const c = choice && typeof choice === 'object' ? choice : {};
+  const { pick: _pick, selfUrl: _selfUrl, ...kept } = readConfig() || {};
+  let next;
+  if (c.mode === 'local') {
+    const { url: _url, ...rest } = kept;
+    next = { ...rest, mode: 'local' };
+    if (c.offline === true) next.offline = true; else delete next.offline;
+    if (typeof c.dbDir === 'string' && c.dbDir) next.dbDir = c.dbDir;
+  } else if (c.mode === 'remote' && typeof c.url === 'string' && /^https?:\/\/[^/]/i.test(c.url)) {
+    const { offline: _offline, ...rest } = kept;
+    next = { ...rest, mode: 'remote', url: c.url };
+  } else return;
+  if (serverProcess) { serverProcess.kill(); serverProcess = null; }
+  writeConfig(next);
+  buildMenu();
+  launchApp(next);
+});
 ipcMain.handle('reqspace:check-server', async (_e, kind, address) => {
   const hosted = kind === 'hosted';
   let url = HOSTED_URL;
@@ -529,11 +595,9 @@ ipcMain.handle('reqspace:check-server', async (_e, kind, address) => {
   const down = hosted
     ? "Can't reach reqSpace online. Check your internet connection and try again, or continue offline."
     : `Can't reach ${new URL(url).host}. Check the address, and that the server is running and reachable from this computer.`;
-  let res;
-  try { res = await net.fetch(url + '/api/health', { signal: AbortSignal.timeout(6000) }); } catch { return { error: down }; }
-  let isReqspace = false;
-  try { isReqspace = res.ok && (await res.json()).status === 'ok'; } catch { /* not JSON */ }
-  if (!isReqspace) return { error: hosted ? down : "This address answers, but it isn't a reqSpace server. Check the address." };
+  const found = await probeReqspace(url);
+  if (found === 'down') return { error: down };
+  if (found !== 'ok') return { error: hosted ? down : "This address answers, but it isn't a reqSpace server. Check the address." };
   return { url };
 });
 

@@ -161,6 +161,7 @@ test.describe('Electron desktop app', () => {
       await page.evaluate(() => { setTimeout(() => { window.location.href = '/login'; }, 0); });
     }).toPass();
     await expect(page.getByTestId('login-work-offline')).toBeVisible();
+    await expect(page.getByTestId('block-self')).toBeVisible();
     await app.close();
   });
 
@@ -340,90 +341,140 @@ test.describe('Electron desktop app', () => {
   const fileMenu = (app: Awaited<ReturnType<typeof launchDesktopApp>>) => app.evaluate(({ Menu }) =>
     Menu.getApplicationMenu()!.items[0].submenu!.items.map((i) => ({ label: i.label, checked: i.checked, enabled: i.enabled })));
 
-  test('[GUEST-4] with no saved choice the start screen offers Sign in / Register, Continue offline and Self-hosted', async () => {
+  // The first screen with no saved connection is the hosted server's /login (REQSPACE_HOSTED_URL = the Vite client here, so it is
+  // the real login page with the desktop bridge, and its blocks 2 and 3). Unreachable: setup.html, same layout, no sign-in block.
+  test('[GUEST-4] with no saved choice the window opens the hosted login page, with the Offline and Self-hosted blocks, and saves nothing', async () => {
     fs.rmSync(configFile());
-    const app = await launchDesktopApp(userData);
+    const app = await launchWithHosted(CLIENT_ORIGIN);
     try {
       const page = await app.firstWindow();
-      await expect(page.getByRole('heading', { name: 'How do you want to use reqSpace?' })).toBeVisible();
-      for (const k of ['hosted', 'offline', 'self']) await expect(page.getByTestId(`desk-opt-${k}`)).toBeVisible();
-      await expect(page.getByTestId('desk-opt-hosted')).toHaveClass(/selected/);
-      await expect(page.getByTestId('desk-continue')).toHaveText('Continue to sign in');
-      await page.getByTestId('desk-opt-offline').click();
-      await expect(page.getByTestId('desk-db-dir')).toBeVisible();
-      await expect(page.getByTestId('desk-continue')).toHaveText('Continue offline');
-      await page.getByTestId('desk-opt-self').click();
-      await expect(page.getByTestId('desk-url')).toBeVisible();
+      await expect(page.getByTestId('block-offline')).toBeVisible();
+      expect(new URL(page.url()).pathname).toBe('/login');
+      await expect(page.getByTestId('block-self')).toBeVisible();
+      await expect(page.getByTestId('self-url')).toBeVisible();
+      await page.getByTestId('login-work-offline').click();
+      await expect(page.getByTestId('offline-confirm')).toBeVisible();
+      await expect(page.getByTestId('offline-folder')).not.toBeEmpty();
+      await expect(page.getByTestId('offline-change-folder')).toBeVisible();
+      // The login page of the hosted server may use the desktop bridge before any connection is saved.
+      expect(await page.evaluate(() => (window as any).reqspaceSetup.defaultDbDir().then(() => 'answered', (e: Error) => e.message))).toBe('answered');
+      expect(fs.existsSync(configFile())).toBe(false);
     } finally { await app.close(); }
   });
 
-  test('[GUEST-4] Sign in / Register connects to the hosted server and saves it as a server config', async () => {
+  test('[GUEST-4] the hosted login page is loaded from the hosted address and nothing is saved until the user signs in', async () => {
     fs.rmSync(configFile());
     const hosted = await stubServer();
     const app = await launchWithHosted(hosted.url);
     try {
       const page = await app.firstWindow();
-      await expect(page.getByTestId('desk-hosted-help')).toContainText(new URL(hosted.url).host);
-      await page.getByTestId('desk-continue').click();
       await expect(page.getByRole('heading', { name: 'stub server' })).toBeVisible();
-      expect(readConfig()).toMatchObject({ mode: 'remote', url: hosted.url });
+      expect(page.url()).toBe(`${hosted.url}/login`);
+      expect(fs.existsSync(configFile())).toBe(false);
     } finally { await app.close(); hosted.srv.close(); }
   });
 
-  test('[GUEST-4] Sign in / Register says so when the hosted server cannot be reached, and stays on the start screen', async () => {
+  test('[GUEST-4] when the hosted server cannot be reached the same layout shows the message and Try again, and no sign-in block', async () => {
     fs.rmSync(configFile());
-    const app = await launchWithHosted(await closedPort());
+    const down = await closedPort();
+    const app = await launchWithHosted(down);
     try {
       const page = await app.firstWindow();
-      await page.getByTestId('desk-continue').click();
-      await expect(page.getByTestId('desk-error')).toHaveText("Can't reach reqSpace online. Check your internet connection and try again, or continue offline.");
-      await expect(page.getByTestId('desk-continue')).toBeEnabled();
+      await expect(page.getByTestId('hosted-error')).toHaveText("Can't reach reqSpace online. Check your internet connection and try again, or continue offline.");
+      await expect(page.getByTestId('block-signin')).toHaveCount(0);
+      await expect(page.getByTestId('block-offline')).toBeVisible();
+      await expect(page.getByTestId('block-self')).toBeVisible();
+      await page.getByTestId('hosted-retry').click();
+      await expect(page.getByTestId('hosted-retry')).toBeEnabled();
+      await expect(page.getByTestId('hosted-error')).toBeVisible();
       expect(fs.existsSync(configFile())).toBe(false);
+
+      // The server comes up: Try again opens its login page.
+      const port = Number(new URL(down).port);
+      const srv = createServer((req, res) => {
+        if (req.url === '/api/health') { res.setHeader('content-type', 'application/json'); return res.end('{"status":"ok"}'); }
+        res.setHeader('content-type', 'text/html'); res.end('<h1>stub server</h1>');
+      });
+      await new Promise<void>((r) => srv.listen(port, '127.0.0.1', r));
+      try {
+        await page.getByTestId('hosted-retry').click();
+        await expect(page.getByRole('heading', { name: 'stub server' })).toBeVisible();
+      } finally { srv.close(); }
     } finally { await app.close(); }
   });
 
-  test('[GUEST-4] Continue offline saves the local, offline config', async () => {
+  test('[GUEST-4] Continue offline (on the hosted login page) saves the local, offline config', async () => {
     fs.rmSync(configFile());
-    const app = await launchDesktopApp(userData);
+    const app = await launchWithHosted(CLIENT_ORIGIN);
     try {
       const page = await app.firstWindow();
-      await page.getByTestId('desk-opt-offline').click();
-      await page.getByTestId('desk-continue').click();
+      await page.getByTestId('login-work-offline').click();
+      await page.getByTestId('offline-start').click();
       await expect.poll(() => fs.existsSync(configFile())).toBe(true);
       expect(readConfig()).toMatchObject({ mode: 'local', offline: true });
       expect(readConfig().url).toBeUndefined();
     } finally { await app.close(); }
   });
 
-  test('[GUEST-4] Self-hosted: each wrong address gets its own message, and a good one connects', async () => {
+  test('[GUEST-4] Continue offline on the unreachable-hosted page saves the local, offline config', async () => {
     fs.rmSync(configFile());
-    const notReqspace = await stubServer(false);
-    const good = await stubServer();
-    const down = await closedPort();
-    const app = await launchDesktopApp(userData);
+    const app = await launchWithHosted(await closedPort());
     try {
       const page = await app.firstWindow();
-      await page.getByTestId('desk-opt-self').click();
-      const error = page.getByTestId('desk-error');
-      const tryAddress = async (address: string) => { await page.getByTestId('desk-url').fill(address); await page.getByTestId('desk-continue').click(); };
+      await page.getByTestId('login-work-offline').click();
+      await expect(page.getByTestId('offline-confirm')).toBeVisible();
+      await page.getByTestId('offline-start').click();
+      await expect.poll(() => fs.existsSync(configFile())).toBe(true);
+      expect(readConfig()).toMatchObject({ mode: 'local', offline: true });
+      expect(readConfig().url).toBeUndefined();
+    } finally { await app.close(); }
+  });
 
-      await tryAddress('');
-      await expect(error).toHaveText("Enter your server's address.");
-      await tryAddress('my server');
-      await expect(error).toHaveText("That isn't a web address. Enter it like https://reqspace.example.com");
-      await tryAddress(down);
-      await expect(error).toContainText(`Can't reach ${new URL(down).host}.`);
-      await tryAddress(notReqspace.url);
-      await expect(error).toHaveText("This address answers, but it isn't a reqSpace server. Check the address.");
-      // No scheme typed: https:// is added, and the plain-http stub cannot answer a TLS handshake.
-      await tryAddress(new URL(good.url).host);
-      await expect(error).toContainText(`Can't reach ${new URL(good.url).host}.`);
-      expect(fs.existsSync(configFile())).toBe(false);
+  // The same checks and strings on both pages (the real login page and the local fallback): `hostedUrl` picks which one opens.
+  for (const [label, hostedUrl] of [['the hosted login page', () => Promise.resolve(CLIENT_ORIGIN)], ['the unreachable-hosted page', closedPort]] as const) {
+    test(`[GUEST-4] Self-hosted on ${label}: each wrong address gets its own message, and a good one connects`, async () => {
+      fs.rmSync(configFile());
+      const notReqspace = await stubServer(false);
+      const good = await stubServer();
+      const down = await closedPort();
+      const app = await launchWithHosted(await hostedUrl());
+      try {
+        const page = await app.firstWindow();
+        const error = page.getByTestId('self-error');
+        const tryAddress = async (address: string) => { await page.getByTestId('self-url').fill(address); await page.getByTestId('self-connect').click(); };
 
-      await tryAddress(good.url + '/');
-      await expect(page.getByRole('heading', { name: 'stub server' })).toBeVisible();
-      expect(readConfig()).toMatchObject({ mode: 'remote', url: good.url });
-    } finally { await app.close(); notReqspace.srv.close(); good.srv.close(); }
+        await tryAddress('');
+        await expect(error).toHaveText("Enter your server's address.");
+        await tryAddress('my server');
+        await expect(error).toHaveText("That isn't a web address. Enter it like https://reqspace.example.com");
+        await tryAddress(down);
+        await expect(error).toContainText(`Can't reach ${new URL(down).host}.`);
+        await tryAddress(notReqspace.url);
+        await expect(error).toHaveText("This address answers, but it isn't a reqSpace server. Check the address.");
+        // No scheme typed: https:// is added, and the plain-http stub cannot answer a TLS handshake.
+        await tryAddress(new URL(good.url).host);
+        await expect(error).toContainText(`Can't reach ${new URL(good.url).host}.`);
+        expect(fs.existsSync(configFile())).toBe(false);
+
+        await tryAddress(good.url + '/');
+        await expect(page.getByRole('heading', { name: 'stub server' })).toBeVisible();
+        expect(readConfig()).toMatchObject({ mode: 'remote', url: good.url });
+      } finally { await app.close(); notReqspace.srv.close(); good.srv.close(); }
+    });
+  }
+
+  test('[GUEST-4] a switch to Self-hosted from the File menu opens the start page with the connected server, Change and Disconnect', async () => {
+    const other = await stubServer();
+    // What restartAtStartScreen('self') leaves behind after "Self-hosted server…" while connected to `other`.
+    fs.writeFileSync(configFile(), JSON.stringify({ pick: 'self', selfUrl: other.url }));
+    const app = await launchWithHosted(CLIENT_ORIGIN);
+    try {
+      const page = await app.firstWindow();
+      await expect(page.getByTestId('self-connected')).toContainText(new URL(other.url).host);
+      await page.getByTestId('self-change').click();
+      await expect(page.getByTestId('self-url')).toHaveValue(other.url);
+      expect(readConfig()).toEqual({ pick: 'self', selfUrl: other.url });
+    } finally { await app.close(); other.srv.close(); }
   });
 
   test('[GUEST-4] a config.json from an older version opens its mode with no start screen', async () => {
@@ -434,7 +485,7 @@ test.describe('Electron desktop app', () => {
     try {
       const page = await app.firstWindow();
       await expect(page.getByRole('heading', { name: 'stub server' })).toBeVisible();
-      await expect(page.getByTestId('desk-continue')).toHaveCount(0);
+      await expect(page.getByTestId('self-url')).toHaveCount(0);
       // The app's own origin is trusted (IPC answers), i.e. the old mode name is read as a server connection.
       expect(await page.evaluate(() => (window as any).electron.desktopInfo())).toMatchObject({ remote: true });
     } finally { await app.close(); stub.srv.close(); }
@@ -446,7 +497,7 @@ test.describe('Electron desktop app', () => {
     try {
       const page = await app.firstWindow();
       await page.waitForLoadState('domcontentloaded');
-      await expect(page.getByTestId('desk-continue')).toHaveCount(0);
+      await expect(page.getByTestId('self-url')).toHaveCount(0);
       expect(page.url()).not.toContain('setup.html');
     } finally { await app.close(); }
     expect(readConfig()).toEqual(local);
