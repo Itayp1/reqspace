@@ -1,6 +1,6 @@
 import { test, expect, API_URL, registerApi, type Page } from '../fixtures';
 import { request as pwRequest } from '@playwright/test';
-import { selectWorkspace, expectWorkspaceListed, registerUser, apiAs, treeNode, activeWorkspaceId, openNewWorkspace, pickOption, createCollectionUi, addViaMenu, startNewRequest, loginUi, expandNode, openNodeMenu } from '../helpers';
+import { selectWorkspace, expectWorkspaceListed, registerUser, apiAs, treeNode, activeWorkspaceId, openNewWorkspace, pickOption, createCollectionUi, addViaMenu, startNewRequest, loginUi, expandNode, openNodeMenu, openEmailForm } from '../helpers';
 import { io } from 'socket.io-client';
 import { createHash } from 'crypto';
 import { mockServer, scene, envVar } from '../scene';
@@ -1206,6 +1206,7 @@ test.describe('Request comments', () => {
 
   test('a second comment is appended and both persist', async ({ page }) => {
     await page.goto('/login');
+    await openEmailForm(page);
     await page.getByTestId('login-email').fill(OWNER);
     await page.getByTestId('login-password').fill('password123');
     await page.getByTestId('login-submit').click();
@@ -1227,6 +1228,7 @@ test.describe('Request comments', () => {
 
   test('deleting a comment really removes it server-side', async ({ page }) => {
     await page.goto('/login');
+    await openEmailForm(page);
     await page.getByTestId('login-email').fill(OWNER);
     await page.getByTestId('login-password').fill('password123');
     await page.getByTestId('login-submit').click();
@@ -1256,6 +1258,7 @@ test.describe('Request comments', () => {
     const ownerCtx = await browser.newContext();
     const owner = await ownerCtx.newPage();
     await owner.goto('/login');
+    await openEmailForm(owner);
     await owner.getByTestId('login-email').fill(OWNER);
     await owner.getByTestId('login-password').fill('password123');
     await owner.getByTestId('login-submit').click();
@@ -1312,6 +1315,7 @@ test.describe('Request comments', () => {
   // of this request exists on the server" — a conflict with their own comment.
   test('posting a comment leaves the tab clean, and the next save raises no conflict', async ({ page }) => {
     await page.goto('/login');
+    await openEmailForm(page);
     await page.getByTestId('login-email').fill(OWNER);
     await page.getByTestId('login-password').fill('password123');
     await page.getByTestId('login-submit').click();

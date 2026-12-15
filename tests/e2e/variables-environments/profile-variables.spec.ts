@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '../fixtures';
-import { selectWorkspace, expectWorkspaceListed, registerUser, openNewWorkspace, apiAs, activeWorkspaceId } from '../helpers';
+import { selectWorkspace, expectWorkspaceListed, registerUser, openNewWorkspace, apiAs, activeWorkspaceId, openEmailForm } from '../helpers';
 
 /**
  * Profile variables are the user's own values (phone, email, ...) and must
@@ -17,6 +17,7 @@ test.describe('Profile variables across workspaces', () => {
 
   async function login(page: Page) {
     await page.goto('/login');
+    await openEmailForm(page);
     await page.getByTestId('login-email').fill(EMAIL);
     await page.getByTestId('login-password').fill('password123');
     await page.getByTestId('login-submit').click();
@@ -155,6 +156,7 @@ test.describe('viewer', () => {
     await expect(editor.getByPlaceholder('Value').first()).toHaveValue('222');
     const other = await browser.newPage();
     await other.goto('/login');
+    await openEmailForm(other);
     await other.getByTestId('login-email').fill(viewerEmail);
     await other.getByTestId('login-password').fill('password123');
     await other.getByTestId('login-submit').click();

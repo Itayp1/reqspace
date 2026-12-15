@@ -1,6 +1,6 @@
 import { test, expect, API_URL, registerApi } from '../fixtures';
 import { request as pwRequest } from '@playwright/test';
-import { registerUser } from '../helpers';
+import { registerUser, openEmailForm } from '../helpers';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -527,6 +527,7 @@ test.describe('Certificates', () => {
   test('a certificate needs a hostname, a cert and a key', async ({ page }) => {
     test.skip(process.env.REQSPACE_TARGET !== 'electron', 'client certificates UI is desktop-only');
     await page.goto('/login');
+    await openEmailForm(page);
     await page.getByTestId('login-email').fill(`cert_${ts}@example.com`);
     await page.getByTestId('login-password').fill('password123');
     await page.getByTestId('login-submit').click();

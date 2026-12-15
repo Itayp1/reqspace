@@ -115,6 +115,16 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   }, []);
 
   const handleLogout = async () => {
+    // Offline desktop mode signs the one local user in on every request, so a sign-out there would change nothing:
+    // go back to the start screen, where the user picks Sign in / Register, a server, or offline again.
+    const desktop = (window as any).electron;
+    if (desktop?.changeConnection) {
+      try {
+        // Bounded: a hung server must not leave the logout button doing nothing.
+        const { data } = await api.get('/auth/config', { timeout: 3000 });
+        if (data?.mode === 'offline') { desktop.changeConnection(); return; }
+      } catch { /* server unreachable: sign out as usual */ }
+    }
     beginSignOut();
     try {
       await api.post('/auth/logout');

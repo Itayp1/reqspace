@@ -1,4 +1,5 @@
 import { test, expect, API_URL } from '../fixtures';
+import { openEmailForm } from '../helpers';
 
 // The e2e harness creates the superadmin through first-run setup (tests/e2e/global-setup.ts),
 // so setup must be closed by the time the tests run.
@@ -35,6 +36,7 @@ test.describe('first-run setup screen', () => {
     await firstRunScreen(page);
     await page.route('**/api/auth/setup', (route) => route.fulfill({ status: 403, json: { message: 'Cross-origin request blocked' } }));
     await page.getByTestId('setup-name').fill('Intruder');
+    await openEmailForm(page);
     await page.getByTestId('login-email').fill('intruder@example.com');
     await page.getByTestId('login-password').fill('password123');
     await page.getByTestId('login-submit').click();

@@ -1,5 +1,5 @@
 import { test, expect } from '../fixtures';
-import { startNewRequest, registerUser, pickOption, apiAs, selectWorkspace, activeWorkspaceId, createCollectionUi, addViaMenu, treeNode, openNodeMenu, expandNode } from '../helpers';
+import { startNewRequest, registerUser, pickOption, apiAs, selectWorkspace, activeWorkspaceId, createCollectionUi, addViaMenu, treeNode, openNodeMenu, expandNode, openEmailForm } from '../helpers';
 import { type Page } from '@playwright/test';
 import { mockServer, scene, envVar, fileVar } from '../scene';
 
@@ -21,6 +21,7 @@ test.describe('Variable Scopes', () => {
 
   async function login(page: import('@playwright/test').Page) {
     await page.goto('/login');
+    await openEmailForm(page);
     await page.getByTestId('login-email').fill(EMAIL);
     await page.getByTestId('login-password').fill('password123');
     await page.getByTestId('login-submit').click();
@@ -895,6 +896,7 @@ test('viewer: a value entered in the missing-variable modal is saved to the prof
   // A fresh session (another browser) has it from the server too.
   const other = await browser.newPage();
   await other.goto('/login');
+  await openEmailForm(other);
   await other.getByTestId('login-email').fill(viewerEmail);
   await other.getByTestId('login-password').fill('password123');
   await other.getByTestId('login-submit').click();

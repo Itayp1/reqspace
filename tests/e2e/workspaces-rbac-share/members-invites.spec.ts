@@ -1,5 +1,5 @@
 import { test, expect, API_URL, request as playwrightRequest, registerApi, request as pwRequest } from '../fixtures';
-import { pickOption, registerUser, createCollectionUi, openNodeMenu, apiAs, apiAsAdmin, activeWorkspaceId, selectWorkspace, expectWorkspaceListed, openNewWorkspace, loginUi } from '../helpers';
+import { pickOption, registerUser, createCollectionUi, openNodeMenu, apiAs, apiAsAdmin, activeWorkspaceId, selectWorkspace, expectWorkspaceListed, openNewWorkspace, loginUi, openEmailForm } from '../helpers';
 import { makeUser, makeWorkspace, members, openSettingsTab, PASSWORD, newCtx, createLink } from './invite-helpers';
 import fs from 'fs';
 import path from 'path';
@@ -822,6 +822,7 @@ test.describe('invite links UI', () => {
     const page2 = await ctx2.newPage();
     await page2.goto(url);
     await expect(page2).toHaveURL(/\/login$/);
+    await openEmailForm(page2);
     await page2.getByTestId('login-email').fill(joiner.email);
     await page2.getByTestId('login-password').fill(PASSWORD);
     await page2.getByTestId('login-submit').click();

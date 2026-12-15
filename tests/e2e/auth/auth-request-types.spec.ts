@@ -1,5 +1,5 @@
 import { test, expect, API_URL, type Page, registerApi } from '../fixtures';
-import { pickOption, startNewRequest, registerUser, expandNode } from '../helpers';
+import { pickOption, startNewRequest, registerUser, expandNode, openEmailForm } from '../helpers';
 import { request as pwRequest, type APIRequestContext } from '@playwright/test';
 
 // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
@@ -30,6 +30,7 @@ test.describe('Auth types', () => {
 
   async function login(page: Page) {
     await page.goto('/login');
+    await openEmailForm(page);
     await page.getByTestId('login-email').fill(EMAIL);
     await page.getByTestId('login-password').fill('password123');
     await page.getByTestId('login-submit').click();

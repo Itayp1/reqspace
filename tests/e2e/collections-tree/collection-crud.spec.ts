@@ -1,5 +1,5 @@
 import { test, expect, registerApi } from '../fixtures';
-import { startNewRequest, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, registerUser, createCollectionUi, openNodeMenu, treeNode, apiAs, loginUi, expandNode, addViaMenu } from '../helpers';
+import { startNewRequest, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, registerUser, createCollectionUi, openNodeMenu, treeNode, apiAs, loginUi, expandNode, addViaMenu, openEmailForm } from '../helpers';
 import { seedRequest } from '../requests/seed';
 import { type Page } from '@playwright/test';
 const uuidv4 = () => require('crypto').randomUUID();
@@ -19,6 +19,7 @@ test.describe('Collection Operations', () => {
 
   test.beforeEach(async ({ page }) => {
     await page.goto('/login');
+    await openEmailForm(page);
     await page.getByTestId('login-email').fill('admin');
     await page.getByTestId('login-password').fill('admin123456');
     await page.getByTestId('login-submit').click();
@@ -214,6 +215,7 @@ test.describe('Full CRUD / Rename Matrix', () => {
   test('Matrix Test: Rename Workspace, Collection, Request, Variable, and Parameter', async ({ page }) => {
     // 1. Login
     await page.goto('/login');
+    await openEmailForm(page);
     await page.getByTestId('login-email').fill(email);
     await page.getByTestId('login-password').fill(pass);
     await page.getByTestId('login-submit').click();
@@ -1019,6 +1021,7 @@ test.describe('Collection Actions', () => {
 
   async function login(page: import('@playwright/test').Page) {
     await page.goto('/login');
+    await openEmailForm(page);
     await page.getByTestId('login-email').fill(EMAIL);
     await page.getByTestId('login-password').fill('password123');
     await page.getByTestId('login-submit').click();

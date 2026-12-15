@@ -1,5 +1,22 @@
 // Using native Node fetch
-export {};
+import request from 'supertest';
+import http from 'http';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import crypto, { randomUUID } from 'crypto';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import { app, _setDbStatusForTest } from '../index';
+import { SqlUser, SqlAccessToken, SqlAuditLog, initSqlModels } from '../db/sql-models';
+import { getSequelize, initSequelize } from '../db/sequelize';
+import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
+import { AccessTokenRepository } from '../repositories/AccessTokenRepository';
+import { getJwtSecret } from '../utils/secrets';
+import { sendMail } from '../utils/mailer';
+
+// Mail never leaves the machine: the password-reset suite below reads what would have been sent.
+jest.mock('../utils/mailer', () => ({ ...jest.requireActual('../utils/mailer'), sendMail: jest.fn().mockResolvedValue(undefined) }));
 const port = process.env.TEST_PORT || process.env.PORT || 3005;
 const BASE_URL = `http://127.0.0.1:${port}`;
 
@@ -136,3 +153,154 @@ describe('E2E Auth - Account creation and Login', () => {
 });
 
 
+
+describe('Password reset by email (in-process, sendMail mocked)', () => {
+  const dbPath = path.join(os.tmpdir(), `reqspace-pwreset-${randomUUID()}.sqlite`);
+  const server = http.createServer(app);
+  const mail = sendMail as unknown as jest.Mock;
+  const flush = () => new Promise((r) => setTimeout(r, 200));
+  const forgot = (email: string) => request(server).post('/api/auth/password/forgot').send({ email });
+  const sentTo = (email: string) => mail.mock.calls.map((c) => c[1]).filter((m) => m.to === email);
+  const linkToken = (m: { text: string }) => /reset-password\?token=(\S+)/.exec(m.text)![1];
+  const newUser = async (extra: Record<string, unknown> = {}) => {
+    const email = `${randomUUID()}@example.com`;
+    const passwordHash = await bcrypt.hash('old-password-1', 4);
+    return SqlUser.create({ name: 'U', email, passwordHash, ...extra } as any);
+  };
+  /** Asks for a link for this user and returns the token from the mail. */
+  const tokenFor = async (email: string) => {
+    mail.mockClear();
+    await forgot(email).expect(202);
+    await flush();
+    return linkToken(sentTo(email)[0]);
+  };
+
+  beforeAll(async () => {
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    _setDbStatusForTest('ok');
+    initSequelize({ type: 'sqlite', storagePath: dbPath });
+    initSqlModels();
+    await getSequelize().sync();
+    await SystemConfigRepository.ensure();
+    await SystemConfigRepository.updateConfig({
+      auth: { publicUrl: 'https://rs.example.test', smtp: { enabled: true, host: 'smtp.example.test', port: 25, fromAddress: 'noreply@example.test' } },
+      server: { rateLimit: { registerMax: 40 } },
+    });
+  });
+  afterAll(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await getSequelize().close();
+    for (const suffix of ['', '-wal', '-shm']) fs.rmSync(dbPath + suffix, { force: true });
+  });
+
+  it('config reports passwordReset when SMTP and the Public URL are set', async () => {
+    expect((await request(server).get('/api/auth/config')).body.passwordReset).toBe(true);
+  });
+
+  it('forgot answers 202 with the same body for every address; mail goes only to active users, with the right template', async () => {
+    const known = await newUser();
+    const sso = await newUser({ passwordHash: '', authType: 'sso' });
+    const suspended = await newUser({ status: 'suspended' });
+    await SystemConfigRepository.updateConfig({ auth: { googleOAuth: { enabled: true } } });
+    mail.mockClear();
+    const bodies = [];
+    for (const email of [known.email, sso.email, suspended.email, `nobody-${randomUUID()}@example.com`]) {
+      const res = await forgot(email);
+      expect(res.status).toBe(202);
+      bodies.push(res.body);
+    }
+    expect(new Set(bodies.map((b) => JSON.stringify(b))).size).toBe(1);
+    await flush();
+    expect(mail).toHaveBeenCalledTimes(2);
+    const [reset] = sentTo(known.email);
+    expect(reset.subject).toBe('Reset your reqSpace password');
+    expect(reset.text).toContain('https://rs.example.test/reset-password?token=');
+    const [how] = sentTo(sso.email);
+    expect(how.subject).toBe('How you sign in to reqSpace');
+    expect(how.text).toContain('Google');
+    expect(how.text).toContain('https://rs.example.test/login');
+    expect(how.text).not.toContain('reset-password');
+    await SystemConfigRepository.updateConfig({ auth: { googleOAuth: { enabled: false } } });
+  });
+
+  it('sends at most 3 mails per address per hour but still answers 202', async () => {
+    const u = await newUser();
+    mail.mockClear();
+    for (let i = 0; i < 4; i++) await forgot(u.email).expect(202);
+    await flush();
+    expect(sentTo(u.email)).toHaveLength(3);
+  });
+
+  it('verify: ok for a fresh link, 400 for a broken one and for an expired one', async () => {
+    const u = await newUser();
+    const token = await tokenFor(u.email);
+    const ok = await request(server).get('/api/auth/password/verify').query({ token });
+    expect(ok.status).toBe(200);
+    expect(ok.body).toEqual({ email: u.email });
+    expect((await request(server).get('/api/auth/password/verify').query({ token: 'junk' })).status).toBe(400);
+    const h = crypto.createHash('sha256').update(u.passwordHash!).digest('hex').slice(0, 16);
+    const expired = jwt.sign({ purpose: 'reset', uid: u.id, v: 0, h }, getJwtSecret() as string, { algorithm: 'HS256', expiresIn: -10 });
+    const res = await request(server).get('/api/auth/password/verify').query({ token: expired });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toBe('This link is invalid or has expired');
+    const signup = jwt.sign({ purpose: 'signup', email: u.email }, getJwtSecret() as string, { expiresIn: '1h' });
+    expect((await request(server).get('/api/auth/password/verify').query({ token: signup })).status).toBe(400);
+  });
+
+  it('reset sets the hash, bumps tokenVersion, revokes access tokens, mails the change, does not sign in; a second use is 400', async () => {
+    const u = await newUser();
+    const { token: accessToken } = await AccessTokenRepository.create(u.id, 'agent', null);
+    const token = await tokenFor(u.email);
+    mail.mockClear();
+    const res = await request(server).post('/api/auth/password/reset').send({ token, password: 'brand-new-pass-1' });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ message: 'Password changed', email: u.email });
+    expect(res.headers['set-cookie']).toBeUndefined();
+    const after = (await SqlUser.findByPk(u.id))!;
+    expect(await bcrypt.compare('brand-new-pass-1', after.passwordHash!)).toBe(true);
+    expect(after.tokenVersion).toBe((u.tokenVersion ?? 0) + 1);
+    expect((await AccessTokenRepository.findByToken(accessToken))!.revokedAt).not.toBeNull();
+    expect(await SqlAuditLog.count({ where: { userId: u.id, action: 'auth.password_reset' } })).toBe(1);
+    await flush();
+    expect(sentTo(u.email)[0].subject).toBe('Your reqSpace password was changed');
+    // the new password signs in, the old one does not
+    expect((await request(server).post('/api/auth/login').send({ email: u.email, password: 'brand-new-pass-1' })).status).toBe(200);
+    expect((await request(server).post('/api/auth/login').send({ email: u.email, password: 'old-password-1' })).status).toBe(401);
+    // the link is single use
+    const again = await request(server).post('/api/auth/password/reset').send({ token, password: 'another-pass-123' });
+    expect(again.status).toBe(400);
+    expect(again.body.message).toBe('This link is invalid or has expired');
+    expect((await request(server).get('/api/auth/password/verify').query({ token })).status).toBe(400);
+  });
+
+  it('reset rejects a password shorter than 8 characters with 400 and keeps the link usable', async () => {
+    const u = await newUser();
+    const token = await tokenFor(u.email);
+    const res = await request(server).post('/api/auth/password/reset').send({ token, password: 'short' });
+    expect(res.status).toBe(400);
+    expect((await request(server).get('/api/auth/password/verify').query({ token })).status).toBe(200);
+  });
+
+  it('a link dies when the account is suspended', async () => {
+    const u = await newUser();
+    const token = await tokenFor(u.email);
+    await SqlUser.update({ status: 'suspended' }, { where: { id: u.id } });
+    expect((await request(server).post('/api/auth/password/reset').send({ token, password: 'brand-new-pass-1' })).status).toBe(400);
+  });
+
+  it('is 429 once one IP asks too often (resetLimiter)', async () => {
+    let status = 202;
+    for (let i = 0; i < 60 && status !== 429; i++) status = (await forgot(`${randomUUID()}@example.com`)).status;
+    expect(status).toBe(429);
+    const res = await forgot('x@example.com');
+    expect(res.body.message).toBe('Too many reset requests — please try again later.');
+  });
+
+  it('is 403 when password reset is off (no SMTP)', async () => {
+    await SystemConfigRepository.updateConfig({ auth: { smtp: { enabled: false } }, server: { rateLimit: { registerMax: 1000 } } });
+    expect((await request(server).get('/api/auth/config')).body.passwordReset).toBe(false);
+    const res = await forgot('x@example.com');
+    expect(res.status).toBe(403);
+    expect(res.body.message).toBe('Password reset by email is not available');
+  });
+});

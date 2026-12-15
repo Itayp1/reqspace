@@ -1,6 +1,6 @@
 import { test, expect, API_URL, registerApi } from '../fixtures';
 import { request as pwRequest, type APIRequestContext } from '@playwright/test';
-import { apiAsAdmin, registerUser } from '../helpers';
+import { apiAsAdmin, registerUser, openEmailForm } from '../helpers';
 import crypto from 'crypto';
 
 
@@ -21,6 +21,7 @@ test.describe('Authentication', () => {
 
   test('should fail to login with non-existent user', async ({ page }) => {
     await page.goto('/login');
+    await openEmailForm(page);
     await page.fill('[data-testid="login-email"]', 'notreal@example.com');
     await page.fill('[data-testid="login-password"]', 'wrongpass');
     await page.click('[data-testid="login-submit"]');
@@ -34,6 +35,7 @@ test.describe('Authentication', () => {
 
     test('should login and logout successfully', async ({ page }) => {
       await page.goto('/login');
+      await openEmailForm(page);
       await page.fill('[data-testid="login-email"]', loginEmail);
       await page.fill('[data-testid="login-password"]', testPassword);
       await page.click('[data-testid="login-submit"]');
@@ -117,6 +119,7 @@ test.describe('Authentication', () => {
     });
 
     await page.goto('/login');
+    await openEmailForm(page);
     await page.fill('[data-testid="login-email"]', 'mock@example.com');
     await page.fill('[data-testid="login-password"]', 'anypass');
     await page.click('[data-testid="login-submit"]');
@@ -139,6 +142,7 @@ test.describe('Authentication', () => {
     expect(created.ok()).toBeTruthy();
 
     await page.goto('/login');
+    await openEmailForm(page);
     await page.getByTestId('login-email').fill(email);
     await page.getByTestId('login-password').fill('created-password-1');
     await page.getByTestId('login-submit').click();
@@ -152,6 +156,7 @@ test.describe('Authentication', () => {
 
   test('should handle expired session gracefully', async ({ page }) => {
     await page.goto('/login');
+    await openEmailForm(page);
     await page.fill('[data-testid="login-email"]', loginEmail);
     await page.fill('[data-testid="login-password"]', testPassword);
     await page.click('[data-testid="login-submit"]');
@@ -182,6 +187,7 @@ test.describe('session cookie dropped by the browser', () => {
     // The browser dropped the cookie: the very next authenticated call is anonymous.
     await page.route('**/api/auth/me', (route) => route.fulfill({ status: 401, contentType: 'application/json', body: '{"message":"Unauthorized"}' }));
     await page.goto('/login');
+    await openEmailForm(page);
     await page.getByTestId('login-email').fill('admin');
     await page.getByTestId('login-password').fill('admin123456');
     await page.getByTestId('login-submit').click();
@@ -270,6 +276,7 @@ test.describe('FORCEPW1 first login with a forced password change', () => {
       }).observe(document, { childList: true, subtree: true });
     });
     await page.goto('/login');
+    await openEmailForm(page);
     await page.getByTestId('login-email').fill(email);
     await page.getByTestId('login-password').fill('password123');
     await page.getByTestId('login-submit').click();
@@ -291,6 +298,7 @@ test.describe('A — auth & accounts (UI / sockets)', () => {
       await route.continue();
     });
     await page.goto('/login');
+    await openEmailForm(page);
     await page.getByTestId('login-email').fill(email);
     await page.getByTestId('login-password').fill('password123');
     await page.getByTestId('login-submit').dblclick();
@@ -303,6 +311,20 @@ test.describe('A — auth & accounts (UI / sockets)', () => {
     await page.goto('/login');
     await expect(page.getByTestId('workspace-select')).toBeVisible();
     await expect(page).toHaveURL(/\/$/);
+  });
+
+  test('[LOGOUT-OFFLINE-DESKTOP] in the desktop app\'s offline mode, logout returns to the start screen instead of signing straight back in', async ({ page }) => {
+    await registerUser(page, 'lo1');
+    await page.evaluate(() => { (window as any).electron = { changeConnection: () => { (window as any).__changed = true; } }; });
+    await page.route('**/api/auth/config', async (route) => {
+      const res = await route.fetch();
+      await route.fulfill({ response: res, json: { ...(await res.json()), mode: 'offline' } });
+    });
+    let loggedOut = false;
+    await page.route('**/api/auth/logout', (route) => { loggedOut = true; return route.continue(); });
+    await page.getByTestId('logout-btn').click();
+    await expect.poll(() => page.evaluate(() => (window as any).__changed)).toBe(true);
+    expect(loggedOut).toBe(false);
   });
 
   test('[A4.6] logging out while offline still clears the session and lands on /login', async ({ page }) => {
@@ -367,7 +389,7 @@ test.describe('validation messages', () => {
   test('login: an empty submit shows an in-app message, not the browser bubble', async ({ page }) => {
     await page.goto('/login');
     await page.getByTestId('login-submit').click();
-    await expect(page.getByTestId('login-error')).toHaveText('Enter your username or email and your password.');
+    await expect(page.getByTestId('login-error')).toHaveText('Enter your email and your password.');
   });
 
   test('register: an empty submit shows an in-app message', async ({ page }) => {
@@ -463,6 +485,109 @@ test.describe('email sign-up screens', () => {
     await page.route('**/api/auth/register/verify**', (route) => route.fulfill({ status: 400, json: { message: 'This link is invalid or has expired' } }));
     await page.goto('/register/complete?token=bad');
     await expect(page.getByTestId('register-new-link')).toBeVisible();
+  });
+});
+
+// New start screen (docs/plans/login-screen-spec.md): wording, Forgot password and the reset pages. Server answers mocked.
+test.describe('login screen and password reset', () => {
+  test.use({ storageState: { cookies: [], origins: [] }, allowFpErrors: [/status code 40[0139]/] });
+
+  const mockConfig = (page: any, extra: Record<string, unknown>) =>
+    page.route('**/api/auth/config', async (route: any) => {
+      const res = await route.fetch();
+      await route.fulfill({ response: res, json: { ...(await res.json()), needsSetup: false, googleOAuth: { enabled: false }, githubOAuth: { enabled: false }, microsoftOAuth: { enabled: false }, customOAuth: { enabled: false }, ...extra } });
+    });
+
+  test('the field says Email and a wrong password gets the plain message', async ({ page }) => {
+    await mockConfig(page, {});
+    await page.route('**/api/auth/login', (route) => route.fulfill({ status: 401, json: { message: 'Invalid credentials' } }));
+    await page.goto('/login');
+    await expect(page.getByLabel('Email')).toBeVisible();
+    await page.getByTestId('login-email').fill('dana@acme.test');
+    await page.getByTestId('login-password').fill('nope');
+    await page.getByTestId('login-submit').click();
+    await expect(page.getByTestId('login-error')).toHaveText('The email or password is wrong.');
+    await expect(page.getByTestId('login-password')).toBeFocused();
+  });
+
+  test('with a sign-in provider the email form opens on click and /login?email= fills Email and focuses Password', async ({ page }) => {
+    await mockConfig(page, { customOAuth: { enabled: true, clientId: 'x', authorizeUrl: 'http://idp.test/auth', name: 'SSO' } });
+    await page.goto('/login');
+    await expect(page.getByTestId('login-email')).toHaveCount(0);
+    await page.getByTestId('login-with-email').click();
+    await expect(page.getByTestId('login-email')).toBeVisible();
+    await page.getByTestId('login-email-back').click();
+    await expect(page.getByTestId('login-email')).toHaveCount(0);
+    await page.goto('/login?email=dana%40acme.test');
+    await expect(page.getByTestId('login-email')).toHaveValue('dana@acme.test');
+    await expect(page.getByTestId('login-password')).toBeFocused();
+  });
+
+  test('Forgot password says so when the server cannot send email', async ({ page }) => {
+    await mockConfig(page, { passwordReset: false });
+    await page.goto('/login');
+    await page.getByTestId('login-forgot').click();
+    await expect(page.getByTestId('login-forgot-hint')).toHaveText("This server can't send email. Ask your workspace admin to reset your password.");
+    await expect(page).toHaveURL(/\/login/);
+  });
+
+  test('Forgot password opens the request page; a known and an unknown address get the same inbox page', async ({ page }) => {
+    await mockConfig(page, { passwordReset: true });
+    const sent: string[] = [];
+    await page.route('**/api/auth/password/forgot', (route) => { sent.push(route.request().postDataJSON().email); return route.fulfill({ status: 202, json: { message: 'If this address has an account, an email is on its way.' } }); });
+    await page.goto('/login');
+    await page.getByTestId('login-email').fill('dana@acme.test');
+    await page.getByTestId('login-forgot').click();
+    await expect(page).toHaveURL(/\/forgot-password/);
+    await expect(page.getByTestId('reset-email')).toHaveValue('dana@acme.test');
+    await page.getByTestId('reset-email').fill('abc');
+    await page.getByTestId('reset-send').click();
+    await expect(page.getByTestId('reset-error')).toHaveText('Enter a valid email address.');
+    const texts: string[] = [];
+    for (const email of ['dana@acme.test', 'nobody@acme.test']) {
+      await page.goto('/forgot-password');
+      await page.getByTestId('reset-email').fill(email);
+      await page.getByTestId('reset-send').click();
+      await expect(page.getByTestId('reset-sent-text')).toContainText(email);
+      texts.push((await page.getByTestId('reset-sent-text').innerText()).replace(email, '<email>'));
+    }
+    expect(texts[0]).toBe(texts[1]);
+    expect(sent).toEqual(['dana@acme.test', 'nobody@acme.test']);
+    await page.getByTestId('reset-resend').click();
+    await expect(page.getByTestId('reset-resent')).toBeVisible();
+  });
+
+  test('the reset link page checks the passwords, saves, and Sign in returns to the form with Email filled', async ({ page }) => {
+    await page.route('**/api/auth/password/verify**', (route) => route.fulfill({ json: { email: 'dana@acme.test' } }));
+    await page.route('**/api/auth/password/reset', (route) => route.fulfill({ json: { message: 'Password changed', email: 'dana@acme.test' } }));
+    await page.goto('/reset-password?token=abc');
+    await expect(page.getByTestId('reset-for')).toHaveText('dana@acme.test');
+    await page.getByTestId('reset-save').click();
+    await expect(page.getByTestId('reset-error')).toHaveText('Enter a new password and confirm it.');
+    await page.getByTestId('reset-new').fill('short');
+    await page.getByTestId('reset-confirm').fill('short');
+    await page.getByTestId('reset-save').click();
+    await expect(page.getByTestId('reset-error')).toHaveText('Password must be at least 8 characters long.');
+    await page.getByTestId('reset-new').fill('longenough1');
+    await page.getByTestId('reset-confirm').fill('different1');
+    await page.getByTestId('reset-save').click();
+    await expect(page.getByTestId('reset-error')).toHaveText('Passwords do not match.');
+    await expect(page.getByTestId('reset-confirm')).toHaveValue('');
+    await page.getByTestId('reset-confirm').fill('longenough1');
+    await page.getByTestId('reset-save').click();
+    await expect(page.getByTestId('reset-done-text')).toBeVisible();
+    await page.getByTestId('reset-signin').click();
+    await expect(page).toHaveURL(/\/login\?email=/);
+    await expect(page.getByTestId('login-email')).toHaveValue('dana@acme.test');
+    await expect(page.getByTestId('login-password')).toBeFocused();
+  });
+
+  test('a bad reset link says so and offers a new one', async ({ page }) => {
+    await page.route('**/api/auth/password/verify**', (route) => route.fulfill({ status: 400, json: { message: 'This link is invalid or has expired' } }));
+    await page.goto('/reset-password?token=bad');
+    await expect(page.getByTestId('reset-bad-text')).toHaveText('This link is invalid or has expired. A reset link works for one hour, and only once.');
+    await page.getByTestId('reset-new-link').click();
+    await expect(page).toHaveURL(/\/forgot-password/);
   });
 });
 });

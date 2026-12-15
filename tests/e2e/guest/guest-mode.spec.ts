@@ -1,5 +1,5 @@
 import { test, expect, request as pwRequest, API_URL, registerApi, type BrowserContext, type Page } from '../fixtures';
-import { createCollectionUi, addViaMenu, treeNode, registerUser, expandNode } from '../helpers';
+import { createCollectionUi, addViaMenu, treeNode, registerUser, expandNode, openEmailForm } from '../helpers';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -60,6 +60,7 @@ async function guestWithWork(page: Page, context: BrowserContext, col = 'Moving'
 
 async function signInUi(page: Page, email: string) {
   await page.getByTestId('header-signin').click();
+  await openEmailForm(page);
   await page.getByTestId('login-email').fill(email);
   await page.getByTestId('login-password').fill('password123');
   await page.getByTestId('login-submit').click();
@@ -330,6 +331,7 @@ test.describe('guest mode', () => {
     await createCollectionUi(page, 'Guest Only');
     await page.getByTestId('header-signin').click();
     await expect(page).toHaveURL(/\/login/);
+    await openEmailForm(page);
     await page.getByTestId('login-email').fill(email);
     await page.getByTestId('login-password').fill('password123');
     await page.getByTestId('login-submit').click();

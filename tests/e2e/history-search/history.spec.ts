@@ -1,5 +1,5 @@
 import { test, expect, API_URL, registerApi } from '../fixtures';
-import { selectWorkspace, activeWorkspaceId, expectWorkspaceListed, registerUser, openNodeMenu, openNewWorkspace, apiAsAdmin } from '../helpers';
+import { selectWorkspace, activeWorkspaceId, expectWorkspaceListed, registerUser, openNodeMenu, openNewWorkspace, apiAsAdmin, openEmailForm } from '../helpers';
 import { request as pwRequest, type APIRequestContext, type Page } from '@playwright/test';
 import http from 'node:http';
 import { seedRequest } from '../requests/seed';
@@ -20,6 +20,7 @@ test.describe("History Logging", () => {
     // Each test gets a fresh browser context — there's no session left over
     // from the previous test, so every test has to log in for itself.
     await page.goto("/login");
+    await openEmailForm(page);
     await page.getByTestId("login-email").fill(testEmail);
     await page.getByTestId("login-password").fill(testPassword);
     await page.getByTestId("login-submit").click();

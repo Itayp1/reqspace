@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>reqSpace prototype template</title>
+<!--
+  reqSpace PROTOTYPE TEMPLATE. The app look lives in proto/base.css + proto/base.js (rebuilt 2026-12-11 from the running
+  app with Playwright; tokens from client/src/index.css). This file holds ONLY the feature: keep it small.
+
+  How to use (see .claude/agents/uiux.md):
+    cp docs/plans/prototype-template.html docs/plans/<feature>-prototype.html
+    then Edit the FEATURE block below. Never rewrite the whole file, never copy base.css/base.js into it.
+  Extension points (all optional): SEED, STATES, VARIANTS + V(), protoExtra, afterRenderHooks, Object.assign(A, {...}),
+  and any render* function redefined here (renderBody, renderFileCell, renderEnvFooter, renderResponse, ...).
+  Public share page (/share/<token>): S.screen = 'share', data in S.share, hooks renderShare* (see proto/base.js).
+  Feature CSS goes in the <style> below. Single file for sharing: node scripts/proto-inline.mjs <prototype>.
+-->
+<link rel="stylesheet" href="proto/base.css">
+<style>
+/* login / start screen */
+.app.loginpage{display:block;overflow:auto;background:var(--color-surface)}
+.lg{max-width:440px;margin:0 auto;padding:40px 16px 56px}
+.lg-brand{display:flex;flex-direction:column;align-items:center;margin-bottom:20px}
+.lg-brand img,.lg-brand .fallback{width:56px;height:56px;border-radius:14px;border:1px solid var(--color-border);object-fit:cover;box-shadow:0 1px 3px rgb(0 0 0/.08);margin-bottom:10px}
+.lg-brand .fallback{display:none;place-items:center;background:#fff;color:var(--color-primary-strong)}
+.lg-brand .fallback .ic{width:28px;height:28px}
+.lg h1{font-size:22px;font-weight:700;margin:0;text-align:center}
+.lg-blk{background:var(--color-background);border:1px solid var(--color-border);border-radius:10px;padding:20px}
+.lg-main{box-shadow:var(--shadow-raised);border-color:transparent;padding:24px}
+.lg-h{display:flex;align-items:center;gap:10px;font-weight:600;font-size:15px}
+.lg-h .ico{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:var(--color-surface);border:1px solid var(--color-border);color:var(--color-text-muted);flex:none}
+.lg-h .ico svg{width:17px;height:17px}
+.lg-p{color:var(--color-text-muted);font-size:13px;margin:4px 0 14px}
+.lg-main .lg-p{margin-top:6px}
+.lg .full{width:100%;height:40px;font-size:14px}
+.lg .full.big{height:44px;font-size:15px;font-weight:600}
+.lg-google{background:#fff;color:#1f1f1f;border:1px solid #c7c7c7}
+.lg-google:hover{background:#f6f6f6}
+.lg-or{display:flex;align-items:center;gap:10px;color:var(--color-text-muted);font-size:12px;margin:12px 0}
+.lg-or::before,.lg-or::after{content:"";flex:1;height:1px;background:var(--color-border)}
+.lg label.f{display:block;font-size:13px;font-weight:500;margin:0 0 4px}
+.lg input.t{width:100%;height:38px;padding:0 10px;border:1px solid var(--color-border);border-radius:6px;background:var(--color-background);margin-bottom:12px}
+.lg input.t:focus{outline:none;border-color:var(--color-primary-strong);box-shadow:0 0 0 3px rgb(194 65 12/.2)}
+.lg input.t[aria-invalid=true]{border-color:var(--color-danger)}
+.lg-err{background:var(--color-danger-subtle);color:var(--color-danger);border:1px solid var(--color-danger);border-radius:6px;padding:8px 10px;font-size:13px;margin-bottom:12px;display:flex;gap:8px;align-items:flex-start}
+.lg-err .ic{margin-top:2px}
+.lg-note{font-size:13px;color:var(--color-text-muted);text-align:center;margin-top:14px}
+.lg-wait{display:flex;gap:10px;align-items:center;font-size:13px;background:var(--color-info-subtle);color:var(--color-info);border-radius:6px;padding:10px;margin-bottom:10px}
+.lg-sec{display:flex;align-items:center;gap:10px;color:var(--color-text-muted);font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;margin:28px 0 12px}
+.lg-sec::after{content:"";flex:1;height:1px;background:var(--color-border)}
+.lg-off{background:transparent;border-style:dashed}
+.lg-self{margin-top:12px}
+.lg-row{display:flex;gap:8px}.lg-row input.t{margin:0;flex:1;min-width:0}
+.lg-conf{background:var(--color-surface);border:1px solid var(--color-border);border-radius:8px;padding:12px;font-size:13px}
+.lg-path{display:flex;gap:8px;align-items:center;margin:6px 0 10px}
+.lg-path code{flex:1;min-width:0;direction:rtl;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-mono);font-size:12px;background:var(--color-background);border:1px solid var(--color-border);border-radius:4px;padding:4px 6px}
+.lg-acts{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
+.lg-ok{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--color-success);margin-bottom:8px}
+.lg-host{font-family:var(--font-mono);font-size:12px;color:var(--color-text-muted)}
+.spin{width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;display:inline-block;animation:sp .7s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.lg-pwrow{display:flex;justify-content:space-between;align-items:baseline}
+.lg-small{font-size:13px}
+.lg-proto{margin-top:16px;padding:8px 10px;border:1px dashed var(--color-border);border-radius:6px;font-size:12px;color:var(--color-text-muted)}
+.lg-proto .btn.link{font-size:12px}
+</style>
+</head>
+<body>
+<script src="proto/base.js"></script>
+<script>
+'use strict';
+/* ============================== FEATURE: login / start screen (spec: login-screen-spec.md) ============================== */
+VARIANTS = [['A', 'Email form opens on click'], ['B', 'Email form always open']];
+
+// Where the screen is shown. desktop = Electron first screen; web = reqSpace online in a browser;
+// company = a self-hosted server's own web page (no Self-hosted box there, no Google unless that server set it up).
+let CTX = 'desktop';
+let GUEST = true;   // server allows guest mode (web only; desktop offline is always there)
+let GOOGLE = true;  // server has Google sign-in enabled
+let RESET = true;   // server can send email (SMTP + Public URL set up): password reset by email is offered
+const HOSTED = 'reqspace.aidigitalservices.org';
+const PASSWORD = 'reqspace'; // fake: any email with this password signs in; after a reset only the new one (kept across reloads)
+const currentPassword = () => localStorage.getItem('proto-login-pw') || PASSWORD;
+
+const baseSeed = SEED;
+SEED = () => ({ ...baseSeed(), screen: 'login', L: {
+  email: false, err: '', invalid: [], busy: false, google: 'idle', u: '', pw: '',
+  off: false, folder: '/Users/dana/Library/Application Support/reqSpace',
+  self: { url: '', err: '', busy: false, host: null },
+} });
+const L = () => S.L;
+const server = () => (CTX === 'company' ? 'reqspace.acme.local' : L().self.host || null); // null = reqSpace online
+const hasGoogle = () => GOOGLE && CTX !== 'company' && !L().self.host;
+const emailOpen = () => V() === 'B' || L().email || !hasGoogle();
+
+const baseRender = render;
+render = function () {
+  if (S.screen !== 'login') { $('#app').classList.remove('loginpage'); return baseRender(); }
+  const app = $('#app');
+  app.className = 'app loginpage';
+  app.innerHTML = renderLogin();
+  afterRender();
+};
+
+const ICO_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20M9 16v4M15 16v4"/></svg>';
+const ICO_SRV = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01"/></svg>';
+const ICO_ACC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>';
+const G_LOGO = `<svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.9 2.4 30.4 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.6 5.9c4.4-4.1 7-10.1 7-17.6z"/><path fill="#FBBC05" d="M10.5 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.2.8-4.7l-7.9-6.1C.9 16.5 0 20.1 0 24s.9 7.5 2.6 10.8l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.6-5.9c-2.1 1.4-4.9 2.3-8.3 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>`;
+const errBox = (msg, id) => `<div class="lg-err" role="alert" id="${id}" data-testid="${id}">${ic('alert', 'sm')}<span>${esc(msg)}</span></div>`;
+
+function renderLogin() {
+  const l = L(), srv = server();
+  if (l.view && l.view !== 'start') return renderResetFlow();
+  return `<main class="lg" data-testid="login-page">
+    <div class="lg-brand">
+      <img src="../../client/public/reqspace-logo.jpg" alt="reqSpace logo" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'">
+      <div class="fallback" aria-hidden="true">${ic('layers')}</div>
+      <h1 data-testid="login-title">${srv ? `Sign in to ${esc(srv)}` : 'Welcome to reqSpace'}</h1>
+    </div>
+    ${renderSignIn()}
+    ${CTX !== 'desktop' && !GUEST ? '' : `<div class="lg-sec" data-testid="login-other-heading">Other ways to use reqSpace</div>`}
+    ${renderOffline()}
+    ${renderSelf()}
+  </main>`;
+}
+
+function renderSignIn() {
+  const l = L(), srv = server();
+  const line = srv ? `Use your account on this server. Your work is stored on ${esc(srv)}.`
+    : 'Your work is saved in your account, on all your devices, and you can share it with your team.';
+  const google = hasGoogle() ? (l.google === 'wait'
+    ? `<div class="lg-wait" role="status" data-testid="google-wait"><span class="spin"></span><span>Waiting for Google… Finish signing in in the window that opened.</span></div>
+       <div class="lg-proto" style="margin:0 0 10px" data-testid="google-window">Prototype only, stands for the Google window:
+         <button class="btn full" style="justify-content:flex-start;height:44px;margin-top:6px" data-act="lgGooglePick" data-testid="google-account">${ic('user')} Dana Levi &nbsp;<span class="muted">dana@acme.test</span></button></div>
+       <button class="btn full" data-act="lgGoogleCancel" data-testid="google-cancel">Cancel</button>`
+    : `<button class="btn full big lg-google" data-act="lgGoogle" data-testid="oauth-google">${G_LOGO} Continue with Google</button>`) : '';
+  const form = emailOpen() ? `<form data-testid="login-form" novalidate onsubmit="return false">
+      ${l.err ? errBox(l.err, 'login-error') : ''}
+      <label class="f" for="lg-u">Email</label>
+      <input class="t" id="lg-u" data-lf="u" data-testid="login-email" type="email" autocomplete="email" spellcheck="false" placeholder="you@example.com" value="${esc(l.u)}" ${l.invalid.includes('u') ? 'aria-invalid="true"' : ''} aria-describedby="${l.err ? 'login-error' : ''}">
+      <div class="lg-pwrow"><label class="f" for="lg-p">Password</label>${forgotLink()}</div>
+      <input class="t" id="lg-p" type="password" data-lf="pw" data-testid="login-password" autocomplete="current-password" value="${esc(l.pw)}" ${l.invalid.includes('pw') ? 'aria-invalid="true"' : ''} aria-describedby="${l.err ? 'login-error' : ''}">
+      <button class="btn pri full" data-act="lgSubmit" data-testid="login-submit" ${l.busy ? 'disabled' : ''}>${l.busy ? '<span class="spin"></span> Signing in…' : 'Sign in'}</button>
+      ${l.forgotHint && !RESET ? `<p class="lg-p" role="status" style="margin:8px 0 0" data-testid="login-forgot-hint">This server can't send email. Ask your workspace admin to reset your password.</p>` : ''}
+      ${hasGoogle() && V() === 'A' ? `<button type="button" class="btn ghost full" style="margin-top:6px" data-act="lgEmail" data-id="0" data-testid="login-email-back">Back to other sign-in options</button>` : ''}
+    </form>`
+    : `<button class="btn full" data-act="lgEmail" data-id="1" data-testid="login-with-email">Sign in with email</button>`;
+  const gErr = l.google === 'err' ? errBox('Failed to initiate Google login', 'google-error') : '';
+  const foot = CTX === 'company' ? `<div class="lg-note" data-testid="login-no-signup-hint">Need an account? Ask your workspace admin for an invite link.</div>`
+    : `<div class="lg-note">Don't have an account? <button class="btn link" data-act="lgRegister" data-testid="login-register">Register</button></div>`;
+  return `<section class="lg-blk lg-main" aria-labelledby="blk-signin" data-testid="block-signin">
+    <div class="lg-h" id="blk-signin"><span class="ico">${ICO_ACC}</span>Sign in to your account</div>
+    <p class="lg-p">${line}</p>
+    ${gErr}${google}
+    ${google ? '<div class="lg-or">or</div>' : ''}
+    ${form}${foot}
+  </section>`;
+}
+
+function renderOffline() {
+  if (CTX !== 'desktop' && !GUEST) return '';
+  const l = L(), desk = CTX === 'desktop';
+  const line = desk ? 'No account and no internet needed. Your work stays on this computer.'
+    : 'No account needed. Your work stays in this browser.';
+  const body = desk && l.off ? `<div class="lg-conf" data-testid="offline-confirm">
+      Your work will be saved in
+      <div class="lg-path"><code title="${esc(l.folder)}" data-testid="offline-folder">${esc(l.folder)}</code><button class="btn sm" data-act="lgFolder" data-testid="offline-change-folder">Change folder…</button></div>
+      <span class="muted">You can switch to an account later from the File menu.</span>
+      <div class="lg-acts"><button class="btn" data-act="lgOff" data-id="0" data-testid="offline-cancel">Cancel</button><button class="btn pri" data-act="lgStartOff" data-testid="offline-start">Start offline</button></div>
+    </div>`
+    : `<button class="btn full" data-act="${desk ? 'lgOff' : 'lgStartOff'}" data-id="1" data-testid="login-work-offline">Continue offline</button>`;
+  return `<section class="lg-blk lg-off" aria-labelledby="blk-off" data-testid="block-offline">
+    <div class="lg-h" id="blk-off"><span class="ico">${ICO_OFF}</span>Work offline</div>
+    <p class="lg-p">${line}</p>${body}
+  </section>`;
+}
+
+function renderSelf() {
+  if (CTX !== 'desktop') return ''; // desktop only: on the web the server serves the page itself
+  const s = L().self;
+  const inner = s.host ? `<div class="lg-ok" data-testid="self-connected">${ic('check', 'sm')} Connected to <span class="lg-host">${esc(s.host)}</span></div>
+      <div class="lg-row"><button class="btn" data-act="lgSelfChange" data-testid="self-change">Change</button><button class="btn ghost" data-act="lgSelfOnline" data-testid="self-online">Disconnect, use reqSpace online</button></div>`
+    : `${s.err ? errBox(s.err, 'self-error') : ''}
+      <label class="f" for="lg-url">Server address</label>
+      <div class="lg-row">
+        <input class="t" id="lg-url" type="url" data-lf="url" data-testid="self-url" placeholder="https://reqspace.example.com" autocomplete="url" spellcheck="false" value="${esc(s.url)}" ${s.err ? 'aria-invalid="true" aria-describedby="self-error"' : ''} ${s.busy ? 'disabled' : ''}>
+        <button class="btn" data-act="lgConnect" data-testid="self-connect" ${s.busy ? 'disabled' : ''}>${s.busy ? '<span class="spin"></span> Connecting…' : 'Connect'}</button>
+      </div>
+      <p class="lg-p" style="margin:6px 0 0">You can leave out https://. You sign in on the next step.</p>`;
+  return `<section class="lg-blk lg-self" aria-labelledby="blk-self" data-testid="block-self">
+    <div class="lg-h" id="blk-self"><span class="ico">${ICO_SRV}</span>Self-hosted server</div>
+    <p class="lg-p">Connect to a reqSpace server that you or your company runs.</p>${inner}
+  </section>`;
+}
+
+/* ---------- password reset (spec section 3.1) ---------- */
+const RESET_EMAIL = 'dana@acme.test'; // the account the fake email link belongs to
+function forgotLink() {
+  if (RESET) return `<button type="button" class="btn link lg-small" data-act="rsOpen" data-testid="login-forgot">Forgot password?</button>`;
+  return `<button type="button" class="btn link lg-small" data-act="rsHint" data-testid="login-forgot">Forgot password?</button>`;
+}
+const rsField = (id, lf, label, type, val, inv, extra = '') => `<label class="f" for="${id}">${label}</label>
+  <input class="t" id="${id}" type="${type}" data-lf="${lf}" data-testid="${id}" value="${esc(val || '')}" ${inv ? 'aria-invalid="true" aria-describedby="reset-error"' : ''} ${extra}>`;
+function renderResetFlow() {
+  const l = L(), v = l.view, err = l.rerr ? errBox(l.rerr, 'reset-error') : '';
+  const back = `<button class="btn ghost full" style="margin-top:6px" data-act="rsBack" data-testid="reset-back">Back to sign in</button>`;
+  const page = (title, body, testid) => `<main class="lg" data-testid="${testid}">
+    <div class="lg-brand"><img src="../../client/public/reqspace-logo.jpg" alt="reqSpace logo" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'"><div class="fallback" aria-hidden="true">${ic('layers')}</div>
+    <h1 data-testid="reset-title">${title}</h1></div><section class="lg-blk lg-main">${body}</section></main>`;
+  if (v === 'forgot') return page('Reset your password', `
+    <p class="lg-p" style="margin-top:0">Enter the email you sign in with. We'll send you a link to choose a new password.</p>
+    ${hasGoogle() ? `<p class="lg-p" data-testid="reset-google-hint">Signed up with Google? You have no password: go back and choose Continue with Google.</p>` : ''}
+    <form novalidate onsubmit="return false">${err}${rsField('reset-email', 'fe', 'Email', 'email', l.fe, !!l.rerr, 'autocomplete="email" spellcheck="false" placeholder="you@example.com"')}
+    <button class="btn pri full" data-act="rsSend" data-testid="reset-send" ${l.busy ? 'disabled' : ''}>${l.busy ? '<span class="spin"></span> Sending…' : 'Send reset link'}</button></form>${back}`, 'reset-request');
+  if (v === 'sent') return page('Check your inbox', `
+    <div class="lg-ok" style="color:var(--color-text)">${ic('check', 'sm')}<span data-testid="reset-sent-text">If <b>${esc(l.fe)}</b> has a reqSpace account with a password, a link to reset it is on its way. It works for one hour.</span></div>
+    <p class="lg-p">Didn't get it? Check your spam folder, or send it again.</p>
+    ${l.resent ? `<p class="lg-p" role="status" data-testid="reset-resent">Sent again. Wait a few minutes before asking for another.</p>` : `<button class="btn full" data-act="rsResend" data-testid="reset-resend">Send it again</button>`}
+    ${back}
+    <div class="lg-proto" data-testid="proto-open-link">Prototype only, stands for your inbox:
+      <button class="btn link" data-act="rsMail" data-id="reset" data-testid="proto-mail-reset">the reset email</button> ·
+      <button class="btn link" data-act="rsLink" data-id="bad" data-testid="proto-link-bad">an expired link</button> ·
+      <button class="btn link" data-act="rsMail" data-id="google" data-testid="proto-mail-google">the email a Google-only account gets</button></div>`, 'reset-sent');
+  if (v === 'mail') return renderMail();
+  if (v === 'checking') return page('Checking your link…', `<div class="lg-wait" role="status"><span class="spin"></span><span>One moment.</span></div>`, 'reset-checking');
+  if (v === 'bad') return page('This link does not work', `
+    <p class="lg-p" role="alert" style="margin-top:0" data-testid="reset-bad-text">This link is invalid or has expired. A reset link works for one hour, and only once.</p>
+    <button class="btn pri full" data-act="rsOpen" data-testid="reset-new-link">Get a new link</button>${back}`, 'reset-bad');
+  if (v === 'done') return page('Password changed', `
+    <div class="lg-ok" data-testid="reset-done-text">${ic('check', 'sm')} You can now sign in with your new password.</div>
+    <p class="lg-p">For your safety, you were signed out on your other devices.</p>
+    <button class="btn pri full" data-act="rsBack" data-id="signin" data-testid="reset-signin">Sign in</button>`, 'reset-done');
+  return page('Choose a new password', `
+    <p class="lg-p" style="margin-top:0">For <b data-testid="reset-for">${RESET_EMAIL}</b>. At least 8 characters.</p>
+    <form novalidate onsubmit="return false">${err}
+    ${rsField('reset-new', 'np', 'New password', 'password', l.np, (l.rinv || []).includes('np'), 'autocomplete="new-password"')}
+    ${rsField('reset-confirm', 'np2', 'Confirm new password', 'password', l.np2, (l.rinv || []).includes('np2'), 'autocomplete="new-password"')}
+    <button class="btn pri full" data-act="rsSave" data-testid="reset-save" ${l.busy ? 'disabled' : ''}>${l.busy ? '<span class="spin"></span> Saving…' : 'Save new password'}</button></form>`, 'reset-form');
+}
+// The two emails POST /api/auth/password/forgot can send (spec 3.1). Shown as an inbox stand-in.
+function renderMail() {
+  const l = L(), g = l.mail === 'google', host = server() || HOSTED;
+  const subj = g ? 'How you sign in to reqSpace' : 'Reset your reqSpace password';
+  const body = g
+    ? `<p>Someone asked to reset the password for <b>${esc(l.fe || RESET_EMAIL)}</b> on reqSpace.</p>
+       <p>This account has no password: you sign in with Google. Open reqSpace and choose <b>Continue with Google</b>.</p>
+       <p><button class="btn pri" data-act="rsBack" data-testid="mail-open-signin">Open reqSpace</button></p>
+       <p class="muted">If you didn't ask for this, you can ignore this email.</p>`
+    : `<p>Someone asked to reset the password for <b>${esc(l.fe || RESET_EMAIL)}</b> on reqSpace.</p>
+       <p><button class="btn pri" data-act="rsLink" data-id="ok" data-testid="mail-reset-link">Choose a new password</button></p>
+       <p class="muted">The link works for one hour, and only once. If you didn't ask for this, you can ignore this email: your password stays the same.</p>`;
+  return `<main class="lg" data-testid="mail-${g ? 'google' : 'reset'}">
+    <div class="lg-proto" style="margin:0 0 12px">Prototype only: an email in your inbox. <button class="btn link" data-act="rsMailBack" data-testid="mail-back">Back to the reqSpace page</button></div>
+    <section class="lg-blk lg-mail"><div class="muted" style="font-size:12px">From: reqSpace &lt;no-reply@${esc(host)}&gt;<br>To: ${esc(l.fe || RESET_EMAIL)}</div>
+    <h2 data-testid="mail-subject" style="font-size:17px;margin:8px 0 12px">${subj}</h2>${body}</section></main>`;
+}
+const isEmail = (x) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x.trim());
+Object.assign(A, {
+  rsOpen() { const l = L(); l.view = 'forgot'; l.fe = l.fe || l.u; l.rerr = ''; l.resent = false; render(); $('#reset-email')?.focus(); },
+  rsHint() { L().forgotHint = true; render(); },
+  rsBack(el) { const l = L(); const signin = el?.dataset?.id === 'signin'; l.view = 'start'; l.rerr = ''; l.rinv = []; l.np = l.np2 = '';
+    if (signin) { l.email = true; l.u = RESET_EMAIL; l.pw = ''; l.err = ''; l.invalid = []; } render(); if (signin) $('#lg-p')?.focus(); },
+  rsSend() { const l = L(); const e = (l.fe || '').trim();
+    if (!e) { l.rerr = 'Enter your email.'; render(); $('#reset-email')?.focus(); return; }
+    if (!isEmail(e)) { l.rerr = 'Enter a valid email address.'; render(); $('#reset-email')?.focus(); return; }
+    l.rerr = ''; l.busy = true; render(); setTimeout(() => { l.busy = false; l.view = 'sent'; render(); }, 700); },
+  rsMail(el) { L().mail = el.dataset.id; L().view = 'mail'; render(); },
+  rsMailBack() { L().view = 'sent'; render(); },
+  rsResend() { L().resent = true; render(); },
+  rsLink(el) { const l = L(); l.view = 'checking'; render(); setTimeout(() => { l.view = el.dataset.id === 'ok' ? 'reset' : 'bad'; l.rerr = ''; render(); $('#reset-new')?.focus(); }, 700); },
+  rsSave() { const l = L(); const a = l.np || '', b = l.np2 || '';
+    if (!a || !b) { l.rerr = 'Enter a new password and confirm it.'; l.rinv = [...(!a ? ['np'] : []), ...(!b ? ['np2'] : [])]; render(); $(!a ? '#reset-new' : '#reset-confirm')?.focus(); return; }
+    if (a.length < 8) { l.rerr = 'Password must be at least 8 characters long.'; l.rinv = ['np']; render(); $('#reset-new')?.focus(); return; }
+    if (a !== b) { l.rerr = 'Passwords do not match.'; l.rinv = ['np2']; l.np2 = ''; render(); $('#reset-confirm')?.focus(); return; }
+    l.rerr = ''; l.rinv = []; l.busy = true; render(); setTimeout(() => { l.busy = false; l.view = 'done'; localStorage.setItem('proto-login-pw', a); l.np = l.np2 = ''; render(); }, 700); },
+});
+
+/* ---------- actions ---------- */
+afterRenderHooks.push(() => { if (S.mode !== 'offline' || S.screen === 'login') return; $('.inviterow')?.remove(); const u = $('.side .user'); if (u) u.innerHTML = '<span class="muted" data-testid="offline-user">Offline, no account</span>'; });
+const baseConsole = renderConsole;
+renderConsole = function () { return S.mode === 'offline' ? `<div class="console"><span>›_ Console</span><span data-testid="mode-offline">Offline · ${esc(CTX === 'desktop' ? L().folder : 'this browser')}</span></div>` : baseConsole(); };
+function enterApp(msg, text) { S.screen = 'app'; render(); toast(msg, text, 'ok'); }
+function checkAddress(raw) {
+  let url = String(raw || '').trim();
+  if (!url) return { error: "Enter your server's address." };
+  if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+  let host; try { host = new URL(url).host; if (!host || /\s/.test(raw.trim())) throw 0; } catch { return { error: "That isn't a web address. Enter it like https://reqspace.example.com" }; }
+  if (/acme\.local|localhost|^10\.|^192\.168\./.test(host)) return { host };
+  if (/example\.com|google\.com/.test(host)) return { error: "This address answers, but it isn't a reqSpace server. Check the address." };
+  return { error: `Can't reach ${host}. Check the address, and that the server is running and reachable from this computer.` };
+}
+Object.assign(A, {
+  lgEmail(el) { if (L().google === 'wait') L().google = 'idle'; L().email = el.dataset.id === '1'; L().err = ''; L().invalid = []; render(); if (L().email) $('#lg-u')?.focus(); },
+  lgSubmit() {
+    const l = L();
+    if (!l.u.trim() || !l.pw) { l.err = 'Enter your email and your password.'; l.invalid = [...(!l.u.trim() ? ['u'] : []), ...(!l.pw ? ['pw'] : [])]; render(); $(l.invalid[0] === 'u' ? '#lg-u' : '#lg-p')?.focus(); return; }
+    l.err = ''; l.invalid = []; l.busy = true; render();
+    setTimeout(() => {
+      l.busy = false;
+      if (l.pw === currentPassword()) return enterApp('Signed in', esc(l.u));
+      l.err = 'The email or password is wrong.'; l.invalid = ['pw', 'u']; l.pw = ''; render(); $('#lg-p')?.focus();
+    }, 700);
+  },
+  lgGoogle() { L().google = 'wait'; render(); },
+  lgGoogleCancel() { closeLayer(); L().google = 'idle'; render(); },
+  lgGooglePick() { closeLayer(); enterApp('Signed in with Google', 'dana@acme.test'); },
+  lgRegister() { toast('Register', 'Opens the existing Create account page (not part of this prototype).'); },
+  lgOff(el) { L().off = el.dataset.id === '1'; render(); },
+  lgFolder() { // stands for the system folder picker
+    const opts = ['/Users/dana/Documents/reqSpace', '/Users/dana/Desktop/reqSpace', '/Users/dana/Library/Application Support/reqSpace'];
+    dialog('Choose a folder', `<p class="muted" style="margin-top:0">Prototype only: stands for your computer's folder picker.</p>${opts.map((o, i) => `<label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="radio" name="fold" value="${esc(o)}" ${o === L().folder ? 'checked' : ''} data-testid="folder-opt-${i}"> <span class="mono" style="font-size:12px">${esc(o)}</span></label>`).join('')}`,
+      '<button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="lgFolderPick" data-testid="folder-choose">Choose folder</button>', 'folder-picker'); },
+  lgFolderPick() { const r = $('#layer input[name=fold]:checked'); if (r) L().folder = r.value; closeLayer(); render(); },
+  lgStartOff() { S.mode = 'offline'; S.workspace = 'Local workspace'; S.user = ''; S.collections = [{ id: 'c0', name: 'My first collection', open: true, items: [{ id: 'r1', name: 'New request', method: 'GET', url: '', bodyMode: 'none', raw: '', lang: 'JSON', form: [], binary: null }] }]; enterApp('Working offline', CTX === 'desktop' ? `Your work is saved in ${esc(L().folder)}` : 'Your work is saved in this browser.'); },
+  lgConnect() {
+    const s = L().self; s.err = ''; s.busy = true; render();
+    setTimeout(() => {
+      s.busy = false; const r = checkAddress(s.url);
+      if (r.error) { s.err = r.error; render(); $('#lg-url')?.focus(); return; }
+      s.host = r.host; L().email = true; L().err = ''; L().invalid = []; L().pw = ''; render(); $('#lg-u')?.focus();
+    }, 1100);
+  },
+  lgSelfChange() { const s = L().self; s.url = s.host; s.host = null; render(); $('#lg-url')?.focus(); },
+  lgSelfOnline() { $('#toasts').innerHTML = ''; const s = L().self; s.host = null; s.url = ''; L().email = false; L().err = ''; L().invalid = []; render(); },
+});
+document.addEventListener('input', (ev) => { const k = ev.target.dataset?.lf; if (!k || !S.L) return;
+  if (k === 'url') { S.L.self.url = ev.target.value; if (S.L.self.err) { S.L.self.err = ''; ev.target.removeAttribute('aria-invalid'); $('[data-testid=self-error]')?.remove(); } }
+  else S.L[k] = ev.target.value; });
+document.addEventListener('keydown', (ev) => { if (ev.key !== 'Enter' || !ev.target.dataset?.lf) return; ev.preventDefault(); const k = ev.target.dataset.lf; k === 'url' ? A.lgConnect() : k === 'fe' ? A.rsSend() : (k === 'np' || k === 'np2') ? A.rsSave() : A.lgSubmit(); });
+
+/* ---------- prototype tools ---------- */
+protoExtra = () => `<h4>Shown in</h4><div class="seg">${[['desktop', 'Desktop app'], ['web', 'Web: reqSpace online'], ['company', "Web: company's server"]].map(([k, t]) => `<button class="${CTX === k ? 'on' : ''}" data-act="pCtx" data-id="${k}" data-testid="proto-ctx-${k}">${t}</button>`).join('')}</div>
+  <h4>Server settings</h4><div class="seg"><button class="${GOOGLE ? 'on' : ''}" data-act="pFlag" data-id="GOOGLE" data-testid="proto-google">Google sign-in ${GOOGLE ? 'on' : 'off'}</button><button class="${RESET ? 'on' : ''}" data-act="pFlag" data-id="RESET" data-testid="proto-reset-mail">Reset by email ${RESET ? 'on' : 'off'} (SMTP)</button><button class="${GUEST ? 'on' : ''}" data-act="pFlag" data-id="GUEST" data-testid="proto-guest">Guest mode ${GUEST ? 'on' : 'off'} (web)</button></div>
+  <p class="muted" style="font-size:12px;margin:6px 0 0">Fake data: any email with password <b>${esc(currentPassword())}</b> signs in. <button class="btn link" style="font-size:12px" data-act="pPwReset" data-testid="proto-pw-reset">Set it back to ${PASSWORD}</button> Self-hosted (desktop only): addresses with <b>acme.local</b> connect; <b>example.com</b> is "not reqSpace"; anything else is unreachable.</p>`;
+Object.assign(A, {
+  pPwReset() { localStorage.removeItem('proto-login-pw'); renderProto(); },
+  pCtx(el) { CTX = el.dataset.id; S = SEED(); render(); renderProto(); },
+  pFlag(el) { if (el.dataset.id === 'GOOGLE') GOOGLE = !GOOGLE; else if (el.dataset.id === 'RESET') RESET = !RESET; else GUEST = !GUEST; render(); renderProto(); },
+});
+const st = (n, f) => STATES.push([n, () => { GUEST = true; GOOGLE = true; RESET = true; f(); }]); // each state starts from the default server settings
+STATES = [];
+st('Start: default', () => {});
+st('Email form open', () => { L().email = true; });
+st('Email: empty fields error', () => { L().email = true; L().err = 'Enter your email and your password.'; L().invalid = ['u', 'pw']; });
+st('Email: wrong password', () => { L().email = true; L().u = 'dana@acme.test'; L().err = 'The email or password is wrong.'; L().invalid = ['pw', 'u']; });
+st('Email: signing in', () => { L().email = true; L().u = 'dana@acme.test'; L().busy = true; });
+st('Google: waiting (Google window open)', () => { L().google = 'wait'; });
+st('Google: failed to start', () => { L().google = 'err'; });
+st('Offline: confirm (desktop)', () => { CTX = 'desktop'; L().off = true; });
+st('Self-hosted: empty address error (desktop)', () => { CTX = 'desktop'; L().self.err = "Enter your server's address."; });
+st('Self-hosted: not an address (desktop)', () => { CTX = 'desktop'; L().self.url = 'reqspace acme'; L().self.err = "That isn't a web address. Enter it like https://reqspace.example.com"; });
+st('Self-hosted: unreachable (desktop)', () => { CTX = 'desktop'; L().self.url = 'reqspace.acme.locl'; L().self.err = "Can't reach reqspace.acme.locl. Check the address, and that the server is running and reachable from this computer."; });
+st('Self-hosted: not reqSpace (desktop)', () => { CTX = 'desktop'; L().self.url = 'www.example.com'; L().self.err = "This address answers, but it isn't a reqSpace server. Check the address."; });
+st('Self-hosted: connecting (desktop)', () => { CTX = 'desktop'; L().self.url = 'reqspace.acme.local'; L().self.busy = true; });
+st('Self-hosted: connected, sign in (desktop)', () => { CTX = 'desktop'; L().self.host = 'reqspace.acme.local'; L().email = true; });
+st("Web: company's server page", () => { CTX = 'company'; });
+st('Web: reqSpace online', () => { CTX = 'web'; });
+st('Web: guest mode off (no offline block)', () => { CTX = 'web'; GUEST = false; });
+st('After sign-in (app)', () => { S.screen = 'app'; });
+st('After Start offline (app)', () => { A.lgStartOff(); });
+st('Reset: no email on this server (ask admin)', () => { RESET = false; L().email = true; L().forgotHint = true; });
+st('Reset: request (email)', () => { L().view = 'forgot'; });
+st('Reset: request, empty error', () => { L().view = 'forgot'; L().rerr = 'Enter your email.'; });
+st('Reset: request, not an email', () => { L().view = 'forgot'; L().fe = 'dana@'; L().rerr = 'Enter a valid email address.'; });
+st('Reset: check your inbox', () => { L().view = 'sent'; L().fe = 'dana@acme.test'; });
+st('Reset: the reset email', () => { L().view = 'mail'; L().mail = 'reset'; L().fe = 'dana@acme.test'; });
+st('Reset: email to a Google-only account', () => { L().view = 'mail'; L().mail = 'google'; L().fe = 'dana@acme.test'; });
+st('Reset: link checking', () => { L().view = 'checking'; });
+st('Reset: new password form', () => { L().view = 'reset'; });
+st('Reset: too short', () => { L().view = 'reset'; L().rerr = 'Password must be at least 8 characters long.'; L().rinv = ['np']; });
+st('Reset: passwords differ', () => { L().view = 'reset'; L().rerr = 'Passwords do not match.'; L().rinv = ['np2']; });
+st('Reset: link expired or used', () => { L().view = 'bad'; });
+st('Reset: done', () => { L().view = 'done'; });
+
+boot();
+</script>
+</body>
+</html>

@@ -15,8 +15,16 @@ export async function registerUser(page: Page, prefix: string, name = 'Test User
   return email;
 }
 
+/** Opens the email form on /login when a sign-in provider is enabled (it sits behind "Sign in with email"); a no-op otherwise. */
+export async function openEmailForm(page: Page) {
+  const withEmail = page.getByTestId('login-with-email');
+  await page.getByTestId('login-email').or(withEmail).first().waitFor();
+  if (await withEmail.isVisible()) await withEmail.click();
+}
+
 export async function loginUi(page: Page, email: string, password = 'password123') {
   await page.goto('/login');
+  await openEmailForm(page);
   await page.getByTestId('login-email').fill(email);
   await page.getByTestId('login-password').fill(password);
   await page.getByTestId('login-submit').click();

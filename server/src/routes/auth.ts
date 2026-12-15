@@ -15,11 +15,13 @@ import { logAudit } from '../repositories/AuditLogRepository';
 import { rateLimit } from '../middleware/rateLimit';
 import { noteRouteError } from '../utils/errorReporter';
 import { getJwtSecret } from '../utils/secrets';
-import { smtpReady, sendMail, signupMail } from '../utils/mailer';
+import { smtpReady, sendMail, signupMail, resetMail, ssoSignInMail, passwordChangedMail } from '../utils/mailer';
 import jwt from 'jsonwebtoken';
+import { disconnectUserSockets } from '../socketUtils';
 import { fetchIdentity, isOAuthProvider, configKey, OAuthProviderId, OAUTH_PROVIDERS, missingOAuthFields, allowedRedirectUris } from '../utils/oauthProviders';
 
 const router = Router();
+const OAUTH_PROVIDERS_LABEL: Record<string, string> = { google: 'Google', github: 'GitHub', microsoft: 'Microsoft', custom: 'SSO' };
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', BCRYPT_ROUNDS);
 
 async function needsSetup() {
@@ -35,6 +37,7 @@ function adminLoginDisabled(config: { auth?: { disableAdminLogin?: boolean } } |
 // was previously reachable with unlimited attempts per IP.
 const loginLimiter = rateLimit({ name: 'login', windowMs: 15 * 60 * 1000, max: () => getServerSettings().rateLimit.loginMax, message: 'Too many login attempts — please try again later.' });
 const registerLimiter = rateLimit({ name: 'register', windowMs: 60 * 60 * 1000, max: () => getServerSettings().rateLimit.registerMax, message: 'Too many accounts created from this address — please try again later.' });
+const resetLimiter = rateLimit({ name: 'reset', windowMs: 60 * 60 * 1000, max: () => getServerSettings().rateLimit.registerMax, message: 'Too many reset requests — please try again later.' });
 
 // R5.5: per-account throttle on FAILED logins, independent of the client IP, so
 // rotating source addresses (spoofed X-Forwarded-For, botnets) can't brute-force one account.
@@ -145,6 +148,93 @@ router.post('/register/complete', validate(schemas.completeRegistrationSchema), 
   });
 });
 
+// ── Password reset by email ─────────────────────────────────────────────────
+// 1. POST /password/forgot   an email is entered; a mail goes out after the answer (always 202).
+// 2. GET  /password/verify   the page checks the link and shows the address.
+// 3. POST /password/reset    a new password is chosen; every other session ends. Does not sign in.
+// The link is a signed one-hour token tied to the user's current password hash and tokenVersion: it works once,
+// and any password change or sign-out-everywhere voids it. Nothing is stored for it.
+const RESET_MAIL_MAX = 3;
+const resetMails = new Map<string, { count: number; resetAt: number }>();
+/** At most RESET_MAIL_MAX mails per address per hour (in memory, like failedLogins). */
+function resetMailAllowed(email: string): boolean {
+  const now = Date.now();
+  const f = resetMails.get(email);
+  if (!f || f.resetAt <= now) resetMails.set(email, { count: 1, resetAt: now + 60 * 60 * 1000 });
+  else if (f.count >= RESET_MAIL_MAX) return false;
+  else f.count++;
+  if (resetMails.size > 10000) for (const [k, v] of resetMails) if (v.resetAt <= now) resetMails.delete(k);
+  return true;
+}
+
+const passwordFingerprint = (hash: string | null | undefined) => crypto.createHash('sha256').update(hash || '').digest('hex').slice(0, 16);
+
+async function resetUser(token: unknown) {
+  const secret = getJwtSecret();
+  if (!secret || typeof token !== 'string') return null;
+  try {
+    const p = jwt.verify(token, secret, { algorithms: ['HS256'] }) as jwt.JwtPayload;
+    if (p.purpose !== 'reset' || typeof p.uid !== 'string') return null;
+    const user = await UserRepository.findById(p.uid);
+    if (!user || user.status !== 'active' || !user.passwordHash) return null;
+    if (p.v !== (user.tokenVersion ?? 0) || p.h !== passwordFingerprint(user.passwordHash)) return null;
+    return user;
+  } catch {
+    return null;
+  }
+}
+
+router.post('/password/forgot', validate(schemas.forgotPasswordSchema), resetLimiter, async (req: Request, res: Response) => {
+  const config = await SystemConfigRepository.ensure();
+  const origin = publicUrlOf(config);
+  if (!smtpReady(config.auth.smtp) || !origin) return res.status(403).json({ message: 'Password reset by email is not available' });
+  const secret = getJwtSecret();
+  if (!secret) return res.status(503).json({ message: 'Password reset is not available' });
+  res.status(202).json({ message: 'If this address has an account, an email is on its way.' });
+  // After the answer, so the response time does not tell whether the address has an account.
+  try {
+    const email = String(req.body.email).toLowerCase();
+    const user = await UserRepository.findByEmail(email);
+    await logAudit((user?._id ?? '') as any, 'auth.password_reset_requested', { ip: req.ip, details: { email, found: !!user } });
+    if (!user || user.status !== 'active' || !resetMailAllowed(email)) return;
+    let mail;
+    if (user.passwordHash) {
+      if (user.isSuperAdmin && adminLoginDisabled(config)) return;
+      const token = jwt.sign({ purpose: 'reset', uid: String(user._id), v: user.tokenVersion ?? 0, h: passwordFingerprint(user.passwordHash) }, secret, { algorithm: 'HS256', expiresIn: '1h' });
+      mail = resetMail(`${origin}/reset-password?token=${token}`, origin, user.email);
+    } else {
+      const labels = OAUTH_PROVIDERS.filter((id) => config.auth[configKey(id)]?.enabled).map((id) => (id === 'custom' ? config.auth.customOAuth?.name || 'SSO' : OAUTH_PROVIDERS_LABEL[id]));
+      mail = ssoSignInMail(origin, labels, user.email);
+    }
+    await sendMail(config.auth.smtp, { to: user.email, ...mail });
+  } catch (e: any) {
+    console.error('reset mail:', e?.message);
+  }
+});
+
+router.get('/password/verify', async (req: Request, res: Response) => {
+  const user = await resetUser(req.query.token);
+  if (!user) return res.status(400).json({ message: 'This link is invalid or has expired' });
+  return res.json({ email: user.email });
+});
+
+router.post('/password/reset', validate(schemas.resetPasswordSchema), resetLimiter, async (req: Request, res: Response) => {
+  const config = await SystemConfigRepository.ensure();
+  const user = await resetUser(req.body.token);
+  if (!user) return res.status(400).json({ message: 'This link is invalid or has expired' });
+  const id = String(user._id);
+  const passwordHash = await bcrypt.hash(req.body.password, BCRYPT_ROUNDS);
+  await UserRepository.update(id, { passwordHash, mustChangePassword: false, tokenVersion: (user.tokenVersion ?? 0) + 1 } as any);
+  await AccessTokenRepository.revokeAllForUser(id, 'password_reset');
+  disconnectUserSockets(id);
+  await logAudit(id, 'auth.password_reset', { ip: req.ip });
+  const origin = publicUrlOf(config);
+  if (smtpReady(config.auth.smtp) && origin) {
+    sendMail(config.auth.smtp, { to: user.email, ...passwordChangedMail(origin, user.email) }).catch((e) => console.error('password changed mail:', e?.message));
+  }
+  return res.json({ message: 'Password changed', email: user.email });
+});
+
 // ── POST /api/auth/login ────────────────────────────────────────────────────
 router.post('/login', validate(schemas.loginSchema), loginLimiter, async (req: Request, res: Response) => {
   const config = await SystemConfigRepository.getConfig();
@@ -253,6 +343,7 @@ router.get('/config', async (_req: Request, res: Response) => {
   const out: Record<string, unknown> = {
     mode: isOfflineMode() ? 'offline' : 'login',
     emailRegistration: smtpReady(config?.auth?.smtp) && !!publicUrlOf(config),
+    passwordReset: smtpReady(config?.auth?.smtp) && !!publicUrlOf(config),
     needsSetup: await needsSetup(),
     adminLoginDisabled: adminLoginDisabled(config),
     // Guest mode: visitors work in this browser without an account. An admin setting (Admin > Settings).

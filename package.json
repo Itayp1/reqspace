@@ -1,6 +1,6 @@
 {
   "name": "reqspace",
-  "version": "1.14.51",
+  "version": "1.14.58",
   "description": "reqSpace Desktop App",
   "main": "main.js",
   "scripts": {
@@ -59,6 +59,7 @@
       }
     ],
     "win": {
+      "requestedExecutionLevel": "asInvoker",
       "target": [
         "nsis",
         "portable"
@@ -76,6 +77,8 @@
       "artifactName": "reqSpace-Mac-${arch}.dmg"
     },
     "nsis": {
+      "oneClick": true,
+      "perMachine": false,
       "artifactName": "reqSpace-Setup.exe"
     },
     "portable": {
