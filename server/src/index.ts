@@ -639,7 +639,7 @@ async function bootstrap() {
 
   // Start listening first ג€” so the client can load and show errors
   // Offline mode signs in the local user automatically, so never listen beyond this machine.
-  const listenHost = process.argv.includes('--offline') ? '127.0.0.1' : undefined;
+  const listenHost = process.argv.includes('--offline') ? '127.0.0.1' : (process.env.REQSPACE_LISTEN_HOST || undefined);
   server.listen(port, listenHost as any, () => {
     warnMissingSecrets();
     console.log('נ€ Server running on http://localhost:' + port);

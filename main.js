@@ -6,6 +6,13 @@ const fs = require('fs');
 const { fileURLToPath } = require('url');
 
 let mainWindow;
+// Port of the embedded server: 3005 when free, else another free one (see startLocalServer).
+let localPort = 3005;
+
+// Only one copy: a second one would fight the first over the port and the database file.
+if (!app.requestSingleInstanceLock()) { app.quit(); } else {
+  app.on('second-instance', () => { if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); } });
+}
 
 // The hosted reqSpace server ("Sign in / Register" on the start screen). One constant; the env var is a test hook.
 const HOSTED_URL = process.env.REQSPACE_HOSTED_URL || 'https://reqspace.aidigitalservices.org';
@@ -44,10 +51,10 @@ function openApiDocs() {
   docsWindow.loadURL(url);
 }
 function attachOfflineSecret(session) {
-  session.webRequest.onBeforeSendHeaders({ urls: ['http://localhost:3005/*'] }, (details, callback) => {
+  session.webRequest.onBeforeSendHeaders({ urls: ['<all_urls>'] }, (details, callback) => {
     const wc = mainWindow && mainWindow.webContents;
     // Not for sub-frames: a previewed response must not act as the signed-in user.
-    if (wc && details.webContentsId === wc.id && (!details.frame || details.frame === wc.mainFrame) && localServerOrigin()) {
+    if (wc && details.webContentsId === wc.id && (!details.frame || details.frame === wc.mainFrame) && localServerOrigin() && details.url.startsWith(appOrigin() + '/')) {
       details.requestHeaders['X-Reqspace-Offline'] = OFFLINE_SECRET;
     }
     // The API docs window reads the API description and nothing else: "Try it out" there stays refused.
@@ -95,7 +102,7 @@ function appOrigin() {
   try {
     if (cfg && cfg.mode === 'remote' && cfg.url) return new URL(cfg.url).origin;
   } catch { /* fall through */ }
-  return 'http://localhost:3005';
+  return `http://localhost:${localPort}`;
 }
 // The admin can add a custom OAuth2/OIDC provider whose authorize URL is on any host, so the fixed list
 // above cannot cover it. Ask the app's own server which authorize URL is configured (public, no secrets)
@@ -201,34 +208,58 @@ function writeConfig(cfg) {
 }
 
 // ── Start embedded local server (SQLite mode) ─────────────────────────────────
-function startLocalServer(onReady) {
+function freePort(preferred) {
+  const net_ = require('net');
+  const tryPort = (p) => new Promise((resolve) => {
+    const srv = net_.createServer();
+    srv.once('error', () => resolve(0));
+    srv.listen(p, '127.0.0.1', () => { const got = srv.address().port; srv.close(() => resolve(got)); });
+  });
+  return tryPort(preferred).then((p) => p || tryPort(0));
+}
+
+function showStartupError(detail) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  const html = '<body style="font-family:Segoe UI,sans-serif;background:#0f172a;color:#e2e8f0;padding:2rem">' +
+    '<h2>reqSpace could not start its local server</h2><pre style="white-space:pre-wrap;color:#fca5a5">' + esc(detail) + '</pre>' +
+    '<p>Close the app and open it again. If it keeps failing, send this text to support.</p></body>';
+  mainWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
+}
+
+async function startLocalServer(onReady) {
   const isDev = !app.isPackaged;
-  const port = 3005;
 
   if (isDev) {
     // In dev mode the server is started externally; just use it
-    onReady(`http://localhost:${port}`);
+    onReady(`http://localhost:${localPort}`);
     return;
   }
 
+  localPort = await freePort(3005);
+  const port = localPort;
   const dbDir = resolveDbDir(readConfig());
   const sqliteDbPath = path.join(dbDir, DB_FILE_NAME);
   const keys = loadServerKeys(dbDir);
   const serverEntry = path.join(process.resourcesPath, 'server', 'dist', 'index.js');
 
-  console.log('Starting local server:', serverEntry);
+  console.log('Starting local server:', serverEntry, 'port', port);
   console.log('SQLite path:', sqliteDbPath);
 
   // Offline = single-user, no sign-in, loopback only. It is a command-line flag (not an env var)
   // so no .env on a normal server can ever switch sign-in off.
   const offlineArgs = (readConfig() || {}).offline ? ['--offline'] : [];
+  let errTail = '';
   serverProcess = spawn(process.execPath, [serverEntry, ...offlineArgs], {
+    windowsHide: true,
     env: {
       ...process.env,
       // Without this, process.execPath launches another Electron app instance
       // instead of running the server script as plain Node.
       ELECTRON_RUN_AS_NODE: '1',
       PORT: String(port),
+      // Loopback only: listening on every interface makes Windows ask for a firewall rule (needs admin).
+      REQSPACE_LISTEN_HOST: '127.0.0.1',
       NODE_ENV: 'production',
       CLIENT_DIST_PATH: path.join(process.resourcesPath, 'client', 'dist'),
       DB_STORAGE_PATH: sqliteDbPath,
@@ -240,28 +271,39 @@ function startLocalServer(onReady) {
 
   // onReady must fire exactly once — firing it again after the window has
   // already loaded reloads the app out from under the user.
-  let readyFired = false;
+  let done = false;
   const fireReady = () => {
-    if (readyFired) return;
-    readyFired = true;
-    clearTimeout(fallbackTimer);
+    if (done) return;
+    done = true;
+    clearInterval(poll);
+    clearTimeout(giveUp);
     onReady(`http://localhost:${port}`);
+  };
+  const fail = (why) => {
+    if (done) return;
+    done = true;
+    clearInterval(poll);
+    clearTimeout(giveUp);
+    showStartupError(why + (errTail ? '\n\n' + errTail : ''));
   };
 
   serverProcess.stdout.on('data', (d) => {
     const msg = d.toString();
     console.log('[server]', msg.trim());
-    if (msg.includes('Server running')) {
-      fireReady();
-    }
+    if (msg.includes('Server running')) fireReady();
   });
-
   serverProcess.stderr.on('data', (d) => {
     console.error('[server-err]', d.toString().trim());
+    errTail = (errTail + d.toString()).slice(-2000);
   });
+  serverProcess.on('error', (e) => fail('Could not launch the server: ' + e.message));
+  serverProcess.on('exit', (code) => { serverProcess = null; fail('The server stopped with code ' + code + '.'); });
 
-  // Fallback: load anyway if we missed the ready message
-  const fallbackTimer = setTimeout(fireReady, 8000);
+  // The message can be missed (buffering); the health endpoint cannot.
+  const poll = setInterval(() => {
+    net.fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(1500) }).then(() => fireReady()).catch(() => {});
+  }, 500);
+  const giveUp = setTimeout(() => fail('The server did not answer within 60 seconds.'), 60000);
 }
 
 // ── Create main window ────────────────────────────────────────────────────────
