@@ -102,7 +102,8 @@ export default function LoginPage() {
   const setupMode = !!config?.needsSetup;
   const oauthOnly = !!config?.adminLoginDisabled && !setupMode && providers.length > 0;
   // With no OAuth provider (or on the first-run screen) the email form is open from the start.
-  const formOpen = setupMode || providers.length === 0 || (showEmail && !oauthOnly) || (oauthOnly && showPassword);
+  // Not before /auth/config answered: a form drawn then would vanish when a provider turns out to be enabled.
+  const formOpen = !!config && (setupMode || providers.length === 0 || (showEmail && !oauthOnly) || (oauthOnly && showPassword));
   const showBlocks = !!config && !setupMode;
   const offlineBlock = showBlocks && (desktop || (!!config.guestMode && guestModeAllowed()));
 
