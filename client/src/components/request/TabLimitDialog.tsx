@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useRequestStore, suggestTabsToClose, tabLastUsedAt, type TabLimitPending } from '../../store/requestStore';
+import { useRequestStore, suggestTabsToClose, leastRecentlyUsedToClose, tabLastUsedAt, type TabLimitPending } from '../../store/requestStore';
 import { getMaxOpenTabs } from '../../store/settingsStore';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { DialogPanel } from '../ui/Dialog';
@@ -29,7 +29,7 @@ export function TabLimitDialog() {
 function TabLimitDialogBody({ pending }: { pending: TabLimitPending }) {
   const resolve = useRequestStore((s) => s.resolveTabLimit);
   // The list is taken once, when the dialog opens (least recently used first).
-  const [{ rows, need, suggested, max, pendingName }] = useState(() => {
+  const [{ rows, need, suggested, fallback, max, pendingName }] = useState(() => {
     const st = useRequestStore.getState();
     const max = getMaxOpenTabs();
     const withUse = st.tabs.map((t) => ({ ...t, lastUsedAt: tabLastUsedAt(t.tabId) }));
@@ -39,6 +39,7 @@ function TabLimitDialogBody({ pending }: { pending: TabLimitPending }) {
     return {
       rows, need, max,
       suggested: suggestTabsToClose(withUse, need, st.activeTabId),
+      fallback: leastRecentlyUsedToClose(withUse, need, st.activeTabId),
       pendingName: pending.kind === 'open' ? pending.req.name : `${src?.name ?? 'Request'} (Copy)`,
     };
   });
@@ -118,9 +119,14 @@ function TabLimitDialogBody({ pending }: { pending: TabLimitPending }) {
           </label>
           <span className="text-text-muted">Least recently used first</span>
           <span className="ml-auto" />
-          <button type="button" data-testid="tab-limit-suggested" className="font-medium text-primary-strong dark:text-primary hover:underline" onClick={() => setSelected(new Set(suggested))}>Select suggested</button>
+          <button type="button" data-testid="tab-limit-suggested" className="font-medium text-primary-strong dark:text-primary hover:underline" onClick={() => setSelected(new Set(suggested.length ? suggested : fallback))}>Select suggested</button>
           <button type="button" data-testid="tab-limit-clear" className="font-medium text-primary-strong dark:text-primary hover:underline" onClick={() => setSelected(new Set())}>Clear</button>
         </div>
+        {suggested.length === 0 && (
+          <p data-testid="tab-limit-all-unsaved" className="shrink-0 px-5 py-2 text-xs text-text-muted border-b border-border">
+            All open tabs have unsaved changes. Save some, or pick tabs to close: their changes will be lost.
+          </p>
+        )}
         <ul data-testid="tab-limit-list" className="flex-1 min-h-[120px] overflow-auto px-2 py-1">
           {rows.map((t) => (
             <li key={t.tabId} data-testid="tab-limit-row" data-tab-id={t.tabId}>

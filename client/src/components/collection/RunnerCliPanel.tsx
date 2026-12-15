@@ -7,7 +7,7 @@ import { startEnvironmentExport } from '../environment/EnvTransfer';
 import { useCanEditCollection } from '../../utils/collectionAccess';
 import { useAuthStore } from '../../store/authStore';
 import { environmentFileName } from '../../utils/collectionEnvironments';
-import { ciVariable, newmanCommand, newmanGaps, newmanUntested, reqSpaceOnlyScript, runnerCommand } from '../../utils/runReport';
+import { ciVariable, collectionExportName, newmanCommand, newmanGaps, newmanUntested, reqSpaceOnlyScript, runnerCommand } from '../../utils/runReport';
 
 const DOCS_URL = 'https://reqspace-docs.aidigitalservices.org/command-line-runner';
 
@@ -45,7 +45,8 @@ export const RunnerCliPanel: React.FC<{ id: string; collectionId: string; collec
   const isDefault = !!environment && collection?.environmentIds?.[0] === environment._id;
   // Viewers and limited members get secret values blank from the server: the exported file leaves them empty.
   const seesSecrets = useAuthStore((s) => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
-  const settings = { environment: !!environment, environmentFile: envFile, globals: hasGlobals, dataFile, iterations, bail };
+  const collectionFile = collectionExportName(collectionName);
+  const settings = { collectionFile, environment: !!environment, environmentFile: envFile, globals: hasGlobals, dataFile, iterations, bail };
   const secrets = { environment: environment ? secretKeys(environment.variables) : [], globals: hasGlobals ? secretKeys(globals!.variables) : [] };
   const NEWMAN = newmanCommand({ ...settings, secrets });
   // The Docker image of this very version ships the command (README, "Command-line runner").
@@ -60,7 +61,7 @@ export const RunnerCliPanel: React.FC<{ id: string; collectionId: string; collec
   return (
     <div id={id} data-testid="collection-runner-cli-panel" className="shrink-0 max-h-72 overflow-y-auto border-t border-border bg-surface p-3 text-xs space-y-2">
       <h3 className="font-semibold text-text">Run this collection without the browser</h3>
-      <p className="text-text-muted">1. Export the collection{environment ? <>, the environment <bdi>{environment.name}</bdi>{isDefault ? ' (the default of this collection)' : ''}</> : ''}{hasGlobals ? ' and the globals' : ''} as collection.json{envFile ? `, ${envFile}` : ''}{hasGlobals ? ', globals.json' : ''}{dataFile ? ` (keep ${dataFile} next to them)` : ''}. 2. Run the command in that folder.</p>
+      <p className="text-text-muted">1. Export the collection{environment ? <>, the environment <bdi>{environment.name}</bdi>{isDefault ? ' (the default of this collection)' : ''}</> : ''}{hasGlobals ? ' and the globals' : ''} as <bdi>{collectionFile}</bdi>{envFile ? `, ${envFile}` : ''}{hasGlobals ? ', globals.json' : ''}{dataFile ? ` (keep ${dataFile} next to them)` : ''}. 2. Run the command in that folder.</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={button} onClick={() => void exportCollection(collectionId, collectionName, canEdit)}>Export collection</button>
         <button type="button" data-testid="runner-cli-export-env" className={button} disabled={!environment} title={environment ? undefined : 'Select an environment first'}

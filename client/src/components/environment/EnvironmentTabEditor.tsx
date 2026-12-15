@@ -562,7 +562,7 @@ export function EnvironmentTabEditor() {
             <tr className="bg-surface border-b border-border sticky top-0 z-10 text-xs font-medium text-text-muted">
               <th className="p-2 w-8"><span className="sr-only">Enabled</span></th>
               <th className="p-2 border-l border-border">Variable</th>
-              <th className="p-2 border-l border-border w-24" title="Secret values are hidden on screen and left out of public links by default">Masked</th>
+              <th className="p-2 border-l border-border w-24" title="Secret values are hidden on screen and left out of public links by default">Secret</th>
               <th data-testid="env-initial-header" title="Saved with the workspace; used when Current is empty." className="p-2 border-l border-border">Initial value</th>
               <th data-testid="env-current-header" title="Saved with the workspace and visible to its members (secret values: editors and owners only). Overrides Initial when set; leave empty to use Initial." className="p-2 border-l border-border">Current value</th>
               <th className="p-2 w-16"></th>
@@ -609,7 +609,7 @@ export function EnvironmentTabEditor() {
                       title={v.isSecret ? 'Secret: value is masked. Click to show it as plain text.' : 'Plain text. Click to mask the value as a secret.'}
                     >
                       {v.isSecret ? <Lock className="w-3 h-3" aria-hidden="true" /> : <Eye className="w-3 h-3" aria-hidden="true" />}
-                      <span>{v.isSecret ? 'Secret' : 'Plain'}</span>
+                      <span>{v.isSecret ? 'Yes' : 'No'}</span>
                     </button>
                   </td>
                   <td className="p-0 border-l border-border relative max-lg:border-l-0 max-lg:col-start-2 max-lg:col-span-3 max-lg:row-start-2 max-lg:flex max-lg:items-center">
@@ -752,6 +752,7 @@ function EnvironmentAttachedTo({ envId, envName, canWrite }: { envId: string; en
           </button>
         ))}
       </> : <span>Not attached to any collection. Limited members can't see it.</span>}
+      {!canWrite && <span data-testid="env-attach-hint" className="basis-full">Only editors can attach environments to collections.</span>}
       {noRight.length > 0 && <span data-testid="env-attach-hint" className="basis-full">You can only view {noRight.length === 1 ? <bdi>{noRight[0].name}</bdi> : 'the other collections'}, so you can't attach this environment to {noRight.length === 1 ? 'it' : 'them'}.</span>}
       {choices.length > 0 && (
         <div ref={menuRef} className="relative">

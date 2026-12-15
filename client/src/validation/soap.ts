@@ -415,7 +415,14 @@ export function parseLibxmlErrors(errors: { rawMessage: string }[], els?: El[], 
   const prefixOf = new Map<string, string>();
   for (const x of els ?? []) for (const [p, uri] of Object.entries(x.scope ?? {})) if (p !== 'xml' && (!prefixOf.has(uri) || (!prefixOf.get(uri) && p))) prefixOf.set(uri, p);
   const qn = (t: string) => t.replace(/\{([^}]*)\}([^\s,()']+)/g, (_m, ns: string, local: string) => { const p = prefixOf.get(ns); return p ? `${p}:${local}` : local; });
+  const unloaded = new Set<string>();
   for (const { rawMessage } of errors) {
+    // R6-SOAP-RAW-ERRORS: a schema that could not be fetched is one plain line, however many libxml lines say so
+    const gone = /failed to load external entity "([^"]*)"/.exec(rawMessage) ?? /Schemas parser warning.*?Failed to locate a schema at location '([^']*)'/s.exec(rawMessage);
+    if (gone) {
+      if (!unloaded.has(gone[1])) { unloaded.add(gone[1]); out.push({ severity: 'warning', code: 'xsd', message: `Could not load the schema ${gone[1]}, so elements from it are not checked.` }); }
+      continue;
+    }
     const m = /^[^:]*:(\d+): (?:element [^:]*: )?Schemas (?:validity|parser) error : (.*)$/s.exec(rawMessage.trim());
     if (!m) { if (rawMessage.trim()) out.push({ severity: 'error', code: 'xsd', message: rawMessage.trim() }); continue; }
     const issue: ValidationIssue = { severity: 'error', code: 'xsd', message: m[2].trim(), line: Number(m[1]) };
@@ -642,7 +649,7 @@ function unfinishedTagAt(xml: string, p: { line?: number; column?: number }): { 
 }
 
 function parseXmlParserPosition(text: string): { message: string; line?: number; column?: number } {
-  const t = (text || '').replace(/^This page contains the following errors:/, '').trim();
+  const t = (text || '').replace(/^This page contains the following errors:/, '').replace(/\s*Below is a rendering of the page up to the first error\.?/gi, '').trim();
   let m = /error on line (\d+) at column (\d+):\s*([^\n]*)/i.exec(t);
   if (m) return { message: m[3].trim(), line: Number(m[1]), column: Number(m[2]) };
   m = /Line Number (\d+), Column (\d+):?\s*([^\n]*)/i.exec(t);

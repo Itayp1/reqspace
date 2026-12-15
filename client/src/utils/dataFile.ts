@@ -61,3 +61,10 @@ export function noDataRowsNote(iterations: number, rows: number): string {
   if (iterations <= rows) return '';
   return iterations === rows + 1 ? `Iteration ${iterations} has no data row` : `Iterations ${rows + 1}-${iterations} have no data row`;
 }
+
+/** What the runner says when the chosen data file cannot be used (a short reason, never the raw parser text). */
+export function dataFileProblem(name: string, err: unknown): string {
+  const raw = err instanceof Error ? err.message : '';
+  const reason = err instanceof SyntaxError ? 'not valid JSON' : raw || 'unknown format';
+  return `${name} could not be read: ${reason}. Remove it or choose another file.`;
+}

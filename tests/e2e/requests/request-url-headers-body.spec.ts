@@ -1196,7 +1196,7 @@ test.describe('[URL-CHECK] address warning on Send, after the pre-request script
     await url.fill('{{nowhere}}/users');
     await page.getByTestId('request-send-btn').click();
     const dialog = page.getByRole('dialog');
-    if (await dialog.getByRole('button', { name: /run anyway/i }).isVisible({ timeout: 3000 }).catch(() => false)) await dialog.getByRole('button', { name: /run anyway/i }).click();
+    if (await dialog.getByRole('button', { name: /send without it/i }).isVisible({ timeout: 3000 }).catch(() => false)) await dialog.getByRole('button', { name: /send without it/i }).click();
     await expect(warning).toContainText('{{nowhere}} is not defined in EnvA or Global.');
     await expect(page.getByTestId('url-undefined-var')).toHaveText('{{nowhere}}');
     await url.fill('{{baseUrl}}:99999/users');

@@ -77,15 +77,36 @@ export function resolveWithSource(name: string, collectionId: string | undefined
 
 export { collectionWrites, type ResolveOptions };
 
+/** What scripts set with pm.collectionVariables, per collection, for this session: never saved, like a script-set environment value. */
+const sessionCollection = new Map<string, Map<string, string>>();
+export function writeSessionCollection(collectionId: string | undefined, action: string, key: string, value?: string) {
+  if (!collectionId) return;
+  let m = sessionCollection.get(collectionId);
+  if (!m) sessionCollection.set(collectionId, m = new Map());
+  if (action === 'set') m.set(key, value ?? '');
+  else if (action === 'unset') m.delete(key);
+  else if (action === 'clear') m.clear();
+}
+
 /** The stored variable lists the app has for this collection. */
 export function scopeLists(collectionId?: string): ScopeLists {
   const { environments, activeEnvironmentId, globalEnvironment, userProfileVariables } = useEnvironmentStore.getState();
   return {
     global: globalEnvironment?.variables,
     environment: environments.find(e => e._id === activeEnvironmentId)?.variables,
-    collection: collectionId ? useCollectionStore.getState().collections.find(c => c._id === collectionId)?.variables : undefined,
+    collection: withSessionValues(collectionId, collectionId ? useCollectionStore.getState().collections.find(c => c._id === collectionId)?.variables : undefined),
     profile: userProfileVariables,
   };
+}
+
+function withSessionValues(collectionId: string | undefined, list: any[] | undefined): any[] | undefined {
+  const session = collectionId ? sessionCollection.get(collectionId) : undefined;
+  if (!session?.size) return list;
+  const stored = list || [];
+  return [
+    ...stored.map(v => (session.has(v.key) ? { ...v, value: session.get(v.key) } : v)),
+    ...[...session].filter(([key]) => !stored.some(v => v.key === key)).map(([key, value]) => ({ key, value, enabled: true })),
+  ];
 }
 
 export const storedScopes = (collectionId?: string, localVariables?: Map<string, string>) => scopeValues(scopeLists(collectionId), localVariables);

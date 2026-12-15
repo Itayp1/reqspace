@@ -46,7 +46,7 @@ import { TrashRepository } from '../repositories/TrashRepository';
 import { SqlEnvironment, SqlFileRef } from '../db/sql-models';
 import { SnapshotRepository, SNAPSHOT_MASK, MAX_SNAPSHOT_BODY_BYTES, type SnapshotInput } from '../repositories/SnapshotRepository';
 import { buildWsdlImport, VALIDATION_FORMAT } from '../utils/wsdlImport';
-import { generatedHash, keepValues, keepValuesDetail, keepHeaders, diffSchemas, reviewRequests, plannedByKey, generatedMark, plannedAsRequest } from '../utils/wsdlRefresh';
+import { generatedHash, keepValues, keepValuesDetail, keepHeaders, diffSchemas, reviewRequests, linkedAdded, plannedByKey, generatedMark, plannedAsRequest } from '../utils/wsdlRefresh';
 
 beforeAll(async () => {
   sq = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
@@ -1719,6 +1719,21 @@ describe('WSDL refresh matching', () => {
     expect(b.r.map((x) => [x.id, x.status, inputOf(onlyB, x.newKey)])).toEqual([['rA', 'removed', null], ['rB', 'same', 'B']]);
   });
 
+  it('R6-SOAP-REFRESH-READDED an operation that already has linked requests (kept after an earlier refresh dropped it) is not "added"', async () => {
+    const full = await imp(W({ ops: [['Get', 'A'], ['Put', 'B']] }));
+    const o = await imp(W({ ops: [['Put', 'B']] }));
+    // two requests of Get, one of them moved to an Obsolete folder, still linked
+    const reqs = [{ ...link(full, 'S/BasicHttpBinding_IS#Get', 'r1') }, { ...link(full, 'S/BasicHttpBinding_IS#Get', 'r2'), folderId: 'obsolete' }];
+    const { d, r } = run(full, o, []);
+    expect(d.operations.find((x) => x.name === 'Get')!.status).toBe('removed'); // sanity: the old set had it
+    const back = run(o, full, reqs);
+    expect(back.d.operations.find((x) => x.name === 'Get')!.status).toBe('added');
+    expect(r).toEqual([]);
+    expect(linkedAdded(back.d.operations, back.r)).toEqual(new Set(['S/BasicHttpBinding_IS#Get']));
+    expect(back.d.operations.find((x) => x.name === 'Get')!.status).toBe('same');
+    expect(back.d.operations.find((x) => x.name === 'Put')!.status).toBe('same');
+  });
+
   it('SOAP-REFRESH-DEFAULT a changed input schema lists what changed per element (type changes, removed and added elements)', async () => {
     const xs = (kids: string) => `<xs:schema targetNamespace="urn:t" elementFormDefault="qualified"><xs:element name="A"><xs:complexType><xs:sequence>${kids}</xs:sequence></xs:complexType></xs:element><xs:element name="B"><xs:complexType><xs:sequence><xs:element name="b" type="xs:string"/></xs:sequence></xs:complexType></xs:element></xs:schema>`;
     const o = await imp(W({ ops: [['Get', 'A']], xs: xs('<xs:element name="id" type="xs:int"/><xs:element name="name" type="xs:string"/><xs:element name="birthDate" type="xs:date"/>') }));
@@ -1865,7 +1880,12 @@ describe('FileRepository (attached files)', () => {
       }),
       environment: (sha256) => EnvironmentRepository.create({ workspaceId: ws, name: 'e', createdBy: user, variables: fileVar(sha256) }),
       global: (sha256) => EnvironmentRepository.upsertGlobal(ws, fileVar(sha256)),
-      trash: async (sha256) => TrashRepository.moveToTrash('request', (await request(sha256))._id, user),
+      // Only a deleted collection keeps files in the bin: its requests' file references move to the bin entry.
+      trash: async (sha256) => {
+        const bin = await CollectionRepository.create({ name: 'bin', workspaceId: ws, createdBy: user });
+        await RequestRepository.create({ name: 'r', collectionId: bin._id, createdBy: user, body: bodyWith(sha256) });
+        return TrashRepository.moveToTrash(bin._id, user);
+      },
     };
     const types = Object.keys(OWNERS).sort() as Owner[];
     expect(Object.keys(hold).sort()).toEqual(types);

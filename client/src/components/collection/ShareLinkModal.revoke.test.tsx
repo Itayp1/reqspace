@@ -23,6 +23,8 @@ vi.mock('../../store/toastStore', () => ({
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
+import { GroupEditModal } from './GroupEditModal';
+import { useCollectionStore } from '../../store/collectionStore';
 
 describe('ShareLinkModal revoke', () => {
   let container: HTMLDivElement;
@@ -260,6 +262,7 @@ describe('ShareLinkModal revoke', () => {
         { userId: 'u1', name: 'Avi', email: 'avi@acme.test', workspaceRole: 'editor' },
         { userId: 'u2', name: 'Noa', email: 'noa@acme.test', workspaceRole: 'viewer' },
         { userId: 'u3', name: 'Maya', email: 'maya@acme.test', workspaceRole: 'limited' },
+        { userId: 'u4', name: 'Ana', email: 'ana@acme.test', workspaceRole: 'viewer' },
       ],
       ...over,
     });
@@ -278,26 +281,25 @@ describe('ShareLinkModal revoke', () => {
       });
     };
 
-    it('opens on People; restricting asks who keeps access and sends the ticked people', async () => {
-      await open(view());
+    it('ACCESS-ONLY-RAISE: opens on People with no "Who can open it" choice; grants only raise', async () => {
+      await open(view({ people: [
+        { userId: 'u3', name: 'Maya', email: 'maya@acme.test', workspaceRole: 'limited', role: 'viewer' },
+        { userId: 'u2', name: 'Noa', email: 'noa@acme.test', workspaceRole: 'viewer', role: 'editor' },
+        { userId: 'u1', name: 'Avi', email: 'avi@acme.test', workspaceRole: 'editor', role: 'viewer' },
+      ] }));
       expect($('share-tab-people').getAttribute('aria-selected')).toBe('true');
       expect(document.body.querySelector('[data-testid="share-chooser"]')).toBeNull();
-      expect($('share-else-line').textContent).toBe('Everyone else in Acme team gets their workspace role. Limited members see it only if they are in the list.');
+      expect(document.body.querySelector('[data-testid="share-general"]')).toBeNull();
+      expect(document.body.querySelector('[data-testid="share-general-listed"]')).toBeNull();
+      expect($('share-else-line').textContent).toBe('Everyone else in Acme team has their workspace role, or more. Limited members see it only if they are in the list.');
       expect($('share-person-o1').textContent).toContain('Owner · always has access');
       expect($('share-person-u3').textContent).toContain('maya@acme.test · Limited member');
-      mocks.put.mockResolvedValue({ data: view({ access: 'listed', people: [] }) });
-      await act(async () => { $('share-general-listed').click(); });
-      const dialog = $('restrict-dialog');
-      expect(dialog.textContent).toContain('Restrict “Payments API”?');
-      expect(dialog.textContent).toContain('2 people in Acme team can open it now. Tick who should keep access; everyone else loses it right away:');
-      expect($('restrict-keep-u1').parentElement!.textContent).toBe('Avi · keeps Can edit');
-      expect($('restrict-owners-note').textContent).toBe('Workspace owners always keep access. You can add more people after this.');
-      expect($('restrict-link-note').textContent).toBe('Its public link keeps working. You can turn it off under Public link.');
-      expect(mocks.put).not.toHaveBeenCalled();
-      await act(async () => { $('restrict-keep-u1').click(); });
-      await act(async () => { (dialog.querySelector('[data-testid="confirm-btn"]') as HTMLButtonElement).click(); });
-      expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access', { access: 'listed', keep: [{ userId: 'u1', role: 'editor' }] });
-      expect($('share-else-line').textContent).toBe('No one else can open it.');
+      const opts = (id: string) => Array.from(($(id) as unknown as HTMLSelectElement).options).map((o) => o.value);
+      expect(opts('share-person-role-u3')).toEqual(['editor', 'viewer', 'remove']); // limited: Can view or Can edit
+      expect(opts('share-person-role-u2')).toEqual(['editor', 'back']); // viewer: only Can edit, or back to the workspace role
+      // An editor has nothing to be given: shown read-only, no picker.
+      expect($('share-person-role-u1').tagName).toBe('SPAN');
+      expect($('share-person-role-u1').textContent).toBe('Edits through their workspace role');
     });
 
     it('the add box: suggestions, an email invite, and the errors', async () => {
@@ -308,7 +310,8 @@ describe('ShareLinkModal revoke', () => {
       await act(async () => { $('share-add-btn').click(); });
       expect($('share-add-error').textContent).toBe('No one in Acme team matches “zed”. To invite someone new, type their full email, like name@company.com.');
       await type('a');
-      expect($('share-sugg-u1')).not.toBeNull();
+      expect($('share-sugg-u2')).not.toBeNull();
+      expect($('share-sugg-u1')).toBeNull(); // an editor already edits everything
       expect($('share-sugg-u3')).toBeNull(); // already in the list
       await act(async () => { $('share-add-btn').click(); });
       expect($('share-add-error').textContent).toBe('Several people match “a”. Pick one from the list.');
@@ -344,9 +347,13 @@ describe('ShareLinkModal revoke', () => {
         sel.dispatchEvent(new Event('change', { bubbles: true }));
       });
       await type('Avi');
-      await act(async () => { $('share-sugg-u1').click(); });
+      await act(async () => { $('share-add-btn').click(); });
+      expect($('share-add-error').textContent).toBe('Avi is an editor and can already edit every collection.');
       expect(mocks.put).not.toHaveBeenCalled();
-      expect($('share-add-input').value).toBe('avi@acme.test');
+      await type('Ana');
+      await act(async () => { $('share-sugg-u4').click(); });
+      expect(mocks.put).not.toHaveBeenCalled();
+      expect($('share-add-input').value).toBe('ana@acme.test');
       expect($('share-suggestions')).toBeNull();
       await act(async () => {
         const sel = $('share-add-role') as unknown as HTMLSelectElement;
@@ -354,7 +361,7 @@ describe('ShareLinkModal revoke', () => {
         sel.dispatchEvent(new Event('change', { bubbles: true }));
       });
       await act(async () => { $('share-add-btn').click(); });
-      expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access/people', { userId: 'u1', role: 'editor' });
+      expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access/people', { userId: 'u4', role: 'editor' });
     });
 
     it('R4-REMOVE-ROW: removing someone who then loses access asks first, with what happens to their tabs', async () => {
@@ -397,8 +404,109 @@ describe('ShareLinkModal revoke', () => {
       await open(view({ canManage: false, members: undefined }));
       expect($('share-readonly-note').textContent).toBe('Only workspace owners can change who has access.');
       expect($('share-add-input')).toBeNull();
-      expect($('share-general-listed').disabled || ($('share-general') as unknown as HTMLFieldSetElement).disabled).toBe(true);
+      expect(document.body.querySelector('[data-testid="share-general"]')).toBeNull();
       expect($('share-person-role-u3').textContent).toBe('Can view');
     });
+  });
+
+  it('ACCESS-ONLY-RAISE: the activity line for a collection opened by the migration is readable', async () => {
+    const { ACTION_TEXT } = await import('../../utils/auditActions');
+    expect(ACTION_TEXT['collection.access.opened']).toBe('opened to the whole workspace (collections can no longer be hidden)');
+  });
+});
+
+// R6-SETTINGS-KEEP-OVERWRITE: no existing vitest file covers GroupEditModal; this is the closest collection component test file.
+describe('GroupEditModal newer version', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  const col = (over: Record<string, unknown> = {}) => ({ _id: 'c1', name: 'Orders', description: 'Old', variables: [], auth: { type: 'none' }, preRequestScript: '', testScript: '', version: 1, updatedByName: 'Bob', ...over });
+  const $ = (id: string) => document.body.querySelector(`[data-testid="${id}"]`) as HTMLElement;
+  const typeDesc = async (v: string) => {
+    await act(async () => { $('group-desc-write').click(); });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call($('group-desc-input'), v);
+      $('group-desc-input').dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  const bob = async (over: Record<string, unknown>) => { await act(async () => { useCollectionStore.setState({ collections: [col({ version: 2, ...over }) as any] }); }); };
+  const mount = async (onClose = vi.fn()) => {
+    useCollectionStore.setState({ collections: [col() as any], foldersByCollection: {} });
+    mocks.get.mockResolvedValue({ data: [] });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => { root.render(<GroupEditModal type="collection" id="c1" name="Orders" onClose={onClose} />); });
+    return onClose;
+  };
+  const button = (text: string) => Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent === text) as HTMLButtonElement;
+  afterEach(() => {
+    if (root) act(() => { root.unmount(); });
+    container?.remove();
+    document.body.innerHTML = '';
+    mocks.get.mockReset(); mocks.put.mockReset();
+  });
+
+  it('a clean dialog follows the newer version: fields updated, no banner, a notice', async () => {
+    await mount();
+    await bob({ description: 'Bob text' });
+    expect($('group-desc-preview').textContent).toContain('Bob text');
+    expect($('group-conflict-banner')).toBeNull();
+    expect($('group-updated-notice').textContent).toContain('Loaded the newer version saved by Bob.');
+    expect($('group-unsaved')).toBeNull();
+  });
+
+  it('Keep my edits only hides the banner: Save asks, and nothing is PUT until Overwrite', async () => {
+    await mount();
+    await typeDesc('Mine');
+    await bob({ description: 'Bob text' });
+    expect($('group-conflict-banner').textContent).toContain('Saving asks before replacing it.');
+    await act(async () => { $('group-conflict-keep').click(); });
+    expect($('group-conflict-banner')).toBeNull();
+    await act(async () => { $('group-edit-save-btn').click(); });
+    expect(mocks.put).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('A newer version of these settings exists on the server, updated by Bob');
+    mocks.put.mockResolvedValue({ data: col({ version: 3, description: 'Mine' }) });
+    await act(async () => { button('Overwrite').click(); });
+    expect(mocks.put).toHaveBeenCalledTimes(1);
+    expect(mocks.put.mock.calls[0][1]).toMatchObject({ baseVersion: 2, description: 'Mine' });
+  });
+
+  it('Save with nothing changed closes and sends nothing', async () => {
+    const onClose = await mount();
+    await act(async () => { $('group-edit-save-btn').click(); });
+    expect(mocks.put).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('a newer version that changed only other fields is merged and the edits are kept', async () => {
+    await mount();
+    await typeDesc('Mine');
+    await bob({ variables: [{ key: 'a', value: '1', enabled: true }] });
+    expect($('group-conflict-banner')).toBeNull();
+    expect($('group-updated-notice').textContent).toContain('Loaded Variables from the newer version saved by Bob. Your Description edits are kept.');
+    expect(($('group-desc-input') as HTMLTextAreaElement).value).toBe('Mine');
+    expect($('group-unsaved')).not.toBeNull();
+    mocks.put.mockResolvedValue({ data: col({ version: 3 }) });
+    await act(async () => { $('group-edit-save-btn').click(); });
+    expect(mocks.put.mock.calls[0][1]).toMatchObject({ baseVersion: 2, description: 'Mine', variables: [{ key: 'a' }] });
+  });
+
+  it('a 409 STALE on Save opens the conflict dialog; Cancel keeps the edits', async () => {
+    await mount();
+    await typeDesc('Mine');
+    mocks.put.mockRejectedValue({ response: { status: 409, data: { code: 'STALE', current: col({ version: 2, description: 'Bob text' }) } } });
+    await act(async () => { $('group-edit-save-btn').click(); });
+    expect(document.body.textContent).toContain('A newer version of these settings exists on the server, updated by Bob');
+    await act(async () => { button('Cancel').click(); });
+    expect(($('group-desc-input') as HTMLTextAreaElement).value).toBe('Mine');
+    expect(mocks.put).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('[R6-SECRET-NAMES] SECRET_NAME_RE', () => {
+  it('treats pass, pwd, bearer, cookie and credential names as secrets', async () => {
+    const { SECRET_NAME_RE } = await import('./ShareLinkModal');
+    for (const k of ['dbPass', 'pwd', 'bearer', 'sessionCookie', 'clientCredentials', 'apiKey', 'password']) expect(SECRET_NAME_RE.test(k), k).toBe(true);
+    for (const k of ['baseUrl', 'host', 'region']) expect(SECRET_NAME_RE.test(k), k).toBe(false);
   });
 });

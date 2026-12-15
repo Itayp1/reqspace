@@ -8,7 +8,7 @@ import { ApiSchemaRepository } from '../repositories/ApiSchemaRepository';
 import { SnapshotRepository, MAX_SNAPSHOTS_PER_REQUEST } from '../repositories/SnapshotRepository';
 import { planFor, upgradedSchema, findOperation } from '../utils/wsdlSchemas';
 import { buildWsdlImport, sanitizeSourceUrl, WsdlImportError } from '../utils/wsdlImport';
-import { generatedMark, plannedAsRequest, plannedByKey, diffSchemas, reviewRequests, keepValuesDetail, keepHeaders, cachePreview, takePreview, dropPreview, type RequestReview } from '../utils/wsdlRefresh';
+import { generatedMark, plannedAsRequest, plannedByKey, diffSchemas, reviewRequests, linkedAdded, keepValuesDetail, keepHeaders, cachePreview, takePreview, dropPreview, type RequestReview } from '../utils/wsdlRefresh';
 import { getSequelize } from '../db/sequelize';
 import { SqlRequest, SqlRequestSnapshot, SqlCollectionFork, SqlUserProfileVariable } from '../db/sql-models';
 import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
@@ -23,7 +23,7 @@ import { logAudit, withDbLock, FOLDER_MOVE_LOCK_ID } from '../repositories/Audit
 export type UserRole = 'viewer' | 'editor' | 'owner';
 import { emitToWorkspace, emitToUser } from '../socketUtils';
 import { SqlFolder } from '../db/sql-models';
-import { accessRow, atLeast, collectionRoom, emitCollection, viewOfCollection, movedAwayRoom, visibleCollections, effectiveRole, emitToCollection, forClient, isListed, memberAccess, peopleOf, roleOnCollection, trackLimitedEnvironments, readableEnvironmentIds, type AccessCollection, type AccessEntry, type CollectionRole } from '../utils/collectionAccess';
+import { accessRow, atLeast, collectionRoom, emitCollection, viewOfCollection, movedAwayRoom, visibleCollections, effectiveRole, emitToCollection, forClient, memberAccess, peopleOf, roleOnCollection, trackLimitedEnvironments, readableEnvironmentIds, type AccessCollection, type AccessEntry, type CollectionRole } from '../utils/collectionAccess';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
 import { workspaceIdCache } from '../utils/cache';
 import { TrashRepository } from '../repositories/TrashRepository';
@@ -107,7 +107,8 @@ function checkPermission(kind: ItemKind, minRole: UserRole, getId?: (req: AuthRe
       if (req.user?.isSuperAdmin) { (req as any).collectionRole = 'owner'; return next(); }
 
       const wsRole = await getUserWorkspaceRole(String(req.user!._id), workspaceId);
-      if (!wsRole) return res.status(403).json({ message: 'Access denied: not a workspace member' });
+      // A non-member gets the same "not found" as for an id that does not exist (no existence oracle).
+      if (!wsRole) return res.status(404).json({ message: 'Item not found' });
       const effective = effectiveRole(String(req.user!._id), wsRole, collection);
       if (!effective) return res.status(404).json({ message: 'Item not found' });
       (req as any).collectionRole = effective;
@@ -218,7 +219,7 @@ router.post('/workspaces/:workspaceId/collections', validate(schemas.createColle
   const { name, description, variables, preRequestScript, testScript, copyAccessFrom } = req.body;
   if (!name) return res.status(400).json({ message: 'name required' });
   // R4-DUP-ACCESS: a duplicate keeps who can open the original, so its content reaches no one new.
-  let copied: { access?: 'everyone' | 'listed'; roles?: AccessEntry[]; environmentIds?: string[] } = {};
+  let copied: { roles?: AccessEntry[]; environmentIds?: string[] } = {};
   if (copyAccessFrom) {
     const from = await accessRow(String(copyAccessFrom));
     if (!from || String(from.workspaceId) !== String(req.params.workspaceId) || !(await roleOnCollection(req.user, from))) {
@@ -226,7 +227,7 @@ router.post('/workspaces/:workspaceId/collections', validate(schemas.createColle
     }
     const me = String(req.user!._id);
     // The person duplicating it fills the copy, so they edit it.
-    copied = { access: isListed(from) ? 'listed' : 'everyone', roles: peopleOf(from).map((e) => (e.userId === me ? { ...e, role: 'editor' as const } : e)) };
+    copied = { roles: peopleOf(from).map((e) => (e.userId === me ? { ...e, role: 'editor' as const } : e)) };
     // The same people open it, so it keeps the same environments (collection-environment-spec: Duplicate keeps the links).
     copied.environmentIds = (await CollectionRepository.findById(String(copyAccessFrom)))?.environmentIds ?? [];
   }
@@ -363,7 +364,7 @@ router.delete('/collections/:id', checkPermission('collection', 'editor'), async
   const room = await roomOf(req);
   const envsAfter = await trackLimitedEnvironments(String((req as any).resolvedWorkspaceId));
   // Folders, requests, share links and fork bookkeeping go with it.
-  const detachedForks = (await TrashRepository.moveToTrash('collection', req.params.id, String(req.user!._id)))?.detached ?? [];
+  const detachedForks = (await TrashRepository.moveToTrash(req.params.id, String(req.user!._id)))?.detached ?? [];
   workspaceIdCache.delete(`collection:${req.params.id}`);
   // Its forks are kept as regular collections (FORK-DETACH); tell their owners.
   if (detachedForks.length) await (await import('./forks')).announceForksDetached(detachedForks, 'source-deleted');
@@ -477,9 +478,9 @@ async function updateFolder(req: AuthRequest, res: Response) {
 
 router.delete('/folders/:id', checkPermission('folder', 'editor'), async (req: AuthRequest, res: Response) => {
   const folder = await FolderRepository.findById(req.params.id);
-  // The whole subtree: nested folders and the requests inside any of them.
+  // The whole subtree: nested folders and the requests inside any of them, deleted for good (BIN-COLLECTIONS-ONLY).
   // Deleting one level used to orphan everything below it.
-  const removed = (await TrashRepository.moveToTrash('folder', req.params.id, String(req.user!._id)))?.folderIds ?? [];
+  const removed = await TrashRepository.deleteForGood('folder', req.params.id);
   for (const id of removed) workspaceIdCache.delete(`folder:${id}`);
   logAudit(String(req.user!._id), 'folder.delete', { targetType: 'Workspace', targetId: String((req as any).resolvedWorkspaceId), details: { folderId: req.params.id, name: folder?.name } });
   (await roomOf(req)).emit('folder:deleted', req.params.id);
@@ -804,6 +805,7 @@ router.post('/schemas/:id/refresh/preview', validate(schemas.refreshPreviewSchem
     const kept = keepValuesDetail(currentBody, np.body);
     return { ...r, currentBody, generatedBody: np.body, keptBody: kept.xml, valuesLost: kept.lost, valuesDropped: kept.dropped };
   }));
+  linkedAdded(diff.operations, reviewed);
   const counts = { changed: 0, added: 0, removed: 0, same: 0 };
   for (const o of diff.operations) counts[o.status]++;
   const entry = cachePreview({ schemaId: stored.id, userId, baseSha256: stored.sha256, plan, sourceUrl: plan.sourceUrl, sourceKind: sourceKind ?? (sourceUrl ? 'url' : 'file') });
@@ -829,8 +831,8 @@ router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), 
   const { previewId, baseSha256 } = req.body;
   const decisions: Record<string, 'overwrite' | 'keep' | 'new' | 'delete'> = req.body.decisions ?? {};
   const skipCreate: string[] = req.body.skipCreate ?? [];
-  // Owner decisions: removed operations are deleted by default; Overwrite keeps the user's values.
-  const opts = { keepValues: true, keepHeaders: true, createNew: true, endpoints: true, removed: 'delete' as 'delete' | 'mark' | 'obsolete', backup: true, ...(req.body.options ?? {}) };
+  // Owner decisions: removed operations are kept and marked unless the caller picks Delete (2026-12-14, like the dialog); Overwrite keeps the user's values.
+  const opts = { keepValues: true, keepHeaders: true, createNew: true, endpoints: true, removed: 'mark' as 'delete' | 'mark' | 'obsolete', backup: true, ...(req.body.options ?? {}) };
   const preview = takePreview(previewId, req.params.id, String(req.user!._id));
   if (!preview) return res.status(409).json({ code: 'PREVIEW_EXPIRED', message: 'This review expired or was already applied. Check for changes again.' });
   const stored = await ApiSchemaRepository.findById(req.params.id);
@@ -974,6 +976,7 @@ router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), 
           out.updated.push(await RequestRepository.update(cur._id, { url, settings: settings(patch) }, { transaction: t, origin, baseVersion: cur.version ?? 0 }));
         }
       }
+      linkedAdded(diff.operations, reviewed);
       if (opts.createNew) {
         for (const op of diff.operations) {
           if (op.status !== 'added' || skipCreate.includes(op.key)) continue;
@@ -1285,7 +1288,11 @@ router.put('/requests/:id', validate(schemas.updateRequestSchema), checkPermissi
     const base = { requestId: request._id, requestName: request.name, collectionId: request.collectionId };
     const renamed = patch.name !== undefined && patch.name !== current.name;
     if (renamed) auditChange(req, wsId, 'request.rename', { ...base, from: current.name, to: request.name });
-    if (collectionChanged || folderChanged) auditChange(req, wsId, 'request.move', { ...base, fromCollectionId: current.collectionId, folderId: request.folderId ?? null });
+    if (collectionChanged || folderChanged) {
+      // R6-ACTIVITY-WORDING: where it went (the folder, else the collection), so the feed can say "moved request “X” to “Y”".
+      const dest = request.folderId ? await FolderRepository.findById(request.folderId).catch(() => null) : await CollectionRepository.findById(request.collectionId).catch(() => null);
+      auditChange(req, wsId, 'request.move', { ...base, fromCollectionId: current.collectionId, folderId: request.folderId ?? null, ...(dest?.name ? { toName: dest.name } : {}) });
+    }
     // Only the fields whose value actually differs from the stored row (names only, never values).
     const sameValue = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
     const fields = Object.keys(patch).filter(k => !['order', 'collectionId', 'folderId', 'updatedBy'].includes(k) && !(k === 'name' && renamed) && !sameValue(patch[k], (current as any)[k]));
@@ -1306,7 +1313,7 @@ router.put('/requests/:id', validate(schemas.updateRequestSchema), checkPermissi
 
 router.delete('/requests/:id', checkPermission('request', 'editor'), async (req: AuthRequest, res: Response) => {
   const request = await RequestRepository.findById(req.params.id);
-  await TrashRepository.moveToTrash('request', req.params.id, String(req.user!._id));
+  await TrashRepository.deleteForGood('request', req.params.id);
   workspaceIdCache.delete(`request:${req.params.id}`);
   auditChange(req, (req as any).resolvedWorkspaceId, 'request.delete', { requestId: req.params.id, requestName: request?.name, collectionId: request?.collectionId });
   (await roomOf(req)).emit('request:deleted', req.params.id);
@@ -1373,7 +1380,7 @@ async function accessView(req: AuthRequest, collectionId: string) {
   const links = await SqlSharedLink.findAll({ where: { collectionId }, attributes: ['expiresAt'], raw: true }) as any[];
   return {
     collectionId, name: c.name, workspaceId: c.workspaceId, workspaceName: ws?.name ?? '',
-    access: isListed(c) ? 'listed' : 'everyone',
+    access: 'everyone',
     canManage,
     owners: members.filter((m) => m.role === 'owner').map((m) => person(String(m.userId))),
     people,
@@ -1398,12 +1405,12 @@ const requireCollectionOwner = async (req: AuthRequest, res: Response, next: Nex
  * Saves the new access of a collection, then tells each member whose access changed (removed / view / edit / shared),
  * refreshes the collection for the people who can still open it, and writes `collection.access_change` to the log.
  */
-async function saveAccess(req: AuthRequest, before: AccessCollection, patch: { access?: 'everyone' | 'listed'; roles?: AccessEntry[] }, details: Record<string, unknown>) {
+async function saveAccess(req: AuthRequest, before: AccessCollection, patch: { roles?: AccessEntry[] }, details: Record<string, unknown>) {
   const id = String(before._id ?? before.id);
   const wsId = before.workspaceId;
   const { SqlCollection } = await import('../db/sql-models');
   const envsAfter = await trackLimitedEnvironments(String(wsId));
-  await SqlCollection.update({ ...(patch.access ? { access: patch.access } : {}), ...(patch.roles ? { roles: JSON.stringify(patch.roles) } : {}) }, { where: { id } });
+  await SqlCollection.update({ ...(patch.roles ? { roles: JSON.stringify(patch.roles) } : {}) }, { where: { id } });
   const after = (await accessRow(id))!;
   const [was, now] = await Promise.all([memberAccess(wsId, before), memberAccess(wsId, after)]);
   const by = req.user!.name || req.user!.email || 'A workspace owner';
@@ -1418,25 +1425,14 @@ async function saveAccess(req: AuthRequest, before: AccessCollection, patch: { a
   await envsAfter({ reason: 'access', collectionId: id });
   logAudit(String(req.user!._id), 'collection.access_change', {
     targetType: 'Workspace', targetId: String(wsId),
-    details: { collectionId: id, name: after.name, ...(patch.access && patch.access !== (isListed(before) ? 'listed' : 'everyone') ? { access: { from: isListed(before) ? 'listed' : 'everyone', to: patch.access } } : {}), ...details },
+    details: { collectionId: id, name: after.name, ...details },
   }).catch(() => {});  // A fork owned by someone who can no longer open this collection stops syncing from it (like leaving the workspace).
   await (await import('./forks')).detachForksWithoutSourceAccess(String(wsId)).catch(() => {});
 }
 
 router.put('/collections/:id/access', validate(schemas.updateCollectionAccessSchema), checkPermission('collection', 'viewer'), requireCollectionOwner, async (req: AuthRequest, res: Response) => {
-  const before = (req as any).accessCollection as AccessCollection;
-  const access = req.body.access as 'everyone' | 'listed';
-  const list = peopleOf(before);
-  const members = new Map(((await WorkspaceRepository.findById(before.workspaceId))?.members ?? []).map((m) => [String(m.userId), m.role]));
-  // The members ticked in the restrict confirmation keep their access: they join the list with it.
-  const kept: string[] = [];
-  for (const k of (req.body.keep ?? []) as Array<{ userId: string; role: 'viewer' | 'editor' }>) {
-    const wsRole = members.get(k.userId);
-    if (!wsRole || wsRole === 'owner' || list.some((e) => e.userId === k.userId)) continue;
-    list.push({ userId: k.userId, role: k.role });
-    kept.push(k.userId);
-  }
-  await saveAccess(req, before, { access, ...(kept.length ? { roles: list } : {}) }, kept.length ? { kept } : {});
+  // Owner decision 2026-12-14: a collection cannot be hidden; a grant only raises a person's access.
+  if (req.body.access !== 'everyone') return res.status(400).json({ message: 'A collection cannot be limited to a list any more. Everyone in the workspace can open it; give people more access instead.' });
   return res.json(await accessView(req, req.params.id));
 });
 
@@ -1457,6 +1453,10 @@ router.put('/collections/:id/access/people', validate(schemas.updateCollectionPe
     const member = ws.members.find((m) => String(m.userId) === userId);
     if (!member) return res.status(404).json({ message: 'Not a member of this workspace' });
     if (member.role === 'owner') return res.status(400).json({ code: 'OWNER', message: 'A workspace owner always has access.' });
+    // A grant only raises (owner decision 2026-12-14): an editor already edits, a viewer already views.
+    if (role !== null && (member.role === 'editor' || (member.role === 'viewer' && role === 'viewer'))) {
+      return res.status(400).json({ code: 'NO_RAISE', message: member.role === 'editor' ? 'Editors can already edit every collection.' : 'Viewers can already view every collection. Give them Can edit to raise their access.' });
+    }
     const at = list.findIndex((e) => e.userId === userId);
     const from = at >= 0 ? list[at].role : null;
     if (role === null) { if (at >= 0) list.splice(at, 1); } else if (at >= 0) list[at] = { userId, role }; else list.push({ userId, role });

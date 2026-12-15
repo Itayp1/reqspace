@@ -58,7 +58,7 @@ export class SqlCollection extends Model {
   declare preRequestScript: string;
   declare testScript: string;
   declare roles: string; // JSON: the people list [{ userId | email, role: 'viewer' | 'editor' }]
-  declare access: string; // 'everyone' | 'listed' (docs/plans/collection-access-spec.md)
+  declare access: string; // always 'everyone' ('listed' was removed 2026-12-14; docs/plans/collection-access-spec.md)
   declare environmentIds: string | null; // JSON: attached environment ids, default first (collection-environment-spec)
   declare order: number;
   declare createdBy: string;

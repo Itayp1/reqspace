@@ -1,6 +1,6 @@
 // Must stay the first import: it takes the network away before any library (axios) captures fetch at load.
 import './lockdown';
-import { assert, expect } from 'chai';
+import { assert, expect, config as chaiConfig } from 'chai';
 import _ from 'lodash';
 import { v4 as uuidv4 } from 'uuid';
 import CryptoJS from 'crypto-js';
@@ -11,6 +11,8 @@ import { expressRequest, expressResponse } from './expressApi';
 import { netApi } from './netApi';
 import { expandVariables, SCOPE_ORDER } from '../utils/dynamicVars';
 import { xml2Json, xpath } from '../utils/xml';
+// R6-BLOCKED-ROW-CUT: a failed pm.expect names the whole value (chai cuts it at 40 characters by default).
+chaiConfig.truncateThreshold = 0;
 
 const MAX_LOG_LEN = 10000;
 const MAX_CONSOLE_LINES = 1000;
@@ -89,7 +91,7 @@ self.onmessage = async (e) => {
   }
 
   if (data.type === 'run') {
-    const { script, request, response, variables } = data;
+    const { script, request, response, variables, info } = data;
     
     let testResults: Array<{ name: string; passed: boolean; error?: string }> = [];
     let variableWrites: Array<{ scope: string; action: string; key: string; value: any }> = [];
@@ -175,12 +177,20 @@ self.onmessage = async (e) => {
     test.skip = () => { testIndex++; return pm; };
     test.index = () => testIndex;
 
+    const setNextRequest = (requestNameOrId: string | null) => {
+      variableWrites.push({ scope: 'reqSpace', action: 'setNextRequest', key: 'nextRequest', value: requestNameOrId });
+    };
     const pm: any = {
       environment: makeScope('environment', envState),
       globals: makeScope('globals', globState),
       collectionVariables: makeScope('collection', collState),
       variables: makeScope('local', localState, chain),
       iterationData,
+      // Postman's pm.info: the request being run and where the run is.
+      info: { requestName: request?.name ?? '', requestId: request?.id ?? '', iteration: info?.iteration ?? 0, iterationCount: info?.iterationCount ?? 1, eventName: info?.eventName ?? (response ? 'test' : 'prerequest') },
+      execution: { setNextRequest: (requestNameOrId: string | null) => setNextRequest(requestNameOrId) },
+      // No cookie jar in the sandbox: every method says so instead of failing with "undefined".
+      cookies: Object.fromEntries(['get', 'set', 'has', 'unset', 'clear', 'jar', 'toObject'].map((m) => [m, () => { throw new Error('pm.cookies is not supported in reqSpace yet'); }])),
       request: pmRequest,
       response: pmResponse,
       test,
@@ -224,9 +234,7 @@ self.onmessage = async (e) => {
       axios: net.axios,
       fetch: net.fetch,
       reqSpace: {
-        setNextRequest: (requestNameOrId: string | null) => {
-          variableWrites.push({ scope: 'reqSpace', action: 'setNextRequest', key: 'nextRequest', value: requestNameOrId });
-        }
+        setNextRequest
       },
       req: {
         headers: {

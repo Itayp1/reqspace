@@ -220,8 +220,9 @@ async function findLiveLink(shortId: string) {
   return { link, collection };
 }
 
-// A leaked link scraped from many addresses is throttled per link on top of the per-IP limit.
-const shareLinkLimiter = rateLimit({ name: 'share-link', windowMs: 15 * 60 * 1000, max: 600, message: 'Too many requests for this link', keyBy: (req) => 'link:' + String(req.params.shortId) });
+// Throttled per link and per client IP on top of the per-IP limit: one visitor's wrong codes or refreshes must not use up
+// the budget of everyone else who opens the same link (R6-CODE-LIMITER).
+const shareLinkLimiter = rateLimit({ name: 'share-link', windowMs: 15 * 60 * 1000, max: 600, message: 'Too many requests for this link', keyBy: (req) => 'link:' + String(req.params.shortId) + ':ip:' + (req.ip ?? 'unknown') });
 
 // accessCount / lastAccessedAt: at most one write per link per minute per process, so a popular link
 // does not turn every GET into a database write.
@@ -610,7 +611,11 @@ async function shareManager(req: AuthRequest, res: Response, collection: SqlColl
   const workspaceRole = await getUserWorkspaceRole(String(req.user!._id), String(collection.workspaceId));
   const role = effectiveRole(String(req.user!._id), workspaceRole, collection as any);
   if (!role) { res.status(404).json({ message: 'Collection not found' }); return { ok: false }; }
-  if (!atLeast(role, 'editor') || workspaceRole === 'limited') {
+  if (!atLeast(role, 'editor')) {
+    res.status(403).json({ message: `You can only view “${collection.name}”, so you can't share it.` });
+    return { ok: false };
+  }
+  if (workspaceRole === 'limited') {
     res.status(403).json({ message: 'Editor role required in this workspace to share a collection' });
     return { ok: false };
   }
@@ -727,7 +732,7 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
   logAudit(userId, 'share.create', {
     targetType: 'Workspace', targetId: String(collection.workspaceId), ip: req.ip,
     details: {
-      linkId: link.id, collectionId: String(collection.id), expiresAt, label: label || null, envMode: mode,
+      linkId: link.id, collectionId: String(collection.id), collectionName: collection.name, expiresAt, label: label || null, envMode: mode,
       environmentName: env?.name ?? null, keys: stored.map(v => v.key),
       keysWithValue: stored.filter(v => v.value).map(v => v.key), secretKeysWithValue, accessCode: !!accessCode,
       servers: servers?.items.map(x => x.name) ?? [],

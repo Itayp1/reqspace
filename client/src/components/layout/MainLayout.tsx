@@ -20,6 +20,15 @@ export default function MainLayout() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('sidebarCollapsed') === '1');
   const [width, setWidth] = useState(() => Number(localStorage.getItem('sidebarWidth')) || 256);
+  // Tablet widths (768 to 999 px): the sidebar is an overlay, like on a phone. 1000 px and up keeps the inline sidebar.
+  const [narrow, setNarrow] = useState(() => window.matchMedia?.('(min-width: 768px) and (max-width: 999px)').matches ?? false);
+  useEffect(() => {
+    const mq = window.matchMedia?.('(min-width: 768px) and (max-width: 999px)');
+    if (!mq) return;
+    const onChange = () => setNarrow(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   // Mobile drawer: picking a request must reveal the editor, so close the drawer when the active tab changes.
   const activeTabId = useRequestStore(s => s.activeTabId);
@@ -52,11 +61,11 @@ export default function MainLayout() {
   };
 
   return (
-    <div className="flex flex-col md:flex-row h-screen bg-background text-text overflow-hidden relative">
+    <div data-testid="app" className={`flex flex-col md:flex-row h-screen bg-background text-text overflow-hidden relative ${narrow ? 'narrow' : ''} ${narrow && isSidebarOpen ? 'drawer' : ''}`}>
       {/* Overlay */}
       {isSidebarOpen && (
         <div 
-          className="md:hidden fixed inset-0 bg-black/50 z-30" 
+          className="min-[1000px]:hidden fixed inset-0 bg-black/50 z-30" 
           onClick={() => setIsSidebarOpen(false)}
           aria-hidden="true"
         />
@@ -65,26 +74,28 @@ export default function MainLayout() {
       {/* Sidebar with mobile overlay */}
       <div
         id="sidebar-nav"
+        data-testid="sidebar"
         style={{ '--sw': `${width}px` } as CSSProperties}
         className={`
-          fixed md:relative top-0 bottom-0 left-0 z-40 transform transition-transform duration-300 ease-in-out md:transform-none bg-surface flex shrink-0 w-[min(88vw,360px)] md:w-[var(--sw)]
-          ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}
-          ${collapsed ? 'md:hidden' : ''}
+          fixed min-[1000px]:relative top-0 bottom-0 left-0 z-40 transform transition-transform duration-300 ease-in-out min-[1000px]:transform-none bg-surface flex shrink-0 w-[min(88vw,360px)] min-[1000px]:w-[var(--sw)]
+          ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full min-[1000px]:translate-x-0'}
+          ${collapsed ? 'min-[1000px]:hidden' : ''}
         `}
-        inert={!isSidebarOpen && window.matchMedia?.('(max-width: 767px)').matches ? true : undefined}
+        inert={!isSidebarOpen && window.matchMedia?.('(max-width: 999px)').matches ? true : undefined}
       >
-        <Sidebar onCollapse={() => setCollapsed(true)} />
+        {/* Below 1000 px the sidebar is an overlay, so Collapse closes it instead of collapsing it. */}
+        <Sidebar onCollapse={() => (window.matchMedia?.('(max-width: 999px)').matches ? setIsSidebarOpen(false) : setCollapsed(true))} />
         <div
           role="separator"
           aria-orientation="vertical"
           aria-label="Resize sidebar"
           data-testid="sidebar-resize"
           onMouseDown={startResize}
-          className="hidden md:block absolute top-0 bottom-0 -right-1 w-2 cursor-col-resize hover:bg-primary/40 z-10"
+          className="hidden min-[1000px]:block absolute top-0 bottom-0 -right-1 w-2 cursor-col-resize hover:bg-primary/40 z-10"
         />
       </div>
       {collapsed && (
-        <div className="hidden md:flex shrink-0 w-8 bg-surface border-r border-border items-start justify-center pt-4">
+        <div className="hidden min-[1000px]:flex shrink-0 w-8 bg-surface border-r border-border items-start justify-center pt-4">
           <button
             data-testid="sidebar-expand"
             onClick={() => setCollapsed(false)}
@@ -98,7 +109,7 @@ export default function MainLayout() {
       )}
 
       {/* Main Content Area */}
-      <main id="main-content" inert={isSidebarOpen && window.matchMedia?.('(max-width: 767px)').matches ? true : undefined} className="flex-1 flex flex-col min-w-0 h-full relative z-0" tabIndex={-1}>
+      <main id="main-content" inert={isSidebarOpen && window.matchMedia?.('(max-width: 999px)').matches ? true : undefined} className="flex-1 flex flex-col min-w-0 h-full relative z-0" tabIndex={-1}>
         <TopBar onMenu={() => setIsSidebarOpen(o => !o)} menuOpen={isSidebarOpen} />
         <GuestNotice />
         <LocalWorkBar />
@@ -129,11 +140,14 @@ export default function MainLayout() {
           >
             <Terminal size={11} aria-hidden="true" />
             <span>Console</span>
-            {logs.length > 0 && (
-              <span className="bg-border px-1 rounded text-2xs text-text" aria-label={`${logs.length} log entries`}>
-                {logs.length}
-              </span>
-            )}
+            {(() => {
+              const errors = logs.filter((l) => l.type === 'error').length;
+              return (
+                <span data-testid="console-count" title="Errors from requests and scripts in this session" className={`px-1 rounded text-2xs ${errors ? 'bg-danger-subtle text-danger' : 'text-text-muted'}`}>
+                  {errors ? `${errors} error${errors === 1 ? '' : 's'}` : 'No errors'}
+                </span>
+              );
+            })()}
           </button>
           <div className="flex items-center gap-3 text-text-muted" aria-label="Connection status">
             <span>Online</span>

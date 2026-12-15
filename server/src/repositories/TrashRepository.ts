@@ -11,8 +11,7 @@ import { CascadeRepository, type DetachedFork } from './CascadeRepository';
 export const TRASH_KEEP = 100;
 const CHUNK = 200;
 
-export type TrashType = 'collection' | 'folder' | 'request';
-type Kind = TrashType | 'snapshot' | 'apiSchema';
+type Kind = 'collection' | 'folder' | 'request' | 'snapshot' | 'apiSchema';
 type Row = Record<string, any>;
 
 /** In restore (insert) order: parents before children. */
@@ -41,47 +40,23 @@ const inTransaction = <T>(run: (t: Transaction) => Promise<T>) =>
   getSequelize().transaction({ type: Transaction.TYPES.IMMEDIATE }, run);
 
 export const TrashRepository = {
-  /** Copies what the deletion removes into the recycle bin, then removes it. Null when the item is already gone. */
-  moveToTrash(type: TrashType, id: string, userId: string): Promise<{ folderIds: string[]; detached: DetachedFork[] } | null> {
+  /** Copies a deleted collection, with everything in it, into the recycle bin, then removes it. Null when it is already gone. */
+  moveToTrash(id: string, userId: string): Promise<{ detached: DetachedFork[] } | null> {
     return inTransaction(async (t) => {
-      const [item] = await rows(MODELS.find(([k]) => k === type)![1], { id }, t);
-      if (!item) return null;
-      const collectionId: string = type === 'collection' ? item.id : item.collectionId;
-      const [collection] = await rows(SqlCollection, { id: collectionId }, t);
+      const [collection] = await rows(SqlCollection, { id }, t);
       if (!collection) return null;
+      const collectionId: string = collection.id;
 
-      const found: Partial<Record<Kind, Row[]>> = {};
-      let folderIds: string[] = [];
-      if (type === 'collection') {
-        found.collection = [item];
-        found.apiSchema = await rows(SqlApiSchema, { collectionId }, t);
-        found.folder = await rows(SqlFolder, { collectionId }, t);
-        found.request = await rows(SqlRequest, { collectionId }, t);
-        found.snapshot = await rows(SqlRequestSnapshot, { collectionId }, t);
-        folderIds = found.folder.map((f) => f.id);
-      } else {
-        if (type === 'folder') {
-          folderIds = await CascadeRepository.folderSubtreeIds(id, t);
-          found.folder = await rows(SqlFolder, { id: { [Op.in]: folderIds } }, t);
-          found.request = await rows(SqlRequest, { folderId: { [Op.in]: folderIds } }, t);
-        } else {
-          found.request = [item];
-        }
-        found.snapshot = await rows(SqlRequestSnapshot, { requestId: { [Op.in]: found.request.map((r) => r.id) } }, t);
-      }
-
-      // "Collection / Folder / Subfolder": where the item was.
-      const path: string[] = [];
-      if (type !== 'collection') {
-        const folders = new Map((await rows(SqlFolder, { collectionId }, t)).map((f) => [f.id, f]));
-        for (let f = folders.get(type === 'folder' ? item.parentFolderId : item.folderId); f && path.length < 50; f = folders.get(f.parentFolderId)) path.unshift(f.name);
-        path.unshift(collection.name);
-      }
+      const found: Partial<Record<Kind, Row[]>> = { collection: [collection] };
+      found.apiSchema = await rows(SqlApiSchema, { collectionId }, t);
+      found.folder = await rows(SqlFolder, { collectionId }, t);
+      found.request = await rows(SqlRequest, { collectionId }, t);
+      found.snapshot = await rows(SqlRequestSnapshot, { collectionId }, t);
 
       const entryId = uuidv4();
       await SqlTrashEntry.create({
-        id: entryId, workspaceId: collection.workspaceId, itemType: type, itemId: id, name: item.name, collectionId,
-        location: path.join(' / '), requestCount: found.request!.length, deletedBy: userId, deletedAt: new Date(),
+        id: entryId, workspaceId: collection.workspaceId, itemType: 'collection', itemId: id, name: collection.name, collectionId,
+        location: '', requestCount: found.request!.length, deletedBy: userId, deletedAt: new Date(),
       }, { transaction: t });
 
       // The bin takes over the file references, so the file cleanup keeps the files.
@@ -96,13 +71,7 @@ export const TrashRepository = {
       const items = MODELS.flatMap(([kind]) => (found[kind] ?? []).map((row) => ({ entryId, kind, payload: JSON.stringify({ row, files: files.get(row.id) }) })));
       for (let i = 0; i < items.length; i += CHUNK) await SqlTrashItem.bulkCreate(items.slice(i, i + CHUNK), { transaction: t });
 
-      let detached: DetachedFork[] = [];
-      if (type === 'collection') detached = await CascadeRepository.deleteCollectionTree(id, t);
-      else if (type === 'folder') await CascadeRepository.deleteFolderTree(id, t);
-      else {
-        await SqlRequestSnapshot.destroy({ where: { requestId: id }, transaction: t });
-        await SqlRequest.destroy({ where: { id }, transaction: t });
-      }
+      const detached = await CascadeRepository.deleteCollectionTree(id, t);
 
       const old = await SqlTrashEntry.findAll({
         where: { workspaceId: collection.workspaceId }, attributes: ['id'], order: [['deletedAt', 'DESC'], ['id', 'DESC']],
@@ -110,20 +79,39 @@ export const TrashRepository = {
       }) as unknown as Array<{ id: string }>;
       await drop(old.map((e) => e.id), t);
 
-      return { folderIds, detached };
+      return { detached };
     });
   },
 
-  /** The workspace's recycle bin, newest first. */
+  /** A folder or request is deleted for good: no bin entry, and its attached files are released. Returns the removed folder ids. */
+  deleteForGood(type: 'folder' | 'request', id: string): Promise<string[]> {
+    return inTransaction(async (t) => {
+      const folderIds = type === 'folder' ? await CascadeRepository.folderSubtreeIds(id, t) : [];
+      if (type === 'folder' && !folderIds.length) return [];
+      // The whole subtree of a folder: nested folders and the requests inside any of them.
+      const requestIds = (await rows(SqlRequest, type === 'folder' ? { folderId: { [Op.in]: folderIds } } : { id }, t)).map((r) => r.id);
+      const snapshotIds = requestIds.length ? (await rows(SqlRequestSnapshot, { requestId: { [Op.in]: requestIds } }, t)).map((s) => s.id) : [];
+      const owners = [...requestIds, ...snapshotIds];
+      if (owners.length) await SqlFileRef.destroy({ where: { ownerType: { [Op.in]: ['request', 'snapshot'] }, ownerId: { [Op.in]: owners } }, transaction: t });
+      if (requestIds.length) {
+        await SqlRequestSnapshot.destroy({ where: { requestId: { [Op.in]: requestIds } }, transaction: t });
+        await SqlRequest.destroy({ where: { id: { [Op.in]: requestIds } }, transaction: t });
+      }
+      if (folderIds.length) await SqlFolder.destroy({ where: { id: { [Op.in]: folderIds } }, transaction: t });
+      return folderIds;
+    });
+  },
+
+  /** The workspace's recycle bin (deleted collections only), newest first. */
   async list(workspaceId: string): Promise<Row[]> {
-    const entries = await SqlTrashEntry.findAll({ where: { workspaceId }, order: [['deletedAt', 'DESC'], ['id', 'DESC']], limit: TRASH_KEEP, raw: true }) as unknown as Row[];
+    const entries = await SqlTrashEntry.findAll({ where: { workspaceId, itemType: 'collection' }, order: [['deletedAt', 'DESC'], ['id', 'DESC']], limit: TRASH_KEEP, raw: true }) as unknown as Row[];
     const users = await SqlUser.findAll({ where: { id: [...new Set(entries.map((e) => e.deletedBy))] }, attributes: ['id', 'name'], raw: true }) as unknown as Row[];
     const names = new Map(users.map((u) => [u.id, u.name]));
     return entries.map(({ id, ...e }) => ({ _id: id, ...e, deletedByName: names.get(e.deletedBy) ?? 'Unknown user' }));
   },
 
   async find(workspaceId: string, entryId: string): Promise<Row | null> {
-    return await SqlTrashEntry.findOne({ where: { id: entryId, workspaceId }, raw: true }) as unknown as Row | null;
+    return await SqlTrashEntry.findOne({ where: { id: entryId, workspaceId, itemType: 'collection' }, raw: true }) as unknown as Row | null;
   },
 
   /** The access columns (collection-access-spec) of a deleted collection, as they were when it was removed. */
@@ -140,30 +128,18 @@ export const TrashRepository = {
     return item ? JSON.parse(JSON.parse(item.payload).row.roles || '[]') : [];
   },
 
-  /** Puts an entry back with its original ids. A parent folder that no longer exists means the collection root. */
-  restore(workspaceId: string, entryId: string): Promise<{ itemType: TrashType; collectionId: string }> {
+  /** Puts a deleted collection back with its original ids, folders and requests. */
+  restore(workspaceId: string, entryId: string): Promise<{ itemType: 'collection'; collectionId: string }> {
     return inTransaction(async (t) => {
-      const [entry] = await rows(SqlTrashEntry, { id: entryId, workspaceId }, t);
+      const [entry] = await rows(SqlTrashEntry, { id: entryId, workspaceId, itemType: 'collection' }, t);
       // Deleting the header first claims it: a second restore of the same entry finds nothing.
       if (!entry || !(await SqlTrashEntry.destroy({ where: { id: entryId }, transaction: t }))) throw new TrashError('This item is no longer in the recycle bin', 404);
-
-      const [collection] = await rows(SqlCollection, { id: entry.collectionId }, t);
-      if (entry.itemType !== 'collection' && collection?.workspaceId !== workspaceId) {
-        const name = entry.location.split(' / ')[0];
-        throw new TrashError(`Restore the collection "${name}" first`, 409);
-      }
 
       const saved: Partial<Record<Kind, Array<{ row: Row; files?: string[] }>>> = {};
       for (const i of await SqlTrashItem.findAll({ where: { entryId }, order: [['id', 'ASC']], raw: true, transaction: t }) as unknown as Row[]) {
         (saved[i.kind as Kind] ??= []).push(JSON.parse(i.payload));
       }
 
-      const folders = new Set<string>([
-        ...(await rows(SqlFolder, { collectionId: entry.collectionId }, t)).map((f) => f.id),
-        ...(saved.folder ?? []).map((f) => f.row.id),
-      ]);
-      for (const { row } of saved.folder ?? []) if (row.parentFolderId && !folders.has(row.parentFolderId)) row.parentFolderId = null;
-      for (const { row } of saved.request ?? []) if (row.folderId && !folders.has(row.folderId)) row.folderId = null;
       // A person who left the workspace while the collection was in the bin leaves its list, also when they came back
       // since (joined after it was deleted); pending emails stay.
       for (const { row } of saved.collection ?? []) {
@@ -175,15 +151,10 @@ export const TrashRepository = {
         if (Array.isArray(list)) row.roles = JSON.stringify(list.filter((e: any) => !e?.userId || members.has(String(e.userId))));
       }
 
-      // R5-RESTORE-DUP-NAME: the restored item next to a same-named one gets "(restored)" (then "(restored 2)").
-      const top = saved[entry.itemType as Kind]?.find(({ row }) => row.id === entry.itemId)?.row;
+      // R5-RESTORE-DUP-NAME: a restored collection next to a same-named one gets "(restored)" (then "(restored 2)").
+      const top = saved.collection?.find(({ row }) => row.id === entry.itemId)?.row;
       if (top) {
-        const siblings = entry.itemType === 'collection'
-          ? await rows(SqlCollection, { workspaceId }, t)
-          : entry.itemType === 'folder'
-            ? await rows(SqlFolder, { collectionId: entry.collectionId, parentFolderId: top.parentFolderId ?? null }, t)
-            : await rows(SqlRequest, { collectionId: entry.collectionId, folderId: top.folderId ?? null }, t);
-        const taken = new Set(siblings.map((r) => String(r.name).trim().toLowerCase()));
+        const taken = new Set((await rows(SqlCollection, { workspaceId }, t)).map((r) => String(r.name).trim().toLowerCase()));
         if (taken.has(String(top.name).trim().toLowerCase())) {
           const base = top.name;
           let n = 1;
@@ -207,7 +178,7 @@ export const TrashRepository = {
       }
 
       await drop([entryId], t);
-      return { itemType: entry.itemType, collectionId: entry.collectionId };
+      return { itemType: 'collection', collectionId: entry.collectionId };
     });
   },
 

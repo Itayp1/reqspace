@@ -14,7 +14,7 @@ export interface ICollectionRecord {
   preRequestScript: string;
   testScript: string;
   roles: any[];
-  access: 'everyone' | 'listed';
+  access: 'everyone';
   /** Attached environments, default first (collection-environment-spec). */
   environmentIds: string[];
   order: number;
@@ -49,7 +49,7 @@ function sqlToRecord(c: SqlCollection): ICollectionRecord {
     preRequestScript: c.preRequestScript,
     testScript: c.testScript,
     roles: typeof c.roles === 'string' ? JSON.parse(c.roles) : (c.roles || []),
-    access: c.access === 'listed' ? 'listed' : 'everyone',
+    access: 'everyone',
     environmentIds: parseEnvironmentIds(c.environmentIds),
     order: c.order,
     createdBy: c.createdBy,
@@ -82,7 +82,7 @@ export const CollectionRepository = {
     preRequestScript?: string;
     testScript?: string;
     order?: number;
-    access?: 'everyone' | 'listed';
+    access?: 'everyone';
     roles?: unknown[];
     environmentIds?: string[];
   }, transaction?: Transaction): Promise<ICollectionRecord> {
@@ -113,13 +113,14 @@ export const CollectionRepository = {
     const where: any = { id };
     if (opts) {
       // A settings write: stamp who wrote it and bump the version in the same UPDATE; with a base version it is compare-and-set
-      // (the version the client edited, or a newer one written by this same user + session).
+      // (only the version the client edited).
       patch.updatedBy = opts.origin.userId;
       patch.updatedBySession = opts.origin.session;
       patch.version = getSequelize().literal('version + 1');
       if (opts.baseVersion !== undefined) {
-        const { Op } = await import('sequelize');
-        where[Op.or] = [{ version: opts.baseVersion }, ...(opts.origin.session ? [{ updatedBy: opts.origin.userId, updatedBySession: opts.origin.session }] : [])];
+        // Only the settings dialog sends a version, and it reopens on the newest one: another tab of the same browser is a
+        // conflict too (R6-SETTINGS-SAME-SESSION), unlike request saves.
+        where.version = opts.baseVersion;
       }
     }
     if (data.variables) patch.variables = JSON.stringify(data.variables);

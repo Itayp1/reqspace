@@ -1,11 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
-import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables, originOf, leadingVariable, hostVariableOf, onAddress, serverCoverage, withHostVariable, pickedServer, needsLiveConfirm, valuesToCreate, withBlanks } from './missingVariables';
+import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables, originOf, leadingVariable, hostVariableOf, onAddress, serverCoverage, withHostVariable, pickedServer, needsLiveConfirm, valuesToCreate, withBlanks, missingScopes, defaultMissingScope, missingUsedIn, allValuesTyped } from './missingVariables';
 import { summarizeView, diffSharedViews, changeCounts, planCopyUpdate, copyFields, rememberShareAccess, shareAccessToken } from './shareDrafts';
 import { useCollectionStore } from '../store/collectionStore';
 const useCollectionStoreCols = (collections: any[]) => useCollectionStore.setState({ collections });
 import { useEnvironmentStore } from '../store/environmentStore';
 import { useRequestStore } from '../store/requestStore';
 import { useAuthStore } from '../store/authStore';
+import { useToastStore } from '../store/toastStore';
 import { closeTabsOfGoneEnvironments, collectionsWithoutAttachRight, attachedEnvironments, collectionsOfEnvironment, missingIn, namesOr, scriptSetNames } from './collectionEnvironments';
 
 describe('findMissingVariables', () => {
@@ -337,6 +338,15 @@ describe('COLLECTION-ENV: environments attached to a collection', () => {
     expect(closed).toHaveBeenCalledWith('dev');
     useRequestStore.setState({ closeEnvironmentTab: orig });
   });
+  it('R6-DEMOTE-TOASTS: only environments whose tab was open are toasted, in one toast', () => {
+    useToastStore.setState({ toasts: [] });
+    useRequestStore.setState({ tabs: [{ tabId: 't1', tabType: 'environment', environmentId: 'a' }, { tabId: 't2', tabType: 'environment', environmentId: 'b' }, { tabId: 't3', tabType: 'environment', environmentId: 'c' }] as any });
+    useEnvironmentStore.setState({ environments: [env('keep', [])] });
+    closeTabsOfGoneEnvironments([env('a', []), env('b', []), env('c', []), env('d', []), env('keep', [])]);
+    const toasts = useToastStore.getState().toasts;
+    expect(toasts).toHaveLength(1);
+    expect(`${toasts[0].title} ${toasts[0].message}`).toBe('3 environment tabs were closed: a, b and c They are not attached to a collection shared with you.');
+  });
   it('R5-ENV-ATTACH-HINT: names the collections an editor may only view', () => {
     useAuthStore.setState({ user: { id: 'u' } as any, activeWorkspace: { _id: 'w', myRole: 'editor' } as any });
     const cols = [{ _id: 'a', name: 'A', myRole: 'viewer' }, { _id: 'b', name: 'B', myRole: 'editor' }, { _id: 'c', name: 'C', myRole: 'viewer', environmentIds: ['e1'] }] as any;
@@ -361,6 +371,13 @@ describe('[R5-SHARE-SNAPSHOT-WS][R5-SHARE-DUP-COPY] share copy targets', () => {
     expect(snapshotTarget([alice, mine], alice)).toBe(mine);
     expect(snapshotTarget([alice], alice)).toBe(alice);
   });
+  it('[R6-SNAPSHOT-TARGET] never picks another user\'s personal workspace', async () => {
+    const { snapshotTarget } = await import('./shareDrafts');
+    const alicePersonal = { _id: 'ap', name: 'Alice', isPersonal: true, ownerId: 'alice' };
+    const mine = { _id: 'p', name: 'Bob', isPersonal: true, ownerId: 'bob' };
+    expect(snapshotTarget([alicePersonal, mine], alicePersonal, 'bob')).toBe(mine);
+    expect(snapshotTarget([alicePersonal], alicePersonal, 'bob')).toBe(alicePersonal);
+  });
   it('finds a synced copy of the same link only', async () => {
     const { findSyncedCopy } = await import('./shareDrafts');
     const cols = [{ _id: '1', shareOrigin: { shortId: 'A' } }, { _id: '2' }];
@@ -377,6 +394,40 @@ describe('[R5-SHARE-SAVE-ACCOUNT] registrationOpen', () => {
   });
 });
 
+describe('[UX6-1] Missing variables dialog helpers', () => {
+  it('lists the scopes in dialog order: environment only when one is active, Personal always', () => {
+    expect(missingScopes({ hasEnvironment: true, hasCollection: true, canWrite: true }).map(o => o.value))
+      .toEqual(['environment', 'collection', 'global', 'profile']);
+    expect(missingScopes({ hasEnvironment: false, hasCollection: true, canWrite: true }).map(o => o.value))
+      .toEqual(['collection', 'global', 'profile']);
+  });
+
+  it('defaults to the active environment, then the collection, then Global, then Personal', () => {
+    expect(defaultMissingScope({ hasEnvironment: true, hasCollection: true, canWrite: true })).toBe('environment');
+    expect(defaultMissingScope({ hasEnvironment: false, hasCollection: true, canWrite: true })).toBe('collection');
+    expect(defaultMissingScope({ hasEnvironment: false, hasCollection: false, canWrite: true })).toBe('global');
+  });
+
+  it('a viewer can only save to Personal, so that is the default and the only enabled option', () => {
+    const opts = missingScopes({ hasEnvironment: true, hasCollection: true, canWrite: false });
+    expect(opts.filter(o => o.enabled).map(o => o.value)).toEqual(['profile']);
+    expect(defaultMissingScope({ hasEnvironment: true, hasCollection: true, canWrite: false })).toBe('profile');
+  });
+
+  it('names the first request that uses a variable and counts the others', () => {
+    expect(missingUsedIn(['Get order › URL'])).toBe('Get order');
+    expect(missingUsedIn(['Get order › URL', 'Get order › Headers', 'Get profile › URL'])).toBe('Get order and 1 more');
+    expect(missingUsedIn([])).toBe('');
+  });
+
+  it('the primary button is enabled only when every value is typed (spaces count as nothing)', () => {
+    expect(allValuesTyped(['apiKey'], { apiKey: 'abc' })).toBe(true);
+    expect(allValuesTyped(['apiKey'], { apiKey: '' })).toBe(false);
+    expect(allValuesTyped(['a', 'b'], { a: 'x' })).toBe(false);
+    expect(allValuesTyped(['a', 'b'], { a: 'x', b: '   ' })).toBe(false);
+  });
+});
+
 describe('[R5-SHARE-REVOKED-POLL] a revoked link is asked about once', () => {
   it('stops polling /version after a 404, even for another copy or a later load', async () => {
     const { checkCopy, useCopyStore } = await import('../components/share/ShareCopyBar');
@@ -389,5 +440,14 @@ describe('[R5-SHARE-REVOKED-POLL] a revoked link is asked about once', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(useCopyStore.getState().byId.c2?.status).toBe('off');
     vi.unstubAllGlobals();
+  });
+});
+
+describe('R6-ACTIVITY-WORDING', () => {
+  it('names where a request went, which environment was deleted and which collection a link shares', async () => {
+    const { activityText } = await import('./auditActions');
+    expect(activityText({ action: 'request.move', details: { requestName: 'X', toName: 'Folder A' } })).toEqual({ verb: 'moved request', name: 'X', extra: ' to “Folder A”' });
+    expect(activityText({ action: 'environment.delete', details: { name: 'Dev' } })).toMatchObject({ verb: 'deleted an environment', name: 'Dev' });
+    expect(activityText({ action: 'share.create', details: { collectionName: 'Pets' } }).extra).toBe(' for “Pets”');
   });
 });

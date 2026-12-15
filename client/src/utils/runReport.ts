@@ -65,6 +65,9 @@ export function capBody(body: unknown, cap = RUN_BODY_CAP): { text: string; trun
 export interface RunReport {
   collection: string;
   exportedAt: string;
+  /** The setup of the run the results come from (the runner keeps the last run's). */
+  environment?: string;
+  dataFile?: string;
   iterations: number;
   results: RunResult[];
 }
@@ -108,7 +111,12 @@ const arg = (s: string) => (/^[\w./=-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\
 /** The CI variable a secret comes from: `api-key` -> `$API_KEY`. */
 export const ciVariable = (key: string) => key.replace(/[^A-Za-z0-9_]+/g, '_').replace(/^(?=\d)/, '_').toUpperCase() || 'SECRET';
 
+/** The file the collection Export downloads (exportFiles.ts), which the commands below name. */
+export const collectionExportName = (name: string) => `${name.replace(/\s+/g, '_')}.reqSpace_collection.json`;
+
 export interface CliOptions {
+  /** The exported collection file the command runs (default collection.json). */
+  collectionFile?: string;
   environment?: boolean; globals?: boolean; dataFile?: string; iterations?: number; bail?: boolean;
   /** The environment file `-e` reads (default environment.json), e.g. `dev.postman_environment.json`. */
   environmentFile?: string;
@@ -123,7 +131,7 @@ export interface CliOptions {
 export function newmanCommand(o: CliOptions): string {
   const secret = (flag: string, key: string) => `${flag} ${arg(`${key}=`)}"$${ciVariable(key)}"`;
   return [
-    'npx newman run collection.json',
+    `npx newman run ${arg(o.collectionFile || 'collection.json')}`,
     o.environment && `-e ${arg(o.environmentFile || 'environment.json')}`,
     o.globals && '-g globals.json',
     o.dataFile && `-d ${arg(o.dataFile)}`,
@@ -184,9 +192,9 @@ export function newmanUntested(requests: CliRequest[], inherited = ''): string[]
 }
 
 /** The runner's "Run in CI" command for its current settings: the Docker image of `version` runs the exported files. */
-export function runnerCommand(version: string, o: { environment?: boolean; environmentFile?: string; globals?: boolean; dataFile?: string; iterations?: number; bail?: boolean }): string {
+export function runnerCommand(version: string, o: { collectionFile?: string; environment?: boolean; environmentFile?: string; globals?: boolean; dataFile?: string; iterations?: number; bail?: boolean }): string {
   return [
-    `docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work itayp/reqspace:${version} reqspace run collection.json`,
+    `docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work itayp/reqspace:${version} reqspace run ${arg(o.collectionFile || 'collection.json')}`,
     o.environment && `-e ${arg(o.environmentFile || 'environment.json')}`,
     o.globals && '-g globals.json',
     o.dataFile && `-d ${arg(o.dataFile)}`,
@@ -285,7 +293,7 @@ ul{margin:.3rem 0 0;padding-left:1.2rem}
 </head>
 <body>
 <h1>Run report: <bdi>${esc(report.collection)}</bdi></h1>
-<p>${esc(report.exportedAt)} · Iterations: ${esc(report.iterations)} · Total time: ${total} ms</p>
+<p>${esc(report.exportedAt)}${report.environment ? ` · Environment: ${esc(report.environment)}` : ''}${report.dataFile ? ` · Data file: ${esc(report.dataFile)}` : ''} · Iterations: ${esc(report.iterations)} · Total time: ${total} ms</p>
 <p class="chips"><span class="bad">${count('Failed')} failed</span><span class="ok">${count('Passed')} passed</span><span>${count('Not run')} not run</span></p>
 <table>
 <thead><tr><th>Request</th><th>Status</th><th>Time</th><th>Result</th></tr></thead>

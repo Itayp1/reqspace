@@ -48,11 +48,15 @@ test.describe('Global Settings', () => {
 
     await expect(followRedirects).toBeChecked();
     await expect(verifySsl).not.toBeChecked();
-    await expect(timeout).toHaveValue('0');
+    // Off by default: one warning line under the switch, and a timeout of 0 shows the "No timeout" placeholder.
+    await expect(page.getByTestId('ssl-warning')).toHaveText('Off: certificates are not checked. Use only for servers you trust.');
+    await expect(timeout).toHaveValue('');
+    await expect(timeout).toHaveAttribute('placeholder', 'No timeout');
 
     await followRedirects.uncheck();
     expect((await savePromise).status()).toBe(200);
     await verifySsl.check();
+    await expect(page.getByTestId('ssl-warning')).toHaveCount(0);
     // Saves are chained (one PUT after the other), so wait for the one that carries the timeout.
     const timeoutSaved = page.waitForResponse(
       (r) => r.url().includes('/auth/settings') && r.request().method() === 'PUT' && /"timeout":7500/.test(r.request().postData() || '')
@@ -138,8 +142,8 @@ test.describe('Global Settings', () => {
     await searchShortcut.fill('ctrl+j');
     await page.getByTestId('global-settings-close-btn').click();
     // [UI-F02] the search button tooltip follows the rebind; the help text has no raw syntax
-    await expect(page.locator('button[title^="Global search"]').first()).toHaveAttribute('aria-keyshortcuts', /J$/);
-    await expect(page.locator('button[title^="Global search"]').first()).toHaveAttribute('title', /J\)$/);
+    await expect(page.getByTestId('search-btn')).toHaveAttribute('aria-keyshortcuts', /J$/);
+    await expect(page.getByTestId('search-btn')).toHaveAttribute('title', 'Search requests');
 
     const dialog = page.getByRole('dialog', { name: 'Global search' });
     await page.keyboard.press('Control+j');

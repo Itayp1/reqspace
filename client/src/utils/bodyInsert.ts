@@ -45,7 +45,9 @@ export function insertInBody(text: string, range?: TextRange): number | null {
     if (!range && a.lineNumber === b.lineNumber && a.column === b.column) {
       // R5-SOAP-INSERT-CARET: a caret left outside the XML root (the default end / start) goes to the default place
       const raw = m.getValue();
-      if (outsideXmlRoot(raw, m.getOffsetAt(a))) a = b = m.getPositionAt(defaultInsertAt(raw));
+      const o = m.getOffsetAt(a);
+      // R6-SOAP-INSERT-CARET: so does a caret inside a tag name (`<soapenv:En|velope`): a token there breaks the tag
+      if (outsideXmlRoot(raw, o) || (raw.trimStart().startsWith('<') && /<\/?[\w.:-]*$/.test(raw.slice(0, o)))) a = b = m.getPositionAt(defaultInsertAt(raw));
     }
     editor.pushUndoStop();
     editor.executeEdits('reqspace.insert', [{ range: { startLineNumber: a.lineNumber, startColumn: a.column, endLineNumber: b.lineNumber, endColumn: b.column }, text, forceMoveMarkers: true }]);

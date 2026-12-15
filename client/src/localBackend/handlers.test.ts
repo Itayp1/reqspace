@@ -480,6 +480,31 @@ describe('a copy of a shared link that follows it (SHARE-COPY)', () => {
     expect(named.environments.map((e: any) => e.name)).toEqual(['Orders API']);
   });
 
+  it('[R6-SYNC-DESCRIPTION] Get updates takes the link\'s new description unless the copy\'s was edited, and keeps the copy\'s name', async () => {
+    const { call } = setup();
+    const withDesc = (v: string, d: string) => ({ ...view(v, []), collection: { name: 'Orders API', description: d } });
+    const col = (await call('POST', `${WS}/share-copy`, { view: withDesc('v1', 'old'), origin: { shortId: 'D1' } })).data;
+    await call('PUT', `/collections/${col._id}`, { name: 'My name' });
+    await call('POST', `/collections/${col._id}/share-update`, { view: withDesc('v2', 'new') });
+    const after = (await call('GET', `${WS}/collections`)).data.find((c: any) => c._id === col._id);
+    expect(after.description).toBe('new');
+    expect(after.name).toBe('My name');
+    await call('PUT', `/collections/${col._id}`, { description: 'mine' });
+    await call('POST', `/collections/${col._id}/share-update`, { view: withDesc('v3', 'newer') });
+    expect((await call('GET', `${WS}/collections`)).data.find((c: any) => c._id === col._id).description).toBe('mine');
+  });
+
+  it('[R6-SYNC-ENV-ATTACH] the copied environments are attached to the copy, the default server first', async () => {
+    const { call } = setup();
+    const v = { ...view('v1', []), hostVariable: 'baseUrl', servers: [{ name: 'Production', address: 'https://p.test', live: true, default: false }, { name: 'Test', address: 'https://t.test', live: false, default: true }], variables: [] };
+    const col = (await call('POST', `${WS}/share-copy`, { view: v, origin: { shortId: 'E1' } })).data;
+    const saved = (await call('GET', `${WS}/collections`)).data.find((c: any) => c._id === col._id);
+    const envs = (await call('GET', `${WS}/environments`)).data;
+    expect(saved.environmentIds).toEqual([envs.find((e: any) => e.name === 'Test')._id, envs.find((e: any) => e.name === 'Production')._id]);
+    const one = (await call('POST', `${WS}/share-copy`, { view: { ...view('v1', []), variables: [{ key: 'baseUrl', value: 'https://x.test', secret: false }] }, origin: { shortId: 'E2' } })).data;
+    expect(one.environmentIds).toHaveLength(1);
+  });
+
   it('answers 404 for a collection that is not a copy', async () => {
     const { call } = setup();
     const col = (await call('POST', `${WS}/collections`, { name: 'C' })).data;

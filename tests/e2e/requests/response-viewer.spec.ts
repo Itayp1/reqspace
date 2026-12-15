@@ -99,19 +99,19 @@ test.describe('Response & Code Gen', () => {
     await expect(testResultItem.locator('[data-testid="test-result-name"]')).toHaveText('Status 200');
 
     // Click Code Generation
-    await page.click('[data-testid="codegen-btn"]');
+    await page.click('[data-testid="gen-code"]');
     
     // Verify Modal
-    const codeGenModal = page.locator('[data-testid="codegen-modal"]');
+    const codeGenModal = page.locator('[data-testid="codegen-dialog"]');
     await expect(codeGenModal).toBeVisible();
 
     // Check Curl
-    await page.click('[data-testid="codegen-lang-curl"]');
-    await expect(page.locator('[data-testid="codegen-code-block"]')).toContainText('curl -X GET \'https://httpbin.org/get\'');
+    await page.selectOption('[data-testid="snippet-lang"]', 'curl');
+    await expect(page.locator('[data-testid="snippet-code"]')).toContainText('curl -X GET \'https://httpbin.org/get\'');
 
     // Check Python
-    await page.click('[data-testid="codegen-lang-python-requests"]');
-    await expect(page.locator('[data-testid="codegen-code-block"]')).toContainText('import requests');
+    await page.selectOption('[data-testid="snippet-lang"]', 'python-requests');
+    await expect(page.locator('[data-testid="snippet-code"]')).toContainText('import requests');
   });
 
   test('per-mode viewer, image/PDF, timeout and error paths', async ({ page }) => {
@@ -611,10 +611,10 @@ test('UI-EMPTY-PANE: with no response the pane is a 40px line without a splitter
   const pane = page.getByTestId('response-pane');
   await expect(page.getByTestId('response-empty-bar')).toContainText('Hit Send to get a response');
   expect((await pane.boundingBox())!.height).toBeLessThanOrEqual(41);
-  await expect(page.getByTestId('response-splitter')).toBeHidden();
+  await expect(page.getByTestId('splitter')).toBeHidden();
   await sendOk(page);
   expect((await pane.boundingBox())!.height).toBeGreaterThan(300);
-  await expect(page.getByTestId('response-splitter')).toBeVisible();
+  await expect(page.getByTestId('splitter')).toBeVisible();
 });
 
 // QA-55 / QA-78: dragging the request/response splitter resizes the panes and selects no text.
@@ -624,7 +624,7 @@ test('QA-55: dragging the splitter up makes the response pane taller', async ({ 
   await sendOk(page);
   const pane = page.getByTestId('response-pane');
   const before = (await pane.boundingBox())!.height;
-  const box = (await page.getByTestId('response-splitter').boundingBox())!;
+  const box = (await page.getByTestId('splitter').boundingBox())!;
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
   await page.mouse.move(x, y);
   await page.mouse.down();
@@ -650,7 +650,7 @@ test('[UI-F11] the response gets half the height, keeps a dragged height after r
   const pane = page.getByTestId('response-pane');
   const initial = (await pane.boundingBox())!.height;
   expect(initial).toBeGreaterThanOrEqual(380);
-  const box = (await page.getByTestId('response-splitter').boundingBox())!;
+  const box = (await page.getByTestId('splitter').boundingBox())!;
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
   await page.mouse.move(x, y);
   await page.mouse.down();
@@ -661,7 +661,7 @@ test('[UI-F11] the response gets half the height, keeps a dragged height after r
   await page.reload();
   await sendOk(page); // an empty pane is one line; the stored height comes back with a response
   await expect.poll(async () => Math.abs(((await pane.boundingBox())?.height ?? 0) - dragged)).toBeLessThanOrEqual(1);
-  await page.getByTestId('response-splitter').dblclick();
+  await page.getByTestId('splitter').dblclick();
   await expect.poll(async () => Math.abs(((await pane.boundingBox())?.height ?? 0) - initial)).toBeLessThanOrEqual(2);
 });
 

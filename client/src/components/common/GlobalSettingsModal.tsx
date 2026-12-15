@@ -288,10 +288,11 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
                 <div>
                   <label htmlFor="verifySsl" className="text-sm font-medium block">Verify SSL certificates</label>
                   <p className="text-xs text-text-muted">Reject unauthorized TLS certificates.</p>
+                  {!settings.verifySsl && <p data-testid="ssl-warning" className="text-xs text-warning mt-1">Off: certificates are not checked. Use only for servers you trust.</p>}
                 </div>
                 <input
                   type="checkbox" role="switch" className="ui-switch"
-                  id="verifySsl"
+                  id="verifySsl" data-testid="set-ssl"
                   checked={settings.verifySsl}
                   onChange={(e) => updateSettings({ verifySsl: e.target.checked })}
                 />
@@ -373,15 +374,17 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
               <div className="flex items-center justify-between gap-6">
                 <div>
                   <label htmlFor="requestTimeout" className="text-sm font-medium block">Request timeout (ms)</label>
-                  <p className="text-xs text-text-muted">Maximum time to wait for a response. 0 = no timeout.</p>
+                  <p className="text-xs text-text-muted">Leave empty to wait for the server as long as it takes.</p>
                 </div>
                 <input
                   type="number"
                   id="requestTimeout"
+                  data-testid="set-timeout"
+                  placeholder="No timeout"
                   min={0}
                   max={3600000}
                   step={1000}
-                  value={settings.timeout ?? 0}
+                  value={settings.timeout || ''}
                   onChange={(e) => updateSettings({ timeout: Math.max(0, parseInt(e.target.value, 10) || 0) })}
                   className="w-28 px-2 py-1 bg-background border border-border rounded text-sm outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40"
                 />

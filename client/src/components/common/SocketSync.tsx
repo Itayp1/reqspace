@@ -44,6 +44,10 @@ export function SocketSync() {
     const socket = io(socketUrl, { path: '/ws', withCredentials: true, transports: ['websocket'], autoConnect: false });
     const connectTimer = setTimeout(() => socket.connect(), 0);
     socketRef.current = socket;
+    // R6-ACTIVITY-LIVE: a change in the workspace may add an audit entry; an open Activity list reads the log again.
+    socket.onAny((event: string) => {
+      if (/^(collection|folder|request|environment|workspace|snapshot|schema)/.test(event)) window.dispatchEvent(new Event('workspace-activity-changed'));
+    });
 
     // The tab body a request update adopts when the tab has no local edits.
     const freshFields = (r: any) => ({

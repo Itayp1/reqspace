@@ -45,6 +45,8 @@ export interface ScriptHost {
   /** A scope's variable list, or undefined when there is none to write to (no active environment). */
   readScope: (scope: 'environment' | 'global') => any[] | undefined;
   writeScope: (scope: 'environment' | 'global', variables: any[]) => void;
+  /** A script wrote a collection value (pm.collectionVariables): the app keeps it for the session. Absent: kept for this run only. */
+  writeCollection?: (action: string, key: string, value?: string) => void;
 }
 
 export interface ScriptOptions {
@@ -52,6 +54,8 @@ export interface ScriptOptions {
   localVariables?: Map<string, string>;
   response?: any;
   request?: SandboxRequest;
+  /** pm.info: the 0-based iteration and how many there are. */
+  info?: { iteration: number; iterationCount: number };
   /** Cancel: the worker is terminated, even in the middle of a loop. */
   signal?: AbortSignal;
 }
@@ -153,6 +157,8 @@ export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'te
         const tests = list(msg.testResults);
         writes.forEach((w: any) => {
           if (!w || typeof w !== 'object') return;
+          // Also kept for the session (the app), so a later Send or run of the collection sees it.
+          if (w.scope === 'collection') host.writeCollection?.(w.action, String(w.key), w.action === 'set' ? String(w.value) : undefined);
           if (w.scope === 'environment' || w.scope === 'globals') {
             const scope = w.scope === 'globals' ? 'global' : 'environment';
             const vars = host.readScope(scope);
@@ -255,7 +261,7 @@ export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'te
     if (phase === 'test' && request?.headers) {
       request = { ...request, headers: Object.fromEntries(Object.entries(request.headers).filter(([k]) => k.toLowerCase() !== 'cookie')) };
     }
-    worker.postMessage({ type: 'run', phase, script, request, response: serializedResponse, variables });
+    worker.postMessage({ type: 'run', phase, script, request, response: serializedResponse, variables, info: { iteration: options.info?.iteration ?? 0, iterationCount: options.info?.iterationCount ?? 1, eventName: phase === 'test' ? 'test' : 'prerequest' } });
   });
 }
 

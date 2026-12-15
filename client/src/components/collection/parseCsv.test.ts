@@ -2,10 +2,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import { compareVersions, listedVersions, parseChangelog, unseenVersions, whatsNewOnOpen } from '../../utils/changelog';
 import { looksImportable } from '../../utils/importable';
-import { parseCsv, iterationsNote, noDataRowsNote } from '../../utils/dataFile';
+import { parseCsv, iterationsNote, noDataRowsNote, dataFileProblem, parseDataFile } from '../../utils/dataFile';
 import { askScriptHost, takeBlockedHosts, useScriptHostStore } from '../../store/scriptHostStore';
 import { environmentFileName, renameAttached } from '../../utils/collectionEnvironments';
-import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, truncatedNote, runnerCommand, newmanCommand, newmanGaps, newmanUntested, connectionError, type RunReport } from '../../utils/runReport';
+import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, truncatedNote, runnerCommand, newmanCommand, newmanGaps, newmanUntested, connectionError, collectionExportName, type RunReport } from '../../utils/runReport';
 import { runCollection } from '../../cli/run';
 import { environmentFile, exportCollection } from '../../utils/exportFiles';
 import api from '../../api/axios';
@@ -437,5 +437,34 @@ describe('EXPLORE-R2-RUN-ORDER: the runner runs in the order of the sidebar', ()
     const r = (name: string, folderId: string | null, order: number) => ({ _id: name, name, folderId, order });
     const requests = [r('Get token', 'auth', 0), r('List', 'pets', 0), r('Create', 'pets', 1), r('Root', null, 0), r('Deep', 'deep', 0)];
     expect(inTreeOrder(requests, folders).map(x => x.name)).toEqual(['Deep', 'List', 'Create', 'Get token', 'Root']);
+  });
+});
+
+describe('R6 runner and export fixes', () => {
+  it('[R6-ENV-EXPORT-RUNVALUES] an environment export writes the saved values, not what a script set', () => {
+    const rows = [{ key: 'tok', initialValue: 'saved', currentValue: 'from-script', scriptOriginal: { key: 'tok', initialValue: 'saved', currentValue: '' }, scriptValue: 'from-script' },
+      { key: 'added', initialValue: '', currentValue: 'x', scriptOriginal: null, scriptValue: 'x' }];
+    expect(environmentFile('E', rows).values.map((v: any) => [v.key, v.value])).toEqual([['tok', 'saved']]);
+  });
+
+  it('[R6-RUN-COPY] the CLI commands name the file the export downloads', () => {
+    expect(collectionExportName('My Pets API')).toBe('My_Pets_API.reqSpace_collection.json');
+    expect(newmanCommand({ collectionFile: 'My_Pets_API.reqSpace_collection.json' })).toBe('npx newman run My_Pets_API.reqSpace_collection.json -r cli,junit --reporter-junit-export results.xml');
+    expect(runnerCommand('1.2.3', { collectionFile: 'a b.json' })).toContain("reqspace run 'a b.json' --reporter");
+  });
+
+  it('[R6-RUN-BAD-DATAFILE] a data file that cannot be read is named, with a short reason', () => {
+    const problem = (name: string, text: string) => { try { parseDataFile(name, text); return ''; } catch (e) { return dataFileProblem(name, e); } };
+    expect(problem('bad.json', '{not json')).toBe('bad.json could not be read: not valid JSON. Remove it or choose another file.');
+    expect(problem('empty.json', '')).toBe('empty.json could not be read: not valid JSON. Remove it or choose another file.');
+    expect(problem('e.csv', '')).toBe('e.csv could not be read: Data file has no rows. Remove it or choose another file.');
+    expect(problem('d.txt', 'a')).toBe('d.txt could not be read: Unsupported data file type (use .json or .csv). Remove it or choose another file.');
+  });
+
+  it('[R6-RESULTS-SETUP] the report names the environment, data file and iterations of the run', () => {
+    const report = { collection: 'Col', exportedAt: '2026-12-14T00:00:00.000Z', iterations: 3, environment: 'Staging', dataFile: 'users.csv', results: [] } as RunReport;
+    const doc = new DOMParser().parseFromString(toHtml(report), 'text/html');
+    expect(doc.querySelector('body > p')!.textContent).toContain('Environment: Staging · Data file: users.csv · Iterations: 3');
+    expect(JSON.parse(toJson(report))).toMatchObject({ environment: 'Staging', dataFile: 'users.csv', iterations: 3 });
   });
 });

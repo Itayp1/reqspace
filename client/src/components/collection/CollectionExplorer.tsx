@@ -2,7 +2,7 @@ import React, { Fragment, startTransition, useState, useRef, useEffect, useMemo,
 import { CopyFollowIcon } from '../share/ShareCopyBar';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { useCollectionStore, findFolder, placePath, treeOpenSaving } from '../../store/collectionStore';
+import { useCollectionStore, findFolder, placePath, treeOpenSaving, unsavedTabsNote, requestCountUnder, forGoodDeleteTail } from '../../store/collectionStore';
 import type { Collection, Folder, ApiRequest } from '../../store/collectionStore';
 import { useRequestStore } from '../../store/requestStore';
 import type { ActiveRequest } from '../../store/requestStore';
@@ -27,7 +27,7 @@ import { ForkModal } from './ForkModal';
 import { useContextMenu } from '../common/ContextMenuProvider';
 import { runValidation } from '../../validation/run';
 import {
-  ChevronDown, ChevronRight, Folder as FolderIcon, MoreVertical, Plus, FilePlus, Search, X, AlertTriangle, Star, Settings, GitFork, Lock, Eye
+  ChevronDown, ChevronRight, Folder as FolderIcon, MoreVertical, Plus, FilePlus, Search, X, AlertTriangle, Star, Settings, GitFork, Eye
 } from 'lucide-react';
 import { useSampleStore } from '../../store/sampleStore';
 import { SoapOperationPicker, useCollectionSchemas, notInWsdl } from './SoapOperationPicker';
@@ -813,12 +813,12 @@ const FolderNodeImpl = ({
           <button
             type="button"
             data-testid="add-request-row"
-            className="w-full flex items-center gap-1.5 px-2 py-1 max-sm:py-2.5 pointer-coarse:py-2.5 text-xs text-text-muted hover:text-text cursor-pointer rounded hover:bg-hover mt-0.5"
+            className="w-full flex items-center gap-1.5 px-2 py-1 max-sm:py-2.5 pointer-coarse:py-2.5 text-xs text-text-muted hover:text-text cursor-pointer rounded border border-dashed border-border hover:bg-hover mt-0.5"
             onClick={() => setCreating('request')}
             style={{ display: isLoading || !canEdit || creating || childFolders.length > 0 || childRequests.length > 0 ? 'none' : 'flex' }}
           >
-            <FilePlus size={11} aria-hidden="true" />
-            <span>Add request</span>
+            <Plus size={11} aria-hidden="true" />
+            <span className="italic">Add request</span>
           </button>
         </div>
       )}
@@ -1030,11 +1030,6 @@ const CollectionNodeImpl = ({
         ) : (
           <span data-testid={`node-${collection.name}`} dir="auto" title={collection.name} className="flex-1 min-w-0 truncate text-left text-sm font-medium text-text">{collection.name}</span>
         )}
-        {!isRenaming && collection.access === 'listed' && (
-          <span title="Only people in the list can open it" aria-label="Only people in the list can open it" data-testid={`col-lock-${collection._id}`} className="shrink-0 mx-1 inline-flex">
-            <Lock size={12} className="text-text-muted" aria-hidden="true" />
-          </span>
-        )}
         {!isRenaming && !canEdit && !!activeWorkspace && (
           <span title="View only: you can open and send, not change" aria-label="View only" data-testid={`col-viewonly-${collection._id}`} className="shrink-0 mx-1 inline-flex">
             <Eye size={12} className="text-text-muted" aria-hidden="true" />
@@ -1140,12 +1135,12 @@ const CollectionNodeImpl = ({
           <button
             type="button"
             data-testid="add-request-row"
-            className="w-full flex items-center gap-1.5 px-2 py-1 max-sm:py-2.5 pointer-coarse:py-2.5 text-xs text-text-muted hover:text-text cursor-pointer rounded hover:bg-hover mt-0.5"
+            className="w-full flex items-center gap-1.5 px-2 py-1 max-sm:py-2.5 pointer-coarse:py-2.5 text-xs text-text-muted hover:text-text cursor-pointer rounded border border-dashed border-border hover:bg-hover mt-0.5"
             onClick={() => setCreating('request')}
             style={{ display: isLoading || !canEdit || creating || childFolders.length > 0 || childRequests.length > 0 ? 'none' : 'flex' }}
           >
-            <FilePlus size={11} aria-hidden="true" />
-            <span>Add request</span>
+            <Plus size={11} aria-hidden="true" />
+            <span className="italic">Add request</span>
           </button>
         </div>
       )}
@@ -1191,7 +1186,7 @@ const TreeFilterInput = ({ onChange }: { onChange: (debounced: string) => void }
 const FAV_OPEN_KEY = 'reqspace-favorites-open';
 
 /** Opens the collection in the tree and scrolls to it. */
-const revealCollection = (id: string) => {
+export const revealCollection = (id: string) => {
   revealState.open = new Set();
   useCollectionStore.getState().openCollection(id);
   window.dispatchEvent(new Event('reveal-in-tree'));
@@ -1371,7 +1366,7 @@ export const CollectionExplorer: React.FC = () => {
         title: 'Delete folder',
         message: useAuthStore.getState().user?.isGuest
           ? <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>" with all its folders and requests? In this browser there is no recycle bin, so this can't be undone.</>
-          : <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>"? It moves to the recycle bin with all its folders and requests.</>,
+          : <>Delete “<bdi className="font-semibold text-text">{ev.detail.name}</bdi>”{forGoodDeleteTail(requestCountUnder(ev.detail.id))}{unsavedTabsNote(ev.detail.id, useRequestStore.getState().tabs)}</>,
         onConfirm: () => { setConfirmConfig(c => ({ ...c, isOpen: false })); deleteFolder(ev.detail.id); },
       });
     };
@@ -1380,10 +1375,10 @@ export const CollectionExplorer: React.FC = () => {
       setConfirmConfig({
         isOpen: true,
         title: 'Delete request',
-        // EXPLORE-R3-DEL-COPY: say where it goes, like the folder and collection dialogs.
+        // EXPLORE-R3-DEL-COPY: say where it goes, like the folder and collection dialogs (FOLDER-REQUEST-FOR-GOOD: not the bin).
         message: useAuthStore.getState().user?.isGuest
           ? <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>"? In this browser there is no recycle bin, so this can't be undone.</>
-          : <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>"? It moves to the recycle bin.</>,
+          : <>Delete “<bdi className="font-semibold text-text">{ev.detail.name}</bdi>”{forGoodDeleteTail(0)}</>,
         onConfirm: () => { setConfirmConfig(c => ({ ...c, isOpen: false })); deleteRequest(ev.detail.id); },
       });
     };
@@ -1466,7 +1461,7 @@ export const CollectionExplorer: React.FC = () => {
       title: 'Delete Collection',
       message: useAuthStore.getState().user?.isGuest
         ? <>Delete "<bdi className="font-semibold text-text">{name}</bdi>" with all its folders and requests? In this browser there is no recycle bin, so this can't be undone.</>
-        : <>Delete "<bdi className="font-semibold text-text">{name}</bdi>"? It moves to the recycle bin with all its folders and requests.</>,
+        : <>Delete "<bdi className="font-semibold text-text">{name}</bdi>"? It moves to the recycle bin with all its folders and requests.{unsavedTabsNote(id, useRequestStore.getState().tabs)}</>,
       onConfirm: () => {
         setConfirmConfig(c => ({ ...c, isOpen: false }));
         deleteCollection(id);

@@ -226,7 +226,9 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
         .map((v: any) => ({ key: v.key, value: String(v.value), initialValue: String(v.value), enabled: true, type: 'default' }));
       if (all.length) await put(String(view.environmentName || view.note || view.collection.name), all);
     }
-    return out;
+    // The default server comes first: the first attached environment is the collection's default.
+    const isDefault = (e: any) => servers.some((x: any) => x.default && x.name === e.shareServer);
+    return out.sort((a, b) => Number(isDefault(b)) - Number(isDefault(a)));
   };
   on('POST', '/workspaces/:id/share-copy', async (c) => {
     const { view, origin } = c.body ?? {};
@@ -234,12 +236,17 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
     return ok(await store.tx(async () => {
       const now = clock();
       const shareOrigin: ShareOrigin = { shortId: origin.shortId, v: String(view.version ?? ''), savedAt: now, updatedAt: now, sharedBy: view.sharedBy ?? null, keys: viewKeys(view) };
-      const collection = { ...(await createCollection({ name: view.collection.name, description: view.collection.description || '' })), shareOrigin };
-      await store.put('collections', collection);
+      const created = { ...(await createCollection({ name: view.collection.name, description: view.collection.description || '' })), shareOrigin: { ...shareOrigin, description: view.collection.description || '' } };
+      await store.put('collections', created);
+      const collection = created;
       const made = new Map<number, string>();
       for (const f of view.folders ?? []) await copyFolder(collection._id, view, f.key, made);
       for (const r of view.requests ?? []) await newRequest(collection._id, { ...copyFields(r), folderId: await copyFolder(collection._id, view, r.folder, made), order: r.order ?? 0 });
-      return { ...collection, environments: await serverEnvs(collection._id, view) };
+      const environments = await serverEnvs(collection._id, view);
+      // R6-SYNC-ENV-ATTACH: the copied environments are attached to the copy, like the link had them.
+      const attached = environments.length ? { ...collection, environmentIds: environments.map((e: any) => e._id) } : collection;
+      if (environments.length) await store.put('collections', attached);
+      return { ...attached, environments };
     }), 201);
   });
   /** `dryRun` answers what Get updates would do; without it the copy takes the link's view (never on its own). */
@@ -271,7 +278,11 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
         if (!srv || !v || (v.initialValue ?? v.value) === srv.address) continue;
         await store.put('environments', envNow(env, c, env.variables.map((x: any) => (x === v ? { ...x, value: srv.address, initialValue: srv.address } : x))));
       }
-      const next = { ...col, shareOrigin: { ...col.shareOrigin, v: String(view.version ?? ''), updatedAt: now, sharedBy: view.sharedBy ?? col.shareOrigin.sharedBy ?? null, keys: viewKeys(view) } };
+      // R6-SYNC-DESCRIPTION: the link's description, unless the copy's was edited here since the last sync (the name stays the guest's).
+      const linkDesc = String(view.collection?.description ?? '');
+      const synced = col.shareOrigin.description ?? col.description ?? '';
+      const description = view.collection && (col.description ?? '') === synced ? linkDesc : col.description;
+      const next = { ...col, description, shareOrigin: { ...col.shareOrigin, description: linkDesc, v: String(view.version ?? ''), updatedAt: now, sharedBy: view.sharedBy ?? col.shareOrigin.sharedBy ?? null, keys: viewKeys(view) } };
       await store.put('collections', next);
       return next;
     });

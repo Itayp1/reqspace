@@ -214,8 +214,9 @@ router.delete('/environments/:id',
       environmentRoom(workspaceId, req.params.id),
       trackLimitedEnvironments(workspaceId),
     ]);
+    const gone = await EnvironmentRepository.findById(req.params.id).catch(() => null);
     const detachedFrom = await EnvironmentRepository.delete(req.params.id);
-    logAudit(String(req.user!._id), 'environment.delete', { targetType: 'Workspace', targetId: workspaceId, details: { environmentId: req.params.id, ...(detachedFrom.length ? { detachedFrom } : {}) } });
+    logAudit(String(req.user!._id), 'environment.delete', { targetType: 'Workspace', targetId: workspaceId, details: { environmentId: req.params.id, ...(gone?.name ? { name: gone.name } : {}),...(detachedFrom.length ? { detachedFrom } : {}) } });
     room.emit('environment:deleted', req.params.id);
     // The collections it was attached to change for everyone who can open them.
     for (const id of detachedFrom) {

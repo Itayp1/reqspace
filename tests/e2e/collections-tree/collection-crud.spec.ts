@@ -114,7 +114,8 @@ test.describe('Collection Operations', () => {
 
     await page.getByTestId('action-menu-delete').click();
     // EXPLORE-R2-FOLDER-DEL: the dialog says what goes with the folder and where, like the collection one.
-    await expect(page.getByRole('alertdialog')).toContainText('Delete "Test Folder"? It moves to the recycle bin with all its folders and requests.');
+    // FOLDER-REQUEST-FOR-GOOD: a folder is deleted for good, it does not go to the recycle bin.
+    await expect(page.getByRole('alertdialog')).toContainText(/Delete “Test Folder”( with \d+ requests?)?\? It is deleted for good: it does not go to the recycle bin\./);
     await page.getByTestId('confirm-btn').click();
 
     await expect(page.getByTestId('node-Test Folder')).not.toBeVisible();
@@ -1468,11 +1469,11 @@ test('UI-BDI-DIALOG: the delete dialog isolates the collection name', async ({ p
   await expect(dialog).toContainText(`Delete "${name}"? It moves to the recycle bin with all its folders and requests.`);
   await page.getByTestId('confirm-cancel-btn').click();
 
-  // EXPLORE-R3-DEL-COPY: the request dialog says where it goes, like the folder and collection ones.
+  // EXPLORE-R3-DEL-COPY: the request dialog says it is deleted for good (FOLDER-REQUEST-FOR-GOOD: not the recycle bin).
   await addViaMenu(page, name, 'new-request', 'BdiReq');
   await openNodeMenu(page, 'BdiReq');
   await page.getByTestId('action-menu-delete').click();
-  await expect(page.getByRole('alertdialog')).toContainText('Delete "BdiReq"? It moves to the recycle bin.');
+  await expect(page.getByRole('alertdialog')).toContainText('Delete “BdiReq”? It is deleted for good: it does not go to the recycle bin.');
 });
 
 test('a deleted collection comes back from the recycle bin, and the owner can empty it', async ({ page }) => {
@@ -1502,21 +1503,19 @@ test('a deleted collection comes back from the recycle bin, and the owner can em
   await expect(bin).toContainText('The recycle bin is empty');
 });
 
-// EXPLORE-R2-TRASH: a request read while its folder was in the bin answered 404 for 30 s after the restore
+// EXPLORE-R2-TRASH: a request read while its collection was in the bin answered 404 for 30 s after the restore
 // (the server remembered "not found"), so the open tab fell back to the list data.
-test('a request inside a restored folder opens right away, also when it was asked for while deleted', async ({ page }) => {
+test('a request inside a restored collection opens right away, also when it was asked for while deleted', async ({ page }) => {
   await seedRequest(page, 'trashreq', 'https://example.test/x');
   const ws = await (await page.request.get('/api/workspaces')).json();
   const list = Array.isArray(ws) ? ws : ws.workspaces;
   const wsId = (list.find((w: any) => w.isPersonal) ?? list[0])._id;
-  const cols = await (await page.request.get(`/api/workspaces/${wsId}/collections`)).json();
-  const colId = (Array.isArray(cols) ? cols : cols.collections)[0]._id;
-  const folder = await (await page.request.post(`/api/collections/${colId}/folders`, { data: { name: 'Archive' } })).json();
-  const created = await page.request.post(`/api/collections/${colId}/requests`, { data: { name: 'List admins', method: 'GET', url: 'https://example.test/admins', folderId: folder._id } });
+  const archive = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Archive' } })).json();
+  const created = await page.request.post(`/api/collections/${archive._id}/requests`, { data: { name: 'List admins', method: 'GET', url: 'https://example.test/admins' } });
   expect(created.ok()).toBeTruthy();
   const reqId = (await created.json())._id;
 
-  expect((await page.request.delete(`/api/folders/${folder._id}`)).ok()).toBeTruthy();
+  expect((await page.request.delete(`/api/collections/${archive._id}`)).ok()).toBeTruthy();
   expect((await page.request.get(`/api/requests/${reqId}`)).status()).toBe(404);
   const entry = (await (await page.request.get(`/api/workspaces/${wsId}/trash`)).json()).find((e: any) => e.name === 'Archive');
   expect((await page.request.post(`/api/workspaces/${wsId}/trash/${entry._id}/restore`, { data: {} })).ok()).toBeTruthy();

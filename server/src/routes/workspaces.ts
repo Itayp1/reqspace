@@ -82,19 +82,18 @@ router.post('/', validate(schemas.createWorkspaceSchema), async (req: AuthReques
 // ── GET /api/workspaces/:id ─────────────────────────────────────────────────
 /**
  * Members tab (collection-access-spec): what each member sees, for owners only (the names of restricted collections are
- * not for the people who cannot open them). Limited: `seesOnly`; a full member left out of some: `doesntSee`.
+ * not for the people who cannot open them). Limited: `seesOnly`; a full member sees every collection, so only `ifLimited`.
  */
 async function memberSees(workspaceId: string, members: IWorkspaceMemberRecord[]) {
   const collections = await SqlCollection.findAll({ where: { workspaceId }, attributes: ['id', 'workspaceId', 'name', 'access', 'roles'], order: [['order', 'ASC']], raw: true }) as any[];
-  const out = new Map<string, { seesOnly?: string[]; doesntSee?: string[]; ifLimited?: string[] }>();
+  const out = new Map<string, { seesOnly?: string[]; ifLimited?: string[] }>();
   for (const m of members) {
     if (m.role === 'owner') continue;
     const sees = collections.filter((c) => effectiveRole(String(m.userId), m.role, c)).map((c) => c.name);
-    const not = collections.filter((c) => !effectiveRole(String(m.userId), m.role, c)).map((c) => c.name);
     if (m.role === 'limited') { out.set(String(m.userId), { seesOnly: sees }); continue; }
     // What "Make limited" would take away (the confirmation lists it).
     const ifLimited = collections.filter((c) => effectiveRole(String(m.userId), m.role, c) && !effectiveRole(String(m.userId), 'limited', c)).map((c) => c.name);
-    out.set(String(m.userId), { ...(not.length ? { doesntSee: not } : {}), ifLimited });
+    out.set(String(m.userId), { ifLimited });
   }
   return out;
 }
@@ -309,8 +308,6 @@ router.post('/:id/duplicate', validate(schemas.duplicateWorkspaceSchema), requir
           id: colId, workspaceId: copyId, name: c.name, description: c.description || '', variables: JSON.stringify(scrub(c.variables)),
           auth: JSON.stringify(c.auth || { type: 'none' }), preRequestScript: c.preRequestScript || '', testScript: c.testScript || '',
           roles: JSON.stringify(includeMembers ? (c.roles || []).filter((r: any) => memberIds.has(String(r.userId))) : []),
-          // Who can open it comes along with the people list; without members the copy is open to everyone (its owner).
-          access: includeMembers && c.access === 'listed' ? 'listed' : 'everyone',
           environmentIds: JSON.stringify((c.environmentIds ?? []).map((id) => envCopy.get(id)).filter(Boolean)),
           order: c.order ?? 0, createdBy: userId,
         });

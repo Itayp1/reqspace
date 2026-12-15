@@ -859,6 +859,8 @@ paths:
       await expect(warnings).toContainText('CalcHttp');
       await page.getByTestId('import-open-collection').click();
       await expect(page.getByTestId('node-RpcSvc')).toBeVisible();
+      // R6-IMPORT-REVEAL: the new collection is expanded (its requests show) and scrolled into the tree.
+      await expect(page.locator('[data-testid="node-container"][data-node-id]').filter({ has: page.getByTestId('node-RpcSvc') })).toHaveAttribute('data-open', 'true');
     });
   });
 
@@ -2047,7 +2049,7 @@ ${body}
       const { u, collectionId, schemaId, ids } = await setup('wsdl_refresh_apply');
       const before = await schemaRow(u, collectionId);
       const p = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: { ...files(refreshWsdl(V2)), sourceUrl: SRC } })).json();
-      const res = await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p.previewId, baseSha256: p.baseSha256 } });
+      const res = await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p.previewId, baseSha256: p.baseSha256, options: { removed: 'delete' } } });
       expect(res.status(), await res.text()).toBe(200);
       const out = await res.json();
       expect(out.summary).toMatchObject({ updated: 2, created: 1, kept: 0, removed: 1, removedMode: 'delete', snapshots: 1 });
@@ -2080,6 +2082,16 @@ ${body}
       // Applying the same preview again: the stored WSDL is no longer its base.
       const again = await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p.previewId, baseSha256: p.baseSha256 } });
       expect(again.status()).toBe(409);
+      await u.ctx.dispose();
+    });
+
+    test('SOAP-REFRESH-DEFAULT an apply that names no option keeps a removed operation\'s request and marks it (Delete only when chosen)', async () => {
+      const { u, collectionId, schemaId, ids } = await setup('wsdl_refresh_default');
+      const p = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files(refreshWsdl(V2)) })).json();
+      const res = await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p.previewId, baseSha256: p.baseSha256 } });
+      expect(res.status(), await res.text()).toBe(200);
+      expect((await res.json()).summary).toMatchObject({ removed: 1, removedMode: 'mark' });
+      expect((await requestsOf(u, collectionId)).find((r) => r._id === ids.legacy), 'kept').toBeTruthy();
       await u.ctx.dispose();
     });
 
@@ -2130,7 +2142,7 @@ ${body}
       expect((await u.ctx.put(`/api/requests/${ids.legacy}`, { data: { testScript: 'pm.test("mine", () => {});' } })).status()).toBe(200);
       const p2 = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files(refreshWsdl({ port: 'P_https', legacy: false })) })).json();
       expect(p2.requests.find((r: any) => r.id === ids.legacy)).toMatchObject({ status: 'removed', scripts: true, confirmDelete: true });
-      const b = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p2.previewId, baseSha256: p2.baseSha256 } })).json();
+      const b = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p2.previewId, baseSha256: p2.baseSha256, options: { removed: 'delete' } } })).json();
       expect(b.summary).toMatchObject({ removed: 1, protected: 1 });
       expect((await requestsOf(u, collectionId)).find((r) => r._id === ids.legacy), 'not confirmed: kept').toBeTruthy();
       await u.ctx.dispose();
@@ -2146,7 +2158,7 @@ ${body}
       const p = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files(refreshWsdl({ legacy: false })) })).json();
       expect(p.requests.find((r: any) => r.id === second._id)).toMatchObject({ snapshots: 1, confirmDelete: true });
       expect(p.requests.find((r: any) => r.id === ids.legacy)).toMatchObject({ confirmDelete: false });
-      const a = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p.previewId, baseSha256: p.baseSha256, decisions: { [second._id]: 'delete' } } })).json();
+      const a = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p.previewId, baseSha256: p.baseSha256, decisions: { [second._id]: 'delete' }, options: { removed: 'delete' } } })).json();
       expect(a.summary).toMatchObject({ removed: 2, protected: 0 });
       const after = await requestsOf(u, collectionId);
       expect(after.find((r) => r._id === ids.legacy), 'plain unedited request: the default Delete').toBeUndefined();

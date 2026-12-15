@@ -822,6 +822,24 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await ctx.close();
   });
 
+  // R6-SAME-EVERY-SERVER: a request with an empty address does not change with the server, so it gets no "Same on every server" tag.
+  test('[R6-SAME-EVERY-SERVER] a request whose address is empty shows no "Same on every server" tag; a fixed address still does', async ({ browser }) => {
+    const { link } = await seed('shpempty', [
+      { name: 'Blank request', url: '' },
+      { name: 'Health', url: 'https://status.example.test/health' },
+    ], {
+      accessCode: { enabled: false },
+      servers: { items: [{ name: 'Test', address: 'http://127.0.0.1:9' }, { name: 'Production', address: 'https://api.example.test', live: true }] },
+    });
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    await page.goto(`/share/${link.shortId}`);
+    const row = (n: string) => page.getByTestId('shared-request-row').filter({ hasText: n });
+    await expect(row('Health').getByTestId('shared-fixed-tag')).toHaveText('Same on every server');
+    await expect(row('Blank request').getByTestId('shared-fixed-tag')).toHaveCount(0);
+    await ctx.close();
+  });
+
   // SHARE-SERVERS (public-link-clarity §4). The page runs on localhost, so Test is 127.0.0.1 (the page's own host gets no note).
   test('[SHARE-SERVERS] the visitor picks a server: the address and every "Will send to" follow, the local note offers the other server, a live server asks before POST, Other address, kept after a reload', async ({ browser }) => {
     const { link } = await seed('shpsrv', [
@@ -1216,8 +1234,8 @@ test('[FILE-VARS] the share page shows file variables and file fields as Not sha
   } finally { await ctx.close(); }
 });
 
-// COLLECTION-ACCESS: public links are separate from People; restricting a collection leaves its link working.
-test('[COLLECTION-ACCESS] a public link keeps working after the collection is restricted, and the restrict dialog says so', async ({ page }) => {
+// COLLECTION-ACCESS: public links are separate from People; a collection cannot be restricted any more (ACCESS-ONLY-RAISE), and its link works.
+test('[COLLECTION-ACCESS] a public link works, and Share > People offers no restriction', async ({ page }) => {
   const email = await registerUser(page, 'ca_link');
   const api = await apiAs(email);
   const ws = ((await (await api.get('/api/workspaces')).json()) as any[])[0];
@@ -1232,10 +1250,9 @@ test('[COLLECTION-ACCESS] a public link keeps working after the collection is re
   await selectWorkspace(page, wsId);
   await openNodeMenu(page, 'Linked API');
   await page.getByTestId('action-menu-share').click();
-  await page.getByTestId('share-general-listed').click();
-  await expect(page.getByTestId('restrict-link-note')).toHaveText('Its public link keeps working. You can turn it off under Public link.');
-  await page.getByTestId('restrict-dialog').getByTestId('confirm-btn').click();
-  await expect(page.getByTestId('share-else-line')).toHaveText('No one else can open it.');
+  await expect(page.getByTestId('share-general')).toHaveCount(0);
+  await expect(page.getByTestId('share-else-line')).toContainText('has their workspace role, or more');
+  expect((await api.put(`/api/collections/${col}/access`, { data: { access: 'listed' } })).status()).toBe(400);
   const shortId = String(link.url).split('/').pop();
   expect((await page.request.get(`/api/share/${shortId}`)).ok()).toBeTruthy();
 });

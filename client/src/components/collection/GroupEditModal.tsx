@@ -15,7 +15,9 @@ import { useCanEditCollection } from '../../utils/collectionAccess';
 import { DescriptionEditor, DESCRIPTION_TOO_LONG, type DescriptionMode } from '../common/Description';
 import { DESCRIPTION_LIMIT } from '../../utils/markdown';
 import ConfirmModal from '../common/ConfirmModal';
-import { confirmDiscardEdits } from '../../utils/dialog';
+import { confirmDiscardEdits, conflictChoice } from '../../utils/dialog';
+import { savedByLabel } from '../../store/conflictStore';
+import { useAuthStore } from '../../store/authStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useRequestStore } from '../../store/requestStore';
 import { MAX_COLLECTION_ENVIRONMENTS, attachEnvironment, attachedEnvironments, canAttachEnvironments, detachEnvironment, makeDefaultEnvironment, definedOutsideEnvironments, missingIn, usedNamesOfCollection } from '../../utils/collectionEnvironments';
@@ -59,35 +61,71 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
   const [loading, setLoading] = useState(false);
   const [askDiscard, setAskDiscard] = useState(false);
 
-  // What the dialog opened with: anything different is an unsaved change (Unsaved changes, Discard changes?).
-  const snapshot = () => JSON.stringify([description, variables, auth, preRequestScript, testScript]);
-  const initial = useRef<string | null>(null);
-  if (initial.current === null) initial.current = snapshot();
-  const dirty = snapshot() !== initial.current;
+  // What the dialog opened with (or last merged with the server): anything different, per field, is an unsaved edit.
+  type Fields = { description: string; variables: any[]; auth: RequestAuth; preRequestScript: string; testScript: string };
+  const FIELD_LABELS: Record<keyof Fields, string> = { description: 'Description', variables: 'Variables', auth: 'Authorization', preRequestScript: 'Pre-request script', testScript: 'Tests' };
+  const fieldsOf = (src: any): Fields => ({
+    description: src?.description ?? '',
+    variables: type === 'collection' ? src?.variables || [] : [],
+    auth: src?.auth || { type: type === 'folder' ? 'inherit' : 'none' },
+    preRequestScript: src?.preRequestScript || '',
+    testScript: src?.testScript || '',
+  });
+  const draft: Fields = { description, variables, auth, preRequestScript, testScript };
+  const initialF = useRef<Fields | null>(null);
+  if (initialF.current === null) initialF.current = JSON.parse(JSON.stringify(draft));
+  const differing = (a: Fields, b: Fields) => (Object.keys(FIELD_LABELS) as (keyof Fields)[]).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+  const editedFields = () => differing(draft, initialF.current!);
+  const dirty = editedFields().length > 0;
   const requestClose = () => { if (dirty) setAskDiscard(true); else onClose(); };
-  // R5-SETTINGS-LOST-UPDATE: the settings version this draft started from. Someone else's newer save (live, or the
-  // server's 409 on Save) shows a banner; Save never overwrites it silently.
+  // R5-SETTINGS-LOST-UPDATE: the settings version this draft started from. Save never replaces someone's newer version
+  // unless the user clicks Overwrite; parts the user did not edit follow the latest version.
   const live = item as { version?: number; updatedByName?: string } | undefined;
   const baseVersion = useRef<number>(live?.version ?? 0);
-  const [stale, setStale] = useState<{ by: string; current: any } | null>(null);
-  const [, rerender] = useState(0);
-  const newest: any = stale && (stale.current.version ?? 0) >= (live?.version ?? 0) ? stale.current : live;
-  const newerBy: string = (newest === stale?.current ? stale?.by : live?.updatedByName) || 'someone';
+  const [stale, setStale] = useState<any | null>(null);
+  const [bannerOpen, setBannerOpen] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const me = useAuthStore((s) => s.user?.id);
+  const newest: any = stale && (stale.version ?? 0) >= (live?.version ?? 0) ? stale : live;
+  const newerBy = savedByLabel(newest, me);
   const hasNewer = (newest?.version ?? 0) > baseVersion.current;
-  const loadServerVersion = async () => {
-    if (dirty && !(await confirmDiscardEdits())) return;
-    const src = newest;
-    const d: string = src.description ?? '';
-    const v: any[] = type === 'collection' ? src.variables || [] : [];
-    const a: RequestAuth = src.auth || { type: type === 'folder' ? 'inherit' : 'none' };
-    const pre: string = src.preRequestScript || '';
-    const test: string = src.testScript || '';
-    setDescription(d); setDescMode(d.trim() ? 'preview' : 'write'); setVariables(v); setAuth(a); setPreRequestScript(pre); setTestScript(test);
-    initial.current = JSON.stringify([d, v, a, pre, test]);
+  const labels = (ks: (keyof Fields)[]) => ks.map((k) => FIELD_LABELS[k]).join(' and ');
+  /** Take the server version `src` as the base. Fields in `keep` stay as the user's draft; the rest follow the server. */
+  const adopt = (src: any, keep: (keyof Fields)[] = []) => {
+    const f = fieldsOf(src);
+    if (!keep.includes('description')) { setDescription(f.description); setDescMode(f.description.trim() ? 'preview' : 'write'); }
+    if (!keep.includes('variables')) setVariables(f.variables);
+    if (!keep.includes('auth')) setAuth(f.auth);
+    if (!keep.includes('preRequestScript')) setPreRequestScript(f.preRequestScript);
+    if (!keep.includes('testScript')) setTestScript(f.testScript);
+    initialF.current = JSON.parse(JSON.stringify(f));
     baseVersion.current = src.version ?? 0;
     setStale(null);
+    setBannerOpen(false);
   };
-  const keepMyEdits = () => { baseVersion.current = newest?.version ?? baseVersion.current; setStale(null); rerender((n) => n + 1); };
+  const loadServerVersion = async () => {
+    if (dirty && !(await confirmDiscardEdits('dialog'))) return;
+    adopt(newest);
+  };
+  const keepMyEdits = () => setBannerOpen(false);
+  // A newer version arriving live (another user, or another tab of the same browser).
+  useEffect(() => {
+    const src: any = live;
+    if (!src || (src.version ?? 0) <= baseVersion.current) return;
+    const who = savedByLabel(src, me);
+    const mine = editedFields();
+    const theirs = differing(fieldsOf(src), initialF.current!);
+    const clash = mine.filter((k) => theirs.includes(k));
+    if (clash.length) { setBannerOpen(true); return; }
+    adopt(src, mine);
+    if (!theirs.length) return; // a version bump with nothing in these fields
+    setNotice(mine.length ? `Loaded ${labels(theirs)} from the newer version saved by ${who}. Your ${labels(mine)} edits are kept.` : `Loaded the newer version saved by ${who}.`);
+  }, [live?.version]);
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 8000);
+    return () => clearTimeout(t);
+  }, [notice]);
   const requestCloseRef = useRef(requestClose);
   requestCloseRef.current = requestClose;
 
@@ -112,41 +150,72 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
   const handleAddVar = () => setVariables([...variables, { key: '', value: '', enabled: true }]);
   const handleRemoveVar = (index: number) => setVariables(variables.filter((_, i) => i !== index));
 
-  const descriptionChanged = description !== savedDescription;
+  const descriptionChanged = description !== initialF.current!.description;
   const tooLong = () => {
     useToastStore.getState().addToast('error', DESCRIPTION_TOO_LONG, undefined, 'Not saved');
     setActiveTab('description');
   };
 
+  /** A newer version exists: Overwrite it, Load it, or Cancel. Returns the version to save over, or null to stop. */
+  const askConflict = async (cur: any): Promise<number | null> => {
+    const who = savedByLabel(cur, me);
+    const when = cur.updatedAt ? ` (last saved ${new Date(cur.updatedAt).toLocaleString()})` : '';
+    const theirs = differing(fieldsOf(cur), initialF.current!);
+    const mine = editedFields();
+    const details = (theirs.length || mine.length) ? (
+      <div className="text-xs text-text-muted mt-2 space-y-0.5">
+        {theirs.length > 0 && <p>Changed on the server: {labels(theirs)}</p>}
+        {mine.length > 0 && <p>Changed by you: {labels(mine)}</p>}
+      </div>
+    ) : null;
+    const choice = await conflictChoice(`A newer version of these settings exists on the server, updated by ${who}${when}. Do you want to overwrite it?`, details);
+    if (choice === 'load') {
+      if (await confirmDiscardEdits('dialog')) adopt(cur);
+      return null;
+    }
+    if (choice !== 'overwrite') { setStale(cur); return null; }
+    return cur.version ?? 0;
+  };
+
   const handleSave = async () => {
+    // Nothing changed: close, send nothing.
+    if (!dirty) { onClose(); return; }
     // An imported description longer than the limit is kept; only a changed one has to fit.
     if (descriptionChanged && description.length > DESCRIPTION_LIMIT) { tooLong(); return; }
     setLoading(true);
     try {
-      const payload: any = {
-        auth,
-        preRequestScript,
-        testScript,
-        baseVersion: baseVersion.current,
-      };
-      if (descriptionChanged) payload.description = description;
-      
-      if (type === 'collection') {
-        payload.variables = variables.filter(v => v.key.trim() !== '');
-        const res = await api.put(`/collections/${id}`, payload);
-        setCollections(collections.map(c => c._id === id ? { ...c, description: res.data.description, variables: res.data.variables, auth: res.data.auth, preRequestScript: res.data.preRequestScript, testScript: res.data.testScript, version: res.data.version } : c));
-      } else {
-        const res = await api.put(`/folders/${id}`, payload);
-        applyFolderUpserted(res.data);
+      let base = baseVersion.current;
+      if (hasNewer) {
+        const v = await askConflict(newest);
+        if (v === null) return;
+        base = v;
       }
-      onClose();
+      for (;;) {
+        const payload: any = { auth, preRequestScript, testScript, baseVersion: base };
+        if (descriptionChanged) payload.description = description;
+        try {
+          if (type === 'collection') {
+            payload.variables = variables.filter(v => v.key.trim() !== '');
+            const res = await api.put(`/collections/${id}`, payload);
+            setCollections(collections.map(c => c._id === id ? { ...c, description: res.data.description, variables: res.data.variables, auth: res.data.auth, preRequestScript: res.data.preRequestScript, testScript: res.data.testScript, version: res.data.version } : c));
+          } else {
+            const res = await api.put(`/folders/${id}`, payload);
+            applyFolderUpserted(res.data);
+          }
+          onClose();
+          return;
+        } catch (err: any) {
+          if (err?.response?.status === 409 && err.response.data?.code === 'STALE' && err.response.data.current) {
+            const v = await askConflict(err.response.data.current);
+            if (v === null) return;
+            base = v;
+            continue;
+          }
+          throw err;
+        }
+      }
     } catch (err: any) {
       if (err?.response?.data?.code === 'DESCRIPTION_TOO_LONG') { tooLong(); return; }
-      if (err?.response?.status === 409 && err.response.data?.code === 'STALE' && err.response.data.current) {
-        const cur = err.response.data.current;
-        setStale({ by: cur.updatedByName || 'someone', current: cur });
-        return;
-      }
       console.error('Failed to save', err);
     } finally {
       setLoading(false);
@@ -165,9 +234,15 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
           <button aria-label="Close" onClick={requestClose} className="p-1 pointer-coarse:p-2.5 rounded text-text-muted hover:text-text hover:bg-surface outline-none focus-visible:ring-2 focus-visible:ring-primary/40"><X size={16} aria-hidden="true" /></button>
         </div>
 
-        {hasNewer && (
+        {notice && (
+          <div data-testid="group-updated-notice" role="status" className="px-4 py-1.5 text-xs bg-primary/10 text-text border-b border-primary/30 flex items-center gap-2">
+            <span className="mr-auto">{notice}</span>
+            <button type="button" data-testid="group-updated-dismiss" aria-label="Dismiss" onClick={() => setNotice(null)} className="p-0.5 rounded hover:bg-hover"><X size={14} aria-hidden="true" /></button>
+          </div>
+        )}
+        {hasNewer && bannerOpen && (
           <div data-testid="group-conflict-banner" role="status" className="px-4 py-1.5 text-xs bg-warning-subtle text-text border-b border-warning/30 flex flex-wrap items-center gap-2">
-            <span className="mr-auto">A newer version was saved by {newerBy}. Your unsaved edits are still here; saving asks before overwriting it.</span>
+            <span className="mr-auto">A newer version was saved by {newerBy} while you were editing. Saving asks before replacing it.</span>
             <button type="button" data-testid="group-conflict-load" onClick={() => void loadServerVersion()} className="h-7 px-2.5 rounded bg-primary-strong text-white">Load server version</button>
             <button type="button" data-testid="group-conflict-keep" onClick={keepMyEdits} className="h-7 px-2.5 rounded border border-border hover:bg-hover">Keep my edits</button>
           </div>

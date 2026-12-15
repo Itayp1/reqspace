@@ -45,8 +45,8 @@ test.describe('email validation, owner role, revoke', () => {
     // COLLECTION-ACCESS: no chooser; People is the first tab.
     await expect(page.getByTestId('share-chooser')).toHaveCount(0);
     await expect(page.getByTestId('share-tab-people')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByTestId('share-general-everyone')).toBeChecked();
-    await expect(page.getByTestId('share-else-line')).toHaveText(/^Everyone else in .+ gets their workspace role\. Limited members see it only if they are in the list\.$/);
+    await expect(page.getByTestId('share-general')).toHaveCount(0); // ACCESS-ONLY-RAISE: collections cannot be hidden
+    await expect(page.getByTestId('share-else-line')).toHaveText(/^Everyone else in .+ has their workspace role, or more\. Limited members see it only if they are in the list\.$/);
     await page.getByTestId('share-tab-link').click();
     await expect(page.getByTestId('share-link-generate-btn')).toBeVisible();
     await expect(page.getByTestId('workspace-members-tab')).toHaveCount(0);
@@ -64,14 +64,13 @@ test.describe('email validation, owner role, revoke', () => {
     await avi.ctx.get('/api/workspaces'); await maya.ctx.get('/api/workspaces'); // signed in: the invites are redeemed
     const orders = (await (await owner.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Orders API' } })).json())._id;
     const payments = (await (await owner.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Payments API' } })).json())._id;
-    expect((await owner.put(`/api/collections/${payments}/access`, { data: { access: 'listed' } })).ok()).toBeTruthy();
     expect((await owner.put(`/api/collections/${payments}/access/people`, { data: { userId: maya.id, role: 'viewer' } })).ok()).toBeTruthy();
     expect(orders).toBeTruthy();
 
     await page.reload();
     await openSettingsTab(page, 'workspace-members-tab');
     await expect(page.getByTestId(`member-sees-${maya.id}`)).toHaveText('Sees only: Payments API');
-    await expect(page.getByTestId(`member-sees-${avi.id}`)).toHaveText("Doesn't see: Payments API");
+    await expect(page.getByTestId(`member-sees-${avi.id}`)).toHaveCount(0); // a full member sees everything: no line
     await pickOption(page, 'workspace-invite-role', { value: 'limited' });
     await expect(page.getByTestId('invite-limited-hint')).toHaveText('Limited members see nothing until you share a collection with them (Share on the collection).');
 
@@ -1189,6 +1188,20 @@ test('the Activity tab lists audit entries for what the workspace did', async ({
   // The tab switch is reversible and doesn't lose the General tab's fields.
   await page.getByTestId('workspace-general-tab').click();
   await expect(page.getByTestId('workspace-name-input')).toBeVisible();
+});
+
+test('R6-ACTIVITY-LIVE: an open Activity tab shows a new entry without reopening', async ({ page }) => {
+  const email = await registerUser(page, 'activitylive', 'Live User');
+  const wsId = await activeWorkspaceId(page);
+  const api = await apiAs(email);
+  const col = await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Live Collection' } })).json();
+  await page.getByTestId('workspace-settings-btn').click();
+  await page.getByTestId('workspace-activity-tab').click();
+  // The Activity tab stays open while the same workspace changes elsewhere (here, through the API).
+  const made = await api.post(`/api/collections/${col.id ?? col._id}/requests`, { data: { name: 'Live Request', method: 'GET', url: 'https://live.example.com/thing' } });
+  expect(made.ok()).toBeTruthy();
+  await expect(page.getByTestId('activity-log-entry').filter({ hasText: 'Live Request' }).first()).toBeVisible({ timeout: 10_000 });
+  await api.dispose();
 });
 
 test.describe('Workspace activity API', () => {

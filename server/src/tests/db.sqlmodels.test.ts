@@ -690,3 +690,35 @@ describe('migration 039 script hosts prefill', () => {
     expect(hosts).toEqual(['api.example.com']);
   });
 });
+
+describe('migration 045 recycle bin collections only', () => {
+  it('purges every folder and request entry (also those of a binned collection), and keeps the collection entry with its items', async () => {
+    const { SqlCollection, SqlTrashEntry, SqlTrashItem, SqlFileRef } = require('../db/sql-models');
+    const ws = uuidv4();
+    const live = await SqlCollection.create({ id: uuidv4(), name: 'm045 live', workspaceId: ws, createdBy: uuidv4() });
+    const binned = uuidv4();
+    const base = { workspaceId: ws, name: 'm045', location: '', requestCount: 0, deletedBy: uuidv4(), deletedAt: new Date() };
+    const entry = (id: string, itemType: string, itemId: string, collectionId: string) => SqlTrashEntry.create({ ...base, id, itemType, itemId, collectionId });
+    await entry('m045-collection', 'collection', binned, binned);
+    await entry('m045-inbin', 'request', uuidv4(), binned);
+    await entry('m045-folder', 'folder', uuidv4(), live.id);
+    await entry('m045-request', 'request', uuidv4(), live.id);
+    await SqlTrashItem.create({ entryId: 'm045-folder', kind: 'folder', payload: '{}' });
+    await SqlTrashItem.create({ entryId: 'm045-inbin', kind: 'request', payload: '{}' });
+    await SqlTrashItem.create({ entryId: 'm045-collection', kind: 'request', payload: '{}' });
+    const sha256 = 'a'.repeat(64);
+    await SqlFileRef.create({ workspaceId: ws, sha256, ownerType: 'trash', ownerId: 'm045-request' });
+    await SqlFileRef.create({ workspaceId: ws, sha256, ownerType: 'trash', ownerId: 'm045-inbin' });
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await require('../db/migrations/045-recycle-bin-collections-only').up({ context: sq.getQueryInterface() });
+    } finally { (console.log as any).mockRestore?.(); }
+    const left = (await SqlTrashEntry.findAll({ where: { workspaceId: ws }, raw: true })).map((e: any) => e.id).sort();
+    expect(left).toEqual(['m045-collection']);
+    expect(await SqlTrashItem.count({ where: { entryId: 'm045-inbin' } })).toBe(0);
+    expect(await SqlTrashItem.count({ where: { entryId: 'm045-collection' } })).toBe(1);
+    expect(await SqlTrashItem.count({ where: { entryId: 'm045-folder' } })).toBe(0);
+    expect(await SqlFileRef.count({ where: { ownerType: 'trash', ownerId: 'm045-request' } })).toBe(0);
+    expect(await SqlFileRef.count({ where: { ownerType: 'trash', ownerId: 'm045-inbin' } })).toBe(0);
+  });
+});

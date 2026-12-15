@@ -153,6 +153,7 @@ test.describe('TEST-4: API Authorization Layer', () => {
   });
 
   // Table-driven endpoints definition
+  // R6-EXISTENCE-ORACLE: on an item route a non-member gets the same 404 as for an id that does not exist.
   const endpoints = [
     {
       name: 'Create Collection',
@@ -171,7 +172,7 @@ test.describe('TEST-4: API Authorization Layer', () => {
       method: 'PUT',
       url: () => `/api/collections/${collectionIdA}`,
       body: () => ({ name: 'Updated Col' }),
-      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 200, owner: 200, superadmin: 200 },
+      expected: { anonymous: 401, nonMember: 404, viewer: 403, editor: 200, owner: 200, superadmin: 200 },
       massAssignment: {
         url: () => `/api/collections/${collectionIdB}`,
         body: () => ({ name: 'Mass Col Update' }),
@@ -183,7 +184,7 @@ test.describe('TEST-4: API Authorization Layer', () => {
       method: 'POST',
       url: () => `/api/collections/${collectionIdA}/folders`,
       body: () => ({ name: 'New Fol' }),
-      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 201, owner: 201, superadmin: 201 },
+      expected: { anonymous: 401, nonMember: 404, viewer: 403, editor: 201, owner: 201, superadmin: 201 },
       massAssignment: {
         url: () => `/api/collections/${collectionIdB}/folders`,
         body: () => ({ name: 'Mass Fol' }),
@@ -195,7 +196,7 @@ test.describe('TEST-4: API Authorization Layer', () => {
       method: 'POST',
       url: () => `/api/collections/${collectionIdA}/requests`,
       body: () => ({ name: 'New Req', method: 'GET', url: 'http://a.com' }),
-      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 201, owner: 201, superadmin: 201 },
+      expected: { anonymous: 401, nonMember: 404, viewer: 403, editor: 201, owner: 201, superadmin: 201 },
       massAssignment: {
         url: () => `/api/collections/${collectionIdB}/requests`,
         body: () => ({ name: 'Mass Req', method: 'GET', url: 'http://b.com' }),
@@ -207,7 +208,7 @@ test.describe('TEST-4: API Authorization Layer', () => {
       method: 'PUT',
       url: () => `/api/requests/${requestIdA}`,
       body: () => ({ name: 'Updated Req' }),
-      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 200, owner: 200, superadmin: 200 },
+      expected: { anonymous: 401, nonMember: 404, viewer: 403, editor: 200, owner: 200, superadmin: 200 },
       massAssignment: null
     },
     {
@@ -245,7 +246,7 @@ test.describe('TEST-4: API Authorization Layer', () => {
       method: 'GET',
       url: () => `/api/collections/${schemaCollectionIdA}/schemas`,
       body: () => undefined,
-      expected: { anonymous: 401, nonMember: 403, viewer: 200, editor: 200, owner: 200, superadmin: 200 },
+      expected: { anonymous: 401, nonMember: 404, viewer: 200, editor: 200, owner: 200, superadmin: 200 },
       massAssignment: {
         url: () => `/api/collections/${collectionIdB}/schemas`,
         body: () => undefined,
@@ -257,7 +258,7 @@ test.describe('TEST-4: API Authorization Layer', () => {
       method: 'GET',
       url: () => `/api/schemas/${schemaIdA}/validation`,
       body: () => undefined,
-      expected: { anonymous: 401, nonMember: 403, viewer: 200, editor: 200, owner: 200, superadmin: 200 },
+      expected: { anonymous: 401, nonMember: 404, viewer: 200, editor: 200, owner: 200, superadmin: 200 },
       massAssignment: {
         url: () => `/api/schemas/${schemaIdB}/validation`,
         body: () => undefined,
@@ -269,7 +270,7 @@ test.describe('TEST-4: API Authorization Layer', () => {
       method: 'GET',
       url: () => `/api/schemas/${schemaIdA}/operations`,
       body: () => undefined,
-      expected: { anonymous: 401, nonMember: 403, viewer: 200, editor: 200, owner: 200, superadmin: 200 },
+      expected: { anonymous: 401, nonMember: 404, viewer: 200, editor: 200, owner: 200, superadmin: 200 },
       massAssignment: { url: () => `/api/schemas/${schemaIdB}/operations`, body: () => undefined, expectedStatus: 403 }
     },
     {
@@ -277,7 +278,7 @@ test.describe('TEST-4: API Authorization Layer', () => {
       method: 'POST',
       url: () => `/api/schemas/${schemaIdA}/requests`,
       body: () => ({ operations: ['P#ping'] }),
-      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 201, owner: 201, superadmin: 201 },
+      expected: { anonymous: 401, nonMember: 404, viewer: 403, editor: 201, owner: 201, superadmin: 201 },
       massAssignment: { url: () => `/api/schemas/${schemaIdB}/requests`, body: () => ({ operations: ['P#ping'] }), expectedStatus: 403 }
     },
     {
@@ -285,7 +286,7 @@ test.describe('TEST-4: API Authorization Layer', () => {
       method: 'GET',
       url: () => `/api/schemas/${schemaIdA}/sample?operation=P%23ping&message=fault`,
       body: () => undefined,
-      expected: { anonymous: 401, nonMember: 403, viewer: 200, editor: 200, owner: 200, superadmin: 200 },
+      expected: { anonymous: 401, nonMember: 404, viewer: 200, editor: 200, owner: 200, superadmin: 200 },
       massAssignment: { url: () => `/api/schemas/${schemaIdB}/sample?operation=P%23ping&message=fault`, body: () => undefined, expectedStatus: 403 }
     },
     {
@@ -293,7 +294,7 @@ test.describe('TEST-4: API Authorization Layer', () => {
       method: 'PATCH',
       url: () => `/api/schemas/${schemaIdA}`,
       body: () => ({ sourceUrl: 'https://auth.example.test/a?wsdl' }),
-      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 200, owner: 200, superadmin: 200 },
+      expected: { anonymous: 401, nonMember: 404, viewer: 403, editor: 200, owner: 200, superadmin: 200 },
       massAssignment: { url: () => `/api/schemas/${schemaIdB}`, body: () => ({ sourceUrl: 'https://auth.example.test/b?wsdl' }), expectedStatus: 403 }
     },
     {
@@ -302,7 +303,7 @@ test.describe('TEST-4: API Authorization Layer', () => {
       url: () => `/api/schemas/${schemaIdA}/refresh/preview`,
       // The same document: "already up to date" (200) once the role checks pass.
       body: () => ({ wsdl: WSDL_A }),
-      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 200, owner: 200, superadmin: 200 },
+      expected: { anonymous: 401, nonMember: 404, viewer: 403, editor: 200, owner: 200, superadmin: 200 },
       massAssignment: { url: () => `/api/schemas/${schemaIdB}/refresh/preview`, body: () => ({ wsdl: WSDL_A }), expectedStatus: 403 }
     },
     {
@@ -311,7 +312,7 @@ test.describe('TEST-4: API Authorization Layer', () => {
       url: () => `/api/schemas/${schemaIdA}/refresh/apply`,
       // No such preview: 409 once the role checks pass.
       body: () => ({ previewId: 'none', baseSha256: 'none' }),
-      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 409, owner: 409, superadmin: 409 },
+      expected: { anonymous: 401, nonMember: 404, viewer: 403, editor: 409, owner: 409, superadmin: 409 },
       massAssignment: { url: () => `/api/schemas/${schemaIdB}/refresh/apply`, body: () => ({ previewId: 'none', baseSha256: 'none' }), expectedStatus: 403 }
     },
     {
@@ -319,7 +320,7 @@ test.describe('TEST-4: API Authorization Layer', () => {
       method: 'POST',
       url: () => `/api/requests/${requestIdA}/snapshots`,
       body: () => ({ name: 'snap', request: { method: 'GET', url: 'http://example.com' }, response: { status: 200, statusText: 'OK', headers: {}, body: 'ok', responseTime: 1, size: 2 } }),
-      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 201, owner: 201, superadmin: 201 },
+      expected: { anonymous: 401, nonMember: 404, viewer: 403, editor: 201, owner: 201, superadmin: 201 },
     },
     {
       name: 'List saved responses (SNAPSHOTS)',

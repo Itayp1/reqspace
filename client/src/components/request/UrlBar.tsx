@@ -35,7 +35,7 @@ import type { KeyValueItem } from '../../store/requestStore';
 
 import { fileProblem, tempGoneText } from '../../utils/fileBody';
 import { notSent } from '../../utils/notSent';
-import { usedVariableNames } from '../../utils/missingVariables';
+import { usedVariableNames, hostPort } from '../../utils/missingVariables';
 import { useFileStore } from '../../store/fileStore';
 import { openSaveTemps } from './SaveTempsDialog';
 import { bodyWithoutFiles } from '../../utils/historySnapshot';
@@ -127,11 +127,15 @@ async function isCorsBlocked(url: string): Promise<boolean> {
   } catch { return false; }
 }
 
+/**
+ * The text of a request that got no answer, as paragraphs split by blank lines: the cause, the advice, then (only
+ * on an https app with an http URL) the mixed-content note, then the "Why?" details. NetworkErrorPanel reads it in this order.
+ */
 function describeNetworkError(url: string, corsBlocked = false): string {
   // An undefined {{variable}} is the cause, not the network: name it instead of listing CORS/SSL guesses.
   const undefinedVars = [...new Set([...url.matchAll(/\{\{\s*([^}$]+?)\s*\}\}/g)].map((m) => m[1]))];
   if (undefinedVars.length) {
-    return [`Could not reach ${url}`, '', `Variable${undefinedVars.length > 1 ? 's' : ''} not defined in the current environment: ${undefinedVars.join(', ')}.`, 'Select an environment that defines it, or add it to Globals.'].join('\n');
+    return [`Variable${undefinedVars.length > 1 ? 's' : ''} not defined in the current environment: ${undefinedVars.join(', ')}.`, 'Select an environment that defines it, or add it to Globals.'].join('\n\n');
   }
   const mixedContent = typeof window !== 'undefined' && window.location.protocol === 'https:' && /^http:\/\//i.test(url);
   const isHttps = /^https:\/\//i.test(url);
@@ -141,18 +145,15 @@ function describeNetworkError(url: string, corsBlocked = false): string {
       : 'Extension not installed.\nInstall the reqSpace Transport extension (Get App button) to send requests to servers that block CORS.';
     return [`Blocked by CORS: ${url}`, '', `The server is reachable, but it does not allow requests from this web page (${window.location.origin}), so the browser blocked the response.`, '', extension, 'Alternatively, make the server send an Access-Control-Allow-Origin header for this origin.'].join('\n');
   }
-  const out = [`Could not reach ${url}`, '', 'The request never left the browser.'];
-  if (mixedContent) {
-    out.push('', 'Mixed content: this app is served over HTTPS and the browser blocks requests to plain HTTP URLs. Use an HTTPS URL, or send the request with the Desktop App or Browser Extension.');
-  }
-  else if (/^http:\/\//i.test(url)) {
-    out.push('', 'Mixed content: if this app is opened over HTTPS, the browser blocks requests to plain HTTP URLs like this one (it reports this as a generic network failure). Use an HTTPS URL, or send the request with the Desktop App or Browser Extension.');
-  }
-  if (isHttps) {
-    out.push('', 'SSL/certificate error: for a self-signed or expired certificate the browser blocks the request and cannot say why. Hint: turn off "Verify SSL" in the request Settings (or Global Settings) to skip certificate validation - neither the web browser nor the extension can honor it, so send the request with the Desktop App.');
-  }
-  out.push('', 'Other likely causes: the server blocks cross-origin (CORS) requests, a wrong URL or DNS failure, no network, or an ad blocker. Install the browser extension to send requests to servers that block CORS.');
-  return out.join('\n');
+  const target = hostPort(url);
+  // The browser cannot tell a refused connection from a DNS or SSL failure, so the lead names the address only.
+  const out = [`Could not connect to ${target}.`, 'Check that the server is running and the host and port are right, then send again.'];
+  if (mixedContent) out.push('This app runs on https, so the browser blocks plain http requests. Use an https address.');
+  const why = [`Your computer could not open a connection to ${target}: usually no server is running there or the port is wrong. The request was not sent, so the server did not see it.`];
+  if (isHttps) why.push('SSL/certificate error: for a self-signed or expired certificate the browser blocks the request and cannot say why. Hint: turn off "Verify SSL" in the request Settings (or Global Settings) to skip certificate validation - neither the web browser nor the extension can honor it, so send the request with the Desktop App.');
+  why.push('Other likely causes: the server blocks cross-origin (CORS) requests, a wrong URL or DNS failure, no network, or an ad blocker. Install the browser extension to send requests to servers that block CORS.');
+  out.push(why.join('\n\n'));
+  return out.join('\n\n');
 }
 
 /** Find and replace in the folder (or collection) of the open request; editors only. */
@@ -501,7 +502,7 @@ export function UrlBar() {
           : err.message;
       setResponseForTab(tabId, {
         status: err.response?.status || ((isNetworkError || isClientError) ? 0 : 500),
-        statusText: err.response?.statusText || (isNetworkError ? 'Network Error' : err?.code === 'PRE_SCRIPT' ? 'Pre-request script error' : isClientError ? 'Invalid request' : 'Error'),
+        statusText: err.response?.statusText || (isNetworkError ? 'Could not send' : err?.code === 'PRE_SCRIPT' ? 'Pre-request script error' : isClientError ? 'Invalid request' : 'Error'),
         headers: err.response?.headers || {},
         body: errorBody,
         responseTime: 0,
@@ -775,7 +776,7 @@ export function UrlBar() {
           <nav aria-label="Breadcrumb" data-testid="request-breadcrumb" className="min-w-0">
             <ol className="flex items-center gap-1.5 min-w-0 text-sm text-text-muted">
               {crumbs.map((c, i) => (
-                <li key={c.id} className="flex items-center gap-1.5 min-w-0">
+                <li key={c.id} className={`flex items-center gap-1.5 min-w-0 ${c.kind === 'collection' ? 'md:max-[999px]:hidden' : ''}`}>
                   <button type="button" dir="auto" onClick={() => revealCrumb(i)} title={`Show ${c.name} in the tree`} className="truncate text-left max-w-[10rem] hover:text-text hover:underline rounded focus-visible:ring-1 focus-visible:ring-primary">{c.name}</button>
                   <span aria-hidden="true">/</span>
                 </li>
@@ -816,7 +817,7 @@ export function UrlBar() {
           </span>
         )}
         {isUnsaved && !isRenamingTitle && (
-          <span className="text-xs text-text-muted shrink-0 max-sm:hidden">{activeRequest.collectionId ? 'Unsaved changes' : 'Unsaved'}</span>
+          <span data-testid="unsaved-label" className="text-xs text-warning shrink-0 max-sm:hidden">Unsaved</span>
         )}
         {(activeRequest.tabType ?? 'request') === 'request' && (() => {
           // Descriptions: the first readable line next to the breadcrumb (opens the Description tab), or a way in for an editor.
@@ -888,9 +889,10 @@ export function UrlBar() {
         <FindReplaceButton />
 
         {/* Code Gen Button */}
-        <IconButton data-testid="codegen-btn" onClick={() => setIsCodeGenOpen(true)} title="Code snippet" aria-label="Generate code" className="text-text-muted max-sm:hidden">
-          <Code2 size={16} />
-        </IconButton>
+        <button type="button" data-testid="gen-code" onClick={() => setIsCodeGenOpen(true)} title="Generate code" className="inline-flex items-center gap-1.5 h-8 px-2 rounded text-sm text-text-muted hover:text-text hover:bg-hover max-sm:hidden">
+          <Code2 size={16} aria-hidden="true" />
+          <span>Code</span>
+        </button>
 
         {/* Below sm the cookie / code / load-test actions live in this menu so Save and Send stay on one row. */}
         <div ref={moreMenuRef} className="relative sm:hidden">
@@ -925,19 +927,16 @@ export function UrlBar() {
         {/* Save Button Group (Only for Editors) */}
         {canEditActive && !activeRequest.lostAccess && (
           <div ref={saveMenuRef} className="relative flex items-stretch">
-            <div className={`flex flex-1 items-stretch rounded-md border divide-x transition-colors ${isDirty ? 'border-warning divide-warning' : 'border-border divide-border'}`}>
+            <div className="flex flex-1 items-stretch rounded-md border border-border divide-x divide-border transition-colors">
               <button
                 data-testid="request-save-btn"
                 onClick={() => handleSaveClick(false)}
-                className={`flex flex-1 items-center justify-center gap-1.5 px-3 h-8 pointer-coarse:h-11 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary rounded-l-md ${
-                  isDirty
-                    ? 'text-warning hover:bg-warning-subtle'
-                    : 'text-text hover:bg-hover'
-                }`}
-                title="Save request"
+                className="flex flex-1 items-center justify-center gap-1.5 px-3 h-8 pointer-coarse:h-11 text-sm font-medium text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary rounded-l-md"
+                title={isDirty ? 'Unsaved' : 'Save request'}
               >
                 <Save size={16} />
                 <span>Save</span>
+                {isDirty && <span data-testid="save-dirty" role="img" aria-label="Unsaved" className="w-1.5 h-1.5 rounded-full bg-warning" />}
               </button>
 
               <button
@@ -946,11 +945,7 @@ export function UrlBar() {
                 aria-haspopup="menu"
                 aria-expanded={isSaveMenuOpen}
                 aria-label="Save options"
-                className={`px-1.5 pointer-coarse:px-3 max-sm:px-3 h-8 pointer-coarse:h-11 flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary rounded-r-md ${
-                  isDirty
-                    ? 'text-warning hover:bg-warning-subtle'
-                    : 'text-text hover:bg-hover'
-                }`}
+                className="px-1.5 pointer-coarse:px-3 max-sm:px-3 h-8 pointer-coarse:h-11 flex items-center justify-center text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary rounded-r-md"
                 title="Save options"
               >
                 <ChevronDown size={14} />
@@ -1023,6 +1018,7 @@ export function UrlBar() {
           missing={missing}
           used={usedNames.current}
           collectionId={activeRequest.collectionId || ''}
+          requestName={activeRequest.name}
           onCreated={() => { setMissing(null); doSend(); }}
           onRunAnyway={() => { missing.forEach(m => IGNORED_MISSING.add(m.name)); setMissing(null); doSend(); }}
           onCancel={() => setMissing(null)}

@@ -119,20 +119,20 @@ export default function EnvironmentSidebar() {
           <div
             data-testid="env-globals-btn"
             className="p-2 text-sm rounded cursor-pointer hover:bg-hover transition flex items-center"
-            onClick={() => openEnvironmentTab('global', 'Globals (Common)')}
+            onClick={() => openEnvironmentTab('global', 'Global')}
           >
             <Globe size={14} className="mr-2 shrink-0 text-text-muted" aria-hidden="true" />
-            <span className="truncate flex-1 font-medium">Globals (Common)</span>
+            <span className="truncate flex-1 font-medium">Global</span>
           </div>
         )}
         
         <div
           data-testid="env-profile-variables-btn"
           className="p-2 text-sm rounded cursor-pointer hover:bg-hover transition flex items-center"
-          onClick={() => openEnvironmentTab('profile-variables', 'Profile Variables')}
+          onClick={() => openEnvironmentTab('profile-variables', 'Personal')}
         >
           <Braces size={14} className="mr-2 shrink-0 text-text-muted" aria-hidden="true" />
-          <span className="truncate flex-1 font-medium">Profile Variables</span>
+          <span className="truncate flex-1 font-medium">Personal</span>
         </div>
         
           {environments.map(env => {

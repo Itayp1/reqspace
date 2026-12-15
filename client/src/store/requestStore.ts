@@ -261,6 +261,16 @@ export function suggestTabsToClose(tabs: Array<ActiveRequest & { lastUsedAt?: nu
     .map(x => x.t.tabId!);
 }
 
+/** R6-TABLIMIT-ALLDIRTY: when no clean tab can be suggested, the `need` least recently used tabs other than the active one. */
+export function leastRecentlyUsedToClose(tabs: Array<ActiveRequest & { lastUsedAt?: number }>, need: number, activeId: string | null): string[] {
+  return tabs
+    .filter(t => t.tabId && t.tabId !== activeId)
+    .map((t, i) => ({ t, i }))
+    .sort((a, b) => (a.t.lastUsedAt ?? 0) - (b.t.lastUsedAt ?? 0) || a.i - b.i)
+    .slice(0, Math.max(0, need))
+    .map(x => x.t.tabId!);
+}
+
 /** An unsaved copy of `source` (no _id / collection / folder: Save asks where to put it). */
 function copyOf(source: ActiveRequest): ActiveRequest {
   return {

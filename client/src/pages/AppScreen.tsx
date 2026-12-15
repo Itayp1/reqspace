@@ -28,7 +28,7 @@ export default function AppScreen() {
   useEffect(() => {
     const root = rootRef.current;
     if (responseH == null || !root) return;
-    const max = root.clientHeight - 40 /* tab bar */ - 10 - 300;
+    const max = root.clientHeight - 40 /* tab bar */ - 10 - 220;
     if (max >= 120 && responseH > max) setResponseHState(max);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // Below md the request and response panes are a segmented switch instead of a split.
@@ -82,13 +82,13 @@ export default function AppScreen() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [undo, redo]);
 
-  // Drag the splitter: the response pane grows upwards; the request pane keeps its 300px minimum, the response its 120px.
+  // Drag the splitter: the response pane grows upwards; the request pane keeps its 220px minimum, the response its 120px.
   const startDrag = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault(); // no text selection while dragging
     const root = rootRef.current; if (!root) return;
     const startY = e.clientY;
     const startH = e.currentTarget.nextElementSibling!.getBoundingClientRect().height;
-    const max = root.clientHeight - root.firstElementChild!.getBoundingClientRect().height - 10 - 300;
+    const max = root.clientHeight - root.firstElementChild!.getBoundingClientRect().height - 10 - 220;
     const grip = e.currentTarget;
     const pane = grip.nextElementSibling as HTMLElement;
     // Capture the pointer so a preview iframe can't swallow the move events, and resize the pane
@@ -127,7 +127,7 @@ export default function AppScreen() {
           ))}
         </div>
       )}
-      <div className={`flex-[1_1_0%] flex md:min-h-[300px] ${showReq ? '' : 'hidden'}`}>
+      <div data-testid="reqpart" className={`flex-[1_1_0%] flex md:min-h-[220px] ${showReq ? '' : 'hidden'}`}>
         <div className="flex-1 flex flex-col min-w-0">
           {isEnvTab ? (
             activeRequest?.environmentId === 'profile-variables' ? <ProfileVariablesEditor /> : <EnvironmentTabEditor key={activeRequest?.tabId} />
@@ -139,9 +139,10 @@ export default function AppScreen() {
       {!isEnvTab && !isConnTab && (
         <>
           <div
-            data-testid="response-splitter"
+            data-testid="splitter"
             role="separator"
             aria-orientation="horizontal"
+            aria-valuemin={220}
             aria-label="Resize response panel"
             tabIndex={0}
             onPointerDown={startDrag}
@@ -151,7 +152,7 @@ export default function AppScreen() {
               e.preventDefault();
               const h = e.currentTarget.nextElementSibling!.getBoundingClientRect().height;
               const root = rootRef.current!;
-              const max = root.clientHeight - root.firstElementChild!.getBoundingClientRect().height - 10 - 300;
+              const max = root.clientHeight - root.firstElementChild!.getBoundingClientRect().height - 10 - 220;
               setResponseH(Math.max(120, Math.min(max, h + (e.key === 'ArrowUp' ? 20 : -20))));
             }}
             className={`h-2.5 shrink-0 cursor-row-resize select-none touch-none max-md:hidden bg-surface border-y border-border flex items-center justify-center hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${activeRequest && !emptyPane ? '' : 'hidden'}`}>

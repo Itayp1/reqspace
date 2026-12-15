@@ -1,6 +1,8 @@
 /** The collection and environment files: the Export buttons of the tree, the environment tab and the runner. */
 import api from '../api/axios';
 import { useToastStore } from '../store/toastStore';
+import { collectionExportName } from './runReport';
+import { varsForServer } from './scriptVarWrites';
 
 /** `withEnvs` false: the file does not name the collection's environments (the dialog's box is unticked). */
 export async function exportCollection(id: string, name: string, canEdit: boolean, withEnvs = true) {
@@ -14,7 +16,7 @@ export async function exportCollection(id: string, name: string, canEdit: boolea
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${name.replace(/\s+/g, '_')}.reqSpace_collection.json`;
+    a.download = collectionExportName(name);
     a.click();
     URL.revokeObjectURL(url);
     // The server leaves secrets out of a viewer's export.
@@ -50,7 +52,8 @@ export function environmentFile(name: string | undefined, variables: any[], isGl
   return {
     id: crypto.randomUUID(),
     name: name || 'Globals',
-    values: variables.filter(v => v.key).map(v => (v.type === 'file' ? {
+    // What scripts wrote is not exported: the saved values are.
+    values: varsForServer(variables).filter(v => v.key).map(v => (v.type === 'file' ? {
       // A file variable: what it is, never its bytes. The sha256 points into `_reqSpace_files` when files are included.
       key: v.key, value: '', type: 'file', enabled: v.enabled !== false,
       file: { name: v.file?.name ?? '', size: v.file?.size ?? 0, contentType: v.file?.contentType ?? 'application/octet-stream', mode: v.file?.mode ?? 'base64', ...(files && v.file?.sha256 ? { sha256: v.file.sha256 } : {}) },

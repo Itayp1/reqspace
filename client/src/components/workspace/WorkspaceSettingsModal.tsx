@@ -17,32 +17,16 @@ import { useSaveShortcut } from '../../hooks/useSaveShortcut';
 import { apiErrorMessage } from '../../utils/apiError';
 import { InviteLinksTab } from './InviteLinksTab';
 import { ScriptHostsTab } from './ScriptHostsTab';
-import { ACTION_TEXT, changedFieldsText } from '../../utils/auditActions';
+import { activityText } from '../../utils/auditActions';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** Under a member's email (owners only get these from the server): what collection access leaves them. */
-const memberSeesLine = (m: { role?: string; seesOnly?: string[]; doesntSee?: string[] }) =>
+const memberSeesLine = (m: { role?: string; seesOnly?: string[] }) =>
   m.role === 'limited' && m.seesOnly
     ? (m.seesOnly.length ? `Sees only: ${m.seesOnly.join(', ')}` : 'Sees no collections yet')
-    : m.doesntSee?.length ? `Doesn't see: ${m.doesntSee.join(', ')}` : '';
-
-function activityText(log: { action: string; details?: any }) {
-  const d = log.details || {};
-  const verb = ACTION_TEXT[log.action] ?? log.action.replace(/[._]/g, ' ');
-  const name = d.requestName || d.name || d.email || d.memberName;
-  const fields = Array.isArray(d.fields) && /\.update$/.test(log.action) ? changedFieldsText(d.fields) : '';
-  const list = (v: unknown) => (Array.isArray(v) ? v.join(', ') : typeof v === 'number' ? `${v} environment${v === 1 ? '' : 's'}` : '');
-  const envParts = log.action === 'collection.environments'
-    ? [d.attached?.length ? `attached ${list(d.attached)}` : '', d.detached ? `detached ${list(d.detached)}` : '', d.default ? `default: ${d.default}` : ''].filter(Boolean).join('; ')
     : '';
-  const place = log.action === 'request.create' && d.collectionName ? ` in “${d.folderName ? `${d.collectionName} / ${d.folderName}` : d.collectionName}”` : '';
-  const extra = envParts ? ` (${envParts})` : place ? place : log.action === 'workspace.member.role_change' && d.oldRole && d.newRole ? ` (${d.oldRole} → ${d.newRole})`
-    : /\.rename$/.test(log.action) && d.from ? ` (was “${d.from}”)`
-    : fields ? ` (${fields})` : '';
-  return { verb, name: typeof name === 'string' ? name : '', extra };
-}
 
 export default function WorkspaceSettingsModal({ onClose, initialTab = 'general' }: { onClose: () => void; initialTab?: 'general' | 'members' | 'links' | 'script-hosts' | 'activity' }) {
   const { activeWorkspace, workspaces, setWorkspaces, setActiveWorkspace, user } = useAuthStore();
@@ -122,6 +106,19 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
     window.addEventListener('workspace-members-changed', onChanged);
     return () => window.removeEventListener('workspace-members-changed', onChanged);
   }, [activeWorkspace?._id]);
+
+  // R6-ACTIVITY-LIVE: while Activity is open, a workspace change reads the log again (debounced, the first page only).
+  const activityWsId = activeWorkspace?._id;
+  useEffect(() => {
+    if (activeTab !== 'activity' || isLimited || !activityWsId) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const reload = () => {
+      api.get(`/workspaces/${activityWsId}/activity`).then((r) => setActivityLogs(r.data || [])).catch(() => {});
+    };
+    const onChanged = () => { clearTimeout(timer); timer = setTimeout(reload, 1000); };
+    window.addEventListener('workspace-activity-changed', onChanged);
+    return () => { clearTimeout(timer); window.removeEventListener('workspace-activity-changed', onChanged); };
+  }, [activeTab, isLimited, activityWsId]);
 
   const handleUpdate = async () => {
     try {

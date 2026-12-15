@@ -74,8 +74,9 @@ export const FolderRepository = {
       patch.updatedBySession = opts.origin.session;
       patch.version = getSequelize().literal('version + 1');
       if (opts.baseVersion !== undefined) {
-        const { Op } = await import('sequelize');
-        where[Op.or] = [{ version: opts.baseVersion }, ...(opts.origin.session ? [{ updatedBy: opts.origin.userId, updatedBySession: opts.origin.session }] : [])];
+        // Only the settings dialog sends a version, and it reopens on the newest one: another tab of the same browser is a
+        // conflict too (R6-SETTINGS-SAME-SESSION), unlike request saves.
+        where.version = opts.baseVersion;
       }
     }
     // `undefined` means "not supplied"; an explicit auth is a real change.
