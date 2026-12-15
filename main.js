@@ -209,8 +209,9 @@ function writeConfig(cfg) {
 
 // ── Start embedded local server (SQLite mode) ─────────────────────────────────
 // On Windows a bind only conflicts with the exact same address: 127.0.0.1:3005 binds fine while another app
-// holds 0.0.0.0, :: or ::1 on 3005, and "localhost" in the window then reaches that app. So a port counts as
-// free only when every one of these addresses is free (no IPv6 on the machine is not a conflict).
+// holds 0.0.0.0, :: or ::1 on 3005, and "localhost" in the window then reaches that app. So a port is free only
+// when 127.0.0.1 binds AND nothing answers on 127.0.0.1 or [::1] (where a 0.0.0.0, :: or ::1 listener answers).
+// Never bind 0.0.0.0 or :: here, even briefly: that makes Windows Firewall ask to allow access, which needs admin.
 // The port is part of the window's origin, which keys its localStorage (parked requests, cookie jar, active
 // environment), so it must not change between launches: the last one used first, then 3005, 3006, ... in order.
 // A random port only when all of those are taken. 0 = none found.
@@ -218,13 +219,19 @@ async function freePort(candidates) {
   const net_ = require('net');
   const bindOnce = (p, host) => new Promise((resolve) => {
     const srv = net_.createServer();
-    srv.once('error', (e) => resolve(e.code === 'EADDRNOTAVAIL' || e.code === 'EAFNOSUPPORT' ? -1 : 0));
+    srv.once('error', () => resolve(0));
     srv.listen(p, host, () => { const got = srv.address().port; srv.close(() => resolve(got)); });
   });
-  const isFree = async (p) => {
-    for (const host of ['127.0.0.1', '0.0.0.0', '::', '::1']) if ((await bindOnce(p, host)) === 0) return false;
-    return true;
-  };
+  // Something accepts a connection there = taken. Refused, no IPv6, or no answer in 500 ms = nobody listening.
+  const answers = (p, host) => new Promise((resolve) => {
+    const s = net_.connect({ port: p, host });
+    const done = (v) => { s.destroy(); resolve(v); };
+    s.setTimeout(500, () => done(false));
+    s.once('connect', () => done(true));
+    s.once('error', () => done(false));
+  });
+  const isFree = async (p) => (await bindOnce(p, '127.0.0.1')) > 0
+    && !(await answers(p, '127.0.0.1')) && !(await answers(p, '::1'));
   for (const p of candidates) if (await isFree(p)) return p;
   for (let i = 0; i < 20; i++) {
     const p = await bindOnce(0, '127.0.0.1');
