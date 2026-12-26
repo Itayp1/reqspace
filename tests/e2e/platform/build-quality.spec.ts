@@ -205,6 +205,8 @@ test.describe('bundle size', () => {
       const assets = fs.readdirSync(path.join(out, 'assets'));
       expect(assets.some((f) => /^monacoEditorImpl-.*\.js$/.test(f))).toBe(true);
       for (const r of refs) expect(path.basename(r)).not.toMatch(/monaco|editor\.api/);
+      // [SEC-L5] The content policy takes fonts from files only, so none is inlined into the stylesheets.
+      for (const f of assets.filter((n) => n.endsWith('.css'))) expect(fs.readFileSync(path.join(out, 'assets', f), 'utf8'), f).not.toContain('data:font');
     } finally {
       fs.rmSync(out, { recursive: true, force: true });
     }
