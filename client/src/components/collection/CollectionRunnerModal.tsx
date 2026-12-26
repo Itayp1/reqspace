@@ -11,7 +11,7 @@ import { X, Play, CheckCircle, XCircle, Loader2, RotateCcw, ChevronDown, Chevron
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { attachedEnvironments } from '../../utils/collectionEnvironments';
 import { variableLookup, resolveAllVariables } from '../../utils/variables';
-import { runPreRequestScript, runTestScript, diffRequestMods } from '../../utils/scripts';
+import { runPreRequestScript, runTestScript, diffRequestMods, hostFromScript, beforeScriptWrites } from '../../utils/scripts';
 import { useCollectionStore, type Folder } from '../../store/collectionStore';
 import { sendRequest, EXTENSION_NOT_INSTALLED_ERROR } from '../../transport';
 import { useExtensionStore } from '../../store/extensionStore';
@@ -333,7 +333,9 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       const orig = scriptRequest(req);
       let mods: ReturnType<typeof diffRequestMods> = {};
       let preRes: Awaited<ReturnType<typeof runPreRequestScript>>;
-      const ownUrl = scripts.preRequest ? resolveAllVariables(req.url || '', collectionId, iterationData, localVariables, { url: true, onWarn: () => {} }) : '';
+      const ownUrl = resolveAllVariables(req.url || '', collectionId, iterationData, localVariables, { url: true, onWarn: () => {} });
+      const fromScript = hostFromScript(req.url || '', collectionId, localVariables, iterationData);
+      const undoScript = beforeScriptWrites(collectionId, localVariables);
       if (scripts.preRequest) {
         preRes = await runPreRequestScript(scripts.preRequest, collectionId, iterationData, localVariables, orig, abortController.signal, info);
         if (preRes && preRes.nextRequest !== undefined) nextReqName = preRes.nextRequest;
@@ -343,7 +345,8 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       const { method: reqMethod, url: sentUrl, headers: sentHeaders = {}, body: requestBody } = payload;
       const reqBody = capBody(bodyWithoutFiles(requestBody));
       // The runner does not ask (prompts are off while it runs): a host that is not allowed fails the row.
-      const hostBlocked = scripts.preRequest ? await scriptHostChangeBlocked(ownUrl, sentUrl, askScriptHost) : null;
+      const hostBlocked = scripts.preRequest || fromScript ? await scriptHostChangeBlocked(ownUrl, sentUrl, askScriptHost, fromScript) : null;
+      if (hostBlocked) undoScript();
       if (hostBlocked) throw Object.assign(new Error(hostBlocked), { code: 'PRE_SCRIPT' });
       sent = { method: reqMethod, url: sentUrl, requestHeaders: { ...sentHeaders }, requestBody: reqBody.text || undefined, requestTruncated: reqBody.truncated, requestSize: reqBody.size };
 

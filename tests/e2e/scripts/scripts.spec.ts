@@ -860,6 +860,11 @@ test.describe('[SCRIPT-HOSTS] workspace allowed hosts for script requests', () =
     expect(calls).toBe(0);
     expect(seen).toHaveLength(0);
 
+    // Blocked once is not remembered: the next send asks again.
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('script-host-name')).toContainText('moved.test');
+    await page.getByTestId('script-host-block').click();
+
     // The Runner does not ask: the row fails and names the host.
     const col = page.locator('[data-testid="node-container"]', { has: page.getByTestId('node-Col') });
     await col.hover();

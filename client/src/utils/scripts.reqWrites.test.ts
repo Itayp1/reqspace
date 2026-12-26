@@ -47,7 +47,8 @@ vi.mock('../transport', () => ({
 
 import { runPreRequestScript } from './scripts';
 import { prepareRequest } from './prepareRequest';
-import { scriptHostChangeBlocked } from './scriptHost';
+import { scriptHostChangeBlocked, scriptSetHost, snapshotLocals } from './scriptHost';
+import { undoScriptWrites, writtenVariables } from './scriptVarWrites';
 
 describe('pre-request req writes', () => {
   it('lowercases header writes and sets local variables for the send', async () => {
@@ -95,5 +96,44 @@ describe('a pre-request script that changes the request host (SEC-H2)', () => {
 
   it('sends when the host is allowed', async () => {
     expect(await check('https://api.example.com/', 'https://other.test/', true)).toBeNull();
+  });
+});
+
+describe('a request host that comes from a script-written variable (SEC-H2)', () => {
+  const row = (key: string, currentValue: string) => ({ key, initialValue: '', currentValue, enabled: true });
+  const stored = [row('base', 'https://api.example.com'), row('p', 'x')];
+  const written = (key: string, value: string) => writtenVariables(stored, { action: 'set', key, value });
+  const from = (url: string, environment: any[], locals = new Map<string, string>()) => scriptSetHost(url, { environment }, locals);
+
+  it('counts a script value only in the host or port', () => {
+    const moved = written('base', 'https://other.test');
+    expect(from('{{base}}/a', stored)).toBe(false);
+    expect(from('{{base}}/a', moved)).toBe(true);
+    expect(from('https://api.{{d}}:9/a', moved, new Map([['d', 'example.com']]))).toBe(true);
+    expect(from('{{base}}{{p}}', written('p', '/b'))).toBe(false);
+    expect(from('https://api.example.com/{{p}}?q={{p}}', written('p', 'y'))).toBe(false);
+    expect(from('{{base}}/{{p}}', written('p', 'y'))).toBe(false);
+    expect(scriptSetHost('https://{{h}}/', { collection: [{ key: 'h', value: 'other.test', enabled: true }] }, new Map(), undefined, new Set(['h']))).toBe(true);
+  });
+
+  it('stops counting after a hand edit, or when the script wrote the stored value back', () => {
+    const moved = written('base', 'https://other.test');
+    const edited = moved.map((v) => (v.key === 'base' ? { ...v, currentValue: 'https://mine.test' } : v));
+    expect(from('{{base}}/a', edited)).toBe(false);
+    expect(from('{{base}}/a', written('base', 'https://api.example.com'))).toBe(false);
+  });
+
+  it('asks for the same host when it comes from a script', async () => {
+    expect(await scriptHostChangeBlocked('https://other.test/', 'https://other.test/', async () => false, true)).toContain('other.test');
+  });
+
+  it('drops what the script wrote when the send is stopped', () => {
+    const after = writtenVariables(written('base', 'https://other.test'), { action: 'set', key: 'new', value: '1' });
+    expect(undoScriptWrites(stored, after)).toEqual(stored);
+    const locals = new Map([['a', '1']]);
+    const undo = snapshotLocals(locals);
+    locals.set('a', '2').set('b', '3');
+    undo();
+    expect([...locals]).toEqual([['a', '1']]);
   });
 });
