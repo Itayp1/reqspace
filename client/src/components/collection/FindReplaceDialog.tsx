@@ -379,8 +379,20 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
       className={`h-6 min-w-6 px-1 rounded text-xs font-mono ${form[key] ? 'bg-primary-strong text-white' : 'text-text-muted hover:bg-hover'}`}>{text}</button>
   );
 
+  // One Tab stop for the group; the arrow keys move and choose, as in a native radio group.
+  const radioArrows = (e: React.KeyboardEvent<HTMLElement>) => {
+    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+    const radios = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+    const at = radios.indexOf(e.target as HTMLButtonElement);
+    if (!step || at < 0) return;
+    e.preventDefault();
+    const next = radios[(at + step + radios.length) % radios.length];
+    next.focus();
+    next.click();
+  };
+
   const chip = (selected: boolean, label: string, onClick: () => void, count?: number) => (
-    <button key={label} type="button" role="radio" aria-checked={selected} onClick={onClick}
+    <button key={label} type="button" role="radio" aria-checked={selected} tabIndex={selected ? 0 : -1} onClick={onClick}
       className={`px-3 py-1 rounded-full text-xs border ${selected ? 'border-primary bg-primary/15 text-text' : 'border-border text-text-muted hover:bg-hover'}`}>
       {label}{count ? <span className="ml-1 text-text-muted">{count}</span> : null}
     </button>
@@ -441,7 +453,7 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
         ) : (
           <>
             <div className="px-4 py-3 border-b border-border flex flex-col gap-3">
-              <div role="radiogroup" aria-label={mode === 'text' ? 'Search in' : 'Change'} className="flex flex-wrap items-center gap-1.5">
+              <div role="radiogroup" aria-label={mode === 'text' ? 'Search in' : 'Change'} onKeyDown={radioArrows} className="flex flex-wrap items-center gap-1.5">
                 <span className="text-xs text-text-muted mr-1">{mode === 'text' ? 'Search in' : 'Change'}</span>
                 {mode === 'text'
                   ? TEXT_TARGETS.map(([id, label]) => chip(form.textTarget === id, label, () => set({ textTarget: id }), chipCount(label)))
@@ -608,7 +620,7 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
                         <Diff m={m} />
                         {mode === 'text' && (
                           <span className="flex items-center gap-1 justify-self-end">
-                            <Button variant="secondary" size="sm" disabled={busy} onClick={() => apply({ include: { [it.id]: [m.matchId] } }, [{ ...it, matches: [m] }], () => 'Replaced 1 match')}>Replace</Button>
+                            <Button variant="secondary" size="sm" disabled={busy} aria-label={`Replace: ${fieldLabel(m)} in ${it.name}`} onClick={() => apply({ include: { [it.id]: [m.matchId] } }, [{ ...it, matches: [m] }], () => 'Replaced 1 match')}>Replace</Button>
                             <IconButton aria-label="Dismiss match" variant="ghost" size="sm" onClick={() => setDismissed((s) => new Set(s).add(`${it.id}|${m.matchId}`))}><X size={14} aria-hidden="true" /></IconButton>
                           </span>
                         )}
@@ -644,7 +656,7 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
         <div className="flex justify-end gap-2 px-4 py-3 border-t border-border">
           <Button variant="secondary" onClick={requestClose}>Close</Button>
           {mode === 'text'
-            ? <Button data-testid="fr-replace-all" disabled={busy || !matchCount || data?.truncated} onClick={() => setConfirm({})}>Replace All</Button>
+            ? <Button data-testid="fr-replace-all" disabled={busy || !matchCount || data?.truncated} onClick={() => setConfirm({})}>Replace all</Button>
             : <Button data-testid="fr-apply" disabled={busy || !requestCount || data?.truncated} onClick={() => setConfirm({})}>Apply to {plural(requestCount, 'request')}</Button>}
         </div>
 

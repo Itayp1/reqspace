@@ -43,8 +43,8 @@ export class ErrorBoundary extends Component<Props, State> {
     const second = 'rounded border border-border px-4 py-2 hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus';
 
     return (
-      <div className="flex h-screen flex-col items-center justify-center gap-4 p-4 text-center bg-background text-text">
-        <h1 className="text-xl font-semibold">reqSpace hit a problem</h1>
+      <div role="alert" className="flex h-screen flex-col items-center justify-center gap-4 p-4 text-center bg-background text-text">
+        <h1 ref={(h) => h?.focus()} tabIndex={-1} className="outline-none text-xl font-semibold">reqSpace hit a problem</h1>
         <p className="text-text-muted">Reload to continue. Your saved work is not affected.</p>
         <div className="flex flex-wrap justify-center gap-2">
           <button

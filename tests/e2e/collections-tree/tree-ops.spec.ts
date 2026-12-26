@@ -842,7 +842,7 @@ test.describe('Find and replace', () => {
 
     // A dismissal survives the new search that follows a single Replace.
     await dialog.getByRole('region', { name: 'FR Nested' }).getByRole('button', { name: 'Dismiss match' }).click();
-    await dialog.getByRole('region', { name: 'FR Root' }).getByRole('button', { name: 'Replace', exact: true }).click();
+    await dialog.getByRole('region', { name: 'FR Root' }).getByRole('button', { name: /^Replace: / }).click();
     await expect(count).toHaveText('0 matches in 0 requests');
     await expect(dialog.getByTestId('fr-replace-all')).toBeDisabled();
     await dialog.getByRole('button', { name: 'Show again' }).click();

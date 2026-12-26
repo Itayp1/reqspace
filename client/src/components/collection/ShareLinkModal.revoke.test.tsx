@@ -26,6 +26,8 @@ vi.mock('../../store/toastStore', () => ({
 
 import { ShareLinkModal } from './ShareLinkModal';
 import { TreeNew } from './TreeNew';
+import { FindReplaceHost, useFindReplace } from './FindReplaceDialog';
+import { ErrorBoundary } from '../common/ErrorBoundary';
 import { AuthShell } from '../common/AuthShell';
 import { ScriptHostPrompt } from '../script/ScriptHostPrompt';
 import { useScriptHostStore } from '../../store/scriptHostStore';
@@ -1680,5 +1682,68 @@ describe('[UX-A15] a page that swaps state', () => {
     await act(async () => root.render(<AuthShell title="Check your inbox"><p>Sent</p></AuthShell>));
     expect(document.activeElement?.textContent).toBe('Check your inbox');
     act(() => root.unmount()); document.body.innerHTML = '';
+  });
+});
+
+describe('[UX-F-gg] find and replace and the crash screen', () => {
+  const mount = async (node: React.ReactNode) => {
+    const div = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(div);
+    await act(async () => root.render(node));
+    return () => { act(() => root.unmount()); document.body.innerHTML = ''; };
+  };
+  const key = (el: Element, k: string) => act(async () => { el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); });
+
+  it('the arrow keys move through the radio group, and the button reads Replace all', async () => {
+    useAuthStore.setState({ activeWorkspace: { _id: 'w-fr', name: 'W', myRole: 'owner' } as any, user: { id: 'u' } as any });
+    useCollectionStore.setState({ collections: [{ _id: 'c-fr', name: 'C', workspaceId: 'w-fr' } as any] });
+    useFindReplace.getState().open({ collectionId: 'c-fr', mode: 'text' });
+    const done = await mount(<MemoryRouter><FindReplaceHost /></MemoryRouter>);
+    const radios = () => [...document.querySelectorAll('[role="radiogroup"] [role="radio"]')] as HTMLButtonElement[];
+    const checked = () => radios().findIndex((r) => r.getAttribute('aria-checked') === 'true');
+    const from = checked();
+    expect(radios().map((r) => r.tabIndex)).toEqual(radios().map((_, i) => (i === from ? 0 : -1)));
+    await act(async () => { radios()[from].focus(); });
+    await key(radios()[from], 'ArrowRight');
+    expect(checked()).toBe((from + 1) % radios().length);
+    expect(document.activeElement).toBe(radios()[checked()]);
+    await key(radios()[checked()], 'ArrowLeft');
+    expect(checked()).toBe(from);
+    expect(document.querySelector('[data-testid="fr-replace-all"]')!.textContent).toBe('Replace all');
+    useFindReplace.getState().close();
+    done();
+  });
+
+  it('the crash screen announces itself and takes the focus', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const Boom = (): never => { throw new Error('boom'); };
+    const done = await mount(<ErrorBoundary><Boom /></ErrorBoundary>);
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain('reqSpace hit a problem');
+    expect(document.activeElement?.textContent).toBe('reqSpace hit a problem');
+    done();
+    quiet.mockRestore();
+  });
+});
+
+describe('[UX-F-hh] the URL box after a press that was released outside the window', () => {
+  it('collapses on a keyboard blur', async () => {
+    const wide = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1000);
+    const div = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(div);
+    await act(async () => root.render(<VariableInput multilineOnFocus value="https://api.test/a-long-address" onChange={() => {}} />));
+    const box = div.querySelector('textarea')!;
+    for (const release of [
+      () => window.dispatchEvent(new Event('blur')),
+      () => document.dispatchEvent(new Event('pointercancel', { bubbles: true })),
+      () => document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, buttons: 0 })),
+    ]) {
+      await act(async () => { box.focus(); });
+      expect(box.rows).toBe(2);
+      // Pressed inside the page, released outside it: no mouseup ever arrives.
+      await act(async () => { document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); release(); });
+      await act(async () => { box.blur(); });
+      expect(box.rows).toBe(1);
+    }
+    act(() => root.unmount()); wide.mockRestore(); document.body.innerHTML = '';
   });
 });
