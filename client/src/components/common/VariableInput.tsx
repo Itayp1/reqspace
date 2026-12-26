@@ -29,17 +29,20 @@ interface VariableInputProps extends Omit<React.InputHTMLAttributes<HTMLInputEle
  * Is the mouse button down? A tap sends mousedown, mouseup and click to whatever is under the finger at each step, so
  * a field that shrinks on blur must wait: the button below it would move away and get no click (UX-F-x).
  */
+const RELEASES = ['mouseup', 'dragend', 'contextmenu', 'pointercancel'];
 let pressed = false;
 if (typeof document !== 'undefined') {
   document.addEventListener('mousedown', () => { pressed = true; }, true);
-  for (const type of ['mouseup', 'dragend', 'contextmenu']) document.addEventListener(type, () => { pressed = false; }, true);
+  for (const type of RELEASES) document.addEventListener(type, () => { pressed = false; }, true);
+  // Released outside the window: no mouseup comes. A lost window, or a move with no button down, says it is over.
+  window.addEventListener('blur', () => { pressed = false; });
+  document.addEventListener('mousemove', (e) => { if (!e.buttons) pressed = false; }, true);
 }
 /** Runs `then` once the current press and its click are over; at once when nothing is pressed. */
 function afterPress(then: () => void) {
   if (!pressed) return then();
-  const types = ['mouseup', 'dragend', 'contextmenu'];
-  const done = () => { types.forEach((t) => document.removeEventListener(t, done)); setTimeout(then, 0); };
-  types.forEach((t) => document.addEventListener(t, done));
+  const done = () => { RELEASES.forEach((t) => document.removeEventListener(t, done)); setTimeout(then, 0); };
+  RELEASES.forEach((t) => document.addEventListener(t, done));
 }
 
 export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, onEnter, multilineOnFocus, mono, className, style, strongUndefined, badPart, onBlur, ...props }) => {
