@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api/axios';
+import { useAuthConfig } from '../utils/useAuthConfig';
+import { ConfigWait } from '../components/common/ConfigWait';
 import { AuthShell, authCard } from '../components/common/AuthShell';
 import { apiErrorMessage } from '../utils/apiError';
 import OAuthButtons from '../components/common/OAuthButtons';
@@ -9,12 +11,8 @@ import { LocalWorkNote, ContinueWithoutAccount } from '../components/common/Loca
 export default function RegisterPage() {
   const [email, setEmail] = useState('');
   const [error, setError] = useState('');
-  const [config, setConfig] = useState<any>(null);
+  const { config, failed: configFailed, busy: configBusy, retry: retryConfig } = useAuthConfig();
   const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    api.get('/auth/config').then(res => setConfig(res.data)).catch(console.error);
-  }, []);
 
   const [sentTo, setSentTo] = useState('');
   const [cooldown, setCooldown] = useState(0);
@@ -97,5 +95,9 @@ export default function RegisterPage() {
     );
   }
 
-  return null;
+  return (
+    <AuthShell title="Create your account">
+      <div className={authCard}><ConfigWait failed={configFailed} busy={configBusy} retry={retryConfig} /></div>
+    </AuthShell>
+  );
 }

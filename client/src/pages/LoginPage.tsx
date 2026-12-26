@@ -2,6 +2,8 @@ import { takeReturnTo } from '../utils/returnTo';
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import api from '../api/axios';
+import { useAuthConfig } from '../utils/useAuthConfig';
+import { ConfigWait } from '../components/common/ConfigWait';
 import { AuthShell, authCard } from '../components/common/AuthShell';
 import { apiErrorMessage } from '../utils/apiError';
 import { useAuthStore } from '../store/authStore';
@@ -17,7 +19,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [error, setError] = useState('');
-  const [config, setConfig] = useState<any>(null);
+  const { config, failed: configFailed, busy: configBusy, retry: retryConfig } = useAuthConfig();
   const [submitting, setSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   // Fields the last error points at: marked aria-invalid, the first one gets the focus (UX-018).
@@ -56,10 +58,6 @@ export default function LoginPage() {
     setup.defaultDbDir?.().then((d: string) => setFolder(d || '')).catch(() => {});
   }, [desktop]); // eslint-disable-line react-hooks/exhaustive-deps
   const selfHost = desktop && hostedHost && window.location.host !== hostedHost ? window.location.host : '';
-
-  useEffect(() => {
-    api.get('/auth/config').then(res => setConfig(res.data)).catch(console.error);
-  }, []);
 
   // autoFocus ran before /auth/config answered: on the setup screen move focus to Name (UX-215).
   useEffect(() => { if (config?.needsSetup) nameRef.current?.focus(); }, [config?.needsSetup]);
@@ -138,6 +136,14 @@ export default function LoginPage() {
   const outlineBtn = 'w-full p-2 rounded border border-border bg-background text-text hover:bg-hover transition focus-visible:ring-2 focus-visible:ring-focus';
   const blockTitle = 'font-semibold text-sm';
   const blockLine = 'text-sm text-text-muted mt-1 mb-3';
+
+  if (!config) {
+    return (
+      <AuthShell testid="login-page" top={<SecretsSetup />} titleTestId="login-title" title={selfHost ? `Sign in to ${selfHost}` : 'Welcome to reqSpace'}>
+        <div className={authCard}><ConfigWait failed={configFailed} busy={configBusy} retry={retryConfig} /></div>
+      </AuthShell>
+    );
+  }
 
   return (
     <AuthShell testid="login-page" top={<SecretsSetup />} titleTestId="login-title" title={setupMode ? 'Create the admin account' : selfHost ? `Sign in to ${selfHost}` : 'Welcome to reqSpace'}>

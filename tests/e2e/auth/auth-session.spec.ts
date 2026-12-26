@@ -398,6 +398,22 @@ test.describe('signed-out forms', () => {
     }
   });
 
+  // UX-B1: a server that can't be reached is said, with a way to try again (no blank card).
+  test.describe('server unreachable', () => {
+    test.use({ allowFpErrors: [/status code 503|Network Error|Request failed/] });
+    for (const path of ['/login', '/register']) {
+      test(`${path} says it can't reach the server and recovers on Try again`, async ({ page }) => {
+        let down = true;
+        await page.route('**/api/auth/config', (route) => (down ? route.fulfill({ status: 503, json: {} }) : route.fallback()));
+        await page.goto(path);
+        await expect(page.getByTestId('login-unreachable')).toContainText("Can't reach the server. Check your connection and try again.");
+        down = false;
+        await page.getByTestId('login-retry').click();
+        await expect(page.getByTestId('login-unreachable')).toHaveCount(0);
+      });
+    }
+  });
+
   test('login error banner has a dark variant', async ({ page }) => {
     await page.goto('/login');
     await page.getByTestId('login-submit').click();
