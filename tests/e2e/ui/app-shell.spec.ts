@@ -1329,3 +1329,9 @@ test('[UX-D3] the phone drawer has a close button and keeps focus', async ({ pag
   await close.click();
   await expect(menu).toBeFocused();
 });
+
+// UX-D4: the console's error count is part of the button's name.
+test('[UX-D4] the console button says how many errors there are', async ({ page }) => {
+  await registerUser(page, 'consolea11y');
+  await expect(page.getByRole('button', { name: 'Console No errors' })).toBeVisible();
+});

@@ -168,7 +168,6 @@ export default function MainLayout() {
           <button
             data-testid="console-toggle-btn"
             onClick={toggleIsOpen}
-            aria-label={isOpen ? 'Close console drawer' : 'Open console drawer'}
             aria-expanded={isOpen}
             aria-controls="console-drawer"
             className={`flex items-center gap-1.5 px-2 py-0.5 max-sm:min-h-8 pointer-coarse:min-h-8 rounded hover:bg-border transition-colors ${
