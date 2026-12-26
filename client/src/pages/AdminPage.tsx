@@ -390,9 +390,9 @@ export default function AdminPage() {
                     </div>
                     <div className="flex flex-wrap gap-x-3 gap-y-1 -ml-1">
                       {u.isSuperAdmin ? (u._id === user?.id ? null : /* the server refuses revoking yourself */
-                        <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Remove super admin"><ShieldOff className="w-4 h-4" /><span className="text-xs">Remove super admin</span></button>
+                        <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Remove super admin" aria-label={`Remove super admin from ${u.name}`}><ShieldOff className="w-4 h-4" /><span className="text-xs">Remove super admin</span></button>
                       ) : (
-                        <button data-testid={`user-promote-${u.name}`} onClick={() => handlePromote(u)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Make super admin"><Shield className="w-4 h-4" /><span className="text-xs">Make super admin</span></button>
+                        <button data-testid={`user-promote-${u.name}`} onClick={() => handlePromote(u)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Make super admin" aria-label={`Make ${u.name} a super admin`}><Shield className="w-4 h-4" /><span className="text-xs">Make super admin</span></button>
                       )}
                       {u._id !== user?.id && (<>
                       <button
@@ -400,11 +400,11 @@ export default function AdminPage() {
                         onClick={() => handleSuspend(u._id, u.status !== 'suspended', u.name)}
                         className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-danger hover:bg-hover rounded ${FOCUS}`}
                         title={u.status === 'suspended' ? 'Reactivate' : 'Suspend'}
-                        aria-label={u.status === 'suspended' ? 'Reactivate user' : 'Suspend user'}
+                        aria-label={`${u.status === 'suspended' ? 'Reactivate' : 'Suspend'} ${u.name}`}
                       >
                         <Ban className="w-4 h-4" aria-hidden="true" /><span className="text-xs">{u.status === 'suspended' ? 'Reactivate' : 'Suspend'}</span>
                       </button>
-                      <button data-testid={`user-delete-${u.name}`} onClick={() => setUserToDelete(u)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-danger hover:bg-hover rounded ${FOCUS}`} title="Delete user" aria-label="Delete user">
+                      <button data-testid={`user-delete-${u.name}`} onClick={() => setUserToDelete(u)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-danger hover:bg-hover rounded ${FOCUS}`} title="Delete user" aria-label={`Delete ${u.name}`}>
                         <Trash2 className="w-4 h-4" aria-hidden="true" /><span className="text-xs">Delete</span>
                       </button>
                       </>)}
@@ -439,14 +439,15 @@ export default function AdminPage() {
                     </td>
                     <td className="p-3" data-testid={`user-superadmin-${u.name}`} data-superadmin={u.isSuperAdmin ? 'true' : 'false'}>
                       {u.isSuperAdmin ? <Shield className="w-5 h-5 text-success" aria-hidden="true" /> : <ShieldOff className="w-5 h-5 text-text-muted" aria-hidden="true" />}
+                      <span className="sr-only">{u.isSuperAdmin ? 'Super admin' : 'No'}</span>
                     </td>
                     <td className="p-3 whitespace-nowrap text-text-muted">{u.createdAt ? new Date(u.createdAt).toLocaleDateString() : ''}</td>
                     {/* The flex box sits inside the cell: a flex <td> stops being a table cell and its buttons got clipped (UX-065). */}
                     <td className="p-3"><div className="flex gap-x-3 gap-y-1 whitespace-nowrap">
                       {u.isSuperAdmin ? (u._id === user?.id ? null : /* the server refuses revoking yourself */
-                        <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Remove super admin"><ShieldOff className="w-4 h-4" /><span className="text-xs">Remove super admin</span></button>
+                        <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Remove super admin" aria-label={`Remove super admin from ${u.name}`}><ShieldOff className="w-4 h-4" /><span className="text-xs">Remove super admin</span></button>
                       ) : (
-                        <button data-testid={`user-promote-${u.name}`} onClick={() => handlePromote(u)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Make super admin"><Shield className="w-4 h-4" /><span className="text-xs">Make super admin</span></button>
+                        <button data-testid={`user-promote-${u.name}`} onClick={() => handlePromote(u)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Make super admin" aria-label={`Make ${u.name} a super admin`}><Shield className="w-4 h-4" /><span className="text-xs">Make super admin</span></button>
                       )}
                       {u._id !== user?.id && (<>
                       <button
@@ -454,11 +455,11 @@ export default function AdminPage() {
                         onClick={() => handleSuspend(u._id, u.status !== 'suspended', u.name)}
                         className={`flex items-center gap-1 p-1 text-text-muted hover:text-danger hover:bg-hover rounded ${FOCUS}`}
                         title={u.status === 'suspended' ? 'Reactivate' : 'Suspend'}
-                        aria-label={u.status === 'suspended' ? 'Reactivate user' : 'Suspend user'}
+                        aria-label={`${u.status === 'suspended' ? 'Reactivate' : 'Suspend'} ${u.name}`}
                       >
                         <Ban className="w-4 h-4" aria-hidden="true" /><span className="text-xs">{u.status === 'suspended' ? 'Reactivate' : 'Suspend'}</span>
                       </button>
-                      <button data-testid={`user-delete-${u.name}`} onClick={() => setUserToDelete(u)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-danger hover:bg-hover rounded ${FOCUS}`} title="Delete user" aria-label="Delete user">
+                      <button data-testid={`user-delete-${u.name}`} onClick={() => setUserToDelete(u)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-danger hover:bg-hover rounded ${FOCUS}`} title="Delete user" aria-label={`Delete ${u.name}`}>
                         <Trash2 className="w-4 h-4" aria-hidden="true" /><span className="text-xs">Delete</span>
                       </button>
                       </>)}

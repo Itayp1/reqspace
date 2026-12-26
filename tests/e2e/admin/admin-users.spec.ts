@@ -76,8 +76,10 @@ test.describe('Admin management', () => {
     await expect(me).toBeVisible();
     await expect(me.getByRole('button', { name: /Remove super admin/ })).toHaveCount(0);
     // UX-067: Suspend and Delete are not offered on the own row either (the server refuses them anyway).
-    await expect(me.getByRole('button', { name: 'Suspend user' })).toHaveCount(0);
-    await expect(me.getByRole('button', { name: 'Delete user' })).toHaveCount(0);
+    await expect(me.getByRole('button', { name: /^Suspend / })).toHaveCount(0);
+    await expect(me.getByRole('button', { name: /^Delete / })).toHaveCount(0);
+    // [UX-O7] the super admin state is readable, not an icon only
+    await expect(me.locator('[data-superadmin]')).toContainText('Super admin');
     await expect(me.locator('[data-superadmin]')).toHaveAttribute('data-superadmin', 'true');
   });
 
