@@ -1047,6 +1047,19 @@ test('[BUG-7] :name is a path variable in the URL path only, never in headers, q
   expect(seen[0].body).toBe('{"a": :id, "t": "x :id"}');
 });
 
+test('[UX-D7] quick-editing a secret starts empty and masked, and leaving it empty changes nothing', async ({ page }) => {
+  await mockServer(page);
+  const { wsId } = await scene(page, {}, [{ ...envVar('token', 's3cret'), isSecret: true }]);
+  await page.getByRole('button', { name: 'Environment quick look and edit' }).click();
+  await page.getByRole('button', { name: 'Edit token value' }).click();
+  const input = page.getByLabel('Value of token');
+  await expect(input).toHaveAttribute('type', 'password');
+  await expect(input).toHaveValue('');
+  await input.press('Enter');
+  const envs = await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json();
+  expect(envs.find((e: any) => e.name === 'EnvA').variables[0].currentValue).toBe('s3cret');
+});
+
 test('[PENTEST] a script that replaces baseUrl does not reach the shared environment when the user quick-edits another variable', async ({ page }) => {
   await mockServer(page);
   const { wsId } = await scene(page, {
@@ -1066,6 +1079,6 @@ test('[PENTEST] a script that replaces baseUrl does not reach the shared environ
   const envs = await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json();
   const vars = envs.find((e: any) => e.name === 'EnvA').variables;
   expect(vars.find((v: any) => v.key === 'baseUrl')).toMatchObject({ initialValue: 'https://api.test', currentValue: 'https://api.test' });
-  expect(vars.find((v: any) => v.key === 'other')).toMatchObject({ currentValue: 'o2' });
+  expect(vars.find((v: any) => v.key === 'other')).toMatchObject({ initialValue: 'o', currentValue: 'o2' }); // UX-D7: Current only
   expect(vars.some((v: any) => v.key === 'planted')).toBe(false);
 });

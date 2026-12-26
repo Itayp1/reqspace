@@ -30,6 +30,7 @@ import { ModalOverlay } from '../common/ModalOverlay';
 import { useEscape } from '../../hooks/useEscape';
 import { Menu } from '../common/Menu';
 import { useTreeKeys } from './treeKeys';
+import { Listbox } from '../ui/Listbox';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useCollectionStore } from '../../store/collectionStore';
@@ -545,6 +546,27 @@ describe('dialog focus trap', () => {
     const r = createRoot(div);
     act(() => { r.render(<ModalOverlay><div role="dialog"><button>x</button><input data-testid="first-field" /></div></ModalOverlay>); });
     expect(document.activeElement).toBe(document.body.querySelector('[data-testid="first-field"]'));
+    act(() => r.unmount());
+    div.remove();
+  });
+});
+
+// UX-D7: the actions under a dropdown list are reachable with Tab.
+describe('Listbox footer', () => {
+  it('Tab goes from the list to the footer buttons', () => {
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    act(() => { r.render(<Listbox aria-label="Env" value="" onChange={() => {}} options={[{ value: '', label: 'none' }]} footer={[{ label: 'New', onSelect: () => {}, testId: 'f1' }, { label: 'Edit', onSelect: () => {}, testId: 'f2' }]} />); });
+    const trigger = div.querySelector('button')!;
+    act(() => { trigger.focus(); trigger.click(); });
+    const tab = () => act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })); });
+    tab();
+    expect(document.activeElement!.getAttribute('data-testid')).toBe('f1');
+    tab();
+    expect(document.activeElement!.getAttribute('data-testid')).toBe('f2');
+    tab();
+    expect(document.activeElement).toBe(trigger);
+    expect(document.body.querySelector('[role="listbox"]')).toBeNull();
     act(() => r.unmount());
     div.remove();
   });
