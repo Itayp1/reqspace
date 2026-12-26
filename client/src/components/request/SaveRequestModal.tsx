@@ -1,3 +1,4 @@
+import { useEscape } from '../../hooks/useEscape';
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Folder as FolderIcon, FolderPlus, Plus } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
@@ -69,11 +70,7 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
     }
   }, [collections]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) onClose(); };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEscape(onClose);
 
   useEffect(() => {
     expanded.forEach(id => { loadCollectionChildren(id); });

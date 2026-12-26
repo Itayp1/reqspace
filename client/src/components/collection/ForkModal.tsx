@@ -1,3 +1,4 @@
+import { useEscape } from '../../hooks/useEscape';
 import { useState, useEffect } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { GitFork, X } from 'lucide-react';
@@ -40,11 +41,7 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
       .catch(() => setEnvironments([]));
   }, [activeWorkspace?._id]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEscape(onClose);
 
   const handleFork = async () => {
     if (!personalWorkspace) { setError('Could not find your personal workspace'); return; }

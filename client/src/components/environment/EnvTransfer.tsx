@@ -2,7 +2,7 @@
  * Environment / Globals export with files, and the import of such a file (architecture 11): the quota is checked
  * first, the files are uploaded one by one, and only then the environment is created (Globals: merged).
  */
-import { useEffect } from 'react';
+import { useEscape } from '../../hooks/useEscape';
 import { create } from 'zustand';
 import api from '../../api/axios';
 import { ModalOverlay } from '../common/ModalOverlay';
@@ -170,12 +170,7 @@ const primary = 'px-4 py-2 text-sm rounded-lg bg-primary-strong text-white hover
 export function EnvTransferHost() {
   const view = useTransfer((s) => s.view);
   const limits = useFileStore((s) => s.limits);
-  useEffect(() => {
-    if (!view || view.kind === 'progress') return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); show(null); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [view]);
+  useEscape(() => show(null), !!view && view.kind !== 'progress');
   if (!view) return null;
   const shell = (testId: string, title: string, children: React.ReactNode, buttons: React.ReactNode) => (
     <ModalOverlay role="presentation">

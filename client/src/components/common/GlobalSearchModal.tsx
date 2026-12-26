@@ -1,3 +1,4 @@
+import { useEscape } from '../../hooks/useEscape';
 import { useState, useEffect, useRef } from 'react';
 import { ModalOverlay } from './ModalOverlay';
 import { useCollectionStore, useLoadedTree } from '../../store/collectionStore';
@@ -105,13 +106,7 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
     setActiveIndex(-1);
   }, [query]);
 
-  useEffect(() => {
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); onClose(); }
-    };
-    window.addEventListener('keydown', handleEsc);
-    return () => window.removeEventListener('keydown', handleEsc);
-  }, [onClose]);
+  useEscape(onClose);
 
   // Keyboard navigation for result list
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -152,6 +147,7 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
   // Portal: rendered inside the TopBar the backdrop sat under the sidebar's stacking context.
   return (
     <ModalOverlay
+      outsideAlways
       top
       onClick={onClose}
       role="presentation"

@@ -1,3 +1,4 @@
+import { useEscape } from '../../hooks/useEscape';
 import { useEffect, useRef, useState } from 'react';
 import { useExtensionStore } from '../../store/extensionStore';
 import { X, Download, Puzzle, Copy, Check, ChevronDown, ChevronRight, ExternalLink, Bot, Lock } from 'lucide-react';
@@ -124,10 +125,8 @@ export function ExtensionDownloadModal() {
   useEffect(() => {
     if (!showDownloadModal) return;
     closeRef.current?.focus();
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); setShowDownloadModal(false); } };
-    document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
-  }, [showDownloadModal, setShowDownloadModal]);
+  }, [showDownloadModal]);
+  useEscape(() => setShowDownloadModal(false), showDownloadModal);
 
   if (!showDownloadModal) return null;
 

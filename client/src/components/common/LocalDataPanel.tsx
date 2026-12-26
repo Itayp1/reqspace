@@ -116,7 +116,7 @@ export function LocalDataPanel() {
       </section>
 
       {confirmDelete && (
-        <ModalOverlay z="z-[200]" onKeyDown={(e) => { if (e.key === 'Escape') setConfirmDelete(false); }}>
+        <ModalOverlay z="z-[200]" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); setConfirmDelete(false); } }}>
           <DialogPanel role="dialog" aria-modal="true" aria-labelledby="delete-local-title" data-testid="delete-local-confirm" className="max-w-sm p-5">
             <h2 id="delete-local-title" className="flex items-center gap-2 text-lg font-semibold"><TriangleAlert className="w-4 h-4 text-warning" aria-hidden="true" /> Delete local data?</h2>
             <p className="mt-3 text-sm">This deletes from this browser: {saved ? `${saved}, ` : ''}your global variables and your settings.</p>

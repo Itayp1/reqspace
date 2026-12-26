@@ -526,7 +526,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
 
   return (
     <>
-    <ModalOverlay data-testid="collection-runner-modal" role="dialog" aria-modal="true" aria-label={`Run ${collectionName}`} onClick={requestClose}>
+    <ModalOverlay outsideAlways data-testid="collection-runner-modal" role="dialog" aria-modal="true" aria-label={`Run ${collectionName}`} onClick={requestClose}>
       <div
         className="bg-background border border-border rounded-xl shadow-2xl w-full max-w-2xl flex flex-col max-h-[85vh] overflow-hidden"
         onClick={e => e.stopPropagation()}

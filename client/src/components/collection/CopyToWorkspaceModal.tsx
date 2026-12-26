@@ -1,3 +1,4 @@
+import { useEscape } from '../../hooks/useEscape';
 import { useState, useEffect } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { useAuthStore } from '../../store/authStore';
@@ -43,11 +44,7 @@ export function CopyToWorkspaceModal({ type, sourceId, sourceName, onClose }: Pr
     }
   }, [selectedWorkspaceId, type]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !isLoading) { e.preventDefault(); onClose(); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose, isLoading]);
+  useEscape(isLoading ? undefined : onClose);
 
   const handleCopy = async () => {
     setIsLoading(true);

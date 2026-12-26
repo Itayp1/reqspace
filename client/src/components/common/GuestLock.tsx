@@ -42,7 +42,7 @@ export function LockDialogHost() {
   const [name, why] = LOCK[feature];
   const close = () => useLock.setState({ feature: null });
   return (
-    <ModalOverlay onKeyDown={(e) => { if (e.key === 'Escape') close(); }}>
+    <ModalOverlay onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } }}>
       <div role="dialog" aria-modal="true" aria-labelledby="lock-title" data-testid="lock-dialog" className="bg-surface border border-border rounded-lg shadow-xl w-full max-w-sm p-5">
         <h2 id="lock-title" className="flex items-center gap-2 text-lg font-semibold text-text"><Lock size={16} aria-hidden="true" /> Sign in to use this</h2>
         <p className="mt-3 text-sm font-semibold text-text" data-testid="lock-dialog-feature">{name}</p>

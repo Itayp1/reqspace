@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type HTMLAttributes } from 'react';
+import { useEffect, useRef, useState, type HTMLAttributes, type MouseEventHandler } from 'react';
 import { createPortal } from 'react-dom';
 
 /**
@@ -15,6 +15,8 @@ interface ModalOverlayProps extends HTMLAttributes<HTMLDivElement> {
   top?: boolean;
   /** Stacking layer; ConfirmModal passes CONFIRM_Z. */
   z?: string;
+  /** A click outside reaches the dialog even after typing: it asks before dropping work, or there is none (a search). */
+  outsideAlways?: boolean;
 }
 
 /** What Tab can reach inside `el`, in DOM order. */
@@ -66,7 +68,7 @@ function useFocusTrap(self: { current: HTMLDivElement | null }) {
   }, [self]);
 }
 
-export function ModalOverlay({ top, z = MODAL_Z, className = '', children, ...rest }: ModalOverlayProps) {
+export function ModalOverlay({ top, z = MODAL_Z, className = '', children, outsideAlways, onClick, onMouseDown, ...rest }: ModalOverlayProps) {
   // UX-213: give focus back to the opener when the modal unmounts (skipped if it is gone
   // or something else already took focus).
   // Captured during render: autoFocus inside the modal runs at commit, before effects.
@@ -83,8 +85,13 @@ export function ModalOverlay({ top, z = MODAL_Z, className = '', children, ...re
       if (opener && opener !== document.body && opener.isConnected && (!a || a === document.body || a === document.documentElement || !!el?.contains(a))) opener.focus();
     };
   }, [opener]);
+  // UX-A4: once something was typed or chosen, a click outside no longer closes (the dialog's buttons and Escape do).
+  const dirty = useRef(false);
+  const touch = () => { dirty.current = true; };
+  const outside = (handler?: MouseEventHandler<HTMLDivElement>): MouseEventHandler<HTMLDivElement> | undefined =>
+    handler && ((e) => { if (e.target !== e.currentTarget || outsideAlways || !dirty.current) handler(e); });
   return createPortal(
-    <div ref={self} data-modal-overlay data-z={Number(z.match(/\d+/)?.[0])} data-sheet={top ? undefined : ''} {...rest} className={`fixed inset-0 ${z} bg-(--color-overlay) backdrop-blur-[2px] flex justify-center p-4 ${top ? 'items-start pt-24' : 'items-center'} ${className}`}>
+    <div ref={self} data-modal-overlay data-z={Number(z.match(/\d+/)?.[0])} data-sheet={top ? undefined : ''} {...rest} onClick={outside(onClick)} onMouseDown={outside(onMouseDown)} onInputCapture={touch} onChangeCapture={touch} className={`fixed inset-0 ${z} bg-(--color-overlay) backdrop-blur-[2px] flex justify-center p-4 ${top ? 'items-start pt-24' : 'items-center'} ${className}`}>
       {children}
     </div>,
     document.body,

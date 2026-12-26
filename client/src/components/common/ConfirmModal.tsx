@@ -1,3 +1,4 @@
+import { useEscape } from '../../hooks/useEscape';
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Info } from 'lucide-react';
 import { ModalOverlay, CONFIRM_Z } from './ModalOverlay';
@@ -70,8 +71,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   useEffect(() => {
     (saveBtnRef.current ?? cancelBtnRef.current)?.focus();
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); onCancel(); } // lets an outer useEscape dialog stay open
-      else if (e.key === 'Enter' && enterConfirms) {
+      if (e.key === 'Enter' && enterConfirms) {
         if (hasSave && e.target instanceof HTMLButtonElement && e.target !== saveBtnRef.current) return;
         e.preventDefault();
         e.stopPropagation();
@@ -80,7 +80,8 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [onCancel, enterConfirms, hasSave]);
+  }, [enterConfirms, hasSave]);
+  useEscape(onCancel); // on top of the dialog that opened it
 
   return (
     <ModalOverlay

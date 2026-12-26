@@ -27,6 +27,7 @@ import { ShareLinkModal } from './ShareLinkModal';
 import { GroupEditModal } from './GroupEditModal';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { ModalOverlay } from '../common/ModalOverlay';
+import { useEscape } from '../../hooks/useEscape';
 import { useCollectionStore } from '../../store/collectionStore';
 
 describe('ShareLinkModal revoke', () => {
@@ -531,6 +532,36 @@ describe('dialog focus trap', () => {
     expect(document.activeElement).toBe(q('c'));
     act(() => r.unmount());
     div.remove(); page.remove(); popup.remove();
+  });
+});
+
+// UX-A4: one rule for a click outside, and Escape reaches only the top layer.
+describe('closing a dialog', () => {
+  it('a click outside is ignored after typing, and Escape closes only the confirm on top', async () => {
+    const outside = vi.fn(), below = vi.fn(), cancel = vi.fn();
+    function Below() {
+      useEscape(below);
+      return <ModalOverlay onClick={outside}><div><input data-testid="field" /></div></ModalOverlay>;
+    }
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    act(() => { r.render(<Below />); });
+    const overlay = () => document.body.querySelector('[data-modal-overlay]') as HTMLElement;
+    act(() => { overlay().click(); });
+    expect(outside).toHaveBeenCalledTimes(1);
+    const field = document.body.querySelector('[data-testid="field"]') as HTMLInputElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'x');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => { overlay().click(); });
+    expect(outside).toHaveBeenCalledTimes(1);
+    act(() => { r.render(<><Below /><ConfirmModal title="t" message="m" onConfirm={() => {}} onCancel={cancel} /></>); });
+    act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(below).not.toHaveBeenCalled();
+    act(() => r.unmount());
+    div.remove();
   });
 });
 

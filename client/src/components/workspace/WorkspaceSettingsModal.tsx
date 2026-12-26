@@ -1,3 +1,4 @@
+import { useEscape } from '../../hooks/useEscape';
 import { toastError } from '../../utils/apiError';
 import { LockPanel } from '../common/GuestLock';
 import { DialogPanel } from '../ui/Dialog';
@@ -229,13 +230,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
   const ownerCount = members.filter(m => m.role === 'owner').length;
   useSaveShortcut(() => { if (isOwner && activeTab === 'general' && !loading && !confirmConfig.isOpen && !showDuplicate) handleUpdate(); });
 
-  // The confirm dialog (rendered inside this one) owns Escape while it is open.
-  useEffect(() => {
-    if (confirmConfig.isOpen || showDuplicate) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose, confirmConfig.isOpen, showDuplicate]);
+  useEscape(onClose);
 
   if (user?.isGuest) {
     // A guest has the one local workspace: nothing to rename, share or invite.

@@ -1,3 +1,4 @@
+import { useEscape } from '../../hooks/useEscape';
 import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 import { Sparkles, X } from 'lucide-react';
@@ -100,11 +101,7 @@ export function WhatsNewHost() {
 function WhatsNewDialog({ fresh, rolledBack }: Shown) {
   const [all, setAll] = useState(false);
   const close = () => useWhatsNew.setState({ dialog: null });
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, []);
+  useEscape(close);
   const listed = isVersion(RUNNING) ? listedVersions(LOG, RUNNING) : LOG;
   const unseen = listed.filter((e) => fresh.includes(e.version));
   const list = all ? listed : (unseen.length ? unseen : listed).slice(0, MAX_VERSIONS);

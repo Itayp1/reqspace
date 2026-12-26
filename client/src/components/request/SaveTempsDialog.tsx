@@ -1,3 +1,4 @@
+import { useEscape } from '../../hooks/useEscape';
 import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 import { AlertTriangle, Info } from 'lucide-react';
@@ -62,11 +63,7 @@ function SaveTempsDialog({ request, keys }: Open) {
     rows.forEach((r, i) => { if (!r.big) void sha256Hex(r.t.file).then((sha) => { if (live) set(i, { sha }); }, () => {}); });
     return () => { live = false; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) { e.preventDefault(); close(); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [busy]);
+  useEscape(busy ? undefined : close);
 
   const saved = scopeFiles();
   const dupOf = (r: Row): ScopeFile | undefined => (r.sha && !r.stored ? saved.find((x) => x.file.sha256 === r.sha) : undefined);

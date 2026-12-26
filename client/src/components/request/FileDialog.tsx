@@ -1,3 +1,4 @@
+import { useEscape } from '../../hooks/useEscape';
 import { useEffect, useMemo, useState } from 'react';
 import { create } from 'zustand';
 import { File as FileIcon, Globe, Info, Layers } from 'lucide-react';
@@ -86,11 +87,7 @@ function FileDialog({ file, fileName, opts }: Open) {
   const [another, setAnother] = useState(!!opts.anotherName);
   const [replace, setReplace] = useState(false);
   useEffect(() => { if (!big) void sha256Hex(file).then(setSha, () => {}); }, [file, big]);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, []);
+  useEscape(close);
   const toast = useToastStore.getState().addToast;
   const dup = !another && sha ? all.find((x) => x.file.sha256 === sha) : undefined;
   const title = opts.title ?? `Use ${fileName}`;

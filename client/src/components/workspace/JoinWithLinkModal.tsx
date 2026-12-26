@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEscape } from '../../hooks/useEscape';
+import { useState } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { useNavigate } from 'react-router-dom';
 
@@ -15,11 +16,7 @@ export function JoinWithLinkModal({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState('');
   const navigate = useNavigate();
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEscape(onClose);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();

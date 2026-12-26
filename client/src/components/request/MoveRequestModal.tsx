@@ -1,3 +1,4 @@
+import { useEscape } from '../../hooks/useEscape';
 import { toastError } from '../../utils/apiError';
 import React, { useState, useEffect } from 'react';
 import { X, Folder as FolderIcon, ChevronRight, ChevronDown } from 'lucide-react';
@@ -115,11 +116,7 @@ export const MoveRequestModal: React.FC<MoveRequestModalProps> = ({ requestId, r
   };
   const isCurrent = !!selected && selected.id === current?.id;
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEscape(onClose);
 
   const handleMove = async () => {
     if (!selected || isCurrent) return;
@@ -142,7 +139,7 @@ export const MoveRequestModal: React.FC<MoveRequestModalProps> = ({ requestId, r
   };
 
   return (
-    <ModalOverlay onClick={onClose}>
+    <ModalOverlay onClick={selected && !isCurrent ? undefined : onClose}>
       <div role="dialog" aria-modal="true" aria-labelledby="move-req-title" className="bg-surface border border-border rounded-lg shadow-xl w-full max-w-sm overflow-hidden flex flex-col max-h-[80vh]" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between gap-2 p-4 border-b border-border">
           <h2 id="move-req-title" className="text-sm font-semibold text-text truncate">Move "{requestName}"</h2>

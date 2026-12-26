@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react';
+import { useEscape } from '../../hooks/useEscape';
+import { useState } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { X } from 'lucide-react';
 import api from '../../api/axios';
@@ -24,11 +25,7 @@ export function DuplicateWorkspaceModal({ workspace, onClose, onDone }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) { e.preventDefault(); onClose(); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose, busy]);
+  useEscape(busy ? undefined : onClose);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();

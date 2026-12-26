@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import { useEscape } from '../../hooks/useEscape';
+import React, { useState } from 'react';
 import { ModalOverlay } from './ModalOverlay';
 import { X, Trash2, Plus, Globe, Cookie, ShieldCheck } from 'lucide-react';
 import { useCookieStore } from '../../store/cookieStore';
@@ -31,13 +32,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
   const [newDomainInput, setNewDomainInput] = useState('');
   const [showAddDomain, setShowAddDomain] = useState(false);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    // A confirm opened from here takes Escape for itself.
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('[role="alertdialog"]')) { e.preventDefault(); onClose(); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
+  useEscape(onClose, isOpen);
 
   if (!isOpen) return null;
 

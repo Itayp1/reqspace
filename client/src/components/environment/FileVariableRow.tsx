@@ -1,3 +1,4 @@
+import { useEscape } from '../../hooks/useEscape';
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { AlertTriangle, Download, File as FileIcon, Info, MoreVertical, RefreshCw, Trash2 } from 'lucide-react';
 import type { EnvironmentVariable } from '../../store/environmentStore';
@@ -241,11 +242,7 @@ export function PasteBase64Dialog({ onSave, onClose }: { onSave: (file: File) =>
     if (!file) { setError('This is not valid base64.'); return; }
     onSave(file);
   };
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEscape(onClose);
   const field = 'w-full rounded border border-border bg-background px-2 py-1.5 text-sm focus:border-primary focus-visible:outline-none';
   return (
     <ModalOverlay onClick={onClose} role="presentation">

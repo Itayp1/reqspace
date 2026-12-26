@@ -299,7 +299,7 @@ export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'da
       </button>
       <ChevronDown aria-hidden="true" className={`pointer-events-none absolute w-3.5 h-3.5 text-text-muted ${variant === 'bordered' ? 'right-2' : 'right-1.5'}`} />
       {open && (asSheet ? (
-        <ModalOverlay onMouseDown={e => { if (e.target === e.currentTarget) close(false); }}>
+        <ModalOverlay outsideAlways onMouseDown={e => { if (e.target === e.currentTarget) close(false); }}>
           <div
             ref={popRef}
             data-testid={testId ? `${testId}-sheet` : undefined}

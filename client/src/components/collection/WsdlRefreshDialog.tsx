@@ -180,7 +180,7 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
   const sub = `${schema?.name ?? ''}${step === 'source' ? ' · step 1 of 3: source' : step === 'review' ? ' · step 2 of 3: review' : ''}`;
 
   return (
-    <ModalOverlay onClick={() => { if (!busy) onClose(); }}>
+    <ModalOverlay onClick={() => { if (!busy && step !== 'review') onClose(); }}>
       <DialogPanel role="dialog" aria-modal="true" aria-label={title} data-testid="wsdl-refresh-dialog" onClick={(e) => e.stopPropagation()}
         className={`${step === 'review' ? 'max-w-4xl' : 'max-w-xl'} max-h-[90vh]`}>
         <div className="flex items-center justify-between px-4 py-3 border-b border-border">

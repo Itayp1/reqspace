@@ -294,7 +294,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
       )}
 
       {showWhereSaved && (
-        <ModalOverlay onKeyDown={(e) => { if (e.key === 'Escape') setShowWhereSaved(false); }}>
+        <ModalOverlay onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); setShowWhereSaved(false); } }}>
           <div role="dialog" aria-modal="true" aria-labelledby="where-saved-title" data-testid="learn-more" className="bg-surface border border-border rounded-lg shadow-xl w-full max-w-sm p-5">
             <h2 id="where-saved-title" className="text-lg font-semibold text-text">Where your work is saved</h2>
             <ul className="mt-3 text-sm text-text-muted list-disc pl-5 space-y-1.5">
