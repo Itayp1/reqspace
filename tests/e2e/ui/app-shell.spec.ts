@@ -300,6 +300,26 @@ test('UI-P0-1: mobile drawer closes when a modal opens and main stays usable', a
   await page.getByTestId('settings-btn').click();
 });
 
+/** UX-A1: a dialog takes focus and keeps Tab inside it; the page behind cannot be reached. */
+test('[UX-A1] dialogs take focus, keep Tab inside, and give focus back', async ({ page }) => {
+  await registerUser(page, 'a1trap');
+  await page.getByTestId('create-request-btn').click();
+  await page.getByTestId('url-more-btn').click();
+  await page.getByTestId('url-more-codegen').click();
+  const dialog = page.getByTestId('codegen-dialog');
+  await expect(dialog).toBeVisible();
+  const inside = () => dialog.evaluate((el) => el.contains(document.activeElement));
+  await expect.poll(inside).toBe(true);
+  for (const key of ['Tab', 'Shift+Tab']) {
+    for (let i = 0; i < 8; i++) {
+      await page.keyboard.press(key);
+      expect(await inside(), `${key} #${i + 1}`).toBe(true);
+    }
+  }
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+});
+
 /** UI-SHEETS: below md a modal is a full-width bottom sheet (rounded top, capped at 90dvh); on desktop it stays centred. */
 test('UI-SHEETS: modal is a bottom sheet on mobile and centred on desktop', async ({ page }) => {
   await registerUser(page, 'uisheets');

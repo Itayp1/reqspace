@@ -26,6 +26,7 @@ vi.mock('../../store/toastStore', () => ({
 import { ShareLinkModal } from './ShareLinkModal';
 import { GroupEditModal } from './GroupEditModal';
 import { ConfirmModal } from '../common/ConfirmModal';
+import { ModalOverlay } from '../common/ModalOverlay';
 import { useCollectionStore } from '../../store/collectionStore';
 
 describe('ShareLinkModal revoke', () => {
@@ -486,6 +487,50 @@ describe('ConfirmModal Enter key', () => {
     expect(save).not.toHaveBeenCalled();
     act(() => r.unmount());
     div.remove();
+  });
+});
+
+// UX-A1: the trap lives in ModalOverlay, which every dialog uses.
+describe('dialog focus trap', () => {
+  it('focus moves in, Tab wraps inside the top-most dialog only, and an autofocused field keeps focus', async () => {
+    const page = document.body.appendChild(document.createElement('div'));
+    page.id = 'root';
+    const behind = page.appendChild(document.createElement('button'));
+    const popup = document.body.appendChild(document.createElement('button')); // a portalled list or menu
+    behind.focus();
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    const q = (t: string) => document.body.querySelector(`[data-testid="${t}"]`) as HTMLElement;
+    const tab = (shiftKey = false) => {
+      const e = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+      act(() => { document.activeElement!.dispatchEvent(e); });
+      return e.defaultPrevented;
+    };
+    const two = (second: boolean) => (
+      <>
+        <ModalOverlay><div><button data-testid="a">a</button><button data-testid="b">b</button></div></ModalOverlay>
+        {second && <ModalOverlay><div><button data-testid="c">c</button><input data-testid="d" autoFocus /></div></ModalOverlay>}
+      </>
+    );
+    act(() => { r.render(two(false)); });
+    expect(document.activeElement).toBe(q('a'));
+    expect(tab()).toBe(false); // there is a next button: the browser moves
+    q('b').focus();
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(q('a'));
+    tab(true);
+    expect(document.activeElement).toBe(q('b'));
+    behind.focus();
+    tab();
+    expect(document.activeElement).toBe(q('a'));
+    popup.focus();
+    expect(tab()).toBe(false);
+    act(() => { r.render(two(true)); });
+    expect(document.activeElement).toBe(q('d'));
+    tab(); // only the top dialog acts
+    expect(document.activeElement).toBe(q('c'));
+    act(() => r.unmount());
+    div.remove(); page.remove(); popup.remove();
   });
 });
 

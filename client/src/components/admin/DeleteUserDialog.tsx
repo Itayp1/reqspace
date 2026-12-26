@@ -78,10 +78,9 @@ export function DeleteUserDialog({ user, onClose, onDeleted }: {
 
   useEffect(() => {
     alive.current = true;
-    const opener = document.activeElement as HTMLElement | null;
     cancelRef.current?.focus(); // the safe choice, so a stray Enter deletes nothing
     load();
-    return () => { alive.current = false; opener?.focus?.(); };
+    return () => { alive.current = false; };
   }, [load]);
 
   const doomed = plan ? plan.decide.filter(w => !transfer.has(w._id)) : [];
@@ -124,16 +123,6 @@ export function DeleteUserDialog({ user, onClose, onDeleted }: {
     }
   };
 
-  const trapTab = (e: React.KeyboardEvent) => {
-    if (e.key !== 'Tab') return;
-    const items = [...dialogRef.current!.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), [tabindex="0"]')];
-    if (!items.length) { e.preventDefault(); return; }
-    const first = items[0], last = items[items.length - 1];
-    const at = document.activeElement;
-    if (e.shiftKey && (at === first || at === dialogRef.current)) { e.preventDefault(); last.focus(); }
-    else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
-  };
-
   const toggle = (id: string, on: boolean) => setTransfer(prev => {
     const next = new Set(prev);
     if (on) next.add(id); else next.delete(id);
@@ -153,7 +142,6 @@ export function DeleteUserDialog({ user, onClose, onDeleted }: {
         aria-describedby="delete-user-description"
         aria-busy={busy || (!plan && !error)}
         data-testid="delete-user-dialog"
-        onKeyDown={trapTab}
         className={`bg-background text-text border border-border rounded-lg shadow-xl w-full flex flex-col max-h-[90vh] ${plan && !simple ? 'max-w-2xl' : 'max-w-md'}`}
       >
         <div className="p-6 pb-4 flex items-start gap-3">

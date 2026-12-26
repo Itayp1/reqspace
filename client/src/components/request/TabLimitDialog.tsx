@@ -80,16 +80,6 @@ function TabLimitDialogBody({ pending }: { pending: TabLimitPending }) {
     };
     requestAnimationFrame(focusField);
   };
-  // Keep Tab inside the dialog.
-  const trap = (e: React.KeyboardEvent) => {
-    if (e.key !== 'Tab') return;
-    const f = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), a[href]'));
-    if (!f.length) return;
-    const first = f[0], last = f[f.length - 1];
-    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-  };
-
   const total = rows.length;
   return (
     <ModalOverlay onMouseDown={(e) => { if (e.target === e.currentTarget) cancel(); }}>
@@ -98,7 +88,6 @@ function TabLimitDialogBody({ pending }: { pending: TabLimitPending }) {
         aria-modal="true"
         aria-labelledby="tab-limit-title"
         data-testid="tab-limit-dialog"
-        onKeyDown={trap}
         className="max-w-[560px] max-h-[calc(100dvh-48px)]"
       >
         <header className="shrink-0 px-5 pt-4 pb-2">

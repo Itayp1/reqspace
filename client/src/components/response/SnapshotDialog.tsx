@@ -33,18 +33,9 @@ export function SnapshotDialog({ onClose, onSaved, request, response, sampleElem
   const [busy, setBusy] = useState(false);
   useEscape(busy ? undefined : onClose);
   const toast = useToastStore((s) => s.addToast);
-  // UX P2-13: the name is focused and selected once the dialog is in place (type to replace the default), and Tab stays inside.
-  const formRef = useRef<HTMLFormElement>(null);
+  // UX P2-13: the name is focused and selected once the dialog is in place (type to replace the default), (ModalOverlay keeps Tab inside).
   const nameRef = useRef<HTMLInputElement>(null);
   useEffect(() => { const t = setTimeout(() => { nameRef.current?.focus(); nameRef.current?.select(); }, 0); return () => clearTimeout(t); }, []);
-  const trapTab = (e: React.KeyboardEvent) => {
-    if (e.key !== 'Tab' || !formRef.current) return;
-    const all = [...formRef.current.querySelectorAll<HTMLElement>('input, textarea, button, select, [tabindex]:not([tabindex="-1"])')].filter((el) => !(el as HTMLButtonElement).disabled);
-    if (!all.length) return;
-    const first = all[0], last = all[all.length - 1];
-    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-  };
   const bytes = response && !response.isBase64 ? new Blob([response.body ?? '']).size : 0;
   const over = bytes > MAX_SNAPSHOT_BODY_BYTES;
 
@@ -72,7 +63,7 @@ export function SnapshotDialog({ onClose, onSaved, request, response, sampleElem
   return (
     <ModalOverlay role="dialog" aria-modal="true" aria-labelledby="snapshot-dialog-title">
       <DialogPanel data-testid="snapshot-dialog" className="max-w-[440px]">
-        <form ref={formRef} onSubmit={submit} onKeyDown={trapTab}>
+        <form onSubmit={submit}>
           <div className="flex items-center justify-between px-4 py-3 border-b border-border">
             <h2 id="snapshot-dialog-title" className="font-semibold flex items-center gap-2">
               <Bookmark size={16} aria-hidden="true" />{edit ? 'Rename saved response' : 'Save this response'}
