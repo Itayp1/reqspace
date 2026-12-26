@@ -29,12 +29,13 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false, body 
   // half-typed. Replaced when the rows change from anywhere else.
   const source = useRef(items);
   const typed = useRef('');
-  const signature = (rows: KeyValueItem[]) => JSON.stringify(rows.map(i => [i.enabled, i.key, i.value]));
 
   // Sync bulk text when switching to bulk mode
   useEffect(() => {
     if (isBulkEdit) {
-      if (signature(items) !== typed.current) source.current = items;
+      // The rows just parsed from the text: writing them back would undo a half-typed line.
+      if (JSON.stringify(items) === typed.current) return;
+      source.current = items;
       const text = items
         .filter(i => i.key || i.value)
         .map(i => `${i.enabled ? '' : '// '}${i.key}:${i.value}`)
@@ -46,7 +47,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false, body 
   const handleBulkChange = (text: string) => {
     setBulkText(text);
     const rows = parseBulkRows(text, source.current);
-    typed.current = signature(rows);
+    typed.current = JSON.stringify(rows);
     onChange(rows);
   };
 

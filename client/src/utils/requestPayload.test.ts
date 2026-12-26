@@ -1,4 +1,7 @@
 import { sha256Js } from './sha256';
+import { act, createElement, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { KeyValueEditor } from '../components/request/KeyValueEditor';
 import { describe, it, expect, vi } from 'vitest';
 import { cleanSettings, cleanBody, toRequestPayload, parseBulkRows } from './requestPayload';
 import { renderDescription, markdownToHtml, descriptionSummary } from './markdown';
@@ -39,6 +42,36 @@ describe('parseBulkRows (UX-G1)', () => {
   it('an added or removed line takes nothing by position', () => {
     expect(parseBulkRows('new:0\na:1\na:2\nb:3', rows)[0].description).toBeUndefined();
     expect(parseBulkRows('new:0\nb:3', rows)[0].description).toBeUndefined();
+  });
+});
+
+describe('KeyValueEditor bulk mode (UX-G1)', () => {
+  it('leaves the text alone while it is typed: a key before its ":", a new empty line', async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const div = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(div);
+    let outside!: (rows: { key: string; value: string; enabled: boolean }[]) => void;
+    function Harness() {
+      const [items, setItems] = useState([{ key: 'a', value: '1', enabled: true }]);
+      outside = setItems;
+      return createElement(KeyValueEditor, { items, onChange: setItems as any });
+    }
+    await act(async () => { root.render(createElement(Harness)); });
+    await act(async () => { [...div.querySelectorAll('button')].find((b) => b.textContent === 'Bulk edit')!.click(); });
+    const area = div.querySelector('textarea')!;
+    const type = (v: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, v);
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    for (const text of ['a:1\n', 'a:1\nb', 'a:1\nb:', 'a:1\nb:2']) {
+      await type(text);
+      expect(area.value).toBe(text);
+    }
+    // Rows changed from elsewhere (the URL bar) are still shown.
+    await act(async () => { outside([{ key: 'z', value: '9', enabled: true }]); });
+    expect(area.value).toBe('z:9');
+    await act(async () => root.unmount());
+    div.remove();
   });
 });
 
