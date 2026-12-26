@@ -887,11 +887,6 @@ export function UrlBar() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 ml-auto min-w-0 max-w-full">
-        {/* Cookie Manager Button */}
-        <IconButton onClick={() => setIsCookieModalOpen(true)} title="Manage Cookies" aria-label="Manage Cookies" className="text-text-muted max-sm:hidden">
-          <Cookie size={16} />
-        </IconButton>
-
         <FindReplaceButton />
 
         {/* Code Gen Button */}

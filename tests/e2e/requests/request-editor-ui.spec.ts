@@ -51,7 +51,7 @@ test.describe('request editor UX', () => {
   });
 
   test('[UI-F01] URL bar icon buttons keep a 16x16 glyph (padding never squashes it)', async ({ page }) => {
-    for (const loc of [page.getByTestId('gen-code'), page.getByTestId('load-test-open-btn'), page.locator('button[title="Manage Cookies"]')]) {
+    for (const loc of [page.getByTestId('gen-code'), page.getByTestId('load-test-open-btn')]) {
       const box = (await loc.locator('svg').boundingBox())!;
       expect(Math.round(box.width)).toBe(16);
       expect(Math.round(box.height)).toBe(16);

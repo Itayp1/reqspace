@@ -245,12 +245,9 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
 
       {isGuest ? (
         <div data-testid="guest-identity" className="p-4 border-t border-border">
-          <div className="flex items-center justify-between gap-2">
-            <div className="text-sm min-w-0">
-              <div className="font-semibold">Guest</div>
-              <button data-testid="guest-where-saved" onClick={() => setShowWhereSaved(true)} className="text-xs text-text-muted underline hover:text-text">Saved in this browser</button>
-            </div>
-            <Button size="sm" variant="secondary" data-testid="side-signin" onClick={() => window.location.assign('/login')}>Sign in</Button>
+          <div className="text-sm min-w-0">
+            <div className="font-semibold">Guest</div>
+            <button data-testid="guest-where-saved" onClick={() => setShowWhereSaved(true)} className="text-xs text-text-muted underline hover:text-text">Saved in this browser</button>
           </div>
         </div>
       ) : (
