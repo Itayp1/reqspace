@@ -424,6 +424,8 @@ test.describe('signed-out forms', () => {
     await page.goto('/login');
     await page.getByTestId('login-work-offline').click();
     await expect(page.getByTestId('offline-start')).toBeFocused();
+    // UX-C6: the path reads left to right inside the box that cuts its start.
+    await expect(page.getByTestId('offline-folder').locator('bdi[dir="ltr"]')).toHaveText('/home/dana/reqspace');
     await page.getByTestId('offline-cancel').click();
     await expect(page.getByTestId('login-work-offline')).toBeFocused();
     await page.getByTestId('self-change').click();

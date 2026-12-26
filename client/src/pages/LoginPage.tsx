@@ -272,7 +272,7 @@ export default function LoginPage() {
               <div data-testid="offline-confirm" className="bg-surface border border-border rounded p-3 text-sm">
                 Your work will be saved in
                 <div className="flex items-center gap-2 my-2">
-                  <code data-testid="offline-folder" title={folder} className="flex-1 min-w-0 truncate font-mono text-xs bg-background border border-border rounded px-2 py-1" dir="rtl" style={{ textAlign: 'left' }}>{folder}</code>
+                  <code data-testid="offline-folder" title={folder} className="flex-1 min-w-0 truncate font-mono text-xs bg-background border border-border rounded px-2 py-1" dir="rtl" style={{ textAlign: 'left' }}><bdi dir="ltr">{folder}</bdi></code>
                   <button type="button" data-testid="offline-change-folder" onClick={pickFolder} className="text-xs px-2 py-1 rounded border border-border hover:bg-hover whitespace-nowrap">Change folder…</button>
                 </div>
                 <span className="text-text-muted">You can switch to an account later in Settings, under About.</span>

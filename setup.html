@@ -110,7 +110,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto;f
     <button type="button" class="btn full" id="offline-open" data-testid="login-work-offline">Continue offline</button>
     <div class="conf" id="offline-confirm" data-testid="offline-confirm" hidden>
       Your work will be saved in
-      <div class="path"><code id="db-dir" data-testid="offline-folder"></code><button type="button" class="btn sm" id="browse-btn" data-testid="offline-change-folder">Change folder…</button></div>
+      <div class="path"><code id="db-dir" data-testid="offline-folder"><bdi dir="ltr" id="db-dir-text"></bdi></code><button type="button" class="btn sm" id="browse-btn" data-testid="offline-change-folder">Change folder…</button></div>
       <span class="muted">You can switch to an account later in Settings, under About.</span>
       <div class="acts"><button type="button" class="btn" id="offline-cancel" data-testid="offline-cancel">Cancel</button><button type="button" class="btn pri" id="offline-start" data-testid="offline-start">Start offline</button></div>
     </div>
@@ -157,8 +157,10 @@ $('use-online').addEventListener('click',async()=>{
 });
 if(q.get('other')==='1')$('down-online').hidden=false;
 $('down-online').addEventListener('click',async()=>api.choose({mode:'remote',url:await api.hostedUrl()}));
-$('db-dir').textContent=q.get('dir')||'';$('db-dir').title=q.get('dir')||'';
-api.defaultDbDir().then(d=>{if(!q.get('dir')){$('db-dir').textContent=d;$('db-dir').title=d}});
+// The box cuts long paths at the start (rtl); <bdi> keeps the path itself left to right.
+const showDir=d=>{$('db-dir-text').textContent=d;$('db-dir').title=d};
+showDir(q.get('dir')||'');
+api.defaultDbDir().then(d=>{if(!q.get('dir'))showDir(d)});
 
 // Try again: ask the server, then open it (the window may navigate to its origin).
 $('retry-btn').addEventListener('click',async()=>{
@@ -187,7 +189,7 @@ if(fail){
 const openOffline=on=>{$('offline-confirm').hidden=!on;$('offline-open').hidden=on;$(on?'offline-start':'offline-open').focus()};
 $('offline-open').addEventListener('click',()=>openOffline(true));
 $('offline-cancel').addEventListener('click',()=>openOffline(false));
-$('browse-btn').addEventListener('click',async()=>{const d=await api.pickDbFolder();if(d){$('db-dir').textContent=d;$('db-dir').title=d}});
+$('browse-btn').addEventListener('click',async()=>{const d=await api.pickDbFolder();if(d)showDir(d)});
 $('offline-start').addEventListener('click',()=>{
   const btn=$('offline-start');btn.innerHTML=spin('Starting offline mode…');btn.disabled=true;
   api.choose({mode:'local',dbDir:$('db-dir').textContent||undefined,offline:true});
