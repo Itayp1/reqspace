@@ -21,6 +21,8 @@ interface CookieStore {
   addCookie: (cookie: Omit<CookieItem, 'id'>) => void;
   updateCookie: (id: string, updates: Partial<CookieItem>) => void;
   deleteCookie: (id: string) => void;
+  /** Puts deleted cookies back (the Undo of a delete). */
+  restoreCookies: (removed: CookieItem[]) => void;
   getCookiesForDomain: (domain: string) => CookieItem[];
   getCookiesHeaderForUrl: (url: string) => string;
   deleteAllCookies: () => void;
@@ -122,6 +124,13 @@ export const useCookieStore = create<CookieStore>((set, get) => ({
     const updated = get().cookies.filter(c => c.id !== id);
     saveCookies(updated);
     set({ cookies: updated });
+  },
+
+  restoreCookies: (removed) => {
+    const have = new Set(get().cookies.map(c => c.id));
+    const updated = [...get().cookies, ...removed.filter(c => !have.has(c.id))];
+    saveCookies(updated);
+    set({ cookies: updated, selectedDomain: removed[0]?.domain ?? get().selectedDomain });
   },
 
   getCookiesForDomain: (domain) => {

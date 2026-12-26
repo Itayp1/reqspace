@@ -14,6 +14,7 @@ import { subscribeHistoryUpdated } from '../../utils/historySync';
 import { parseUrlParams } from '../../utils/urlParams';
 import { useIsGuest } from '../../utils/guestMode';
 import { HISTORY_LIMIT } from '../../localBackend/handlers';
+import { pendingDeletes, sentDeletes } from '../../utils/pendingHistoryDeletes';
 
 const PAGE_SIZE = 50;
 
@@ -52,9 +53,6 @@ export const requestFromHistory = (item: any) => ({
   body: bodyFromSnapshot(item.requestSnapshot.body),
 });
 
-
-/** Deleted on screen, waiting for the "Deleted · Undo" toast to go before the server is told. */
-const pendingDeletes = new Set<string>();
 
 /** The whole entry of a list row (rows carry no headers or bodies); null when it is gone. */
 const loadHistoryEntry = async (row: any): Promise<any> => {
@@ -185,7 +183,7 @@ export default function HistorySidebar() {
   };
 
   const commitDelete = async (id: string) => {
-    if (!pendingDeletes.has(id)) return; // undone
+    if (!pendingDeletes.has(id)) return; // undone, or already sent
     try {
       await api.delete(`/history/${id}`);
       setHistory(prev => prev.filter(h => h._id !== id));
@@ -222,7 +220,7 @@ export default function HistorySidebar() {
 
   // Matches URL, method, request name or response status code (e.g. "404").
   const filteredHistory = history.filter(item => {
-    if (pendingDeletes.has(item._id)) return false;
+    if (pendingDeletes.has(item._id) || sentDeletes.has(item._id)) return false;
     const q = searchQuery.trim().toLowerCase();
     if (!q) return true;
     return String(item.requestSnapshot?.url ?? '').toLowerCase().includes(q)

@@ -99,6 +99,11 @@ test.describe('Cookies & Console', () => {
     // Delete the single cookie — the domain row goes with its last cookie.
     await page.getByTestId('cookie-delete-btn').click();
     await expect(page.getByTestId('cookie-row')).toHaveCount(0);
+    // UX-F-f: deleted at once, and Undo puts it back.
+    await page.getByTestId('cookie-undo').click();
+    await expect(page.getByTestId('cookie-row')).toHaveCount(1);
+    await page.getByTestId('cookie-delete-btn').click();
+    await expect(page.getByTestId('cookie-row')).toHaveCount(0);
     await expect(page.getByTestId('cookie-manager-modal')).toContainText('No cookies for');
     await expect(page.getByTestId(`cookie-domain-${DOMAIN}`)).toBeHidden();
   });

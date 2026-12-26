@@ -44,8 +44,8 @@ export const useToastStore = create<ToastState>((set, get) => {
     addToast: (type, message, action, title, group) => {
       if (group) get().toasts.filter((t) => t.group === group && !(t.type === type && t.message === message)).forEach((t) => removeToast(t.id));
       // Identical toast already showing: refresh its timer instead of stacking a duplicate.
-      // Each pending action has its own end, so those are never merged.
-      const dup = action?.dismissed ? undefined : get().toasts.find((t) => t.type === type && t.message === message && t.title === title);
+      // Each Undo and each pending action is about its own thing, so those are never merged.
+      const dup = action?.dismissed || action?.label === 'Undo' ? undefined : get().toasts.find((t) => t.type === type && t.message === message && t.title === title);
       const id = dup ? dup.id : crypto.randomUUID();
       if (!dup) set((state) => ({ toasts: [...state.toasts, { id, type, message, action, title, group }] }));
       start(id);

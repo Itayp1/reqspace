@@ -16,7 +16,10 @@ const api = axios.create({
 // navigating away, so such a call simply never settles.
 let signingOut = false;
 getClientSession(); // created on load, so every window of this profile uses the same id from the start
-export function beginSignOut() { signingOut = true; }
+export function beginSignOut() {
+  window.dispatchEvent(new Event('reqspace:signing-out')); // while the session cookie is still there
+  signingOut = true;
+}
 
 api.interceptors.request.use((config) => {
   if (signingOut && !String(config.url).startsWith('/auth/')) config.adapter = () => new Promise(() => {});

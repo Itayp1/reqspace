@@ -2,7 +2,8 @@ import { useEscape } from '../../hooks/useEscape';
 import React, { useState } from 'react';
 import { ModalOverlay } from './ModalOverlay';
 import { X, Trash2, Plus, Globe, Cookie, ShieldCheck } from 'lucide-react';
-import { useCookieStore } from '../../store/cookieStore';
+import { useCookieStore, type CookieItem } from '../../store/cookieStore';
+import { useToastStore } from '../../store/toastStore';
 import { isExtensionInstalled } from '../../transport';
 import { customConfirm } from '../../utils/dialog';
 
@@ -26,6 +27,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
     addCookie,
     updateCookie,
     deleteCookie,
+    restoreCookies,
     deleteAllCookies,
   } = useCookieStore();
 
@@ -51,6 +53,12 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
     addDomain(newDomainInput.trim());
     setNewDomainInput('');
     setShowAddDomain(false);
+  };
+
+  // The jar is this browser's: deleted at once, and Undo puts it back.
+  const removeWithUndo = (removed: CookieItem[], remove: () => void) => {
+    remove();
+    useToastStore.getState().addToast('info', 'Deleted', { label: 'Undo', testId: 'cookie-undo', run: () => restoreCookies(removed) });
   };
 
   const handleDeleteAll = async () => {
@@ -169,7 +177,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                           data-testid={`cookie-delete-domain-${dom}`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            deleteDomain(dom);
+                            removeWithUndo(cookies.filter(c => c.domain === dom), () => deleteDomain(dom));
                           }}
                           className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-text-muted hover:text-danger p-0.5 rounded transition"
                           title="Delete domain"
@@ -307,7 +315,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                           <td className="px-2 py-1.5 text-center">
                             <button
                               data-testid="cookie-delete-btn"
-                              onClick={() => deleteCookie(cookie.id)}
+                              onClick={() => removeWithUndo([cookie], () => deleteCookie(cookie.id))}
                               className="text-text-muted hover:text-danger p-1 rounded transition"
                               title="Delete cookie"
                               aria-label={`Delete cookie ${cookie.name}`}
