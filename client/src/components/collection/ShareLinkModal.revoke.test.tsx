@@ -516,7 +516,9 @@ describe('dialog focus trap', () => {
       </>
     );
     act(() => { r.render(two(false)); });
-    expect(document.activeElement).toBe(q('a'));
+    // UX-F-d: no button takes focus on open, the dialog does (Tab then reaches its first control).
+    expect(document.activeElement).toBe(q('a').parentElement);
+    q('a').focus();
     expect(tab()).toBe(false); // there is a next button: the browser moves
     q('b').focus();
     expect(tab()).toBe(true);
@@ -534,6 +536,15 @@ describe('dialog focus trap', () => {
     expect(document.activeElement).toBe(q('c'));
     act(() => r.unmount());
     div.remove(); page.remove(); popup.remove();
+  });
+
+  it('a form field gets focus before the Close button above it', () => {
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    act(() => { r.render(<ModalOverlay><div role="dialog"><button>x</button><input data-testid="first-field" /></div></ModalOverlay>); });
+    expect(document.activeElement).toBe(document.body.querySelector('[data-testid="first-field"]'));
+    act(() => r.unmount());
+    div.remove();
   });
 });
 

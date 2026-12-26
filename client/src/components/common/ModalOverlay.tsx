@@ -19,6 +19,8 @@ interface ModalOverlayProps extends HTMLAttributes<HTMLDivElement> {
   outsideAlways?: boolean;
 }
 
+const FIELD = 'input:not([type="button"]):not([type="submit"]):not([type="reset"]), textarea, select, [contenteditable="true"]';
+
 /** What Tab can reach inside `el`, in DOM order. */
 function tabbables(el: HTMLElement): HTMLElement[] {
   return [...el.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea, iframe, [tabindex], [contenteditable="true"]')].filter((n) =>
@@ -43,12 +45,14 @@ function useFocusTrap(self: { current: HTMLDivElement | null }) {
     const el = self.current;
     if (!el) return;
     if (!el.contains(document.activeElement)) {
-      let target = el.querySelector<HTMLElement>('[autofocus], [data-autofocus]') ?? tabbables(el)[0];
+      // Never a button (a stray Enter would press it, e.g. Close): a field, or else the dialog itself.
+      let target = el.querySelector<HTMLElement>('[autofocus], [data-autofocus]') ?? tabbables(el).find((n) => n.matches(FIELD));
       if (!target) {
-        target = el.firstElementChild as HTMLElement;
-        target?.setAttribute('tabindex', '-1');
+        target = el.querySelector<HTMLElement>('[role="dialog"], [role="alertdialog"]') ?? (el.firstElementChild as HTMLElement | null) ?? el;
+        target.setAttribute('tabindex', '-1');
+        target.style.outline = 'none';
       }
-      target?.focus({ preventScroll: true });
+      target.focus({ preventScroll: true });
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Tab' || e.defaultPrevented || topOverlay() !== el) return;
