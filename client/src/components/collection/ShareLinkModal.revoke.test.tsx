@@ -449,6 +449,20 @@ describe('ShareLinkModal revoke', () => {
     const { ACTION_TEXT } = await import('../../utils/auditActions');
     expect(ACTION_TEXT['collection.access.opened']).toBe('opened to the whole workspace (collections can no longer be hidden)');
   });
+
+  it('every action the server logs has its words (the admin log filter lists them from here)', async () => {
+    const { ACTION_TEXT } = await import('../../utils/auditActions');
+    // Raw text of every server source file, so a new logged action cannot be forgotten.
+    const sources = import.meta.glob('../../../../server/src/{routes,utils,repositories,middleware}/*.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    const logged = new Set<string>();
+    for (const text of Object.values(sources)) {
+      for (const call of text.matchAll(/(?:logAudit|auditChange)\(([^;]*?);/gs)) {
+        for (const m of call[1].matchAll(/'((?:admin|auth|collection|environment|folder|fperror|request|schema|share|snapshot|trash|user|workspace)\.[a-zA-Z_.-]+)'/g)) logged.add(m[1]);
+      }
+    }
+    expect(logged.size).toBeGreaterThan(60);
+    expect([...logged].filter((a) => !ACTION_TEXT[a]).sort()).toEqual([]);
+  });
 });
 
 // UX-A2: kept here (no vitest file covers ConfirmModal; this one already drives its dialogs).

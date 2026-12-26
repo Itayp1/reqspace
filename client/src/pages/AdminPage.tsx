@@ -31,25 +31,8 @@ import { matchesShortcut } from '../utils/shortcuts';
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 /** Horizontal scroll box with a right-edge fade while more columns are hidden (UX-207). */
-// The actions the server records, so the log filter needs no memorised codes.
-const AUDIT_ACTIONS = [
-  'admin.cli_recovery', 'admin.config.update', 'admin.export', 'admin.export.secrets', 'admin.export.system',
-  'admin.import', 'admin.import.system', 'admin.secrets.reseal', 'admin.user.create', 'admin.user.delete',
-  'admin.user.promote', 'admin.user.revoke', 'admin.user.suspend', 'admin.user.unsuspend', 'auth.access_token.create',
-  'auth.access_token.revoke', 'auth.access_token.rotate', 'auth.change_password', 'auth.login', 'auth.login_failed',
-  'auth.password_reset', 'auth.password_reset_requested', 'auth.register', 'auth.setup', 'collection.access_change',
-  'collection.create', 'collection.delete', 'collection.environments', 'collection.findReplace', 'collection.fork',
-  'collection.fork_detach', 'collection.import', 'collection.rename', 'collection.update', 'environment.create',
-  'environment.delete', 'environment.global.update', 'environment.update', 'folder.create', 'folder.delete',
-  'folder.move', 'folder.rename', 'folder.update', 'fperror.resolve', 'request.create',
-  'request.delete', 'request.move', 'request.rename', 'request.update', 'schema.refresh',
-  'schema.update', 'share.code-blocked', 'share.code_reset', 'share.create', 'share.expire',
-  'share.revoke', 'share.unlock', 'snapshot.create', 'snapshot.delete', 'snapshot.update',
-  'trash.purge', 'trash.restore', 'user.register', 'workspace.delete', 'workspace.duplicate',
-  'workspace.import-local', 'workspace.invite.accept', 'workspace.invite.cancel', 'workspace.invite.decline', 'workspace.invite_link.accept',
-  'workspace.invite_link.create', 'workspace.invite_link.revoke', 'workspace.member.invite', 'workspace.member.leave', 'workspace.member.remove',
-  'workspace.member.role_change', 'workspace.script-host.add', 'workspace.script-host.remove', 'workspace.update',
-];
+// The actions the server records, so the log filter needs no memorised codes. A test keeps ACTION_TEXT complete.
+const AUDIT_ACTIONS = Object.keys(ACTION_TEXT).filter((code) => code.includes('.')).sort();
 const actionLabel = (code: string) => { const words = code.replace(/[._-]+/g, ' '); return words[0].toUpperCase() + words.slice(1); };
 const TAB_LABELS: Record<string, string> = { users: 'Users', workspaces: 'Workspaces', logs: 'Audit log', settings: 'Settings', backup: 'Backup', errors: 'Errors', server: 'Server' };
 const sizeLabel = (bytes: number) => {
