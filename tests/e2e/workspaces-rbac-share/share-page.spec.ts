@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '../fixtures';
-import { startNewRequest, registerUser, createCollectionUi, addViaMenu, openNodeMenu, selectWorkspace, expectWorkspaceListed, openNewWorkspace, apiAs, expectToast, treeNode, expandNode, openEmailForm } from '../helpers';
+import { startNewRequest, registerUser, createCollectionUi, addViaMenu, openNodeMenu, selectWorkspace, expectWorkspaceListed, openNewWorkspace, apiAs, expectToast, treeNode, expandNode, openEmailForm, acceptInvites } from '../helpers';
 import { makeUser, makeWorkspace } from './invite-helpers';
 
 /**
@@ -1150,6 +1150,7 @@ test.describe('Smart Fork (collection fork + auto-sync)', () => {
     const email = await registerUser(page, 'fdui_f', `FD Forker ${t}`);
     const forker = await apiAs(email);
     expect((await owner.ctx.post(`/api/workspaces/${sharedWs}/members`, { data: { email, role: 'editor' } })).ok()).toBeTruthy();
+    await acceptInvites(forker);
     const col = await (await owner.ctx.post(`/api/workspaces/${sharedWs}/collections`, { data: { name: `FD Src ${t}` } })).json();
     const colId = col._id ?? col.id;
     expect((await owner.ctx.post(`/api/collections/${colId}/requests`, { data: { method: 'GET', name: 'FD Req', url: 'http://x.test/fd' } })).ok()).toBeTruthy();
@@ -1244,7 +1245,7 @@ test('[COLLECTION-ACCESS] a public link works, and Share > People offers no rest
   const wsId = ws._id ?? ws.id;
   const other = await makeUser('ca_link_member');
   expect((await api.post(`/api/workspaces/${wsId}/members`, { data: { email: other.email, role: 'viewer' } })).ok()).toBeTruthy();
-  await other.ctx.get('/api/workspaces'); // signed in: the invite is redeemed, so restricting takes access from someone
+  await acceptInvites(other.ctx);
   const col = (await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Linked API' } })).json())._id;
   expect((await api.post(`/api/collections/${col}/requests`, { data: { name: 'Get', method: 'GET', url: 'https://x.test/g' } })).ok()).toBeTruthy();
   const link = await (await api.post(`/api/share/collection/${col}`, { data: { expiresInDays: 7, accessCode: { enabled: false } } })).json();

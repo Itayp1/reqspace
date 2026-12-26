@@ -13,6 +13,16 @@ export interface IWorkspaceMemberRecord {
   invitedBy?: string;
 }
 
+/** An email invite the person may still answer. */
+export interface WaitingInvite {
+  id: string;
+  workspaceId: string;
+  workspaceName: string;
+  role: string;
+  invitedBy: string;
+  invitedAt: Date;
+}
+
 export interface IWorkspaceRecord {
   _id: string;
   id: string;
@@ -116,13 +126,15 @@ export const WorkspaceRepository = {
   /** Saves a pending invite, or changes its role if one is already pending for that email. */
   async upsertInvite(workspaceId: string, email: string, role: string, invitedBy: string): Promise<void> {
     // Replace, not update: a re-sent invite must count as new (SEC15).
+    // The id stays, so a change of role doesn't turn the invite the person is looking at into a cancelled one.
+    const old = await SqlWorkspaceInvite.findOne({ where: { workspaceId, email }, attributes: ['id'], raw: true });
     await SqlWorkspaceInvite.destroy({ where: { workspaceId, email } });
-    await SqlWorkspaceInvite.create({ workspaceId, email, role, invitedBy });
+    await SqlWorkspaceInvite.create({ ...(old ? { id: old.id } : {}), workspaceId, email, role, invitedBy });
   },
 
-  async listInvites(workspaceId: string): Promise<Array<{ email: string; role: string; invitedAt: Date }>> {
+  async listInvites(workspaceId: string): Promise<Array<{ email: string; role: string; invitedAt: Date; invitedBy: string }>> {
     const invites = await SqlWorkspaceInvite.findAll({ where: { workspaceId }, order: [['createdAt', 'ASC']] });
-    return invites.map(i => ({ email: i.email, role: i.role, invitedAt: i.createdAt }));
+    return invites.map(i => ({ email: i.email, role: i.role, invitedAt: i.createdAt, invitedBy: i.invitedBy }));
   },
 
   async deleteInvite(workspaceId: string, email: string): Promise<boolean> {
@@ -136,26 +148,25 @@ export const WorkspaceRepository = {
     return !!inviter?.isSuperAdmin;
   },
 
-  /** Turns the user's pending invites into memberships; returns the ids of the workspaces joined. */
-  async redeemInvites(userId: string, email: string): Promise<string[]> {
-    const invites = await SqlWorkspaceInvite.findAll({ where: { email: email.toLowerCase() } });
-    const joined: string[] = [];
-    const user = invites.length ? await UserRepository.findById(userId) : null;
+  /** The invites waiting for this person's answer (their email, an inviter who may still grant, a workspace they are not in). */
+  async invitesFor(userId: string): Promise<WaitingInvite[]> {
+    const user = await UserRepository.findById(userId);
+    if (!user?.email) return [];
+    const invites = await SqlWorkspaceInvite.findAll({ where: { email: user.email.toLowerCase() }, order: [['createdAt', 'ASC']] });
+    const out: WaitingInvite[] = [];
     for (const inv of invites) {
-      // SEC15: a self-registered account has not proven the email, so it skips invites sent before it existed (they stay pending).
-      if (user?.selfRegistered && inv.createdAt <= user.createdAt) continue;
-      // Delete first: only the request that removes the row adds the member, so parallel requests can't add it twice.
-      if (!(await SqlWorkspaceInvite.destroy({ where: { id: inv.id } }))) continue;
+      // SEC15: a self-registered account has not proven the email, so it does not see invites sent before it existed.
+      if (user.selfRegistered && inv.createdAt <= user.createdAt) continue;
       const ws = await this.findById(inv.workspaceId);
-      if (!ws || ws.members.some(m => String(m.userId) === userId)) continue;
-      if (!(await this.inviterCanGrant(ws, inv.invitedBy))) continue;
-      await this.addMember(ws.id, userId, inv.role, inv.invitedBy);
-      // Collection access: collections shared with this email (Share > People > Invite) now list the user.
-      const { CollectionRepository } = await import('./CollectionRepository');
-      await CollectionRepository.claimEmailEntries(ws.id, email, userId);
-      joined.push(ws.id);
+      if (!ws || ws.members.some(m => String(m.userId) === userId) || !(await this.inviterCanGrant(ws, inv.invitedBy))) continue;
+      out.push({ id: inv.id, workspaceId: ws.id, workspaceName: ws.name, role: inv.role, invitedBy: inv.invitedBy, invitedAt: inv.createdAt });
     }
-    return joined;
+    return out;
+  },
+
+  /** Uses the invite up; false when it was cancelled, answered or changed meanwhile (only one caller gets true). */
+  async takeInvite(inv: WaitingInvite): Promise<boolean> {
+    return (await SqlWorkspaceInvite.destroy({ where: { id: inv.id, role: inv.role } })) > 0;
   },
 
   /**

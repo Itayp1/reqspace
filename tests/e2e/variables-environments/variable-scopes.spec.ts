@@ -1,5 +1,5 @@
 import { test, expect } from '../fixtures';
-import { startNewRequest, registerUser, pickOption, apiAs, selectWorkspace, activeWorkspaceId, createCollectionUi, addViaMenu, treeNode, openNodeMenu, expandNode, openEmailForm } from '../helpers';
+import { startNewRequest, registerUser, pickOption, apiAs, selectWorkspace, activeWorkspaceId, createCollectionUi, addViaMenu, treeNode, openNodeMenu, expandNode, openEmailForm, acceptInvites } from '../helpers';
 import { type Page } from '@playwright/test';
 import { mockServer, scene, envVar, fileVar } from '../scene';
 
@@ -475,6 +475,7 @@ test.describe('Environment quick look: copy and inline edit', () => {
     const viewerPage = await browser.newPage();
     const viewerEmail = await registerUser(viewerPage, 'qlviewer');
     expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).ok()).toBeTruthy();
+    await acceptInvites(viewerPage.request);
 
     // Owner
     await page.reload();
@@ -807,6 +808,7 @@ test('viewer: missing-variable modal offers Personal only', async ({ page, brows
   const viewerPage = await browser.newPage();
   const viewerEmail = await registerUser(viewerPage, 'mvviewer');
   expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).ok()).toBeTruthy();
+  await acceptInvites(viewerPage.request);
   await viewerPage.reload();
   await expect(viewerPage.getByTestId('workspace-select')).toBeVisible();
   await selectWorkspace(viewerPage, wsId);
@@ -836,6 +838,7 @@ test('editor: the missing-variable modal can still save into a shared environmen
   const editorPage = await browser.newPage();
   const editorEmail = await registerUser(editorPage, 'mveditor');
   expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: editorEmail, role: 'editor' } })).ok()).toBeTruthy();
+  await acceptInvites(editorPage.request);
   await editorPage.reload();
   await selectWorkspace(editorPage, wsId);
   await editorPage.route('https://mve.example.test/**', (route) => route.fulfill({ status: 200, body: 'ok' }));
@@ -869,6 +872,7 @@ test('viewer: a value entered in the missing-variable modal is saved to the prof
   // An existing profile variable must survive the modal's save.
   expect((await viewer.put('/api/user-profile-variables', { data: { variables: [{ key: 'keepMe', value: 'k1' }] } })).ok()).toBeTruthy();
   expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).ok()).toBeTruthy();
+  await acceptInvites(viewer);
   await viewerPage.reload();
   await selectWorkspace(viewerPage, wsId);
 

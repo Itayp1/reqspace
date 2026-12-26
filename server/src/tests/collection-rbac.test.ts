@@ -1091,6 +1091,11 @@ describe('COLLECTION-ACCESS per-collection access', () => {
     });
   });
 
+  // L13: an email invite waits for the person to accept it. Returns the invite they see.
+  const myInvite = async (t: string) =>
+    (await request(server).get('/api/invites').set('Cookie', `token=${t}`).expect(200)).body.find((i: any) => i.workspaceId === ws.id);
+  const answer = (t: string, id: string, what = 'accept') => request(server).post(`/api/invites/${id}/${what}`).set('Cookie', `token=${t}`).send({});
+
   describe('Share > People (the access API)', () => {
     let fresh: any;
     beforeEach(async () => {
@@ -1160,7 +1165,7 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect((await as('owner').put(`/api/collections/${fresh.id}/access/people`, { userId: U.outsider.id, role: 'viewer' })).status).toBe(404);
     });
 
-    it('inviting an email makes a limited invite; signing in turns the entry into the person', async () => {
+    it('inviting an email makes a limited invite; accepting it turns the entry into the person', async () => {
       const email = `lee-${randomUUID().slice(0, 6)}@vendor.test`;
       const res = await as('owner').put(`/api/collections/${fresh.id}/access/people`, { email, role: 'viewer' }).expect(200);
       expect(res.body.people).toEqual([{ email, role: 'viewer', invited: true }]);
@@ -1168,6 +1173,8 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect(invites.find((i: any) => i.email === email).role).toBe('limited');
       const lee = await SqlUser.create({ name: 'Lee', email, passwordHash: 'hash' });
       const leeToken = sign({ sub: lee.id }, getJwtSecret() as string, { expiresIn: '1h' });
+      await request(server).get(`/api/workspaces/${ws.id}/tree`).set('Cookie', `token=${leeToken}`).expect(403);
+      await answer(leeToken, (await myInvite(leeToken)).id).expect(200);
       const tree = await request(server).get(`/api/workspaces/${ws.id}/tree`).set('Cookie', `token=${leeToken}`).expect(200);
       expect(tree.body.collections.map((c: any) => c.name)).toEqual([fresh.name]);
       expect(tree.body.collections[0].myRole).toBe('viewer');
@@ -1221,11 +1228,44 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       const someone = await SqlUser.create({ name: 'Noa', email: `ca-noa-${randomUUID().slice(0, 6)}@example.com`, passwordHash: 'hash' });
       await as('owner').post(`/api/workspaces/${ws.id}/members`, { email: someone.email, role: 'limited' }).expect(201);
       const t = sign({ sub: someone.id }, getJwtSecret() as string, { expiresIn: '1h' });
-      // Their next request redeems the invite: a limited member with nothing shared sees no collections.
+      // Accepted: a limited member with nothing shared sees no collections.
+      await answer(t, (await myInvite(t)).id).expect(200);
       expect((await request(server).get(`/api/workspaces/${ws.id}/tree`).set('Cookie', `token=${t}`).expect(200)).body.collections).toEqual([]);
       await as('owner').put(`/api/workspaces/${ws.id}/members/${someone.id}`, { role: 'viewer' }).expect(200);
       expect((await request(server).get(`/api/workspaces/${ws.id}/tree`).set('Cookie', `token=${t}`).expect(200)).body.collections.length).toBeGreaterThan(0);
       await as('owner').put(`/api/workspaces/${ws.id}/members/${someone.id}`, { role: 'limited' }).expect(200);
+    });
+    it('[SEC-L13] an invite gives nothing until it is accepted; accept, decline, cancel and a change of role', async () => {
+      const make = async () => {
+        const u = await SqlUser.create({ name: 'Inv', email: `ca-inv-${randomUUID().slice(0, 8)}@example.com`, passwordHash: 'hash' });
+        return { email: u.email, t: sign({ sub: u.id }, getJwtSecret() as string, { expiresIn: '1h' }) };
+      };
+      const invite = (email: string, role: string) => as('owner').post(`/api/workspaces/${ws.id}/members`, { email, role });
+      const a = await make(), stranger = await make();
+      // The reply is the same with and without an account.
+      expect((await invite(a.email, 'viewer').expect(201)).body.message).toBe((await invite('nobody@nowhere.test', 'viewer').expect(201)).body.message);
+      await request(server).get(`/api/workspaces/${ws.id}/tree`).set('Cookie', `token=${a.t}`).expect(403);
+      const list = (await request(server).get('/api/workspaces').set('Cookie', `token=${a.t}`).expect(200)).body;
+      expect(list.some((w: any) => (w._id ?? w.id) === ws.id)).toBe(false);
+      const first = await myInvite(a.t);
+      expect(first).toEqual(expect.objectContaining({ role: 'viewer', workspaceName: 'Acme team', invitedByEmail: expect.any(String) }));
+      await invite(a.email, 'editor').expect(201); // a change of role: the same invite
+      expect(await myInvite(a.t)).toEqual(expect.objectContaining({ id: first.id, role: 'editor' }));
+      await answer(stranger.t, first.id).expect(404);
+      expect((await answer(a.t, first.id).expect(200)).body).toEqual({ workspaceId: ws.id, workspaceName: 'Acme team', role: 'editor' });
+      expect((await answer(a.t, first.id).expect(404)).body.code).toBe('INVITE_GONE');
+
+      const b = await make();
+      await invite(b.email, 'viewer').expect(201);
+      const declined = await myInvite(b.t);
+      await answer(b.t, declined.id, 'decline').expect(200);
+      await answer(b.t, declined.id).expect(404);
+      expect((await as('owner').get(`/api/workspaces/${ws.id}`).expect(200)).body.invites.some((i: any) => i.email === b.email)).toBe(false);
+      await invite(b.email, 'viewer').expect(201);
+      const cancelled = await myInvite(b.t);
+      await as('owner').del(`/api/workspaces/${ws.id}/invites/${encodeURIComponent(b.email)}`).expect(200);
+      await answer(b.t, cancelled.id).expect(404);
+      await request(server).get(`/api/workspaces/${ws.id}/tree`).set('Cookie', `token=${b.t}`).expect(403);
     });
     it('owners see what each member sees; others do not', async () => {
       const members = (await as('owner').get(`/api/workspaces/${ws.id}`).expect(200)).body.members;
@@ -1364,12 +1404,15 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect(JSON.parse(((await SqlCollection.findByPk(col2.id, { raw: true })) as any).roles)).toEqual([{ email: other, role: 'editor' }]);
     });
 
-    it('CLAIM: a registered user a super admin adds directly gets the collection entries for their email', async () => {
+    it('[SEC-L13] a super admin adding a registered user also sends an invite; accepting it claims the collection entries', async () => {
       const admin = await SqlUser.create({ name: 'Root', email: `ca-root-${randomUUID().slice(0, 6)}@example.com`, passwordHash: 'hash', isSuperAdmin: true });
       const at = sign({ sub: admin.id }, getJwtSecret() as string, { expiresIn: '1h' });
       const person = await SqlUser.create({ name: 'Direct', email: `ca-direct-${randomUUID().slice(0, 6)}@example.com`, passwordHash: 'hash' });
       const col = await restricted('Direct', [{ email: person.email, role: 'viewer' }]);
       await request(server).post(`/api/workspaces/${ws.id}/members`).set('Cookie', `token=${at}`).send({ email: person.email, role: 'limited' }).expect(201);
+      const pt = sign({ sub: person.id }, getJwtSecret() as string, { expiresIn: '1h' });
+      await request(server).get(`/api/workspaces/${ws.id}/tree`).set('Cookie', `token=${pt}`).expect(403);
+      await answer(pt, (await myInvite(pt)).id).expect(200);
       const roles = JSON.parse(((await SqlCollection.findByPk(col.id, { raw: true })) as any).roles);
       expect(roles).toEqual([{ userId: person.id, role: 'viewer' }]);
     });

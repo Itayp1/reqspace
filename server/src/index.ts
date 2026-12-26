@@ -16,6 +16,7 @@ import jwt from 'jsonwebtoken';
 import authRouter from './routes/auth';
 import workspacesRouter from './routes/workspaces';
 import inviteLinksRouter from './routes/inviteLinks';
+import invitesRouter from './routes/invites';
 import collectionsRouter from './routes/collections';
 import environmentsRouter from './routes/environments';
 import historyRouter from './routes/history';
@@ -456,6 +457,7 @@ app.use('/api/auth', authRouter);
 app.use('/api/bootstrap', bootstrapRouter);
 app.use('/api/workspaces', workspacesRouter);
 app.use('/api/invite-links', inviteLinksRouter);
+app.use('/api/invites', invitesRouter);
 // Mounted before the generic-'/api' routers below: their own `router.use(authenticate)`
 // has no path prefix, so it swallows every '/api/*' request that reaches it ג€” including
 // these two routers' deliberately-public routes (anonymous share-link viewing) ג€” unless

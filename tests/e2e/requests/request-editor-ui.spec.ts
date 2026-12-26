@@ -1,5 +1,5 @@
 import { test, expect } from '../fixtures';
-import { registerUser, treeNode, startNewRequest, createCollectionUi, expandNode, apiAs, expectToast, selectWorkspace } from '../helpers';
+import { registerUser, treeNode, startNewRequest, createCollectionUi, expandNode, apiAs, expectToast, selectWorkspace, acceptInvites } from '../helpers';
 import { makeUser, makeWorkspace } from '../workspaces-rbac-share/invite-helpers';
 import { mockServer, scene, fileVar } from '../scene';
 
@@ -747,6 +747,7 @@ test.describe('[DESCRIPTIONS] request description', () => {
     const viewerEmail = await registerUser(page, 'descvv');
     const wsId = await makeWorkspace(owner.ctx);
     expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).status()).toBe(201);
+    await acceptInvites(page.request);
     const col = await (await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Viewer Docs' } })).json();
     await owner.ctx.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Described', method: 'GET', url: 'https://acme.test/a', description: '## What it does\nReturns **one** order.' } });
     await owner.ctx.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Bare', method: 'GET', url: 'https://acme.test/b' } });

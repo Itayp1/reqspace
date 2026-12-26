@@ -1,5 +1,5 @@
 import { test, expect, API_URL, request as playwrightRequest, registerApi, request as pwRequest } from '../fixtures';
-import { pickOption, registerUser, createCollectionUi, openNodeMenu, apiAs, apiAsAdmin, activeWorkspaceId, selectWorkspace, expectWorkspaceListed, openNewWorkspace, loginUi, openEmailForm } from '../helpers';
+import { pickOption, registerUser, createCollectionUi, openNodeMenu, apiAs, apiAsAdmin, activeWorkspaceId, selectWorkspace, expectWorkspaceListed, openNewWorkspace, loginUi, openEmailForm, acceptInvites } from '../helpers';
 import { makeUser, makeWorkspace, members, openSettingsTab, PASSWORD, newCtx, createLink } from './invite-helpers';
 import fs from 'fs';
 import path from 'path';
@@ -24,7 +24,7 @@ test.describe('email validation, owner role, revoke', () => {
     await page.getByTestId('user-autocomplete-input').fill(email);
     await expect(err).toBeHidden();
     await page.getByTestId('workspace-invite-btn').click();
-    // A signed-in invitee joins at once (EXPLORE-R2-INVITE-LIVE), so the row may already be a member.
+    // The row is pending until the invitee accepts (security plan L13); they do so through the API below.
     await expect(page.getByTestId('invite-email').filter({ hasText: email }).or(page.getByTestId('member-email').filter({ hasText: email })).first()).toBeVisible();
     await expect(page.getByTestId('invite-row')).toContainText(/Invited as Viewer.*Pending/);
   });
@@ -61,7 +61,8 @@ test.describe('email validation, owner role, revoke', () => {
     const maya = await makeUser('ca_maya');
     expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: avi.email, role: 'editor' } })).ok()).toBeTruthy();
     expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: maya.email, role: 'limited' } })).ok()).toBeTruthy();
-    await avi.ctx.get('/api/workspaces'); await maya.ctx.get('/api/workspaces'); // signed in: the invites are redeemed
+    await acceptInvites(avi.ctx);
+    await acceptInvites(maya.ctx);
     const orders = (await (await owner.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Orders API' } })).json())._id;
     const payments = (await (await owner.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Payments API' } })).json())._id;
     expect((await owner.put(`/api/collections/${payments}/access/people`, { data: { userId: maya.id, role: 'viewer' } })).ok()).toBeTruthy();
@@ -99,6 +100,7 @@ test.describe('email validation, owner role, revoke', () => {
     const wsId = await makeWorkspace(owner.ctx, `Limited WS ${Date.now()}`);
     const email = await registerUser(page, 'ca_lim');
     expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email, role: 'limited' } })).ok()).toBeTruthy();
+    await acceptInvites(page.request);
     await page.reload();
     await selectWorkspace(page, wsId);
     await expect(page.getByTestId('me-role')).toHaveText('Limited member');
@@ -158,15 +160,15 @@ test.describe('email validation, owner role, revoke', () => {
     const third = await makeUser('own_c');
     const ws = await makeWorkspace(owner.ctx);
 
-    // Invite as owner (email is trimmed and lower-cased by the server); redeemed on the invitee's next request.
+    // Invite as owner (email is trimmed and lower-cased by the server); accepted by the invitee.
     const inv = await owner.ctx.post(`/api/workspaces/${ws}/members`, { data: { email: `  ${second.email.toUpperCase()} `, role: 'owner' } });
     expect(inv.status()).toBe(201);
-    expect((await second.ctx.get('/api/workspaces')).ok()).toBeTruthy();
+    await acceptInvites(second.ctx);
     expect((await members(owner.ctx, ws)).find(m => m.userId._id === second.id)?.role).toBe('owner');
 
     // Promote a viewer to owner.
     expect((await owner.ctx.post(`/api/workspaces/${ws}/members`, { data: { email: third.email, role: 'viewer' } })).ok()).toBeTruthy();
-    await third.ctx.get('/api/workspaces');
+    await acceptInvites(third.ctx);
     const promote = await owner.ctx.put(`/api/workspaces/${ws}/members/${third.id}`, { data: { role: 'owner' } });
     expect(promote.ok()).toBeTruthy();
     expect((await members(owner.ctx, ws)).filter(m => m.role === 'owner')).toHaveLength(3);
@@ -186,7 +188,7 @@ test.describe('email validation, owner role, revoke', () => {
     await page.request.post(`/api/workspaces/${ws}/members`, { data: { email: other.email, role: 'owner' } });
     await openSettingsTab(page, 'workspace-members-tab');
     await expect(page.getByTestId('member-role-text')).toHaveCount(1);
-    await other.ctx.get('/api/workspaces'); // redeems the invite
+    await acceptInvites(other.ctx);
     await page.getByTestId('close-workspace-modal').click();
     await openSettingsTab(page, 'workspace-members-tab');
     await expect(page.getByTestId('member-row')).toHaveCount(2);
@@ -250,6 +252,7 @@ test.describe('Workspace Management', () => {
     const wsName = `Live Invite ${Date.now()}`;
     const ws = await makeWorkspace(owner, wsName);
     expect((await owner.post(`/api/workspaces/${ws}/members`, { data: { email: memberEmail, role: 'viewer' } })).status()).toBe(201);
+    await acceptInvites(memberPage.request);
     await expect(memberPage.getByText(`You now have access to ${wsName}`)).toBeVisible();
     await expectWorkspaceListed(memberPage, wsName);
     await expect.poll(async () => (await members(owner, ws)).some((m: any) => m.userId?.email === memberEmail)).toBe(true);
@@ -282,10 +285,11 @@ test.describe('Workspace Management', () => {
     await ownerPage.getByTestId('workspace-members-tab').click();
     await ownerPage.fill('[data-testid="user-autocomplete-input"]', memberEmail);
     await pickOption(ownerPage, 'workspace-invite-role', { value: 'editor' });
-    // The open member page may redeem the invite before the owner's list shows it as pending, so check the POST.
+    // Check the POST before the invitee accepts.
     const invited = ownerPage.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/members'));
     await ownerPage.click('[data-testid="workspace-invite-btn"]');
     expect((await invited).status()).toBe(201);
+    await acceptInvites(memberPage.request);
     
     // Member refreshes and switches to workspace
     await memberPage.reload();
@@ -352,12 +356,13 @@ test.describe('Members list stays live', () => {
     const bob = await makeUser('r3live_bob');
     for (const [u, role] of [[coOwner, 'owner'], [bob, 'editor']] as const) {
       expect((await ownerApi.post(`/api/workspaces/${wsId}/members`, { data: { email: u.email, role } })).status()).toBe(201);
-      await u.ctx.get('/api/workspaces'); // redeems the pending invite
+      await acceptInvites(u.ctx);
     }
     const leaverCtx = await browser.newContext();
     const leaverPage = await leaverCtx.newPage();
     const leaverEmail = await registerUser(leaverPage, 'r3live_leaver', 'R3 Leaver');
     expect((await ownerApi.post(`/api/workspaces/${wsId}/members`, { data: { email: leaverEmail, role: 'viewer' } })).status()).toBe(201);
+    await acceptInvites(leaverPage.request);
     await leaverPage.reload();
     await expectWorkspaceListed(leaverPage, wsName);
     await selectWorkspace(leaverPage, wsId);
@@ -415,11 +420,12 @@ test.describe('App shell', () => {
     await page.getByTestId('user-autocomplete-input').fill(memberEmail);
     await pickOption(page, 'workspace-invite-role', { value: 'viewer' });
     await page.getByTestId('workspace-invite-btn').click();
-    // A signed-in invitee joins at once (EXPLORE-R2-INVITE-LIVE), so the row may already be a member.
+    // The row is pending until the invitee accepts (security plan L13); they do so through the API below.
     await expect(page.getByTestId('invite-email').filter({ hasText: memberEmail }).or(page.getByTestId('member-email').filter({ hasText: memberEmail })).first()).toBeVisible();
 
-    // The member's first request redeems the pending invite; the open members list picks it up live.
+    // The member accepts the pending invite; the open members list picks it up live.
     const memberApi = await apiAs(memberEmail);
+    await acceptInvites(memberApi);
     const roleOf = async () => ((await (await memberApi.get('/api/workspaces')).json()) as any[]).find(w => w._id === wsId)?.myRole;
     expect(await roleOf()).toBe('viewer');
     const row = page.getByTestId('member-row').filter({ hasText: memberEmail });
@@ -474,20 +480,20 @@ test('SEC15 search hides strangers, and an invite does not reveal whether the ac
   expect(a).toEqual({ message: b.message, invite: { email: strangerEmail, role: 'editor' } });
   expect(b.invite).toEqual({ email: ghostEmail, role: 'viewer' });
 
-  // Both show only as pending invites until the invitee next uses the app.
+  // Both stay pending invites until the invitee accepts.
   let detail = await (await owner.get(`/api/workspaces/${ws._id}`)).json();
   expect(detail.members.map((m: any) => m.userId?.email)).not.toContain(strangerEmail);
   expect(detail.invites.map((i: any) => i.email).sort()).toEqual([ghostEmail, strangerEmail].sort());
 
-  // The existing user (registered before the invite) joins on their next request.
+  // The existing user (registered before the invite) accepts it.
   const stranger = await apiAs(strangerEmail);
-  expect((await stranger.get('/api/workspaces')).ok()).toBeTruthy();
+  await acceptInvites(stranger);
 
   // There is no password sign-up any more: an account an admin creates (or one opened through an emailed
-  // link or SSO, where the address is proven) joins the invites already pending for its email.
+  // link or SSO, where the address is proven) sees the invites already pending for its email and can accept them.
   const ghost = await playwrightRequest.newContext({ baseURL: API_URL });
   expect((await registerApi(ghost, { name: 'Ghost', email: ghostEmail, password: 'password123' })).status()).toBe(201);
-  expect((await ghost.get('/api/workspaces')).ok()).toBeTruthy();
+  await acceptInvites(ghost);
   await ghost.dispose();
 
   detail = await (await owner.get(`/api/workspaces/${ws._id}`)).json();
@@ -545,6 +551,8 @@ test.describe('Leaving a workspace', () => {
     const wsId = await makeWorkspace(owner.ctx);
     await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: editor.email, role: 'editor' } });
     await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewer.email, role: 'viewer' } });
+    await acceptInvites(editor.ctx);
+    await acceptInvites(viewer.ctx);
     expect((await editor.ctx.delete(`/api/workspaces/${wsId}/members/${editor.id}`)).status()).toBe(200);
     expect((await viewer.ctx.delete(`/api/workspaces/${wsId}/members/${viewer.id}`)).status()).toBe(200);
   });
@@ -573,7 +581,7 @@ test.describe('Leaving a workspace', () => {
 
       // Second owner: promoted, then creates an owner link and a pending email invite.
       expect((await owner.ctx.post(`/api/workspaces/${ws}/members`, { data: { email: second.email, role: 'owner' } })).status()).toBe(201);
-      await second.ctx.get('/api/workspaces');
+      await acceptInvites(second.ctx);
       const { token } = await createLink(second.ctx, ws, { role: 'owner' });
       const pendingEmail = `sec08_pending_${Date.now()}_${Math.floor(Math.random() * 1e6)}@example.com`;
       const pending = await makeUserWithEmail(pendingEmail); // registered before the invite (SEC15); its first authenticated request comes later
@@ -590,7 +598,7 @@ test.describe('Leaving a workspace', () => {
       expect((await members(owner.ctx, ws)).some(m => m.userId._id === joiner.id)).toBe(false);
 
       // The pending email invite from the removed owner does not turn into a membership.
-      await pending.ctx.get('/api/workspaces');
+      await acceptInvites(pending.ctx);
       expect((await members(owner.ctx, ws)).some(m => m.userId._id === pending.id)).toBe(false);
     });
 
@@ -601,7 +609,7 @@ test.describe('Leaving a workspace', () => {
       const ws = await makeWorkspace(owner.ctx, 'SEC08 demoted WS');
 
       expect((await owner.ctx.post(`/api/workspaces/${ws}/members`, { data: { email: second.email, role: 'owner' } })).status()).toBe(201);
-      await second.ctx.get('/api/workspaces');
+      await acceptInvites(second.ctx);
       const { token } = await createLink(second.ctx, ws, { role: 'editor' });
       const pendingEmail = `sec08_dem_${Date.now()}_${Math.floor(Math.random() * 1e6)}@example.com`;
       const pending = await makeUserWithEmail(pendingEmail); // registered before the invite (SEC15); its first authenticated request comes later
@@ -614,7 +622,7 @@ test.describe('Leaving a workspace', () => {
       expect((await joiner.ctx.post(`/api/invite-links/${token}/accept`)).status()).toBe(410);
       expect((await members(owner.ctx, ws)).some(m => m.userId._id === joiner.id)).toBe(false);
 
-      await pending.ctx.get('/api/workspaces');
+      await acceptInvites(pending.ctx);
       expect((await members(owner.ctx, ws)).some(m => m.userId._id === pending.id)).toBe(false);
     });
 
@@ -631,7 +639,7 @@ test.describe('Leaving a workspace', () => {
       const pendingEmail = `sec08_ok_${Date.now()}_${Math.floor(Math.random() * 1e6)}@example.com`;
       const pending = await makeUserWithEmail(pendingEmail); // registered before the invite (SEC15); its first authenticated request comes later
       expect((await owner.ctx.post(`/api/workspaces/${ws}/members`, { data: { email: pendingEmail, role: 'viewer' } })).status()).toBe(201);
-      await pending.ctx.get('/api/workspaces');
+      await acceptInvites(pending.ctx);
       expect((await members(owner.ctx, ws)).find(m => m.userId._id === pending.id)?.role).toBe('viewer');
     });
   });
@@ -777,7 +785,7 @@ test.describe('invite links API', () => {
     const editor = await makeUser('perm_editor');
     const ws = await makeWorkspace(owner.ctx);
     await owner.ctx.post(`/api/workspaces/${ws}/members`, { data: { email: editor.email, role: 'editor' } });
-    await editor.ctx.get('/api/workspaces');
+    await acceptInvites(editor.ctx);
     const { link } = await createLink(owner.ctx, ws);
 
     const body = { role: 'viewer', singleUse: true, expiresIn: '1h' };
@@ -1084,6 +1092,7 @@ test.describe('Workspace duplicate', () => {
     const editor = await user('dupeditor');
     const ws = await (await owner.ctx.post('/api/workspaces', { data: { name: 'Src' } })).json();
     await owner.ctx.post(`/api/workspaces/${ws._id}/members`, { data: { email: editor.email, role: 'editor' } });
+    await acceptInvites(editor.ctx);
     await editor.ctx.get('/api/workspaces'); // a pending invite becomes a membership on the invitee's next request
     const col = await (await owner.ctx.post(`/api/workspaces/${ws._id}/collections`, { data: { name: 'Col' } })).json();
     const folder = await (await owner.ctx.post(`/api/collections/${col._id}/folders`, { data: { name: 'Fol' } })).json();
@@ -1214,7 +1223,7 @@ test.describe('Workspace activity API', () => {
     const member = await makeUser('b55m');
     const wsId = await makeWorkspace(owner.ctx);
     await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: member.email, role: 'viewer' } });
-    await member.ctx.get('/api/workspaces'); // a pending invite becomes a membership on the invitee's next request
+    await acceptInvites(member.ctx);
     await owner.ctx.put(`/api/workspaces/${wsId}/members/${member.id}`, { data: { role: 'editor' } });
     const log: any[] = await (await owner.ctx.get(`/api/workspaces/${wsId}/activity`)).json();
     expect(log.some((l) => /role/i.test(l.action))).toBe(true);
@@ -1250,7 +1259,7 @@ test.describe('Workspace activity API', () => {
     const viewer = await makeUser('secm4v');
     const wsId = await makeWorkspace(owner.ctx);
     await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewer.email, role: 'viewer' } });
-    await viewer.ctx.get('/api/workspaces'); // the pending invite becomes a membership
+    await acceptInvites(viewer.ctx);
     await owner.ctx.put(`/api/workspaces/${wsId}/members/${viewer.id}`, { data: { role: 'editor' } });
 
     const viewerLog: any[] = await (await viewer.ctx.get(`/api/workspaces/${wsId}/activity`)).json();
@@ -1266,7 +1275,7 @@ test.describe('Workspace activity API', () => {
     const viewer = await makeUser('sec13v');
     const wsId = await makeWorkspace(owner.ctx);
     await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewer.email, role: 'viewer' } });
-    await viewer.ctx.get('/api/workspaces'); // the pending invite becomes a membership
+    await acceptInvites(viewer.ctx);
     await owner.ctx.put(`/api/workspaces/${wsId}/members/${viewer.id}`, { data: { role: 'editor' } });
 
     const viewerRes = await viewer.ctx.get(`/api/workspaces/${wsId}/activity`);

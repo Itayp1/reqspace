@@ -1472,7 +1472,12 @@ router.put('/collections/:id/access/people', validate(schemas.updateCollectionPe
     // A limited invite that no collection lists any more is cancelled.
     const pending = (await WorkspaceRepository.listInvites(ws.id)).find((i) => i.email === e);
     const stillListed = (await CollectionRepository.findByWorkspace(ws.id)).some((c) => peopleOf(c).some((x) => x.email === e));
-    if (pending?.role === 'limited' && !stillListed) await WorkspaceRepository.deleteInvite(ws.id, e);
+    if (pending?.role === 'limited' && !stillListed) {
+      await WorkspaceRepository.deleteInvite(ws.id, e);
+      const invitee = await UserRepository.findByEmail(e);
+      if (invitee) emitToUser(String(invitee._id), 'invites:changed', { workspaceId: ws.id });
+      emitToWorkspace(ws.id, 'workspace:members_changed', { workspaceId: ws.id });
+    }
     return res.json(await accessView(req, req.params.id));
   }
   if (at >= 0) list[at] = { email: e, role }; else list.push({ email: e, role });
@@ -1482,9 +1487,9 @@ router.put('/collections/:id/access/people', validate(schemas.updateCollectionPe
     logAudit(String(req.user!._id), 'workspace.member.invite', { targetType: 'Workspace', targetId: ws.id, ip: req.ip, details: { email: e, role: 'limited', collectionId: before._id } }).catch(() => {});
   }
   await saveAccess(req, before, { roles: list }, { email: e, to: role });
-  // Signed in now: their app reloads its workspace list, which redeems the invite (as for workspace invites).
+  // Signed in now: they see the invite at once (as for workspace invites).
   const existing = await UserRepository.findByEmail(e);
-  if (existing) emitToUser(String(existing._id), 'workspace:added', { workspaceId: ws.id });
+  if (existing) emitToUser(String(existing._id), 'invites:changed', { workspaceId: ws.id });
   emitToWorkspace(ws.id, 'workspace:members_changed', { workspaceId: ws.id });
   return res.json(await accessView(req, req.params.id));
 });

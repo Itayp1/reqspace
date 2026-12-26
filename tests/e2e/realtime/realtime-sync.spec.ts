@@ -1,6 +1,6 @@
 import { test, expect, API_URL, registerApi, type Page } from '../fixtures';
 import { request as pwRequest } from '@playwright/test';
-import { selectWorkspace, expectWorkspaceListed, registerUser, apiAs, treeNode, activeWorkspaceId, openNewWorkspace, pickOption, createCollectionUi, addViaMenu, startNewRequest, loginUi, expandNode, openNodeMenu, openEmailForm } from '../helpers';
+import { selectWorkspace, expectWorkspaceListed, registerUser, apiAs, treeNode, activeWorkspaceId, openNewWorkspace, pickOption, createCollectionUi, addViaMenu, startNewRequest, loginUi, expandNode, openNodeMenu, openEmailForm, acceptInvites } from '../helpers';
 import { io } from 'socket.io-client';
 import { createHash } from 'crypto';
 import { mockServer, scene, envVar } from '../scene';
@@ -35,8 +35,9 @@ test('a rename from another user updates the sidebar with zero HTTP requests', a
   await pageA.getByTestId('workspace-members-tab').click();
   await pageA.getByTestId('user-autocomplete-input').fill(emailB);
   await pageA.getByTestId('workspace-invite-btn').click();
-  // A signed-in invitee joins at once (EXPLORE-R2-INVITE-LIVE), so the row may already be a member.
+  // The row is pending until the invitee accepts (security plan L13); they do so through the API below.
   await expect(pageA.getByTestId('invite-email').filter({ hasText: emailB }).or(pageA.getByTestId('member-email').filter({ hasText: emailB })).first()).toBeVisible();
+  await acceptInvites(pageB.request);
   await pageA.getByTestId('close-workspace-modal').click();
 
   await pageB.reload();
@@ -108,8 +109,9 @@ test.describe('WebSocket Advanced Sync', () => {
     await pageA.getByTestId('workspace-members-tab').click();
     await pageA.getByTestId('user-autocomplete-input').fill(emailB);
     await pageA.getByTestId('workspace-invite-btn').click();
-    // A signed-in invitee joins at once (EXPLORE-R2-INVITE-LIVE), so the row may already be a member.
+    // The row is pending until the invitee accepts (security plan L13); they do so through the API below.
     await expect(pageA.getByTestId('invite-email').filter({ hasText: emailB }).or(pageA.getByTestId('member-email').filter({ hasText: emailB })).first()).toBeVisible();
+    await acceptInvites(pageB.request);
     await pageA.getByTestId('close-workspace-modal').click();
 
     // 5. User B switches to the workspace
@@ -184,6 +186,7 @@ test('a request and a folder moved by a teammate appear once, in their new place
   const a = await apiAs(emailA);
   const ws = await (await a.post('/api/workspaces', { data: { name: `Move WS ${ts}` } })).json();
   expect((await a.post(`/api/workspaces/${ws._id}/members`, { data: { email: emailB, role: 'editor' } })).status()).toBe(201);
+  await acceptInvites(page.request);
   const col = await (await a.post(`/api/workspaces/${ws._id}/collections`, { data: { name: 'Move Col' } })).json();
   const from = await (await a.post(`/api/collections/${col._id}/folders`, { data: { name: 'From Folder' } })).json();
   const to = await (await a.post(`/api/collections/${col._id}/folders`, { data: { name: 'To Folder' } })).json();
@@ -222,6 +225,7 @@ async function openTeamRequest(page: Page, prefix: string) {
   const ws = await (await page.request.post('/api/workspaces', { data: { name: `Team ${prefix} ${Date.now()}` } })).json();
   const wsId = ws.id ?? ws._id;
   expect((await page.request.post(`/api/workspaces/${wsId}/members`, { data: { email: bobEmail, role: 'editor' } })).ok()).toBeTruthy();
+  await acceptInvites(await apiAs(bobEmail));
   const col = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Col26' } })).json();
   const created = await (await page.request.post(`/api/collections/${col.id ?? col._id}/requests`, { data: { name: 'Req26', method: 'GET', url: 'https://mock.test/a' } })).json();
   await page.reload();
@@ -287,6 +291,7 @@ test('[FILE-VARS] a teammate adds a file variable: the open editor shows it, and
   const a = await apiAs(emailA);
   const ws = await (await a.post('/api/workspaces', { data: { name: `File WS ${ts}` } })).json();
   expect((await a.post(`/api/workspaces/${ws._id}/members`, { data: { email: emailB, role: 'editor' } })).status()).toBe(201);
+  await acceptInvites(page.request);
   await page.reload();
   await selectWorkspace(page, ws._id);
   await page.getByTestId('tab-environments').click();
@@ -340,6 +345,7 @@ test('a teammate refreshes the WSDL: toast, "Not in WSDL" badge, and a banner in
   const a = await apiAs(emailA);
   const ws = await (await a.post('/api/workspaces', { data: { name: `Refresh WS ${ts}` } })).json();
   expect((await a.post(`/api/workspaces/${ws._id}/members`, { data: { email: emailB, role: 'editor' } })).status()).toBe(201);
+  await acceptInvites(page.request);
   const imp = await a.post('/api/import/wsdl', { data: { workspaceId: ws._id, main: 'f0', files: [{ id: 'f0', name: 'l.wsdl', content: wsdl(false) }] } });
   expect(imp.ok(), await imp.text()).toBeTruthy();
   const { schemaId } = await imp.json();
@@ -381,6 +387,7 @@ test('a teammate find and replace: toast, clean tab updates, banner instead of o
   const a = await apiAs(emailA);
   const ws = await (await a.post('/api/workspaces', { data: { name: `FR WS ${Date.now()}` } })).json();
   expect((await a.post(`/api/workspaces/${ws._id}/members`, { data: { email: emailB, role: 'editor' } })).status()).toBe(201);
+  await acceptInvites(page.request);
   const col = await (await a.post(`/api/workspaces/${ws._id}/collections`, { data: { name: 'LiveFR' } })).json();
   for (const name of ['CleanOne', 'DirtyOne']) {
     await a.post(`/api/collections/${col._id}/requests`, { data: { name, method: 'GET', url: `http://old.example.test/${name}` } });
@@ -535,7 +542,7 @@ test('[SEC-L3] presence shows the sender as the server knows them, not the ident
   const ws = await (await owner.ctx.post('/api/workspaces', { data: { name: `L3 ${Date.now()}` } })).json();
   const wsId: string = ws.id ?? ws._id;
   expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewer.email, role: 'viewer' } })).status()).toBe(201);
-  await viewer.ctx.get('/api/workspaces'); // the pending invite becomes a membership
+  await acceptInvites(viewer.ctx);
   // Presence goes to the people who can open the request's collection, so it names a real request.
   const col = await (await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'L3' } })).json();
   const made = await (await owner.ctx.post(`/api/collections/${col._id ?? col.id}/requests`, { data: { name: 'r', method: 'GET', url: 'http://x.test' } })).json();
@@ -725,8 +732,9 @@ test.describe('Conflict Resolution', () => {
     // request later in this test, which a viewer can't do.
     await pickOption(pageA, 'workspace-invite-role', { value: 'editor' });
     await pageA.getByTestId('workspace-invite-btn').click();
-    // A signed-in invitee joins at once (EXPLORE-R2-INVITE-LIVE), so the row may already be a member.
+    // The row is pending until the invitee accepts (security plan L13); they do so through the API below.
     await expect(pageA.getByTestId('invite-email').filter({ hasText: emailB }).or(pageA.getByTestId('member-email').filter({ hasText: emailB })).first()).toBeVisible();
+    await acceptInvites(pageB.request);
     await pageA.getByTestId('close-workspace-modal').click();
 
     // 5. User B switches to the workspace
@@ -978,6 +986,7 @@ test('[D8.3] user B with a clean open tab gets user A saved change silently (no 
   const created = (await reqRes.json()) as any;
   const rid = created.id ?? created._id;
   expect((await a.post(`/api/workspaces/${wsId}/members`, { data: { email: emailB, role: 'editor' } })).ok()).toBeTruthy();
+  await acceptInvites(pageB.request);
 
   await pageB.reload();
   await selectWorkspace(pageB, wsId);
@@ -1275,8 +1284,9 @@ test.describe('Request comments', () => {
     await owner.getByTestId('user-autocomplete-input').fill(mateEmail);
     await pickOption(owner, 'workspace-invite-role', { value: 'editor' });
     await owner.getByTestId('workspace-invite-btn').click();
-    // A signed-in invitee joins at once (EXPLORE-R2-INVITE-LIVE), so the row may already be a member.
+    // The row is pending until the invitee accepts (security plan L13); they do so through the API below.
     await expect(owner.getByTestId('invite-email').filter({ hasText: mateEmail }).or(owner.getByTestId('member-email').filter({ hasText: mateEmail })).first()).toBeVisible();
+    await acceptInvites(mate.request);
     await owner.getByTestId('close-workspace-modal').click();
 
     // The teammate reloads into the shared workspace and reads the comment.
@@ -1369,6 +1379,7 @@ test('[SCRIPT-HOSTS] a host a teammate allows appears in an open Script hosts ta
   const a = await apiAs(emailA);
   const ws = await (await a.post('/api/workspaces', { data: { name: `Hosts RT ${Date.now()}` } })).json();
   expect((await a.post(`/api/workspaces/${ws._id}/members`, { data: { email: emailB, role: 'editor' } })).status()).toBe(201);
+  await acceptInvites(page.request);
   await page.reload();
   await selectWorkspace(page, ws._id);
   await page.getByTestId('workspace-settings-btn').click();

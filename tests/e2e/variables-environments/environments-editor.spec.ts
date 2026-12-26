@@ -1,5 +1,5 @@
 import { test, expect, API_URL, registerApi } from '../fixtures';
-import { pickOption, registerUser, expectToast, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, apiAs, expandNode, openNodeMenu, openEmailForm } from '../helpers';
+import { pickOption, registerUser, expectToast, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, apiAs, expandNode, openNodeMenu, openEmailForm, acceptInvites } from '../helpers';
 import { mockServer, scene, envVar, fileVar } from '../scene';
 import { request as pwRequest } from '@playwright/test';
 import fs from 'fs';
@@ -581,6 +581,7 @@ test.describe('Environments API: duplicate names and secrets', () => {
     const ws = (await (await owner.ctx.post('/api/workspaces', { data: { name: uniq('ws') } })).json());
     const wsId = ws.id ?? ws._id;
     expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewer.email, role: 'viewer' } })).ok()).toBeTruthy();
+    await acceptInvites(viewer.ctx);
     await owner.ctx.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'S', variables: [v('sec', 'TOPSECRET', { isSecret: true, type: 'secret' })] } });
     const asViewer = await (await viewer.ctx.get(`/api/workspaces/${wsId}/environments`)).text();
     expect(asViewer).not.toContain('TOPSECRET');
