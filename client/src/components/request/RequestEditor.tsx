@@ -5,7 +5,7 @@ import { useFindReplace, useCanBulkEdit, type FrOpen } from '../collection/FindR
 import { formatShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { Tabs } from '../ui/Tabs';
 import { Button } from '../ui/Button';
-import { Plus, DownloadCloud, Info, Eye } from 'lucide-react';
+import { Plus, DownloadCloud, Info, Eye, Replace } from 'lucide-react';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { replayHistoryItem, splitUrl, relTime } from '../history/HistorySidebar';
 import { useRequestStore, freshFields } from '../../store/requestStore';
@@ -158,8 +158,11 @@ function BulkEditLink({ tab }: { tab: TabType }) {
   return (
     <button type="button" data-testid="bulk-edit-link" title={`Change ${link[1]} in every request in ${where}`}
       onClick={() => useFindReplace.getState().open({ collectionId: collection._id, folderId: folderId || null, mode: 'bulk', target: link[0] })}
-      className="ml-auto self-stretch border-b border-border px-4 py-1 text-xs text-primary-strong dark:text-primary hover:underline truncate max-w-full">
-      Find and replace {link[1]} in {where}…
+      aria-label={`Find and replace ${link[1]} in ${where}…`}
+      className="ml-auto self-stretch inline-flex items-center justify-center border-b border-border px-4 py-1 text-xs text-primary-strong dark:text-primary hover:underline max-w-full min-w-0 @max-[900px]:px-3 @max-[900px]:min-w-11">
+      {/* A narrow editor keeps the whole tab strip: the link becomes an icon (UX-F-y). */}
+      <Replace size={16} aria-hidden="true" className="hidden @max-[900px]:block shrink-0" />
+      <span className="truncate @max-[900px]:hidden">Find and replace {link[1]} in {where}…</span>
     </button>
   );
 }
@@ -258,7 +261,7 @@ export function RequestEditor() {
       )}
 
       {/* Tabs */}
-      <div className="flex flex-wrap bg-background">
+      <div className="@container flex bg-background">
         <Tabs ariaLabel="Request sections" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} className="px-4 flex-1 min-w-0"
           items={TABS.map((tab) => ({ id: tab, label: tab, badge: tabBadge(tab) ?? undefined, testId: tab === 'Description' ? 'rtab-Description' : `req-tab-${tab.toLowerCase().replace(/\s+/g, '-')}` }))} />
         <BulkEditLink tab={activeTab} />
