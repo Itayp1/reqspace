@@ -92,6 +92,31 @@ describe('ShareLinkModal revoke', () => {
     expect(mocks.delete).not.toHaveBeenCalled();
   });
 
+  it('[UX-L2] [UX-L5] the dialog says what a visitor can do, why Create is off, and calls it a public link', async () => {
+    mocks.get.mockResolvedValue({ data: [] });
+    container = document.body.appendChild(document.createElement('div'));
+    root = createRoot(container);
+    await act(async () => { root.render(<ShareLinkModal collectionId="col-1" collectionName="Shared" initialSection="link" onClose={() => {}} />); });
+    const q = (id: string) => document.body.querySelector(`[data-testid="${id}"]`) as HTMLElement;
+    expect(document.body.textContent).toContain('A page where anyone with the link and its code can view and send these requests. They cannot change your collection.');
+    expect(q('share-link-generate-btn').textContent).toBe('Create link');
+    const type = async (el: HTMLInputElement, v: string) => {
+      await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); });
+    };
+    await type(q('share-link-code-input') as HTMLInputElement, '12');
+    expect(q('share-code-reason').textContent).toBe('Use at least 4 characters.');
+    await type(q('share-link-code-input') as HTMLInputElement, '');
+    await act(async () => { q('dlg-server-add').click(); });
+    expect(q('dlg-server-reason-0').textContent).toBe('Each server needs a name.');
+    await type(q('dlg-server-name-0') as HTMLInputElement, 'Test');
+    await type(q('dlg-server-value-0') as HTMLInputElement, 'nonsense');
+    expect(q('dlg-server-reason-0').textContent).toBe('This is not a valid address.');
+    await type(q('dlg-server-value-0') as HTMLInputElement, 'https://a.test');
+    await act(async () => { q('dlg-server-add').click(); });
+    await type(q('dlg-server-name-1') as HTMLInputElement, 'Test');
+    expect(q('dlg-server-reason-1').textContent).toBe('Two servers have the same name.');
+  });
+
   it('[UX-A10] a link that could not be copied is not shown as copied', async () => {
     mocks.post.mockResolvedValue({ data: { url: '/share/abc123', shortId: 'abc123' } });
     const write = vi.fn().mockRejectedValue(new Error('denied'));

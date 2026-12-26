@@ -267,7 +267,7 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
           <div className="flex items-center gap-2 ml-auto">
             {onShare && (
               <button type="button" data-testid="docs-share-link-btn" onClick={onShare} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-border text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-focus">
-                <Link2 size={14} aria-hidden="true" /> Share link…
+                <Link2 size={14} aria-hidden="true" /> Public link…
               </button>
             )}
             <button type="button" data-testid="docs-download-html-btn" onClick={download} disabled={downloading} title="One HTML file people can open in a browser, read and try the requests, without reqspace" className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-primary-strong hover:bg-primary-strong-hover text-white disabled:opacity-60 outline-none focus-visible:ring-2 focus-visible:ring-focus">

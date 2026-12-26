@@ -279,7 +279,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
         {!sharedLink && section === 'link' && canLink && tab === 'create' && (
           <div role="tabpanel" id="share-panel" aria-labelledby="share-tab-create" className="space-y-3">
             <p className="text-sm text-text-muted">
-              A read-only page {requireCode ? 'anyone with the link and its code' : 'anyone with the link'} can open without signing in.
+              A page where {requireCode ? 'anyone with the link and its code' : 'anyone with the link'} can view and send these requests. They cannot change your collection.
             </p>
 
             <fieldset>
@@ -307,6 +307,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
                   <summary className="text-xs text-text-muted cursor-pointer">Choose the code yourself (otherwise a random 6-digit code)</summary>
                   <label htmlFor="share-own-code" className="block text-xs text-text-muted mt-1 mb-1">Your code (4 to 12 characters)</label>
                   <input id="share-own-code" data-testid="share-link-code-input" value={ownCode} maxLength={12} autoComplete="off" onChange={e => setOwnCode(e.target.value)} className={field + ' font-mono'} aria-invalid={!!ownCode && ownCode.length < 4} />
+                  {!!ownCode && ownCode.length < 4 && <p role="alert" data-testid="share-code-reason" className="text-xs text-delete mt-1">Use at least 4 characters.</p>}
                 </details>
               )}
             </div>
@@ -367,6 +368,11 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
                 {servers.map((s, i) => {
                   const e = s.envId ? envOf(s.envId) : null;
                   const address = addressOf(s);
+                  // Why "Create link" is off, said at the row that keeps it off.
+                  const name = s.name.trim().toLowerCase();
+                  const reason = !name ? 'Each server needs a name.'
+                    : servers.slice(0, i).some(o => o.name.trim().toLowerCase() === name) ? 'Two servers have the same name.'
+                    : !ADDRESS_RE.test(address) ? 'This is not a valid address.' : '';
                   return (
                     <div key={i} data-testid="dlg-server-row" className="border border-border rounded p-1.5 space-y-1.5">
                       <div className="flex flex-wrap gap-2">
@@ -382,6 +388,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
                         onChange={ev => editServer(i, { address: ev.target.value })} aria-invalid={!!address && !ADDRESS_RE.test(address)}
                         className={field + ' font-mono' + (s.envId ? ' bg-surface' : '')} />
                       {e && <p className="text-xs text-text-muted">{address ? `${hostVar} of ${e.name}, as it is when you create the link.` : `${e.name} has no ${hostVar} to use as the address. Type the address instead.`}</p>}
+                      {reason && <p role="alert" data-testid={`dlg-server-reason-${i}`} className="text-xs text-delete">{reason}</p>}
                       <div className="flex flex-wrap items-center gap-3 text-sm">
                         <label className="flex items-center gap-1.5 pointer-coarse:min-h-11"><input type="radio" name="dlg-server-default" data-testid={`dlg-server-default-${i}`} checked={defIdx === i} onChange={() => setDefIdx(i)} className="accent-primary" /> Default</label>
                         <label className="flex items-center gap-1.5 pointer-coarse:min-h-11" title="Visitors are asked before a request that can change data is sent here."><input type="checkbox" data-testid={`dlg-server-live-${i}`} checked={s.live} onChange={ev => editServer(i, { live: ev.target.checked })} className="accent-primary" /> Live: ask before changing data</label>
@@ -439,7 +446,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
 
         {sharedLink && (
           <div className="space-y-4">
-            <p role="status" className="text-sm text-success">Link generated. Copy it to share.</p>
+            <p role="status" className="text-sm text-success">Public link created. Copy it to share.</p>
             <div className="flex gap-2">
               {/* A wrapping box, not a one-line input: on a phone the start of a long link was scrolled out of sight. */}
               <textarea
@@ -447,7 +454,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
                 data-testid="share-link-result"
                 readOnly
                 rows={3}
-                aria-label="Share link"
+                aria-label="Public link"
                 onFocus={e => e.currentTarget.select()}
                 value={sharedLink}
                 className="flex-1 min-w-0 p-2 border border-border rounded bg-surface text-text font-mono text-xs break-all resize-none outline-none focus-visible:ring-2 focus-visible:ring-focus"
@@ -497,7 +504,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
               disabled={loading || !valid}
               className="bg-primary-strong text-white px-4 py-2 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary/90 disabled:opacity-50 outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             >
-              {loading ? 'Generating…' : 'Generate link'}
+              {loading ? 'Creating…' : 'Create link'}
             </button>
           </div>
         )}
