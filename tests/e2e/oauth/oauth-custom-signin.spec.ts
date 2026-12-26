@@ -105,6 +105,12 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
     expect(JSON.stringify(pub)).not.toContain('acme-secret');
   });
 
+  // UX-B7: the hint names the providers this server has, not always Google.
+  test('the forgot-password page names the enabled provider', async ({ page }) => {
+    await page.goto('/forgot-password');
+    await expect(page.getByTestId('reset-google-hint')).toContainText('Signed up with Acme SSO? You have no password: go back and choose Continue with Acme SSO.');
+  });
+
   test('a sign-in the provider allows creates the account and logs the user in', async ({ page }) => {
     const email = `oidc_${Date.now()}@example.com`;
     idp.userinfo = { email, name: 'Oidc Person', email_verified: true };

@@ -4,6 +4,7 @@ import api from '../api/axios';
 import { AuthShell, authCard } from '../components/common/AuthShell';
 import { apiErrorMessage } from '../utils/apiError';
 import { enabledOAuthProviders } from '../components/common/OAuthButtons';
+import { OAUTH_LABELS } from '../utils/oauth';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -16,10 +17,10 @@ export default function ForgotPasswordPage() {
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const [resent, setResent] = useState(false);
-  const [googleHint, setGoogleHint] = useState(false);
+  const [providerNames, setProviderNames] = useState('');
 
   useEffect(() => {
-    api.get('/auth/config').then((res) => setGoogleHint(enabledOAuthProviders(res.data).length > 0)).catch(() => {});
+    api.get('/auth/config').then((res) => setProviderNames(enabledOAuthProviders(res.data).map((p) => (p === 'custom' && res.data.customOAuth.name) || OAUTH_LABELS[p]).join(' or '))).catch(() => {});
   }, []);
 
   const send = async (again = false) => {
@@ -60,7 +61,7 @@ export default function ForgotPasswordPage() {
     <AuthShell title="Reset your password">
       <form data-testid="reset-request" noValidate onSubmit={(e) => { e.preventDefault(); void send(); }} className={authCard}>
         <p className="text-sm text-text-muted mb-3">Enter the email you sign in with. We'll send you a link to choose a new password.</p>
-        {googleHint && <p data-testid="reset-google-hint" className="text-sm text-text-muted mb-3">Signed up with Google? You have no password: go back and choose Continue with Google.</p>}
+        {providerNames && <p data-testid="reset-google-hint" className="text-sm text-text-muted mb-3">Signed up with {providerNames}? You have no password: go back and choose Continue with {providerNames}.</p>}
         {error && <div id="reset-error" data-testid="reset-error" role="alert" className="bg-danger-subtle text-danger border border-danger p-2 rounded mb-4 text-sm">{error}</div>}
         <div className="mb-4">
           <label htmlFor="reset-email" className="block text-sm font-medium mb-1">Email</label>
