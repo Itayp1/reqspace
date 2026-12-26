@@ -119,7 +119,7 @@ const InlineRename = InlineNameInput;
 // server would answer 403 "Requires editor role").
 const EDITOR_ONLY_ACTIONS = new Set([
   'New request', 'New folder', 'Rename', 'Settings…', 'Duplicate', 'Copy', 'Move to…', 'Delete',
-  'New SOAP request…', 'Restore request', 'Find and replace…', 'Bulk edit…', 'Duplicate as request', 'Detach from source', 'Refresh WSDL…',
+  'New SOAP request…', 'Restore request', 'Find and replace…', 'Find and replace: set, add or remove…', 'Duplicate as request', 'Detach from source', 'Refresh WSDL…',
 ]);
 
 // Mounting thousands of rows in one commit froze the UI for 1-2 s (opening a big collection, clearing the filter).
@@ -157,7 +157,7 @@ const openSoapPicker = (collectionId: string, folderId: string | null) =>
 
 const findReplaceItems = (collectionId: string, folderId: string | null) => [
   { label: 'Find and replace…', testId: 'context-menu-find-replace', onClick: () => useFindReplace.getState().open({ collectionId, folderId, mode: 'text' }) },
-  { label: 'Bulk edit…', testId: 'context-menu-bulk-edit', onClick: () => useFindReplace.getState().open({ collectionId, folderId, mode: 'bulk' }) },
+  { label: 'Find and replace: set, add or remove…', testId: 'context-menu-bulk-edit', onClick: () => useFindReplace.getState().open({ collectionId, folderId, mode: 'bulk' }) },
 ];
 
 export const forRole = <T extends { label: string }>(canEdit: boolean, options: T[]) =>

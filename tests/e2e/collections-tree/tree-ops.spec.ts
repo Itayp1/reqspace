@@ -814,7 +814,12 @@ test.describe('Find and replace', () => {
     const { root, nested, stored } = await seed(page);
     const dialog = page.getByTestId('find-replace-dialog');
     for (const node of ['FRCol', 'FRFolder']) {
+      // UX-F-t: the dialog is "Find and replace" everywhere.
+      await page.getByTestId(`node-${node}`).click({ button: 'right' });
+      await expect(page.getByTestId('context-menu-bulk-edit')).toHaveText('Find and replace: set, add or remove…');
+      await page.keyboard.press('Escape');
       await menu(page, node, 'bulk-edit');
+      await expect(dialog.getByTestId('fr-tab-bulk')).toHaveText('Find and replace fields (set, add, remove)');
       await expect(dialog.getByTestId('bulk-pick-headers')).toBeVisible();
       await page.keyboard.press('Escape'); // empty form: closes at once
       await expect(dialog).toHaveCount(0);
