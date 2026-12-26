@@ -39,6 +39,9 @@ const clientId = (() => {
   } catch { return ''; }
 })();
 
+/** A description as one plain line: the first one with text, without the Markdown heading or list marks. */
+const firstLine = (md: string) => md.split('\n').map((l) => l.replace(/^[\s#>*-]+/, '').trim()).find(Boolean) ?? '';
+
 /** What the card shows while it is closed: the enabled headers and the body, read-only (the editor shows them as tabs). */
 function RequestSummary({ req }: { req: any }) {
   const headers = (Array.isArray(req.headers) ? req.headers : []).filter((h: any) => h && h.key && h.enabled !== false);
@@ -57,7 +60,7 @@ function RequestSummary({ req }: { req: any }) {
         <div data-testid="shared-summary-headers">
           <div className="font-medium text-text mb-1">Headers ({headers.length})</div>
           <dl className="font-mono text-text-muted grid grid-cols-[max-content_1fr] gap-x-3 break-all">
-            {headers.map((h: any, i: number) => <div key={i} className="contents"><dt className="text-text">{h.key}</dt><dd>{h.value}</dd></div>)}
+            {headers.map((h: any, i: number) => <div key={i} className="contents"><dt className="text-text">{h.key}</dt><dd>{h.value}{h.description && <span className="block font-sans">{h.description}</span>}</dd></div>)}
           </dl>
         </div>
       )}
@@ -184,6 +187,8 @@ export default function SharedCollectionPage() {
   const [code, setCode] = useState('');
   const [unlocking, setUnlocking] = useState(false);
   const [error, setError] = useState('');
+  // The link may be fine: the request did not get an answer about it (no network, a server error).
+  const [unreachable, setUnreachable] = useState(false);
   // Keyed by list index, not by `req._id`: the share endpoint deliberately
   // projects a safe view with no internal ids, so every row's `_id` was
   // undefined. React warned about duplicate keys, and because all rows shared
@@ -279,6 +284,8 @@ export default function SharedCollectionPage() {
     })
     .catch(err => {
       if (err.response?.status === 404) writeSeen(shortId, null); // the link is gone: so is what this browser saw of it
+      const status = err.response?.status;
+      setUnreachable(!status || status >= 500);
       setError(err.response?.data?.message || 'Failed to load shared collection');
     });
 
@@ -422,7 +429,7 @@ export default function SharedCollectionPage() {
       useToastStore.getState().addToast('success', `${envs ? `${data.collection.name} is in ${activeWorkspace.name}, with ${envs}. ` : ''}It won’t get later updates from this link.`, undefined, `Snapshot saved to ${activeWorkspace.name}`);
       navigate('/');
     } catch (err: any) {
-      useToastStore.getState().addToast('error', err.response?.data?.message || 'The snapshot could not be saved.');
+      useToastStore.getState().addToast('error', err.response?.data?.message || 'The copy could not be saved.');
     }
     setForking(false);
   };
@@ -547,9 +554,10 @@ export default function SharedCollectionPage() {
         <div className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border text-center">
           <div className="flex flex-col items-center mb-4">
             <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />
-            <h1 className="text-2xl font-bold text-balance">This link no longer works</h1>
+            <h1 className="text-2xl font-bold text-balance">{unreachable ? 'Could not load this link' : 'This link no longer works'}</h1>
           </div>
-          <p data-testid="shared-collection-error" data-reason={error} role="alert" className="text-text-muted mb-6 break-words">It may have expired, or the person who shared it turned it off. Ask them for a new link.</p>
+          <p data-testid="shared-collection-error" data-reason={error} role="alert" className="text-text-muted mb-6 break-words">{unreachable ? 'Check your connection and try again.' : 'It may have expired, or the person who shared it turned it off. Ask them for a new link.'}</p>
+          {unreachable && <button type="button" data-testid="shared-retry" onClick={() => { setError(''); void load(); }} className="mb-3 w-full bg-primary-strong text-white px-4 py-2 pointer-coarse:min-h-11 rounded text-sm font-medium focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2">Try again</button>}
           {isAuthenticated && <Link to="/" className="inline-block py-2 text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded">Open reqSpace</Link>}
         </div>
       </div>
@@ -641,16 +649,14 @@ export default function SharedCollectionPage() {
         {/* Only a row with a result needs the divider: otherwise it doubled the card's own bottom edge (UX-026). */}
         <div className={'p-4 flex items-center justify-between bg-background' + (results[key] || note || open ? ' border-b border-border' : '')}>
           <div className="flex flex-1 items-center gap-3 min-w-0">
-            <button type="button" data-testid="shared-request-edit-toggle" aria-expanded={open} aria-label={`${open ? 'Close' : 'Edit'} ${req.name}`} title={open ? 'Close the editor' : 'Edit this request'} onClick={toggle}
-              className="shrink-0 p-1 pointer-coarse:p-2 -ml-1 rounded text-text-muted hover:text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">
-              {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
-            </button>
-            <span className={'text-xs font-bold px-2 py-1 rounded shrink-0 ' + (METHOD_STYLE[req.method] ?? 'bg-text-muted/20 text-text-muted')}>
-              {req.method}
-            </span>
-            {/* Below sm the URL goes under the name, so neither is squeezed to a single letter (UX-024). */}
+            {/* One button: chevron, method and name open the editor. Below sm the URL goes under it (UX-024). */}
             <div className="flex flex-1 flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-3 min-w-0">
-              <span data-testid="shared-request-name" dir="auto" title={req.name} onClick={toggle} className="font-medium truncate sm:shrink-0 sm:max-w-[65%] cursor-pointer">{req.name}</span>
+              <button type="button" data-testid="shared-request-edit-toggle" aria-expanded={open} aria-label={`${open ? 'Close' : 'Edit'} ${req.name}`} title={open ? 'Close the editor' : 'Edit this request'} onClick={toggle}
+                className="flex items-center gap-3 min-w-0 sm:shrink-0 sm:max-w-[65%] text-left py-0.5 pointer-coarse:min-h-11 rounded hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">
+                <span className="shrink-0 text-text-muted -mr-1">{open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}</span>
+                <span className={'text-xs font-bold px-2 py-1 rounded shrink-0 ' + (METHOD_STYLE[req.method] ?? 'bg-text-muted/20 text-text-muted')}>{req.method}</span>
+                <span data-testid="shared-request-name" dir="auto" title={req.name} className="font-medium truncate">{req.name}</span>
+              </button>
               {edited && <Badge tone="info" data-testid="shared-request-edited-badge" title="Your changes stay in this browser tab. The shared original is not changed." className="shrink-0 self-start sm:self-auto">Edited</Badge>}
               {multi && !!req.url?.trim() && leadingVariable(req.url) !== hostVar && <Badge data-testid="shared-fixed-tag" title="This request doesn’t change with the server you choose." className="shrink-0 self-start sm:self-auto">Same on every server</Badge>}
               {kind && <Badge data-testid="shared-target-tag" data-kind={kind} title={TARGET_TAG[kind].title} className="shrink-0 self-start sm:self-auto gap-1"><Info size={12} aria-hidden="true" />{TARGET_TAG[kind].label}</Badge>}
@@ -674,6 +680,7 @@ export default function SharedCollectionPage() {
           </button>
         </div>
 
+        {!open && !!req.description?.trim() && <p data-testid="shared-request-description-line" dir="auto" title={firstLine(req.description)} className="px-4 py-2 text-sm text-text-muted truncate border-b border-border">{firstLine(req.description)}</p>}
         {!open && <RequestSummary req={req} />}
 
         {open && <Markdown text={req.description} testId="shared-request-description" className="px-4 py-3 text-sm border-b border-border" />}
@@ -713,8 +720,10 @@ export default function SharedCollectionPage() {
               <div className="flex flex-wrap gap-2 text-text">
                 <button type="button" onClick={() => setShowDownloadModal(true)} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">Use the browser extension or desktop app</button>
                 {isAuthenticated && activeWorkspace
-                  ? <button type="button" onClick={forkToWorkspace} disabled={forking} title="A one-time copy of the shared version, not your edits." className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">Save a snapshot to my workspace</button>
-                  : <Link to="/login" className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">Sign in to save a snapshot</Link>}
+                  ? <button type="button" onClick={forkToWorkspace} disabled={forking} title="A one-time copy of the shared version, not your edits." className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">Save a copy to my workspace</button>
+                  : isGuest
+                    ? <button type="button" onClick={saveToLocal} disabled={forking} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">Save a synced copy</button>
+                    : <Link to="/login" className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">Sign in to save a copy</Link>}
               </div>
             )}
           </div>
@@ -808,7 +817,7 @@ export default function SharedCollectionPage() {
                 {showChanges && (
                   <ul data-testid="share-change-list" className="mt-2 space-y-1">
                     {diff.changes.map(c => (
-                      <li key={c.kind + c.key}><button type="button" data-testid="share-change-item" dir="auto" onClick={() => goToRequest(c.key)} className="underline text-left hover:text-primary-strong">{changeLine(c)}</button></li>
+                      <li key={c.kind + c.key}><button type="button" data-testid="share-change-item" dir="auto" onClick={() => goToRequest(c.key)} className="pointer-coarse:min-h-11 underline text-left hover:text-primary-strong">{changeLine(c)}</button></li>
                     ))}
                   </ul>
                 )}
@@ -819,11 +828,12 @@ export default function SharedCollectionPage() {
         <div className="mb-6">
           <h1 data-testid="shared-collection-name" dir="auto" className="text-2xl font-bold mb-1 break-words">{data.collection.name}</h1>
           <p data-testid="share-meta" className="text-sm text-text-muted">
-            {who ? <>Shared by {who} · </> : 'Shared · '}{changedAt && <><span data-testid="share-updated">Updated {agoText(changedAt)}</span> · </>}Your edits stay in this tab · link expires {whenText(data.expiresAt)}
+            {who ? <>Shared by {who} · </> : 'Shared · '}{changedAt && <><span data-testid="share-updated">Updated {agoText(changedAt)}</span> · </>}link expires {whenText(data.expiresAt)}
           </p>
+          <p data-testid="share-scope-line" className="text-sm text-text-muted">Shared link. Your changes stay in this tab; the original is not changed.</p>
           {drafts.editedCount > 0 && (
             <p data-testid="share-edits-summary" role="status" className="mt-2 text-sm text-text-muted">
-              {drafts.editedCount} request{drafts.editedCount === 1 ? '' : 's'} edited in this tab · <button type="button" data-testid="share-reset-all" onClick={resetAll} className="underline text-text hover:text-primary-strong">Reset all</button>
+              {drafts.editedCount} request{drafts.editedCount === 1 ? '' : 's'} edited in this tab · <button type="button" data-testid="share-reset-all" onClick={resetAll} className="pointer-coarse:min-h-11 underline text-text hover:text-primary-strong">Reset all</button>
             </p>
           )}
           {data.note && <p data-testid="share-note" className="mt-2 border-l-4 border-primary pl-3 text-sm break-words">{data.note}</p>}
@@ -836,7 +846,7 @@ export default function SharedCollectionPage() {
               title="A one-time copy of the shared version, not your edits."
               className="mt-3 inline-flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2"
             >
-              <GitFork size={16} aria-hidden="true" /> Save a snapshot to my workspace
+              <GitFork size={16} aria-hidden="true" /> Save a copy to my workspace
             </button>
           )}
           {isGuest && (
@@ -861,7 +871,7 @@ export default function SharedCollectionPage() {
           <fieldset data-testid="share-variables-panel" className="mb-6 border border-border rounded-lg p-3 bg-surface">
             <legend className="px-1 text-sm font-semibold" aria-live="polite" data-testid="share-variables-heading">Variables · {toFill ? `${toFill} to fill in` : 'all set'}</legend>
             <p className="text-xs text-text-muted mb-2">Values from the link are filled in. Fill in the empty ones. What you type stays in this browser tab and is never sent to reqSpace.
-              {Object.keys(session).length > 0 && <button type="button" data-testid="share-vars-clear" onClick={clearMyValues} className="ml-2 underline text-text hover:text-primary-strong">Clear my values</button>}</p>
+              {Object.keys(session).length > 0 && <button type="button" data-testid="share-vars-clear" onClick={clearMyValues} className="ml-2 pointer-coarse:min-h-11 underline text-text hover:text-primary-strong">Clear my values</button>}</p>
             <div className="grid gap-2 sm:grid-cols-2">
               {panelNames.map(name => {
                 const lv = effVars.find(v => v.key === name);
@@ -895,7 +905,7 @@ export default function SharedCollectionPage() {
         )}
 
         {(linkVars.some(v => v.notShared) || data.requests.some((r: any) => (r.body?.formData ?? []).some((i: any) => i.type === 'file'))) && (
-          <p data-testid="share-bar" className="mb-4 rounded border border-border bg-surface px-3 py-2 text-sm text-text-muted">Shared link · read-only. Files are not included: they show as Not shared.</p>
+          <p data-testid="share-bar" className="mb-4 rounded border border-border bg-surface px-3 py-2 text-sm text-text-muted">Files are not included: they show as Not shared.</p>
         )}
 
         {multi && (
@@ -915,6 +925,7 @@ export default function SharedCollectionPage() {
                 })}
               </div>
             </div>
+            {servers.some(x => x.live) && <p data-testid="share-server-legend" className="text-xs text-text-muted">Live: a request that can change data asks before it is sent there.</p>}
             {chosen === 'other' ? (
               <label className="flex flex-wrap items-center gap-2">
                 <span>Address</span>

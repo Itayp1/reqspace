@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 import { useNavigate } from 'react-router-dom';
 import { Info, RefreshCw } from 'lucide-react';
@@ -128,6 +128,7 @@ export function ShareCopyBar() {
   const col = useCollectionStore(s => (collectionId ? s.collections.find(c => c._id === collectionId) : undefined)) as CopyCollection | undefined;
   const state = useCopyStore(s => (collectionId ? s.byId[collectionId] : undefined));
   const origin = col?.shareOrigin;
+  const [getting, setGetting] = useState(false);
   useEffect(() => {
     if (!col?.shareOrigin) return;
     void checkCopy(col);
@@ -144,7 +145,7 @@ export function ShareCopyBar() {
     return (
       <div data-testid="copy-info" className={BAR + ' bg-surface text-text-muted'}>
         <Info size={14} className="shrink-0" aria-hidden="true" />
-        <span className="flex-1 min-w-48">Snapshot of {fork.sharedBy ? `${fork.sharedBy}’s` : 'a shared'} link, saved on {on}. It doesn’t get their later updates.</span>
+        <span className="flex-1 min-w-48">Copy of {fork.sharedBy ? `${fork.sharedBy}’s` : 'a shared'} link, saved on {on}. It doesn’t get later updates.</span>
         <button type="button" data-testid="copy-open-link" onClick={() => navigate(`/share/${fork.shortId}`)} className="underline text-text hover:text-primary-strong">Open the link</button>
       </div>
     );
@@ -178,7 +179,7 @@ export function ShareCopyBar() {
           {state.conflicts.length > 0 && ` You and the sharer both changed the same part of ${state.conflicts.join(', ')}: Get updates takes the shared version there.`}
         </span>
         <div className="ml-auto flex gap-2">
-          <button type="button" data-testid="copy-get-updates" onClick={() => { void applyCopy(col, state.view).catch(() => useToastStore.getState().addToast('error', 'The updates could not be saved in this browser.')); }} className={BTN + ' bg-primary-strong text-white border-transparent hover:bg-primary-strong-hover'}>Get updates</button>
+          <button type="button" data-testid="copy-get-updates" disabled={getting} aria-busy={getting} onClick={() => { setGetting(true); void applyCopy(col, state.view).catch(() => useToastStore.getState().addToast('error', 'The updates could not be saved in this browser.')).finally(() => setGetting(false)); }} className={BTN + ' bg-primary-strong text-white border-transparent hover:bg-primary-strong-hover disabled:opacity-60'}>{getting ? 'Getting updates…' : 'Get updates'}</button>
           <button type="button" data-testid="copy-later" onClick={() => put(col._id, { ...state, snoozed: true })} className={BTN}>Later</button>
         </div>
       </div>
