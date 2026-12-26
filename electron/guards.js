@@ -3,7 +3,9 @@
 // The only web permissions the app uses: copy, and paste from the variable field's menu. Camera, microphone,
 // location, notifications and the rest are refused.
 const ALLOWED_PERMISSIONS = new Set(['clipboard-read', 'clipboard-sanitized-write']);
-const permissionAllowed = (permission, fromApp) => fromApp && ALLOWED_PERMISSIONS.has(permission);
+// Our own start screen (a file, not the app's origin) may copy, and nothing else.
+const permissionAllowed = (permission, fromApp, fromStartScreen = false) =>
+  (fromApp && ALLOWED_PERMISSIONS.has(permission)) || (fromStartScreen && permission === 'clipboard-sanitized-write');
 
 const isLoopback = (host) => host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || /^127(\.\d+){3}$/.test(host);
 

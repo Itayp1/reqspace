@@ -42,9 +42,11 @@ for (const m of ['handle', 'on', 'once']) {
 }
 const { permissionAllowed, repointQuestion } = require('./electron/guards');
 // Permissions are refused unless the app needs them, for every window and session (electron/guards.js).
+// A file: page's origin is only "file:///", so the check looks at the page itself.
+const isStartScreen = (url) => String(url).startsWith('file:') && isTrustedPage(url);
 app.on('web-contents-created', (_e, contents) => {
-  contents.session.setPermissionRequestHandler((_wc, permission, done, details) => done(permissionAllowed(permission, isAppUrl(details.requestingUrl))));
-  contents.session.setPermissionCheckHandler((_wc, permission, origin) => permissionAllowed(permission, isAppUrl(origin)));
+  contents.session.setPermissionRequestHandler((_wc, permission, done, details) => done(permissionAllowed(permission, isAppUrl(details.requestingUrl), isStartScreen(details.requestingUrl))));
+  contents.session.setPermissionCheckHandler((wc, permission, origin) => permissionAllowed(permission, isAppUrl(origin), String(origin).startsWith('file:') && !!wc && isStartScreen(wc.getURL())));
 });
 let serverProcess;
 // Offline mode: the embedded server signs in only requests carrying this (server/src/middleware/auth.ts).

@@ -587,6 +587,11 @@ describe('desktop window guards (SEC-L10)', () => {
     expect(guards.permissionAllowed('clipboard-read', false)).toBe(false);
     for (const p of ['media', 'geolocation', 'notifications', 'openExternal']) expect(guards.permissionAllowed(p, true), p).toBe(false);
   });
+  it('lets the start screen write to the clipboard, not read it', () => {
+    expect(guards.permissionAllowed('clipboard-sanitized-write', false, true)).toBe(true);
+    for (const p of ['clipboard-read', 'media', 'geolocation']) expect(guards.permissionAllowed(p, false, true), p).toBe(false);
+    expect(guards.permissionAllowed('clipboard-sanitized-write', false, false)).toBe(false);
+  });
   it('asks before a page moves the app to another server, and before an unencrypted address', () => {
     const ask = (from: string, to: string) => guards.repointQuestion(from, to, hosted);
     expect(ask('https://rs.test/login', 'https://other.test:8443').message).toBe('Connect reqSpace to other.test:8443?');
