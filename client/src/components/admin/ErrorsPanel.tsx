@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import api from '../../api/axios';
 import { customConfirm } from '../../utils/dialog';
 import { useToastStore } from '../../store/toastStore';
@@ -57,7 +57,10 @@ export function ErrorsPanel() {
   const [occurrences, setOccurrences] = useState<ErrorOccurrence[] | 'failed' | null>(null);
   const [listFailed, setListFailed] = useState(false);
 
+  // Filters change quickly: only the newest question's answer is shown.
+  const asked = useRef(0);
   const fetchGroups = async (active: Filters, offset: number) => {
+    const seq = ++asked.current;
     setLoading(true);
     setListFailed(false);
     try {
@@ -73,13 +76,15 @@ export function ErrorsPanel() {
           offset,
         },
       });
+      if (seq !== asked.current) return;
       setGroups((prev) => (offset === 0 ? res.data.groups : [...prev, ...res.data.groups]));
       setHasMore(res.data.hasMore);
     } catch {
+      if (seq !== asked.current) return;
       if (offset === 0) { setGroups([]); setListFailed(true); }
       else addToast('error', 'Could not load errors');
     } finally {
-      setLoading(false);
+      if (seq === asked.current) setLoading(false);
     }
   };
 
