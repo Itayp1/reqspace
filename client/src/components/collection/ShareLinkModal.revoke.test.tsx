@@ -25,6 +25,7 @@ vi.mock('../../store/toastStore', () => ({
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
+import { snippetsFor, snippetText } from '../request/ScriptEditor';
 import { AuthEditor } from '../request/AuthEditor';
 import { GroupEditModal } from './GroupEditModal';
 import { ConfirmModal } from '../common/ConfirmModal';
@@ -902,5 +903,16 @@ describe('auth secrets', () => {
     }
     act(() => root.unmount());
     box.remove();
+  });
+});
+
+// UX-G10: no response snippets before there is a response, and a snippet lands on its own line.
+describe('script snippets', () => {
+  it('are filtered per script and inserted on their own line', () => {
+    expect(snippetsFor('pre').filter((s) => s.code.includes('pm.response'))).toEqual([]);
+    expect(snippetsFor('test').filter((s) => s.label.includes('(pre-request)'))).toEqual([]);
+    expect(snippetsFor('test').length).toBeGreaterThan(5);
+    expect(snippetText('', 'x()', '')).toBe('x()');
+    expect(snippetText('a();', 'x()', 'b();')).toBe('\nx()\n');
   });
 });

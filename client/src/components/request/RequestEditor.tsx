@@ -326,6 +326,7 @@ export function RequestEditor() {
             <ScriptEditor
               value={activeRequest.preRequestScript || ''}
               onChange={(val) => updateActiveRequest({ preRequestScript: val })}
+              phase="pre"
             />
           </div>
         )}
@@ -336,6 +337,7 @@ export function RequestEditor() {
             <ScriptEditor
               value={activeRequest.testScript || ''}
               onChange={(val) => updateActiveRequest({ testScript: val })}
+              phase="test"
             />
           </div>
         )}
