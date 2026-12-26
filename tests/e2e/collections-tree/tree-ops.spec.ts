@@ -1112,3 +1112,18 @@ test.describe('[DESCRIPTIONS] collection and folder description in Edit settings
     expect(await collectionDescription(page, wsId, colId)).toBe('');
   });
 });
+
+test.describe('a failed move says so (UX-A9)', () => {
+  test.use({ allowFpErrors: [/status code 500/] });
+  test('[UX-A9] dragging a request into a folder that the server refuses shows why', async ({ page }) => {
+    await registerUser(page, 'a9move');
+    await createCollectionUi(page, 'Move Col');
+    await addViaMenu(page, 'Move Col', 'new-folder', 'Target');
+    await addViaMenu(page, 'Move Col', 'new-request', 'Mover');
+    await page.route(/\/api\/requests\/[^/?]+$/, (r) => (r.request().method() === 'PUT' ? r.fulfill({ status: 500, json: { message: 'Database is busy' } }) : r.fallback()));
+    await treeNode(page, 'Mover').dragTo(treeNode(page, 'Target'));
+    const toast = page.getByTestId('toast-error');
+    await expect(toast).toContainText('Could not move “Mover”');
+    await expect(toast).toContainText('Database is busy');
+  });
+});

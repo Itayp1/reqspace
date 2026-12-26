@@ -1,3 +1,4 @@
+import { toastError } from '../../utils/apiError';
 
 import { useEffect, useState } from 'react';
 import { NEW_ENV_EVENT, takeNewEnvironmentRequest } from '../../utils/newEnvironment';
@@ -53,7 +54,7 @@ export default function EnvironmentSidebar() {
         useToastStore.getState().addToast('success', `${res.data.name} is now active`);
       }
     } catch (e) {
-      console.error(e);
+      toastError('Could not create the environment', e);
     }
   };
 
@@ -62,7 +63,7 @@ export default function EnvironmentSidebar() {
       const res = await api.post(`/environments/${env._id}/duplicate`);
       applyEnvironmentUpserted(res.data);
     } catch (e) {
-      console.error(e);
+      toastError(`Could not duplicate ${env.name}`, e);
     }
   };
 
@@ -77,7 +78,7 @@ export default function EnvironmentSidebar() {
       applyEnvironmentDeleted(id);
       closeEnvironmentTab(id);
     } catch (e) {
-      console.error(e);
+      toastError(`Could not delete ${env?.name || 'the environment'}`, e);
     }
   };
 
@@ -90,7 +91,7 @@ export default function EnvironmentSidebar() {
       const res = await api.put(`/environments/${env._id}`, { name: newName, variables: env.variables });
       applyEnvironmentUpserted(res.data);
     } catch (e: any) {
-      useToastStore.getState().addToast('error', e?.response?.data?.message || 'Could not rename the environment');
+      toastError('Could not rename the environment', e);
     }
   };
 

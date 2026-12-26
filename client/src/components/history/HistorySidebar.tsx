@@ -1,3 +1,4 @@
+import { toastError } from '../../utils/apiError';
 import { useState, useEffect, Fragment } from 'react';
 import { createPortal } from 'react-dom';
 import { useAuthStore } from '../../store/authStore';
@@ -124,7 +125,7 @@ export default function HistorySidebar() {
       setTotal(res.data.total ?? res.data.items.length);
       setPage(pageNum);
     } catch (err) {
-      console.error('Failed to fetch history', err);
+      toastError('Could not load the history', err);
     } finally {
       setLoading(false);
       setLoadingMore(false);
@@ -153,13 +154,15 @@ export default function HistorySidebar() {
         const removed = new Set(ids.filter((_, i) => results[i].status === 'fulfilled'));
         setHistory(prev => prev.filter(h => !removed.has(h._id)));
         setTotal(t => Math.max(0, t - removed.size));
+        const failed = results.find(r => r.status === 'rejected');
+        if (failed) toastError('Could not clear the history', failed.reason);
       } else {
         await api.delete(`/workspaces/${activeWorkspace._id}/history`);
         setHistory([]);
         setTotal(0);
       }
     } catch (err) {
-      console.error(err);
+      toastError('Could not clear the history', err);
     }
     setShowClearConfirm(false);
   };
@@ -179,7 +182,7 @@ export default function HistorySidebar() {
       setHistory(history.filter(h => h._id !== id));
       setTotal(t => Math.max(0, t - 1));
     } catch (err) {
-      console.error(err);
+      toastError('Could not delete the history entry', err);
     }
   };
 
@@ -256,7 +259,7 @@ export default function HistorySidebar() {
                       setHistory([]);
                       setTotal(0);
                     } catch(err) {
-                      console.error(err);
+                      toastError('Could not clear the history', err);
                     }
                   }
                 } else {

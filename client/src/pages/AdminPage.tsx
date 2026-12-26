@@ -1,3 +1,4 @@
+import { toastError } from '../utils/apiError';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { UserAutocomplete } from '../components/common/UserAutocomplete';
@@ -112,7 +113,7 @@ export default function AdminPage() {
       const res = await api.get('/admin/users', { params: { search: search || undefined, limit: USERS_PAGE, cursor } });
       setUsers(prev => (cursor ? [...prev, ...(res.data.users || [])] : res.data.users || []));
       setUsersNext(res.data.nextCursor || null);
-    } catch (e) { console.error(e); }
+    } catch (e) { toastError('Could not load the users', e); }
     setLoading(false);
   };
   const WS_PAGE = 50;
@@ -126,7 +127,7 @@ export default function AdminPage() {
       setWsNext(res.data?.nextCursor || null);
       if (res.data?.counts) setWsCounts(res.data.counts);
       wsLoaded.current = true;
-    } catch (e) { console.error(e); }
+    } catch (e) { toastError('Could not load the workspaces', e); }
     if (req === wsReq.current) setLoading(false);
   };
   const LOGS_PAGE = 50;
@@ -145,12 +146,12 @@ export default function AdminPage() {
       setAuditLogs(res.data.logs || []);
       setLogTotal(res.data.total || 0);
       setLogPage(page);
-    } catch (e) { console.error(e); }
+    } catch (e) { toastError('Could not load the audit log', e); }
     setLoading(false);
   };
   const fetchConfig = async () => {
     setLoading(true);
-    try { const res = await api.get('/admin/config'); undoStack.current = []; setConfigRaw(res.data || null); } catch (e) { console.error(e); }
+    try { const res = await api.get('/admin/config'); undoStack.current = []; setConfigRaw(res.data || null); } catch (e) { toastError('Could not load the settings', e); }
     setLoading(false);
   };
 

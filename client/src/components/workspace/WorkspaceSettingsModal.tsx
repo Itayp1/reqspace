@@ -1,3 +1,4 @@
+import { toastError } from '../../utils/apiError';
 import { LockPanel } from '../common/GuestLock';
 import { DialogPanel } from '../ui/Dialog';
 import { Button } from '../ui/Button';
@@ -73,7 +74,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
         setMembers(res.data.members || []);
         setInvites(res.data.invites || []);
         setActivityLogs(actRes.data || []);
-      }).catch(err => console.error(err))
+      }).catch(err => toastError('Could not load the workspace', err))
         .finally(() => setLoading(false));
     }
   }, [activeWorkspace]);

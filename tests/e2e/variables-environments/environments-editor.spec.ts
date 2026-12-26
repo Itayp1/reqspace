@@ -1439,3 +1439,18 @@ test.describe('[COLLECTION-ENV] environments attached to a collection', () => {
     await expect(page.getByTestId('runner-cli-export-env')).toHaveAttribute('title', 'Select an environment first');
   });
 });
+
+test.describe('a failed environment action says so (UX-A9)', () => {
+  test.use({ allowFpErrors: [/status code 500/] });
+  test('[UX-A9] creating an environment that the server refuses shows why', async ({ page }) => {
+    await registerUser(page, 'a9env');
+    await page.route(/\/api\/workspaces\/[^/]+\/environments$/, (r) => (r.request().method() === 'POST' ? r.fulfill({ status: 500, json: { message: 'Database is busy' } }) : r.fallback()));
+    await page.getByTestId('tab-environments').click();
+    await page.getByTestId('new-env-btn').click();
+    await page.getByTestId('prompt-input').fill('Nope');
+    await page.getByTestId('prompt-input').press('Enter');
+    const toast = page.getByTestId('toast-error');
+    await expect(toast).toContainText('Could not create the environment');
+    await expect(toast).toContainText('Database is busy');
+  });
+});

@@ -11,7 +11,7 @@ import { useSaveShortcut } from '../../hooks/useSaveShortcut';
 import { useCollectionSchemas, type StoredSchema } from './SoapOperationPicker';
 import { useWsdlRefresh } from './WsdlRefreshDialog';
 import { useToastStore } from '../../store/toastStore';
-import { apiErrorMessage } from '../../utils/apiError';
+import { toastError } from '../../utils/apiError';
 import { useCanEditCollection } from '../../utils/collectionAccess';
 import { DescriptionEditor, DESCRIPTION_TOO_LONG, type DescriptionMode } from '../common/Description';
 import { DESCRIPTION_LIMIT } from '../../utils/markdown';
@@ -217,8 +217,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
       }
     } catch (err: any) {
       if (err?.response?.data?.code === 'DESCRIPTION_TOO_LONG') { tooLong(); return; }
-      // A 403 already has its toast from the api interceptor.
-      if (err?.response?.status !== 403) useToastStore.getState().addToast('error', apiErrorMessage(err, 'The settings could not be saved. Try again.'), undefined, 'Not saved');
+      toastError('Not saved', err, 'The settings could not be saved. Try again.');
     } finally {
       setLoading(false);
     }

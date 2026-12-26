@@ -1,3 +1,4 @@
+import { toastError } from '../../utils/apiError';
 import React, { useState, useEffect } from 'react';
 import { X, Folder as FolderIcon, ChevronRight, ChevronDown } from 'lucide-react';
 import { useCollectionStore, useLoadedTree } from '../../store/collectionStore';
@@ -133,6 +134,8 @@ export const MoveRequestModal: React.FC<MoveRequestModalProps> = ({ requestId, r
       if (newCollectionId) openCollection(newCollectionId);
       onMoved?.(newCollectionId, newFolderId);
       onClose();
+    } catch (err) {
+      toastError(`Could not move “${requestName}”`, err);
     } finally {
       setLoading(false);
     }

@@ -4,7 +4,7 @@ import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import { useScriptHostStore } from '../../store/scriptHostStore';
 import { useToastStore } from '../../store/toastStore';
-import { apiErrorMessage } from '../../utils/apiError';
+import { apiErrorMessage, toastError } from '../../utils/apiError';
 import { isPrivateHost, normalizeScriptHost } from '../../utils/scriptHosts';
 
 const SRC = {
@@ -20,7 +20,7 @@ export function ScriptHostsTab({ workspaceId, canManage }: { workspaceId: string
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => { void load(workspaceId).catch(() => {}); }, [workspaceId, load]);
+  useEffect(() => { void load(workspaceId).catch((e) => toastError('Could not load the script hosts', e)); }, [workspaceId, load]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();

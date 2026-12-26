@@ -498,7 +498,7 @@ describe('GroupEditModal newer version', () => {
     if (root) act(() => { root.unmount(); });
     container?.remove();
     document.body.innerHTML = '';
-    mocks.get.mockReset(); mocks.put.mockReset();
+    mocks.get.mockReset(); mocks.put.mockReset(); mocks.addToast.mockReset();
   });
 
   it('a clean dialog follows the newer version: fields updated, no banner, a notice', async () => {
@@ -531,6 +531,14 @@ describe('GroupEditModal newer version', () => {
     await act(async () => { $('group-edit-save-btn').click(); });
     expect(mocks.put).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('[UX-A9] a 403 gets no second toast: the api interceptor already said it', async () => {
+    await mount();
+    await typeDesc('Mine');
+    mocks.put.mockRejectedValueOnce({ response: { status: 403, data: { message: 'Requires editor role' } } });
+    await act(async () => { $('group-edit-save-btn').click(); });
+    expect(mocks.addToast).not.toHaveBeenCalled();
   });
 
   it('[UX-J1] a Save that fails says so and keeps the dialog open', async () => {

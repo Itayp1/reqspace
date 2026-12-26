@@ -1,3 +1,4 @@
+import { toastError } from '../../utils/apiError';
 import React, { Fragment, startTransition, useState, useRef, useEffect, useMemo, useCallback, createContext, useContext } from 'react';
 import { CopyFollowIcon } from '../share/ShareCopyBar';
 import { createPortal } from 'react-dom';
@@ -321,7 +322,7 @@ const dropRequestAt = async (d: { id: string; name: string }, target: ApiRequest
     ids.splice(ids.indexOf(target._id) + (pos === 'after' ? 1 : 0), 0, d.id);
     await st.reorderItems('request', ids.map((id, i) => ({ id, order: i })));
   } catch (err) {
-    console.error('Drop failed', err);
+    toastError(`Could not move “${d.name}”`, err);
     return;
   }
   if (same) {
@@ -674,7 +675,7 @@ const FolderNodeImpl = ({
       setIsOpen(true);
       announceMove(d.id, d.name, collectionId, folder._id);
     } catch (err) {
-      console.error('Drop failed', err);
+      toastError(`Could not move “${d.name}”`, err);
     }
   };
 
@@ -925,7 +926,7 @@ const CollectionNodeImpl = ({
       if (!isOpen) onToggle();
       announceMove(d.id, d.name, collection._id, null);
     } catch (err) {
-      console.error(err);
+      toastError(`Could not move “${d.name}”`, err);
     }
   };
 
