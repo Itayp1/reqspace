@@ -23,7 +23,7 @@ import { ModalOverlay } from '../common/ModalOverlay';
 import { useIsGuest, useRegistrationOpen } from '../../utils/guestMode';
 import { signOutDestination, openMove } from '../../utils/localMove';
 import { useLocalWork } from '../common/LocalMove';
-import { workspaceRoleLabel } from '../../utils/collectionAccess';
+import { roleLabel } from '../../utils/collectionAccess';
 
 export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   const { activeWorkspace, workspaces, setActiveWorkspace, user } = useAuthStore();
@@ -274,7 +274,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
             </div>
             <div className="text-sm">
               <div className="font-semibold">{user?.name}</div>
-              {activeWorkspace?.myRole && <div className="text-xs text-text-muted" data-testid="me-role">{workspaceRoleLabel(activeWorkspace.myRole)}</div>}
+              {activeWorkspace?.myRole && <div className="text-xs text-text-muted" data-testid="me-role">{roleLabel(activeWorkspace.myRole)}</div>}
             </div>
           </div>
           <div className="flex items-center gap-1">

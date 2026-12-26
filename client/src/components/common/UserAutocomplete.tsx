@@ -1,3 +1,4 @@
+import { roleLabel } from '../../utils/collectionAccess';
 import { useState, useEffect, useRef, useId } from 'react';
 import api from '../../api/axios';
 import { Search } from 'lucide-react';
@@ -184,7 +185,7 @@ export function UserAutocomplete({ onSelect, value, onChange, onBlur, inputRef, 
               </div>
               {(role || u.isSuperAdmin) && (
                 <div className="shrink-0 flex items-center gap-1.5 text-xs text-text-muted">
-                  {role && <span>Already a member · {role}</span>}
+                  {role && <span>Already a member · {roleLabel(role)}</span>}
                   {u.isSuperAdmin && <span className="px-1.5 py-0.5 rounded bg-info-subtle text-text">Super admin</span>}
                 </div>
               )}

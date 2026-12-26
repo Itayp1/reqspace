@@ -1,4 +1,5 @@
-﻿import { useScriptHostStore } from '../../store/scriptHostStore';
+﻿import { roleLabel } from '../../utils/collectionAccess';
+import { useScriptHostStore } from '../../store/scriptHostStore';
 import { useEffect, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useAuthStore } from '../../store/authStore';
@@ -209,11 +210,11 @@ export function SocketSync() {
       auth.setWorkspaces(auth.workspaces.map(patch));
       // R5-PROMOTE-TOAST: any role change is announced, also one in a workspace that is not the open one.
       if (auth.activeWorkspace?._id !== p.workspaceId && was && was.myRole !== p.role) {
-        useToastStore.getState().addToast('info', `Your role in ${was.name} is now ${p.role}`);
+        useToastStore.getState().addToast('info', `Your role in ${was.name} is now ${roleLabel(p.role)}`);
       }
       if (auth.activeWorkspace?._id === p.workspaceId) {
         auth.setActiveWorkspace(patch(auth.activeWorkspace));
-        useToastStore.getState().addToast('info', `Your role in this workspace is now ${p.role}`);
+        useToastStore.getState().addToast('info', `Your role in this workspace is now ${roleLabel(p.role)}`);
         // To or from Limited changes which collections (and which environments) this user sees.
         void useCollectionStore.getState().loadWorkspace(p.workspaceId);
         const before = useEnvironmentStore.getState().environments;

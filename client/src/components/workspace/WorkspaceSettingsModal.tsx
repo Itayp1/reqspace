@@ -1,3 +1,4 @@
+import { roleLabel } from '../../utils/collectionAccess';
 import { WaitingInviteRow, inviteSentToast } from './WaitingInvite';
 import { useEscape } from '../../hooks/useEscape';
 import { toastError } from '../../utils/apiError';
@@ -418,7 +419,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                       ) : m.role === 'owner' ? (
                         <Badge data-testid="member-role-text" tone="info" title="A workspace needs at least one owner">Owner</Badge>
                       ) : (
-                        <span className="px-1.5 text-sm text-text-muted capitalize" data-testid="member-role-text">{m.role}</span>
+                        <span className="px-1.5 text-sm text-text-muted" data-testid="member-role-text">{roleLabel(m.role)}</span>
                       )}
                       {isOwner && (m.role !== 'owner' || ownerCount > 1) && (
                         <button data-testid="member-remove-btn" aria-label={`Remove ${m.userId?.name || 'member'}`} title="Remove member" onClick={() => handleRemove(m)} className="text-text-muted hover:text-danger p-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-focus">

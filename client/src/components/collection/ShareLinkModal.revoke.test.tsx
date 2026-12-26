@@ -450,6 +450,11 @@ describe('ShareLinkModal revoke', () => {
     expect(ACTION_TEXT['collection.access.opened']).toBe('opened to the whole workspace (collections can no longer be hidden)');
   });
 
+  it('[UX-A12] a role has one name everywhere, never the raw id', async () => {
+    const { roleLabel } = await import('../../utils/collectionAccess');
+    expect(['viewer', 'limited', 'editor', 'owner'].map((r) => roleLabel(r))).toEqual(['Viewer', 'Limited', 'Editor', 'Owner']);
+  });
+
   it('every action the server logs has its words (the admin log filter lists them from here)', async () => {
     const { ACTION_TEXT } = await import('../../utils/auditActions');
     // Raw text of every server source file, so a new logged action cannot be forgotten.

@@ -103,7 +103,7 @@ test.describe('email validation, owner role, revoke', () => {
     await acceptInvites(page.request);
     await page.reload();
     await selectWorkspace(page, wsId);
-    await expect(page.getByTestId('me-role')).toHaveText('Limited member');
+    await expect(page.getByTestId('me-role')).toHaveText('Limited');
     await expect(page.getByTestId('workspace-share-btn')).toHaveCount(0);
     await expect(page.getByTestId('tree-empty')).toContainText('No collections yet');
     await expect(page.getByTestId('new-collection-empty-btn')).toHaveCount(0);

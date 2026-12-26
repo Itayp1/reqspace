@@ -372,7 +372,7 @@ test.describe('realtime access changes', () => {
     // To Limited: the tree reloads with nothing shared yet.
     await expect(treeNode(mpage, 'Live Col')).toHaveCount(0, { timeout: 8000 });
     await expect(mpage.getByTestId('tree-empty')).toContainText('Collections shared with you show up here. Ask a workspace owner to share one.');
-    await expect(mpage.getByTestId('me-role')).toHaveText('Limited member');
+    await expect(mpage.getByTestId('me-role')).toHaveText('Limited');
     await expect(mpage.getByTestId('workspace-share-btn')).toHaveCount(0);
     const col = await colId(owner, wsId, 'Partner Col');
     expect((await owner.post(`/api/collections/${col}/requests`, { data: { name: 'Ping', method: 'GET', url: 'https://x.test/p' } })).ok()).toBeTruthy();
