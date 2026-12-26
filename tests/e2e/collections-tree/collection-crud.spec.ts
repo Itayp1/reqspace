@@ -518,7 +518,7 @@ test.describe('Favorites', () => {
     await openNodeMenu(page, 'Req');
     await page.getByTestId('action-menu-copy').click();
     await openNodeMenu(page, 'Dest');
-    await page.getByRole('menuitem', { name: 'Paste "Req"' }).click();
+    await page.getByRole('menuitem', { name: 'Paste “Req”' }).click();
     await expect(page.getByText('Pasted "Req" into Col › Dest.')).toBeVisible();
     await expect(page.getByTestId('node-Req')).toHaveCount(2);
 
@@ -622,10 +622,10 @@ test.describe('Favorites', () => {
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('node-Renamed copy')).toBeVisible();
     await openNodeMenu(page, 'Payments');
-    await expect(page.getByTestId('action-menu-paste')).toHaveText('Paste "Renamed copy"');
+    await expect(page.getByTestId('action-menu-paste')).toContainText('Paste “Renamed copy”');
     await page.keyboard.press('Escape');
     await openNodeMenu(page, 'Get payment');
-    await expect(page.getByTestId('action-menu-paste-here')).toHaveText('Paste "Renamed copy" here');
+    await expect(page.getByTestId('action-menu-paste-here')).toContainText('Paste “Renamed copy” here');
     await page.keyboard.press('Escape');
     await openNodeMenu(page, 'Refunds');
     await page.getByTestId('action-menu-paste').click();
@@ -664,10 +664,10 @@ test.describe('Favorites', () => {
     const row = treeNode(page, 'Refunds');
     expect(await isFocused(row)).toBe(true);
     const shadow = () => row.evaluate((el) => getComputedStyle(el).boxShadow);
-    await expect.poll(shadow).toMatch(/rgb\(255, 108, 55\)[^,]*inset|inset[^,]*rgb\(255, 108, 55\)/);
+    await expect.poll(shadow).toMatch(/rgb\((255, 108, 55|194, 65, 12)\)[^,]*inset|inset[^,]*rgb\((255, 108, 55|194, 65, 12)\)/); // --color-focus, dark | light
     const tree = (await page.getByTestId('collection-tree').boundingBox())!;
     await page.mouse.click(tree.x + 10, tree.y + tree.height - 5);
-    await expect.poll(shadow).not.toMatch(/rgb\(255, 108, 55\)/);
+    await expect.poll(shadow).not.toMatch(/rgb\((255, 108, 55|194, 65, 12)\)/);
   });
 
   test('[COPY-PASTE-REQ-R2] R2-5..R2-8 Paste items have stable ids and a full-label tooltip; the Pasted toast has the full path and replaces the previous one', async ({ page }) => {
@@ -678,16 +678,16 @@ test.describe('Favorites', () => {
     await openNodeMenu(page, long);
     await page.getByTestId('action-menu-copy').click();
     await openNodeMenu(page, 'Payments');
-    await expect(page.getByTestId('action-menu-paste')).toHaveAttribute('title', `Paste "${long}"`);
+    await expect(page.getByTestId('action-menu-paste')).toHaveAttribute('title', `Paste “${long}”`);
     await page.keyboard.press('Escape');
     await openNodeMenu(page, 'Get payment');
-    await expect(page.getByTestId('action-menu-paste-here')).toHaveAttribute('title', `Paste "${long}" here`);
+    await expect(page.getByTestId('action-menu-paste-here')).toHaveAttribute('title', `Paste “${long}” here`);
     await page.keyboard.press('Escape');
 
     await openNodeMenu(page, 'Create order');
     await page.getByTestId('action-menu-copy').click();
     await openNodeMenu(page, 'Orders API');
-    await expect(page.getByTestId('action-menu-paste')).toHaveText('Paste "Create order"');
+    await expect(page.getByTestId('action-menu-paste')).toContainText('Paste “Create order”');
     await page.keyboard.press('Escape');
     await openNodeMenu(page, 'Get payment');
     await expect(page.getByTestId('action-menu-paste-here')).toBeVisible();
@@ -1532,7 +1532,7 @@ test('a request inside a restored collection opens right away, also when it was 
 
 
 // EXPLORE-R3-EMPTY-503: with the database down, the tree load failed and the app showed an empty workspace
-// ("No collections yet") while a teammate saw the Database Connection Error screen.
+// ("No collections yet") while a teammate saw the database-error screen.
 test.describe('database down while loading the tree', () => {
   test.use({ allowFpErrors: [/503/] });
   test('[EXPLORE-R3-EMPTY-503] a 503 on the tree shows the connection error screen, not an empty workspace', async ({ page }) => {
@@ -1542,7 +1542,7 @@ test.describe('database down while loading the tree', () => {
       body: JSON.stringify({ message: 'Database not available', dbError: 'Database is not connected', dbStatus: 'error' }),
     }));
     await page.reload();
-    await expect(page.getByText('Database Connection Error')).toBeVisible();
+    await expect(page.getByTestId('db-error')).toBeVisible();
     await expect(page.getByText('No collections yet')).toHaveCount(0);
   });
 });

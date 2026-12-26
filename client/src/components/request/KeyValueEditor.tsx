@@ -4,6 +4,7 @@ import { Trash2 } from 'lucide-react';
 import { VariableInput } from '../common/VariableInput';
 import { FileCell, useCanEditFiles, savedFileCount, formatFileSize } from './FileField';
 import { attachFile } from '../../store/fileStore';
+import { parseBulkRows } from '../../utils/requestPayload';
 import type { RequestBody } from '../../store/requestStore';
 
 interface KeyValueEditorProps {
@@ -19,48 +20,35 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false, body 
   // Hashing a picked file takes a moment: write it into the rows as they are by then.
   const latest = useRef(items);
   latest.current = items;
-  const [isBulkEdit, setIsBulkEdit] = useState(false);
+  const [bulkMode, setIsBulkEdit] = useState(false);
   const [bulkText, setBulkText] = useState('');
+  // The text cannot hold a file, so bulk edit is off while the rows have one.
+  const hasFiles = items.some(i => i.type === 'file');
+  const isBulkEdit = bulkMode && !hasFiles;
+  // The rows as they were before the text was edited: where descriptions come back from, even after a key was
+  // half-typed. Replaced when the rows change from anywhere else.
+  const source = useRef(items);
+  const typed = useRef('');
 
   // Sync bulk text when switching to bulk mode
   useEffect(() => {
     if (isBulkEdit) {
+      // The rows just parsed from the text: writing them back would undo a half-typed line.
+      if (JSON.stringify(items) === typed.current) return;
+      source.current = items;
       const text = items
         .filter(i => i.key || i.value)
         .map(i => `${i.enabled ? '' : '// '}${i.key}:${i.value}`)
         .join('\n');
       setBulkText(text);
-    }
+    } else typed.current = '';
   }, [isBulkEdit, items]);
 
   const handleBulkChange = (text: string) => {
     setBulkText(text);
-    const lines = text.split('\n');
-    const newItems = lines
-      .map((line): KeyValueItem | null => {
-        if (!line.trim()) return null;
-        
-        const isCommented = line.trimStart().startsWith('//');
-        const contentLine = isCommented ? line.replace(/^\s*\/\/\s*/, '') : line;
-        
-        const colonIdx = contentLine.indexOf(':');
-        if (colonIdx !== -1) {
-          return {
-            enabled: !isCommented,
-            key: contentLine.slice(0, colonIdx).trim(),
-            value: contentLine.slice(colonIdx + 1).trim()
-          };
-        } else {
-          return {
-            enabled: !isCommented,
-            key: contentLine.trim(),
-            value: ''
-          };
-        }
-      })
-      .filter((i): i is KeyValueItem => i !== null);
-      
-    onChange(newItems);
+    const rows = parseBulkRows(text, source.current);
+    typed.current = JSON.stringify(rows);
+    onChange(rows);
   };
 
   // Ensure there's always one empty row at the end for adding new items
@@ -110,18 +98,21 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false, body 
 
   return (
     <div className="@container w-full text-sm flex flex-col h-full min-h-[160px]">
-      <div className="flex justify-end mb-2 shrink-0">
+      <div className="flex flex-wrap justify-end items-center mb-2 shrink-0">
+        {hasFiles && <span id="bulk-edit-blocked" data-testid="bulk-edit-blocked" className="text-xs text-text-muted">Bulk edit is off while there are File rows.</span>}
         <button
           type="button"
           onClick={() => setIsBulkEdit(!isBulkEdit)}
-          className="text-xs font-medium text-primary-strong dark:text-primary hover:underline rounded pointer-coarse:min-h-8 max-sm:min-h-8 px-2"
+          disabled={hasFiles}
+          aria-describedby={hasFiles ? 'bulk-edit-blocked' : undefined}
+          className="disabled:opacity-50 disabled:no-underline disabled:cursor-not-allowed text-xs font-medium text-primary-strong dark:text-primary hover:underline rounded pointer-coarse:min-h-8 max-sm:min-h-8 px-2"
         >
           {isBulkEdit ? 'Key-value edit' : 'Bulk edit'}
         </button>
       </div>
 
       {isBulkEdit ? (
-        <div className="flex-1 min-h-[160px] border border-border rounded-md bg-background p-1 focus-within:border-primary">
+        <div className="flex-1 min-h-[160px] border border-border rounded-md bg-background p-1 focus-within:border-focus">
           <textarea
             aria-label="Bulk edit, one key:value per line"
             value={bulkText}
@@ -213,7 +204,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false, body 
                         placeholder="Value"
                         value={item.value}
                         onChange={(val) => updateItem(i, 'value', val)}
-                        className="w-full h-full bg-transparent has-[input:focus-visible]:outline-2 has-[input:focus-visible]:-outline-offset-2 has-[input:focus-visible]:outline-primary has-[input:focus-visible]:bg-surface"
+                        className="w-full h-full bg-transparent has-[input:focus-visible]:outline-2 has-[input:focus-visible]:-outline-offset-2 has-[input:focus-visible]:outline-focus has-[input:focus-visible]:bg-surface"
                         style={{ padding: '0.5rem' }}
                       />
                     )}

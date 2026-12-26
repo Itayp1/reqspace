@@ -162,14 +162,23 @@ export function LocalWorkNote({ kind }: { kind: 'login' | 'register' }) {
   );
 }
 
+/** A guest who has work in this browser and came to the sign-in or sign-up page. */
+export function useReturningGuest() {
+  const isGuest = useIsGuest();
+  const hasWork = useLocalMove((s) => s.hasWork);
+  useEffect(() => { if (isGuest) void refreshLocalState(); }, [isGuest]);
+  return isGuest && hasWork;
+}
+
 /** "Continue without an account": back to the app as a guest (only while the server has guest mode on). */
 export function ContinueWithoutAccount({ enabled }: { enabled: boolean }) {
   const navigate = useNavigate();
+  const returning = useReturningGuest();
   if (!enabled || !guestModeAllowed()) return null;
   return (
     <button type="button" data-testid="auth-continue-guest" onClick={() => { if (!useAuthStore.getState().user?.isGuest) enterGuestMode(); navigate('/'); }}
-      className="w-full mt-3 text-sm text-text-muted hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">
-      Continue without an account
+      className="w-full mt-3 text-sm text-text-muted hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded">
+      {returning ? 'Back to my work in this browser' : 'Continue without an account'}
     </button>
   );
 }

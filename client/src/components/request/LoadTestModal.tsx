@@ -7,6 +7,7 @@ import React, { useState } from 'react';
 import { X, Play, StopCircle, Activity } from 'lucide-react';
 import { useRequestStore, type ActiveRequest } from '../../store/requestStore';
 import { ModalOverlay } from '../common/ModalOverlay';
+import { ConfirmModal } from '../common/ConfirmModal';
 import { sendRequest } from '../../transport';
 import { useCollectionStore, type Folder } from '../../store/collectionStore';
 
@@ -46,7 +47,10 @@ function buildIterationRequest(req: ActiveRequest) {
 }
 
 export function LoadTestModal({ onClose }: Props) {
-  useEscape(onClose);
+  const [askStop, setAskStop] = useState(false);
+  // Closing hides the progress but not the traffic, so a running test asks first.
+  const requestClose = () => { if (isRunning) setAskStop(true); else onClose(); };
+  useEscape(requestClose);
   const { activeRequest } = useRequestStore();
   
   const [iterations, setIterations] = useState(10);
@@ -94,6 +98,7 @@ export function LoadTestModal({ onClose }: Props) {
     if (closedRef.current || useRequestStore.getState().activeRequest?.tabId !== activeRequest.tabId) return;
     if (refused) { setConfigError(refused); return; }
     setIsRunning(true);
+    setAskStop(false);
     setProgress(0);
     setResults({ total: 0, success: 0, failed: 0, minTime: 0, maxTime: 0, avgTime: 0, p95Time: 0, rps: 0, times: [] });
     const runStart = Date.now();
@@ -115,7 +120,9 @@ export function LoadTestModal({ onClose }: Props) {
         try {
           // Built per iteration so {{$guid}}/{{$timestamp}} get a fresh value each time. No scripts run here.
           const { wire } = await buildIterationRequest(activeRequest);
-          const res = await sendRequest({ ...(await wire()), signal: abortControllerRef.current?.signal });
+          const request = await wire();
+          if (abortControllerRef.current?.signal.aborted) break;
+          const res = await sendRequest({ ...request, signal: abortControllerRef.current?.signal });
           // An HTTP error status is a failed request, not a success.
           if (res.status >= 400 || res.status === 0) failed++;
           else success++;
@@ -157,7 +164,7 @@ export function LoadTestModal({ onClose }: Props) {
             <Activity className="w-5 h-5 text-primary-strong dark:text-primary" aria-hidden="true" />
             Load Tester
           </h2>
-          <button onClick={onClose} aria-label="Close" className="p-1 text-text-muted hover:text-text rounded">
+          <button onClick={requestClose} aria-label="Close" className="p-1 text-text-muted hover:text-text rounded">
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
@@ -175,7 +182,7 @@ export function LoadTestModal({ onClose }: Props) {
                 value={Number.isNaN(iterations) ? '' : iterations}
                 onChange={e => setIterations(e.target.value === '' ? NaN : Number(e.target.value))}
                 disabled={isRunning}
-                className="w-full h-9 px-2 text-sm border border-border rounded bg-transparent outline-none focus:border-primary"
+                className="w-full h-9 px-2 text-sm border border-border rounded bg-transparent outline-none focus:border-focus"
               />
             </div>
             <div>
@@ -189,7 +196,7 @@ export function LoadTestModal({ onClose }: Props) {
                 value={Number.isNaN(concurrency) ? '' : concurrency}
                 onChange={e => setConcurrency(e.target.value === '' ? NaN : Number(e.target.value))}
                 disabled={isRunning}
-                className="w-full h-9 px-2 text-sm border border-border rounded bg-transparent outline-none focus:border-primary"
+                className="w-full h-9 px-2 text-sm border border-border rounded bg-transparent outline-none focus:border-focus"
               />
             </div>
           </div>
@@ -230,7 +237,7 @@ export function LoadTestModal({ onClose }: Props) {
         </div>
 
         <div className="p-4 border-t border-border flex justify-end gap-2 bg-surface">
-          <button onClick={onClose} className="px-4 py-2 border border-border rounded text-sm hover:bg-border">
+          <button data-testid="load-test-close-btn" onClick={requestClose} className="px-4 py-2 border border-border rounded text-sm hover:bg-border">
             Close
           </button>
           {!isRunning ? (
@@ -238,12 +245,22 @@ export function LoadTestModal({ onClose }: Props) {
               <Play size={16} /> Start
             </button>
           ) : (
-            <button data-testid="load-test-stop-btn" onClick={handleStop} className="px-4 py-2 bg-danger hover:opacity-90 text-white rounded text-sm font-medium flex items-center gap-1">
+            <button data-testid="load-test-stop-btn" onClick={handleStop} className="px-4 py-2 bg-danger-strong hover:bg-danger-strong-hover text-white rounded text-sm font-medium flex items-center gap-1">
               <StopCircle size={16} /> Stop
             </button>
           )}
         </div>
       </div>
+      {askStop && isRunning && (
+        <ConfirmModal
+          title="Stop the load test?"
+          message="The test is still sending requests. Closing stops it."
+          confirmLabel="Stop and close"
+          cancelLabel="Keep running"
+          onConfirm={() => { handleStop(); onClose(); }}
+          onCancel={() => setAskStop(false)}
+        />
+      )}
     </ModalOverlay>
   );
 }

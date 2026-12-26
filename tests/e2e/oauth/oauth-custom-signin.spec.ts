@@ -105,6 +105,12 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
     expect(JSON.stringify(pub)).not.toContain('acme-secret');
   });
 
+  // UX-B7: the hint names the providers this server has, not always Google.
+  test('the forgot-password page names the enabled provider', async ({ page }) => {
+    await page.goto('/forgot-password');
+    await expect(page.getByTestId('reset-google-hint')).toContainText('Signed up with Acme SSO? You have no password: go back and choose Continue with Acme SSO.');
+  });
+
   test('a sign-in the provider allows creates the account and logs the user in', async ({ page }) => {
     const email = `oidc_${Date.now()}@example.com`;
     idp.userinfo = { email, name: 'Oidc Person', email_verified: true };
@@ -145,6 +151,14 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
     const stale = await page.request.post('/api/auth/access-tokens', { data: { name: 'stale', expiresInDays: 7 } });
     expect(stale.status()).toBe(403);
     expect((await stale.json()).code).toBe('REAUTH_REQUIRED');
+  });
+
+  test('[UX-B2] signing in from an invite link comes back to that link', async ({ page }) => {
+    idp.userinfo = { email: `oidc_inv_${Date.now()}@example.com`, name: 'Invited', email_verified: true };
+    const path = '/invite/' + 'z'.repeat(43);
+    await page.goto(path);
+    await page.getByTestId('oauth-custom').click();
+    await expect(page).toHaveURL(new RegExp(`${path}$`), { timeout: 20000 });
   });
 
   test('a returning user is signed into the same account', async ({ page }) => {

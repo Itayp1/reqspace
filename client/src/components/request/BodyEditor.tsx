@@ -1,3 +1,4 @@
+import { Menu } from '../common/Menu';
 import { useId, useEffect, useRef, useState } from 'react';
 import { useRequestStore } from '../../store/requestStore';
 import { useCollectionStore } from '../../store/collectionStore';
@@ -67,7 +68,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
     return () => { live = false; };
   }, [linked?.id, linked?.operation, liveKeys]);
   const opGone = (linked ? notInWsdl(liveKeys, linked.operation) : null) ?? missingOp;
-  const [linkMenu, setLinkMenu] = useState(false);
+  const [linkMenu, setLinkMenu] = useState<HTMLElement | null>(null);
   const canEdit = useCanEditFiles();
   useEffect(() => {
     setEditorTab(tabId);
@@ -218,7 +219,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
             <select
               data-testid="body-raw-language-select"
               aria-label="Raw body format"
-              className="border border-border rounded px-2 py-1 bg-background text-text outline-none focus-visible:ring-2 focus-visible:ring-primary/40 text-sm cursor-pointer"
+              className="border border-border rounded px-2 py-1 bg-background text-text outline-none focus-visible:ring-2 focus-visible:ring-focus text-sm cursor-pointer"
               value={body.rawLanguage || 'json'}
               onChange={(e) => handleRawLanguageChange(e.target.value as any)}
             >
@@ -245,7 +246,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
                     aria-keyshortcuts={formatShortcut(validateBinding, false)}
                     title={`Validate against ${linked.operation} (${sc})`}
                     onClick={() => runValidation('button')}
-                    className="flex items-center gap-1 px-2 py-1 text-sm rounded border border-border bg-background text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                    className="flex items-center gap-1 px-2 py-1 text-sm rounded border border-border bg-background text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus"
                   >
                     {running ? <Loader2 size={12} aria-hidden="true" className="animate-spin" /> : <FileCheck2 size={12} aria-hidden="true" />}
                     {running ? 'Validating…' : 'Validate'}
@@ -263,25 +264,17 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
                     </button>
                   )}
                   <span className="ml-auto relative inline-flex">
-                    <button type="button" data-testid="body-schema-link" aria-haspopup="menu" aria-expanded={linkMenu} onClick={() => setLinkMenu((o) => !o)}
+                    <button type="button" data-testid="body-schema-link" aria-haspopup="menu" aria-expanded={!!linkMenu} onClick={(e) => { const anchor = e.currentTarget; setLinkMenu((o) => (o ? null : anchor)); }}
                       title={opGone ? `Not in the WSDL any more: ${linked.operation}` : `Linked when imported from a WSDL: ${linked.operation}`}
                       className={`inline-flex items-center gap-1.5 text-xs rounded px-1 hover:bg-hover ${opGone ? 'text-warning' : 'text-text-muted'}`}>
                       {opGone ? <TriangleAlert size={14} aria-hidden="true" /> : <FileCode size={14} aria-hidden="true" />}WSDL <span className="font-mono text-text">{operationLabel(linked.operation, severalServices)}</span>
                       {opGone && <span data-testid="body-schema-not-in-wsdl">· not in WSDL</span>}
                     </button>
                     {linkMenu && (
-                      <div role="menu" className="absolute right-0 top-full mt-1 z-20 min-w-48 rounded border border-border bg-surface-raised shadow-(--shadow-raised) py-1 text-sm" onMouseLeave={() => setLinkMenu(false)}>
-                        <button type="button" role="menuitem" data-testid="body-schema-open-source" className="w-full text-left px-3 py-1.5 hover:bg-hover"
-                          onClick={() => { setLinkMenu(false); window.dispatchEvent(new CustomEvent('edit-group', { detail: { type: 'collection', id: activeRequest?.collectionId, name: useCollectionStore.getState().collections.find((c) => c._id === activeRequest?.collectionId)?.name ?? '', tab: 'wsdl' } })); }}>
-                          WSDL source…
-                        </button>
-                        {canEdit && (
-                          <button type="button" role="menuitem" data-testid="body-schema-refresh" className="w-full text-left px-3 py-1.5 hover:bg-hover"
-                            onClick={() => { setLinkMenu(false); if (activeRequest?.collectionId) useWsdlRefresh.getState().open(activeRequest.collectionId, linked.id); }}>
-                            Refresh WSDL…
-                          </button>
-                        )}
-                      </div>
+                      <Menu at={linkMenu} label="WSDL" alignRight onClose={() => setLinkMenu(null)} items={[
+                        { label: 'WSDL source…', testId: 'body-schema-open-source', onClick: () => { window.dispatchEvent(new CustomEvent('edit-group', { detail: { type: 'collection', id: activeRequest?.collectionId, name: useCollectionStore.getState().collections.find((c) => c._id === activeRequest?.collectionId)?.name ?? '', tab: 'wsdl' } })); } },
+                        ...(canEdit ? [{ label: 'Refresh WSDL…', testId: 'body-schema-refresh', onClick: () => { if (activeRequest?.collectionId) useWsdlRefresh.getState().open(activeRequest.collectionId, linked.id); } }] : []),
+                      ]} />
                     )}
                   </span>
                 </>
@@ -291,7 +284,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
             {(body.rawLanguage === 'json' || !body.rawLanguage) && (
               <button
                 onClick={handleBeautifyJson}
-                className="flex items-center gap-1 px-2 py-1 text-sm rounded border border-border bg-background text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="flex items-center gap-1 px-2 py-1 text-sm rounded border border-border bg-background text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus"
                 title="Beautify / Format JSON"
               >
                 <Wand2 size={12} aria-hidden="true" />
@@ -301,7 +294,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
 
             {!controlled && allowFiles && canEdit && (
               <button type="button" data-testid="body-insert-file" onClick={(e) => openInsertFile(e.currentTarget)}
-                className="flex items-center gap-1 px-2 py-1 text-sm rounded border border-border bg-background text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="flex items-center gap-1 px-2 py-1 text-sm rounded border border-border bg-background text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus"
                 title="Put a file into the body at the cursor. Also on the right-click menu.">
                 <FileIcon size={12} aria-hidden="true" />
                 Insert file…
@@ -320,7 +313,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
                 title={o2j === 'objectErr'
                   ? `This looks like a JavaScript object. Convert object to JSON (${formatShortcut(o2jBinding)}) - some parts need fixing first`
                   : `This body is a JavaScript object, not JSON. Convert object to JSON (${formatShortcut(o2jBinding)})`}
-                className="o2j-appear flex items-center gap-1 px-2 py-1 text-sm font-medium rounded border border-primary-strong bg-primary/10 text-primary-strong dark:text-primary dark:border-primary hover:bg-primary/20 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="o2j-appear flex items-center gap-1 px-2 py-1 text-sm font-medium rounded border border-primary-strong bg-primary/10 text-primary-strong dark:text-primary dark:border-primary hover:bg-primary/20 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus"
               >
                 <Braces size={12} aria-hidden="true" />
                 <span className="hidden sm:inline">Convert object to JSON</span>

@@ -27,9 +27,9 @@ function Head({ Icon, cls, title, meta, spin, onClose, ctx }: { Icon: typeof Cir
       <span className="ml-auto flex gap-0.5 items-center">
         {ctx.extra}
         <button type="button" data-testid="validation-rerun" aria-label="Validate again" title={`Validate again (${sc})`} onClick={ctx.onRerun}
-          className="w-7 h-7 inline-flex items-center justify-center rounded text-text-muted hover:bg-hover hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><RotateCw size={14} aria-hidden="true" /></button>
+          className="w-7 h-7 inline-flex items-center justify-center rounded text-text-muted hover:bg-hover hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"><RotateCw size={14} aria-hidden="true" /></button>
         <button type="button" data-testid="validation-close" aria-label="Close validation results" title="Close" onClick={onClose}
-          className="w-7 h-7 inline-flex items-center justify-center rounded text-text-muted hover:bg-hover hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X size={14} aria-hidden="true" /></button>
+          className="w-7 h-7 inline-flex items-center justify-center rounded text-text-muted hover:bg-hover hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"><X size={14} aria-hidden="true" /></button>
       </span>
     </div>
   );
@@ -70,7 +70,7 @@ export function ValidationPanel({ tabId, currentBody, kind = 'request', onRerun,
       <Head ctx={ctx} Icon={CircleX} cls="text-danger" title="The validator could not load" onClose={close} />
       <div className="px-3 py-2.5 text-[13px] flex flex-col gap-2 items-start">
         <span>{t.error || 'The XML validator failed to start.'} {isResp ? 'The response' : 'Your request'} was not checked.</span>
-        <button type="button" data-testid="validation-retry" onClick={ctx.onRerun} className="h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><RotateCw size={14} aria-hidden="true" />Retry</button>
+        <button type="button" data-testid="validation-retry" onClick={ctx.onRerun} className="h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"><RotateCw size={14} aria-hidden="true" />Retry</button>
       </div>
     </>);
   }
@@ -79,7 +79,7 @@ export function ValidationPanel({ tabId, currentBody, kind = 'request', onRerun,
       <Head ctx={ctx} Icon={Info} cls="text-info" title="No schema to validate against" onClose={close} />
       <div className="px-3 py-2.5 text-[13px] flex flex-col gap-2 items-start">
         <span>{r?.issues[0]?.message || 'The WSDL this request was imported from is no longer stored with the collection.'} Import the WSDL again to validate.</span>
-        <button type="button" data-testid="validation-import-wsdl" onClick={() => window.dispatchEvent(new CustomEvent('open-import', { detail: { tab: 'wsdl' } }))} className="h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><FileUp size={14} aria-hidden="true" />Import WSDL…</button>
+        <button type="button" data-testid="validation-import-wsdl" onClick={() => window.dispatchEvent(new CustomEvent('open-import', { detail: { tab: 'wsdl' } }))} className="h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"><FileUp size={14} aria-hidden="true" />Import WSDL…</button>
       </div>
     </>);
   }
@@ -146,7 +146,7 @@ export function ValidationPanel({ tabId, currentBody, kind = 'request', onRerun,
               <button type="button" data-testid="validation-issue" data-severity={it.severity} data-code={it.code} disabled={!it.line && !it.where}
                 aria-label={`${word}: ${it.message}${it.line ? `, line ${it.line}` : ''}`}
                 onClick={(ev) => jump(it, ev)} onKeyDown={onKey}
-                className="grid grid-cols-[16px_1fr_auto] gap-x-2 gap-y-0.5 w-full text-left px-2 py-1.5 rounded text-[13px] hover:bg-hover focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary aria-[current=true]:bg-primary/10 disabled:cursor-default">
+                className="grid grid-cols-[16px_1fr_auto] gap-x-2 gap-y-0.5 w-full text-left px-2 py-1.5 rounded text-[13px] hover:bg-hover focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus aria-[current=true]:bg-primary/10 disabled:cursor-default">
                 <span className={`row-span-3 pt-0.5 ${cls}`}><Icon size={16} aria-hidden="true" /></span>
                 <span className="min-w-0 break-words">{it.message}</span>
                 <span className="font-mono text-[11px] text-text-muted pt-0.5">{loc}</span>

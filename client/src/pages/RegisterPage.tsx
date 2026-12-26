@@ -1,19 +1,19 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api/axios';
+import { useAuthConfig } from '../utils/useAuthConfig';
+import { ConfigWait } from '../components/common/ConfigWait';
+import { AuthShell, authCard } from '../components/common/AuthShell';
 import { apiErrorMessage } from '../utils/apiError';
-import OAuthButtons from '../components/common/OAuthButtons';
+import OAuthButtons, { enabledOAuthProviders } from '../components/common/OAuthButtons';
+import { OAUTH_LABELS } from '../utils/oauth';
 import { LocalWorkNote, ContinueWithoutAccount } from '../components/common/LocalMove';
 
 export default function RegisterPage() {
   const [email, setEmail] = useState('');
   const [error, setError] = useState('');
-  const [config, setConfig] = useState<any>(null);
+  const { config, failed: configFailed, busy: configBusy, retry: retryConfig } = useAuthConfig();
   const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    api.get('/auth/config').then(res => setConfig(res.data)).catch(console.error);
-  }, []);
 
   const [sentTo, setSentTo] = useState('');
   const [cooldown, setCooldown] = useState(0);
@@ -40,69 +40,96 @@ export default function RegisterPage() {
     }
   };
 
+  const providers = enabledOAuthProviders(config);
+  const names = providers.map((p) => (p === 'custom' && config.customOAuth.name) || OAUTH_LABELS[p]).join(' or ');
+  const link = 'text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded';
+  const primary = 'w-full bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover transition disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2';
+  const secondary = 'w-full p-2 rounded border border-border bg-background text-text hover:bg-hover transition disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-focus';
+  const foot = (
+    <>
+      <div className="mt-4 text-center text-sm text-text-muted">
+        Already have an account? <Link to="/login" data-testid="register-signin" className={link}>Sign in</Link>
+      </div>
+      <ContinueWithoutAccount enabled={!!config?.guestMode} />
+    </>
+  );
+
+  if (config && !config.emailRegistration && !providers.length) {
+    return (
+      <AuthShell title="You need an invite">
+        <div data-testid="register-closed" className={authCard}>
+          <p className="text-sm text-text-muted mb-4">New accounts on this server are made by invite only. Ask your workspace admin for an invite link.</p>
+          <Link to="/login" data-testid="register-signin" className={`${primary} block text-center`}>Sign in</Link>
+          <ContinueWithoutAccount enabled={!!config.guestMode} />
+        </div>
+      </AuthShell>
+    );
+  }
+
   if (config && !config.emailRegistration) {
     return (
-      <div className="flex h-screen items-center justify-center bg-surface">
-        <div className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border text-center">
-          <div className="flex flex-col items-center mb-6">
-            <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />
-            <h1 className="text-2xl font-bold text-center text-balance">Registration disabled</h1>
-          </div>
-          <p className="text-text-muted mb-6">Accounts are created by sign-in with a provider or by an emailed link, and neither is set up here. Please contact the administrator.</p>
-          <Link to="/login" className="inline-block py-2 text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Back to login</Link>
+      <AuthShell title="Create your account">
+        <div data-testid="register-provider" className={authCard}>
+          <LocalWorkNote kind="register" />
+          <p className="text-sm text-text-muted mb-3">Your account is created the first time you sign in with {names}. You don't need a password.</p>
+          {error && <div data-testid="register-error" role="alert" className="bg-danger-subtle text-danger border border-danger p-2 rounded mb-4 text-sm">{error}</div>}
+          <OAuthButtons config={config} onError={setError} />
+          {foot}
         </div>
-      </div>
+      </AuthShell>
     );
   }
 
   if (config?.emailRegistration) {
     return (
-      <div className="flex h-screen items-center justify-center bg-surface">
-        <form onSubmit={requestLink} noValidate className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border">
-          <div className="flex flex-col items-center mb-6">
-            <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />
-            <h1 className="text-2xl font-bold text-center text-balance">{sentTo ? 'Check your email' : 'Create your account'}</h1>
-          </div>
+      <AuthShell title={sentTo ? 'Check your email' : 'Create your account'}>
+        <form onSubmit={requestLink} noValidate className={authCard}>
           {!sentTo && <LocalWorkNote kind="register" />}
           {sentTo ? (
             <div data-testid="register-sent" role="status">
               <p className="text-sm text-text-muted mb-4">
                 If <span className="font-medium text-text break-all">{sentTo}</span> can register, a sign-up link is on its way. It works for one hour.
               </p>
-              <button type="button" data-testid="register-resend" disabled={cooldown > 0 || submitting} onClick={() => requestLink()} className="w-full border border-border p-2 rounded hover:bg-surface transition mb-2 disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-primary/40">
+              <button type="button" data-testid="register-resend" disabled={cooldown > 0 || submitting} onClick={() => requestLink()} className="w-full border border-border p-2 rounded hover:bg-surface transition mb-2 disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-focus">
                 {cooldown > 0 ? `Send again in ${cooldown}s` : 'Send the link again'}
               </button>
-              <button type="button" data-testid="register-change-email" onClick={() => { setSentTo(''); setError(''); }} className="w-full text-sm text-text-muted hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">
+              <button type="button" data-testid="register-change-email" onClick={() => { setSentTo(''); setError(''); }} className="w-full text-sm text-text-muted hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded">
                 Use a different email
               </button>
             </div>
           ) : (
             <>
               {error && <div data-testid="register-error" role="alert" className="bg-danger-subtle text-danger border border-danger p-2 rounded mb-4 text-sm">{error}</div>}
+              {providers.length > 0 && (
+                <>
+                  <OAuthButtons config={config} onError={setError} />
+                  <div className="flex items-center gap-2 text-xs text-text-muted my-3" aria-hidden="true"><span className="flex-1 h-px bg-border" />or<span className="flex-1 h-px bg-border" /></div>
+                </>
+              )}
               <div className="mb-6">
                 <label htmlFor="register-email" className="block text-sm font-medium mb-1">Email</label>
                 <input
-                  id="register-email" name="email" type="email" autoComplete="email" autoFocus spellCheck={false}
+                  id="register-email" name="email" type="email" autoComplete="email" autoFocus={!providers.length} spellCheck={false}
                   data-testid="register-email" value={email} onChange={(e) => setEmail(e.target.value)}
-                  className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40"
+                  className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus"
                   placeholder="you@example.com" required
                 />
                 <p className="text-xs text-text-muted mt-1">We email you a link. There you choose your name and password.</p>
               </div>
-              <button data-testid="register-submit" type="submit" disabled={submitting} className="w-full bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover transition mb-4 disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">
+              <button data-testid="register-submit" type="submit" disabled={submitting} className={providers.length ? secondary : primary}>
                 {submitting ? 'Sending…' : 'Email me a sign-up link'}
               </button>
-              <OAuthButtons config={config} onError={setError} />
             </>
           )}
-          <div className="mt-4 text-center text-sm text-text-muted">
-            Already have an account? <Link to="/login" className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Log in</Link>
-          </div>
-          <ContinueWithoutAccount enabled={!!config?.guestMode} />
+          {foot}
         </form>
-      </div>
+      </AuthShell>
     );
   }
 
-  return null;
+  return (
+    <AuthShell title="Create your account">
+      <div className={authCard}><ConfigWait failed={configFailed} busy={configBusy} retry={retryConfig} /></div>
+    </AuthShell>
+  );
 }

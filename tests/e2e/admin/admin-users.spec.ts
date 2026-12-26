@@ -4,7 +4,7 @@ import { loginAdminUi, apiAs, apiAsAdmin, expectToast, openEmailForm } from '../
 
 /**
  * The Super Admin Users tab and Add User modal (workspaces/logs, errors and settings live in sibling specs):
- * Make Admin / Revoke Admin / Suspend / Reactivate / Delete. None of these routes existed, so every button 404'd.
+ * Make / Remove super admin / Suspend / Reactivate / Delete. None of these routes existed, so every button 404'd.
  */
 async function openAdmin(page: import('@playwright/test').Page, tab: string) {
   await loginAdminUi(page);
@@ -28,16 +28,23 @@ test.describe('Admin management', () => {
     await ctx.dispose();
   });
 
-  test('Make Admin and Revoke Admin flip the super admin flag', async ({ page }) => {
+  test('[UX-O1] Make and Remove super admin ask first, then flip the super admin flag', async ({ page }) => {
     await openAdmin(page, 'users');
     const flag = page.getByTestId(`user-superadmin-${NAME}`);
     await expect(flag).toHaveAttribute('data-superadmin', 'false');
 
     await page.getByTestId(`user-promote-${NAME}`).click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toContainText(`Make ${NAME} (${EMAIL}) a super admin? They get full access to this dashboard and every workspace.`);
+    await dialog.getByTestId('confirm-cancel-btn').click();
+    await expect(flag).toHaveAttribute('data-superadmin', 'false');
+    await page.getByTestId(`user-promote-${NAME}`).click();
+    await dialog.getByTestId('confirm-btn').click();
     await expectToast(page, 'success', 'super admin');
     await expect(flag).toHaveAttribute('data-superadmin', 'true');
 
     await page.getByTestId(`user-revoke-${NAME}`).click();
+    await dialog.getByTestId('confirm-btn').click();
     await expect(flag).toHaveAttribute('data-superadmin', 'false');
   });
 
@@ -65,9 +72,9 @@ test.describe('Admin management', () => {
     await page.getByTestId('admin-user-search-btn').click();
     // The seeded admin's row, found by its email rather than its (non-unique) name.
     const me = page.locator('tr[data-testid^="user-row-"]').filter({ has: page.getByRole('cell', { name: 'admin', exact: true }) });
-    // QA-30: Revoke Admin is not offered on the own row (the server would refuse it anyway).
+    // QA-30: Remove super admin is not offered on the own row (the server would refuse it anyway).
     await expect(me).toBeVisible();
-    await expect(me.getByRole('button', { name: /Revoke Admin/ })).toHaveCount(0);
+    await expect(me.getByRole('button', { name: /Remove super admin/ })).toHaveCount(0);
     // UX-067: Suspend and Delete are not offered on the own row either (the server refuses them anyway).
     await expect(me.getByRole('button', { name: 'Suspend user' })).toHaveCount(0);
     await expect(me.getByRole('button', { name: 'Delete user' })).toHaveCount(0);

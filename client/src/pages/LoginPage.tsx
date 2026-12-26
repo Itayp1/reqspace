@@ -1,13 +1,16 @@
-import { takeReturnTo } from '../utils/returnTo';
+import { invitePending, takeReturnTo } from '../utils/returnTo';
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import api from '../api/axios';
+import { useAuthConfig } from '../utils/useAuthConfig';
+import { ConfigWait } from '../components/common/ConfigWait';
+import { AuthShell, authCard } from '../components/common/AuthShell';
 import { apiErrorMessage } from '../utils/apiError';
 import { useAuthStore } from '../store/authStore';
 import OAuthButtons, { enabledOAuthProviders } from '../components/common/OAuthButtons';
 import SecretsSetup from '../components/common/SecretsSetup';
 import { markSignedIn } from '../utils/localMove';
-import { LocalWorkNote } from '../components/common/LocalMove';
+import { LocalWorkNote, useReturningGuest } from '../components/common/LocalMove';
 import { enterGuestMode, guestModeAllowed } from '../utils/guestMode';
 import { sessionCookieStored, SESSION_COOKIE_BLOCKED_MESSAGE } from '../utils/sessionCookie';
 
@@ -16,7 +19,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [error, setError] = useState('');
-  const [config, setConfig] = useState<any>(null);
+  const { config, failed: configFailed, busy: configBusy, retry: retryConfig } = useAuthConfig();
   const [submitting, setSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   // Fields the last error points at: marked aria-invalid, the first one gets the focus (UX-018).
@@ -24,6 +27,9 @@ export default function LoginPage() {
   const nameRef = useRef<HTMLInputElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
+  // Desktop: focus goes where the next step is, and back to where it came from (UX-B9).
+  const offlineBtnRef = useRef<HTMLButtonElement>(null);
+  const changeBtnRef = useRef<HTMLButtonElement>(null);
   const flagInvalid = (fields: Array<'name' | 'email' | 'password'>) => {
     setInvalid(fields);
     const first = { name: nameRef, email: emailRef, password: passwordRef }[fields[0]]?.current;
@@ -38,6 +44,7 @@ export default function LoginPage() {
   // Desktop app only: blocks 2 (offline, with a folder confirm) and 3 (self-hosted server).
   const setup = (window as any).reqspaceSetup;
   const desktop = !!(setup && (window as any).electron?.workOffline);
+  const returning = useReturningGuest();
   const [offlineOpen, setOfflineOpen] = useState(false);
   const [folder, setFolder] = useState('');
   const [selfUrl, setSelfUrl] = useState('');
@@ -55,10 +62,6 @@ export default function LoginPage() {
     setup.defaultDbDir?.().then((d: string) => setFolder(d || '')).catch(() => {});
   }, [desktop]); // eslint-disable-line react-hooks/exhaustive-deps
   const selfHost = desktop && hostedHost && window.location.host !== hostedHost ? window.location.host : '';
-
-  useEffect(() => {
-    api.get('/auth/config').then(res => setConfig(res.data)).catch(console.error);
-  }, []);
 
   // autoFocus ran before /auth/config answered: on the setup screen move focus to Name (UX-215).
   useEffect(() => { if (config?.needsSetup) nameRef.current?.focus(); }, [config?.needsSetup]);
@@ -98,6 +101,7 @@ export default function LoginPage() {
     }
   };
 
+  const invite = invitePending();
   const providers = enabledOAuthProviders(config);
   const setupMode = !!config?.needsSetup;
   const oauthOnly = !!config?.adminLoginDisabled && !setupMode && providers.length > 0;
@@ -132,24 +136,27 @@ export default function LoginPage() {
   const pickFolder = async () => { const d = await setup.pickDbFolder?.(); if (d) setFolder(d); };
   const startGuest = () => { if (!useAuthStore.getState().user?.isGuest) enterGuestMode(); navigate('/'); };
 
-  const input = 'w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 aria-[invalid=true]:border-danger dark:aria-[invalid=true]:border-danger';
-  const link = 'text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded';
-  const outlineBtn = 'w-full p-2 rounded border border-border bg-background text-text hover:bg-hover transition focus-visible:ring-2 focus-visible:ring-primary/40';
+  const input = 'w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus aria-[invalid=true]:border-danger dark:aria-[invalid=true]:border-danger';
+  const link = 'text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded';
+  const outlineBtn = 'w-full p-2 rounded border border-border bg-background text-text hover:bg-hover transition focus-visible:ring-2 focus-visible:ring-focus';
   const blockTitle = 'font-semibold text-sm';
   const blockLine = 'text-sm text-text-muted mt-1 mb-3';
 
-  return (
-    <div className="flex min-h-screen justify-center bg-surface px-4 py-10 overflow-auto">
-      <main className="w-full max-w-[440px]" data-testid="login-page">
-        <SecretsSetup />
-        <div className="flex flex-col items-center mb-5">
-          <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-14 w-14 rounded-xl object-cover border border-border shadow-sm mb-3" />
-          <h1 data-testid="login-title" className="text-2xl font-bold text-center text-balance">{setupMode ? 'Create the admin account' : selfHost ? `Sign in to ${selfHost}` : 'Welcome to reqSpace'}</h1>
-        </div>
+  if (!config) {
+    return (
+      <AuthShell testid="login-page" top={<SecretsSetup />} titleTestId="login-title" title={selfHost ? `Sign in to ${selfHost}` : 'Welcome to reqSpace'}>
+        <div className={authCard}><ConfigWait failed={configFailed} busy={configBusy} retry={retryConfig} /></div>
+      </AuthShell>
+    );
+  }
 
-        <section aria-labelledby="blk-signin" data-testid="block-signin" className="bg-background p-6 rounded-lg shadow-md border border-border">
+  return (
+    <AuthShell testid="login-page" top={<SecretsSetup />} titleTestId="login-title" title={setupMode ? 'Create the admin account' : selfHost ? `Sign in to ${selfHost}` : 'Welcome to reqSpace'}>
+        <section aria-labelledby="blk-signin" data-testid="block-signin" className={authCard}>
           {!setupMode && <h2 id="blk-signin" className={blockTitle}>Sign in to your account</h2>}
-          {!setupMode && <p className={blockLine}>{selfHost ? `Use your account on this server. Your work is stored on ${selfHost}.` : 'Your work is saved in your account, on all your devices, and you can share it with your team.'}</p>}
+          {!setupMode && (invite
+            ? <p role="status" data-testid="login-invite-note" className="text-sm mt-1 mb-3">Sign in to accept your invite. You'll go back to it right after.</p>
+            : <p className={blockLine}>{selfHost ? `Use your account on this server. Your work is stored on ${selfHost}.` : 'Your work is saved in your account, on all your devices, and you can share it with your team.'}</p>)}
           <LocalWorkNote kind="login" />
           {config?.adminLoginDisabled && !setupMode && (
             <p role="status" className="text-xs text-text-muted text-center mb-4">
@@ -234,21 +241,21 @@ export default function LoginPage() {
                 {forgotHint && !config?.passwordReset && <p role="status" data-testid="login-forgot-hint" className="text-sm text-text-muted mt-2">This server can't send email. Ask your workspace admin to reset your password.</p>}
               </div>
 
-              <button data-testid="login-submit" type="submit" disabled={submitting} className="w-full bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover transition disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">
+              <button data-testid="login-submit" type="submit" disabled={submitting} className="w-full bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover transition disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2">
                 {submitting ? (setupMode ? 'Creating…' : 'Signing in…') : setupMode ? 'Create admin' : 'Sign in'}
               </button>
               {!setupMode && providers.length > 0 && (
-                <button type="button" data-testid="login-email-back" onClick={closeEmail} className="w-full mt-2 text-sm text-text-muted hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Back to other sign-in options</button>
+                <button type="button" data-testid="login-email-back" onClick={closeEmail} className="w-full mt-2 text-sm text-text-muted hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded">Back to other sign-in options</button>
               )}
             </form>
           )}
 
           {!setupMode && config?.emailRegistration && (
             <div className="mt-4 text-center text-sm text-text-muted">
-              Don't have an account? <Link to="/register" data-testid="login-register" className={link}>Register</Link>
+              Don't have an account? <Link to="/register" data-testid="login-register" className={link}>Create account</Link>
             </div>
           )}
-          {config && !setupMode && !config.emailRegistration && (
+          {!setupMode && !invite && !config.emailRegistration && (
             <div data-testid="login-no-signup-hint" className="mt-4 text-center text-sm text-text-muted">
               Need an account? Ask your workspace admin for an invite link.
             </div>
@@ -259,8 +266,8 @@ export default function LoginPage() {
 
         {offlineBlock && (
           <section aria-labelledby="blk-off" data-testid="block-offline" className="p-5 rounded-lg border border-border">
-            <h3 id="blk-off" className={blockTitle}>Work offline</h3>
-            <p className={blockLine}>{desktop ? 'No account and no internet needed. Your work stays on this computer.' : 'No account needed. Your work stays in this browser.'}</p>
+            <h3 id="blk-off" className={blockTitle}>{desktop ? 'Work offline' : 'Use without an account'}</h3>
+            <p className={blockLine}>{desktop ? 'No account and no internet needed. Your work stays on this computer.' : returning ? 'Your work is saved in this browser.' : 'No account needed. Your work stays in this browser.'}</p>
             {desktop && offlineOpen ? (
               <div data-testid="offline-confirm" className="bg-surface border border-border rounded p-3 text-sm">
                 Your work will be saved in
@@ -268,14 +275,14 @@ export default function LoginPage() {
                   <code data-testid="offline-folder" title={folder} className="flex-1 min-w-0 truncate font-mono text-xs bg-background border border-border rounded px-2 py-1" dir="rtl" style={{ textAlign: 'left' }}>{folder}</code>
                   <button type="button" data-testid="offline-change-folder" onClick={pickFolder} className="text-xs px-2 py-1 rounded border border-border hover:bg-hover whitespace-nowrap">Change folder…</button>
                 </div>
-                <span className="text-text-muted">You can switch to an account later from the File menu.</span>
+                <span className="text-text-muted">You can switch to an account later in Settings, under About.</span>
                 <div className="flex justify-end gap-2 mt-3">
-                  <button type="button" data-testid="offline-cancel" onClick={() => setOfflineOpen(false)} className="px-3 py-1.5 rounded border border-border hover:bg-hover">Cancel</button>
-                  <button type="button" data-testid="offline-start" onClick={() => setup.choose({ mode: 'local', dbDir: folder || undefined, offline: true })} className="px-3 py-1.5 rounded bg-primary-strong text-white hover:bg-primary-strong-hover">Start offline</button>
+                  <button type="button" data-testid="offline-cancel" onClick={() => { setOfflineOpen(false); setTimeout(() => offlineBtnRef.current?.focus()); }} className="px-3 py-1.5 rounded border border-border hover:bg-hover">Cancel</button>
+                  <button type="button" data-testid="offline-start" autoFocus onClick={() => setup.choose({ mode: 'local', dbDir: folder || undefined, offline: true })} className="px-3 py-1.5 rounded bg-primary-strong text-white hover:bg-primary-strong-hover">Start offline</button>
                 </div>
               </div>
             ) : (
-              <button type="button" data-testid="login-work-offline" onClick={desktop ? () => setOfflineOpen(true) : startGuest} className={outlineBtn}>Continue offline</button>
+              <button type="button" data-testid="login-work-offline" ref={offlineBtnRef} onClick={desktop ? () => setOfflineOpen(true) : startGuest} className={outlineBtn}>{desktop ? 'Continue offline' : returning ? 'Back to my work in this browser' : 'Continue without an account'}</button>
             )}
           </section>
         )}
@@ -288,7 +295,7 @@ export default function LoginPage() {
               <>
                 <p data-testid="self-connected" className="text-sm text-success mb-2">Connected to <span className="font-mono">{selfHost}</span></p>
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" data-testid="self-change" onClick={() => setSelfEditing(true)} className="px-3 py-1.5 text-sm rounded border border-border hover:bg-hover">Change</button>
+                  <button type="button" data-testid="self-change" ref={changeBtnRef} onClick={() => setSelfEditing(true)} className="px-3 py-1.5 text-sm rounded border border-border hover:bg-hover">Change</button>
                   <button type="button" data-testid="self-online" onClick={useOnline} className="px-3 py-1.5 text-sm rounded hover:bg-hover">Disconnect, use reqSpace online</button>
                 </div>
               </>
@@ -297,18 +304,18 @@ export default function LoginPage() {
                 {selfError && <div id="self-error" data-testid="self-error" role="alert" className="bg-danger-subtle text-danger border border-danger p-2 rounded mb-3 text-sm">{selfError}</div>}
                 <label htmlFor="self-url" className="block text-sm font-medium mb-1">Server address</label>
                 <div className="flex gap-2">
-                  <input id="self-url" data-testid="self-url" type="url" spellCheck={false} autoComplete="url" placeholder="https://reqspace.example.com" value={selfUrl} disabled={selfBusy}
+                  <input id="self-url" data-testid="self-url" autoFocus={selfEditing} type="url" spellCheck={false} autoComplete="url" placeholder="https://reqspace.example.com" value={selfUrl} disabled={selfBusy}
                     aria-invalid={selfError ? true : undefined} aria-describedby={selfError ? 'self-error' : undefined}
                     onChange={(e) => setSelfUrl(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void connectSelf(); } }}
                     className={`${input} flex-1 min-w-0`} />
                   <button type="button" data-testid="self-connect" onClick={connectSelf} disabled={selfBusy} className="px-3 rounded border border-border hover:bg-hover disabled:opacity-60">{selfBusy ? 'Connecting…' : 'Connect'}</button>
                 </div>
                 <p className="text-xs text-text-muted mt-1.5">You can leave out https://. You sign in on the next step.</p>
+                {selfHost && <button type="button" data-testid="self-cancel" onClick={() => { setSelfEditing(false); setSelfError(''); setTimeout(() => changeBtnRef.current?.focus()); }} className="mt-2 px-3 py-1.5 text-sm rounded border border-border hover:bg-hover">Cancel</button>}
               </>
             )}
           </section>
         )}
-      </main>
-    </div>
+    </AuthShell>
   );
 }

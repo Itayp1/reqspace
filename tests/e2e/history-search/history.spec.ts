@@ -265,6 +265,31 @@ test('history Save/Delete buttons become visible when keyboard focus lands in th
   await expect(del).toHaveCSS('opacity', '1');
 });
 
+test.describe('a failed history action says so (UX-A9)', () => {
+  test.use({ allowFpErrors: [/status code 500/] });
+  test('[UX-A9] deleting an entry that the server refuses shows why', async ({ page }) => {
+    await registerUser(page, 'a9hist');
+    await page.route('https://hist.example.test/**', (route) => route.fulfill({ status: 200, body: 'ok' }));
+    await page.getByTestId('new-tab-btn').click();
+    await page.getByTestId('request-url-input').fill('https://hist.example.test/a9');
+    const saved = page.waitForResponse(r => /\/history$/.test(r.url()) && r.request().method() === 'POST');
+    await page.getByTestId('request-send-btn').click();
+    await saved;
+    await page.route(/\/api\/history\/[^/?]+$/, (r) => (r.request().method() === 'DELETE' ? r.fulfill({ status: 500, json: { message: 'Database is busy' } }) : r.fallback()));
+    await page.getByTestId('tab-history').click();
+    await page.getByTestId('history-item').first().getByTitle('Delete').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('No requests sent yet')).toBeVisible();
+    await page.getByTestId('history-undo').click();
+    await expect(page.getByTestId('history-item')).toHaveCount(1);
+    await page.getByTestId('history-item').first().getByTitle('Delete').click();
+    await page.getByTestId('toast-info').filter({ hasText: 'Deleted' }).getByRole('button', { name: 'Close notification' }).click();
+    const toast = page.getByTestId('toast-error');
+    await expect(toast).toContainText('Could not delete the history entry');
+    await expect(toast).toContainText('Database is busy');
+  });
+});
+
 test.describe('History recording and storage', () => {
   // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
   test.use({ allowFpErrors: [/server-auth|status code 40[013]|Error parsing data file/] });

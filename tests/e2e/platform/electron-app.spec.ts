@@ -3,7 +3,7 @@ import { spawn } from 'child_process';
 import { createServer } from 'http';
 import { createServer as createHttpsServer } from 'https';
 import type { AddressInfo } from 'net';
-import { apiAsAdmin } from '../helpers';
+import { apiAsAdmin, registerUser } from '../helpers';
 import { startMockIdp, enableCustomProvider, disableCustomProvider } from '../mock-idp';
 import fs from 'fs';
 import { launchDesktopApp, makeUserDataDir, electronEnv, MAIN_JS, CLIENT_ORIGIN } from '../electron-target';
@@ -52,6 +52,30 @@ test.describe('Electron desktop app', () => {
     await page.evaluate(() => window.open('https://example.com/docs', '_blank'));
     await expect.poll(opened).toEqual(['https://example.com/docs']);
     expect(app.windows()).toHaveLength(1);
+    await app.close();
+  });
+
+  test('[UX-F-a] a page that guards against leaving gets a native Stay / Leave question', async () => {
+    const app = await launchDesktopApp(userData);
+    const page = await app.firstWindow();
+    await page.waitForLoadState('domcontentloaded');
+    await app.evaluate(({ dialog }) => {
+      const g = global as unknown as { __asked: string[]; __answer: number };
+      g.__asked = [];
+      g.__answer = 0;
+      dialog.showMessageBoxSync = ((...args: any[]) => { g.__asked.push(args[args.length - 1].message); return g.__answer; }) as any;
+    });
+    const asked = () => app.evaluate(() => (global as unknown as { __asked: string[] }).__asked);
+    await page.mouse.click(5, 5); // a beforeunload guard counts only after the user touched the page
+    await page.evaluate(() => { (window as any).__mark = 1; window.addEventListener('beforeunload', (e) => e.preventDefault()); });
+
+    await page.evaluate(() => { setTimeout(() => location.reload(), 0); });
+    await expect.poll(asked).toEqual(['Leave reqSpace?']);
+    expect(await page.evaluate(() => (window as any).__mark), 'Stay keeps the page').toBe(1);
+
+    await app.evaluate(() => { (global as unknown as { __answer: number }).__answer = 1; });
+    await page.evaluate(() => { setTimeout(() => location.reload(), 0); });
+    await expect.poll(() => page.evaluate(() => (window as any).__mark).catch(() => 1), { message: 'Leave reloads' }).toBeUndefined();
     await app.close();
   });
 
@@ -444,6 +468,38 @@ test.describe('Electron desktop app', () => {
     } finally { await app.close(); }
   });
 
+  test('[UX-C1] a saved server that cannot be reached is named, with Try again and other ways out', async () => {
+    const down = await closedPort();
+    fs.writeFileSync(configFile(), JSON.stringify({ mode: 'remote', url: down }));
+    const app = await launchWithHosted(CLIENT_ORIGIN);
+    try {
+      const page = await app.firstWindow();
+      const host = new URL(down).host;
+      await expect(page.getByTestId('hosted-error')).toHaveText(`Can't reach ${host}. Check your internet connection and try again, or continue offline.`);
+      await expect(page.getByTestId('down-online')).toBeVisible();
+      await expect(page.getByTestId('block-offline')).toBeVisible();
+      await page.getByTestId('hosted-retry').click();
+      await expect(page.getByTestId('hosted-error')).toContainText(`Still can't reach ${host}.`);
+      expect(readConfig()).toEqual({ mode: 'remote', url: down });
+    } finally { await app.close(); }
+  });
+
+  test('[UX-C2] Settings > About names the connection, and Change… asks before restarting', async () => {
+    const app = await launchDesktopApp(userData);
+    try {
+      const page = await app.firstWindow();
+      await page.waitForLoadState('domcontentloaded');
+      await registerUser(page, 'conn');
+      await page.getByTestId('settings-btn').click();
+      await expect(page.getByTestId('connection-row')).toContainText('Self-hosted server');
+      await page.getByTestId('connection-change').click();
+      await expect(page.getByTestId('connection-dialog')).toContainText('reqSpace restarts and shows the start screen, where you choose again.');
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('connection-dialog')).toHaveCount(0);
+      await expect(page.getByTestId('connection-row')).toBeVisible();
+    } finally { await app.close(); }
+  });
+
   test('[GUEST-4] Continue offline (on the hosted login page) saves the local, offline config', async () => {
     fs.rmSync(configFile());
     const app = await launchWithHosted(CLIENT_ORIGIN);
@@ -518,6 +574,8 @@ test.describe('Electron desktop app', () => {
     try {
       const page = await app.firstWindow();
       await expect(page.getByTestId('self-connected')).toContainText(new URL(other.url).host);
+      // UX-C3: nothing is down, so the way back online is the first block.
+      await expect(page.getByTestId('use-online')).toHaveText('Use reqSpace online');
       await page.getByTestId('self-change').click();
       await expect(page.getByTestId('self-url')).toHaveValue(other.url);
       expect(readConfig()).toEqual({ pick: 'self', selfUrl: other.url });

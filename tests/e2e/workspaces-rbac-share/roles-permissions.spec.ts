@@ -660,3 +660,26 @@ test.describe('[COLLECTION-ACCESS] per-collection access', () => {
     await ectx.close();
   });
 });
+
+test('[UX-M1] deleting a workspace names it and needs its name typed', async ({ page }) => {
+  await registerUser(page, 'delws');
+  const wsName = `Doomed WS ${Date.now()}`;
+  await openNewWorkspace(page);
+  await page.getByTestId('prompt-input').fill(wsName);
+  await page.getByTestId('prompt-submit').click();
+  await expectWorkspaceListed(page, wsName);
+  await page.getByTestId('workspace-settings-btn').click();
+  await page.getByTestId('delete-workspace-btn').click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText(`Delete “${wsName}”?`);
+  await expect(dialog).toContainText('This cannot be undone.');
+  const confirm = dialog.getByTestId('confirm-btn');
+  await expect(confirm).toHaveText('Delete workspace');
+  await expect(confirm).toBeDisabled();
+  await page.keyboard.press('Enter'); // Cancel is focused: Enter cancels
+  await expect(dialog).toBeHidden();
+  await page.getByTestId('delete-workspace-btn').click();
+  await dialog.getByTestId('confirm-type-input').fill(wsName);
+  await confirm.click();
+  await expect(page.getByTestId('workspace-select')).not.toContainText(wsName);
+});

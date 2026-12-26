@@ -1,8 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import { useEscape } from '../../hooks/useEscape';
+import React, { useState } from 'react';
 import { ModalOverlay } from './ModalOverlay';
 import { X, Trash2, Plus, Globe, Cookie, ShieldCheck } from 'lucide-react';
-import { useCookieStore } from '../../store/cookieStore';
+import { useCookieStore, type CookieItem } from '../../store/cookieStore';
+import { useToastStore } from '../../store/toastStore';
 import { isExtensionInstalled } from '../../transport';
+import { customConfirm } from '../../utils/dialog';
 
 interface CookieManagerModalProps {
   isOpen: boolean;
@@ -24,18 +27,14 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
     addCookie,
     updateCookie,
     deleteCookie,
+    restoreCookies,
     deleteAllCookies,
   } = useCookieStore();
 
   const [newDomainInput, setNewDomainInput] = useState('');
   const [showAddDomain, setShowAddDomain] = useState(false);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
+  useEscape(onClose, isOpen);
 
   if (!isOpen) return null;
 
@@ -54,6 +53,16 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
     addDomain(newDomainInput.trim());
     setNewDomainInput('');
     setShowAddDomain(false);
+  };
+
+  // The jar is this browser's: deleted at once, and Undo puts it back.
+  const removeWithUndo = (removed: CookieItem[], remove: () => void) => {
+    remove();
+    useToastStore.getState().addToast('info', 'Deleted', { label: 'Undo', testId: 'cookie-undo', run: () => restoreCookies(removed) });
+  };
+
+  const handleDeleteAll = async () => {
+    if (await customConfirm('Delete all cookies', 'Delete all cookies for every domain? This cannot be undone.', 'Delete all cookies')) deleteAllCookies();
   };
 
   const handleCreateCookie = () => {
@@ -112,7 +121,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                   placeholder="e.g. example.com"
                   value={newDomainInput}
                   onChange={(e) => setNewDomainInput(e.target.value)}
-                  className="w-full text-xs px-2 py-1 bg-background border border-border rounded text-text focus:border-primary focus-visible:outline-none focus-visible:border-primary mb-1.5"
+                  className="w-full text-xs px-2 py-1 bg-background border border-border rounded text-text focus:border-focus focus-visible:outline-none focus-visible:border-focus mb-1.5"
                   autoFocus
                 />
                 <div className="flex justify-end gap-1">
@@ -168,7 +177,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                           data-testid={`cookie-delete-domain-${dom}`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            deleteDomain(dom);
+                            removeWithUndo(cookies.filter(c => c.domain === dom), () => deleteDomain(dom));
                           }}
                           className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-text-muted hover:text-danger p-0.5 rounded transition"
                           title="Delete domain"
@@ -195,12 +204,12 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
               <div className="flex items-center gap-2">
               <button
                 data-testid="cookie-delete-all-btn"
-                onClick={() => { if (cookies.length > 0) deleteAllCookies(); }}
+                onClick={() => void handleDeleteAll()}
                 disabled={cookies.length === 0}
                 className="flex items-center gap-1 text-xs px-3 py-1.5 border border-border hover:border-danger hover:text-danger disabled:opacity-50 text-text-muted rounded font-medium transition"
               >
                 <Trash2 size={13} />
-                <span>Delete All</span>
+                <span>Delete all cookies</span>
               </button>
               <button
                 data-testid="cookie-add-btn"
@@ -246,7 +255,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                               value={cookie.name}
                               onChange={(e) => updateCookie(cookie.id, { name: e.target.value })}
                               aria-label="Cookie name"
-                              className="w-full bg-transparent text-text outline-none border-b border-transparent focus:border-primary font-mono text-xs"
+                              className="w-full bg-transparent text-text outline-none border-b border-transparent focus:border-focus font-mono text-xs"
                               placeholder="Name"
                             />
                           </td>
@@ -258,7 +267,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                               onChange={(e) => updateCookie(cookie.id, { value: e.target.value })}
                               title={cookie.value}
                               aria-label="Cookie value"
-                              className="w-full bg-transparent text-text outline-none border-b border-transparent focus:border-primary font-mono text-xs"
+                              className="w-full bg-transparent text-text outline-none border-b border-transparent focus:border-focus font-mono text-xs"
                               placeholder="Value"
                             />
                           </td>
@@ -269,7 +278,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                               value={cookie.path}
                               onChange={(e) => updateCookie(cookie.id, { path: e.target.value })}
                               aria-label="Cookie path"
-                              className="w-full bg-transparent text-text-muted outline-none border-b border-transparent focus:border-primary font-mono text-xs"
+                              className="w-full bg-transparent text-text-muted outline-none border-b border-transparent focus:border-focus font-mono text-xs"
                               placeholder="/"
                             />
                           </td>
@@ -280,7 +289,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                               value={cookie.expires || ''}
                               onChange={(e) => updateCookie(cookie.id, { expires: e.target.value || undefined })}
                               aria-label="Cookie expires"
-                              className="w-full bg-transparent text-text-muted outline-none border-b border-transparent focus:border-primary font-mono text-xs"
+                              className="w-full bg-transparent text-text-muted outline-none border-b border-transparent focus:border-focus font-mono text-xs"
                               placeholder="Session"
                               title="ISO date, e.g. 2030-01-01T00:00:00Z. Empty = session cookie"
                             />
@@ -306,7 +315,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                           <td className="px-2 py-1.5 text-center">
                             <button
                               data-testid="cookie-delete-btn"
-                              onClick={() => deleteCookie(cookie.id)}
+                              onClick={() => removeWithUndo([cookie], () => deleteCookie(cookie.id))}
                               className="text-text-muted hover:text-danger p-1 rounded transition"
                               title="Delete cookie"
                               aria-label={`Delete cookie ${cookie.name}`}

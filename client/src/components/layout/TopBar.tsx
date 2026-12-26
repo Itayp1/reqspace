@@ -2,6 +2,7 @@
 import { useLocation } from 'react-router-dom';
 import { Search, Eye, EyeOff, X, Settings, Cookie, Sun, Moon, SlidersHorizontal, Copy, Pencil, Check, Download, Menu, MoreHorizontal, Sparkles, Plus } from 'lucide-react';
 import { openWhatsNew } from '../common/WhatsNew';
+import { Menu as ActionsMenu } from '../common/Menu';
 import { Listbox } from '../ui/Listbox';
 import { requestNewEnvironment } from '../../utils/newEnvironment';
 import { matchesShortcut, parseShortcut, isMacPlatform, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
@@ -25,16 +26,17 @@ function QuickVarRow({ v, shown, hidden, canWrite, onSave }: {
   v: EnvironmentVariable; shown: string | undefined; hidden: boolean; canWrite: boolean; onSave: (val: string) => Promise<void>;
 }) {
   const real = v.currentValue || v.initialValue || '';
+  // A secret is never put back on screen: its edit starts empty, and leaving it empty changes nothing.
   const [draft, setDraft] = useState<string | null>(null);
   const icon = 'p-0.5 text-text-muted hover:text-text shrink-0';
-  const save = async () => { const d = draft!; setDraft(null); if (d !== real) await onSave(d); };
+  const save = async () => { const d = draft!; setDraft(null); if (d !== real && !(v.isSecret && !d)) await onSave(d); };
   return (
     <div className="flex items-center gap-1.5">
       <span className="text-text-muted font-mono truncate w-1/3" title={v.key}>{v.key}</span>
       {draft === null ? (
         <span className="text-text font-mono truncate flex-1" title={hidden ? 'Secret value hidden' : real}>{shown}</span>
       ) : (
-        <input autoFocus aria-label={`Value of ${v.key}`} value={draft} onChange={e => setDraft(e.target.value)}
+        <input autoFocus type={v.isSecret ? 'password' : 'text'} autoComplete="off" placeholder={v.isSecret ? 'New value' : undefined} aria-label={`Value of ${v.key}`} value={draft} onChange={e => setDraft(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') save(); if (e.key === 'Escape') { e.preventDefault(); setDraft(null); } }}
           className="flex-1 min-w-0 p-0.5 border border-border rounded bg-surface font-mono" />
       )}
@@ -43,7 +45,7 @@ function QuickVarRow({ v, shown, hidden, canWrite, onSave }: {
         <Copy className="w-3 h-3" aria-hidden="true" />
       </button>
       {canWrite && (draft === null ? (
-        <button type="button" className={icon} title="Edit value" aria-label={`Edit ${v.key} value`} onClick={() => setDraft(real)}>
+        <button type="button" className={icon} title="Edit value" aria-label={`Edit ${v.key} value`} onClick={() => setDraft(v.isSecret ? '' : real)}>
           <Pencil className="w-3 h-3" aria-hidden="true" />
         </button>
       ) : (
@@ -102,15 +104,14 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
   });
   const [isQuickLookOpen, setIsQuickLookOpen] = useState(false);
   const [revealSecrets, setRevealSecrets] = useState(false);
-  const [isMoreOpen, setIsMoreOpen] = useState(false);
-  const moreRef = useRef<HTMLDivElement>(null);
+  const [moreMenu, setMoreMenu] = useState<HTMLElement | null>(null);
   const eyeRef = useRef<HTMLDivElement>(null);
   const canWrite = ['editor', 'owner'].includes(activeWorkspace?.myRole || '');
   const { setShowDownloadModal } = useExtensionStore();
 
   // Persists one variable's new value; the global env has its own endpoint.
   const saveVar = async (env: Environment, key: string, value: string) => {
-    const variables = env.variables.map(v => (v.key === key ? { ...v, initialValue: value, currentValue: value } : v));
+    const variables = env.variables.map(v => (v.key === key ? { ...v, currentValue: value } : v)); // the shared Initial value stays
     try {
       if (env.isGlobal) {
         const res = await api.put(`/workspaces/${activeWorkspace!._id}/global-environment`, { variables });
@@ -140,14 +141,6 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
     return () => { document.removeEventListener('mousedown', handler); document.removeEventListener('keydown', onKey); };
   }, [isQuickLookOpen]);
 
-  useEffect(() => {
-    if (!isMoreOpen) return;
-    const close = (e: Event) => { if (e.type === 'mousedown' && moreRef.current?.contains(e.target as Node)) return; setIsMoreOpen(false); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setIsMoreOpen(false); };
-    document.addEventListener('mousedown', close);
-    document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', onKey); };
-  }, [isMoreOpen]);
 
   useEffect(() => {
     if (theme === 'dark') {
@@ -368,7 +361,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
                   {/* Active Environment Variables */}
                   <div className="p-3">
                     <div className="flex justify-between items-center mb-2">
-                      <h4 className="text-text-muted uppercase font-bold text-2xs tracking-wider truncate">{activeEnv?.name || 'No Active Environment'}</h4>
+                      <h4 className="text-text-muted uppercase font-bold text-2xs tracking-wider truncate">{activeEnv?.name || 'No environment'}</h4>
                       <button
                         onClick={() => {
                           openEnvironmentTab(activeEnv?._id || 'global', activeEnv?.name || 'Global');
@@ -448,37 +441,25 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
           >
             <Settings className="w-5 h-5" aria-hidden="true" />
           </button>
-          <div className="relative sm:hidden" ref={moreRef}>
+          <div className="relative sm:hidden">
             <button
               className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text flex items-center min-w-8 min-h-8 justify-center"
               data-testid="more-actions"
               title="More actions"
               aria-label="More actions"
               aria-haspopup="menu"
-              aria-expanded={isMoreOpen}
-              onClick={() => setIsMoreOpen(o => !o)}
+              aria-expanded={!!moreMenu}
+              onClick={(e) => { const anchor = e.currentTarget; setMoreMenu((o) => (o ? null : anchor)); }}
             >
               <MoreHorizontal className="w-5 h-5" aria-hidden="true" />
             </button>
-            {isMoreOpen && (
-              <div role="menu" aria-label="More actions" className="absolute right-0 top-full mt-2 z-50 w-56 bg-background border border-border rounded-lg shadow-2xl text-sm py-1">
-                <button role="menuitem" className="w-full text-left px-3 min-h-10 hover:bg-hover flex items-center gap-2" onClick={() => { toggleTheme(); setIsMoreOpen(false); }}>
-                  {theme === 'dark' ? <Sun className="w-4 h-4" aria-hidden="true" /> : <Moon className="w-4 h-4" aria-hidden="true" />}
-                  Switch to {theme === 'dark' ? 'light' : 'dark'} mode
-                </button>
-                <button role="menuitem" className="w-full text-left px-3 min-h-10 hover:bg-hover flex items-center gap-2" onClick={() => { setIsCookieModalOpen(true); setIsMoreOpen(false); }}>
-                  <Cookie className="w-4 h-4" aria-hidden="true" /> Manage cookies
-                </button>
-                {!(window as any).electron && (
-                  <button role="menuitem" className="w-full text-left px-3 min-h-10 hover:bg-hover flex items-center gap-2" onClick={() => { setShowDownloadModal(true, true); setIsMoreOpen(false); }}>
-                    <Download className="w-4 h-4" aria-hidden="true" /> Get app
-                  </button>
-                )}
-                <hr className="my-1 border-border" />
-                <button role="menuitem" data-testid="menu-whats-new" className="w-full text-left px-3 min-h-10 hover:bg-hover flex items-center gap-2" onClick={() => { setIsMoreOpen(false); openWhatsNew(); }}>
-                  <Sparkles className="w-4 h-4" aria-hidden="true" /> What's new
-                </button>
-              </div>
+            {moreMenu && (
+              <ActionsMenu at={moreMenu} label="More actions" alignRight onClose={() => setMoreMenu(null)} items={[
+                { label: `Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`, icon: theme === 'dark' ? <Sun className="w-4 h-4" aria-hidden="true" /> : <Moon className="w-4 h-4" aria-hidden="true" />, onClick: toggleTheme },
+                { label: 'Cookies…', icon: <Cookie className="w-4 h-4" aria-hidden="true" />, onClick: () => setIsCookieModalOpen(true) },
+                ...((window as any).electron ? [] : [{ label: 'Get app…', icon: <Download className="w-4 h-4" aria-hidden="true" />, onClick: () => setShowDownloadModal(true, true) }]),
+                { label: "What's new…", testId: 'menu-whats-new', separator: true, icon: <Sparkles className="w-4 h-4" aria-hidden="true" />, onClick: openWhatsNew },
+              ]} />
             )}
           </div>
         </div>

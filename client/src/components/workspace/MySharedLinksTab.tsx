@@ -30,7 +30,7 @@ export interface ShareLinkInfo {
   workspaceName?: string | null;
 }
 
-const btn = 'whitespace-nowrap text-sm text-text-muted hover:text-text px-2 py-1 pointer-coarse:min-h-11 pointer-coarse:px-3 rounded focus-visible:ring-2 focus-visible:ring-primary';
+const btn = 'whitespace-nowrap text-sm text-text-muted hover:text-text px-2 py-1 pointer-coarse:min-h-11 pointer-coarse:px-3 rounded focus-visible:ring-2 focus-visible:ring-focus';
 
 /** Revoke (confirmed), Copy, and for a locked link Unlock / New code. A 404 on revoke means it is already gone, so it counts as done. */
 function LinkActions({ l, prefix, onChanged, collectionName }: { l: ShareLinkInfo; prefix: string; onChanged: () => void; collectionName?: string }) {

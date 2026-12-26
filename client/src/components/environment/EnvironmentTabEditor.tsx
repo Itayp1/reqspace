@@ -483,7 +483,7 @@ export function EnvironmentTabEditor() {
           type="text"
           value={name}
           onChange={e => { setName(e.target.value); markDirty(localVars, e.target.value); }}
-          className="min-w-0 flex-1 basis-40 text-lg font-bold bg-transparent border-b border-transparent focus:border-primary focus-visible:outline-none"
+          className="min-w-0 flex-1 basis-40 text-lg font-bold bg-transparent border-b border-transparent focus:border-focus focus-visible:outline-none"
           aria-label="Environment name"
           readOnly={isGlobal || !canWrite}
         />
@@ -595,7 +595,7 @@ export function EnvironmentTabEditor() {
                     <input type="checkbox" className="accent-primary" disabled={!canWrite} aria-label={`Enable ${v.key || 'variable'}`} checked={v.enabled} onChange={e => handleUpdateVar(i, 'enabled', e.target.checked)} />
                   </td>
                   <td className="p-0 border-l border-border relative max-lg:border-l-0 max-lg:col-start-2 max-lg:row-start-1">
-                    <VariableNameInput data-testid={`env-var-key-${i}`} readOnly={!canWrite} value={v.key} onChange={val => handleUpdateVar(i, 'key', val)} getSuggestions={q => suggestVariableNames(q, localVars.filter((_, j) => j !== i).map(x => x.key), 'This environment', envId)} className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary" placeholder="New key" aria-label="Variable name" />
+                    <VariableNameInput data-testid={`env-var-key-${i}`} readOnly={!canWrite} value={v.key} onChange={val => handleUpdateVar(i, 'key', val)} getSuggestions={q => suggestVariableNames(q, localVars.filter((_, j) => j !== i).map(x => x.key), 'This environment', envId)} className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus" placeholder="New key" aria-label="Variable name" />
                   </td>
                   <td className="p-1 border-l border-border text-center max-lg:border-l-0 max-lg:col-start-3 max-lg:row-start-1 max-lg:self-center">
                     <button
@@ -620,7 +620,7 @@ export function EnvironmentTabEditor() {
                       value={v.initialValue}
                       onChange={e => handleUpdateVar(i, 'initialValue', e.target.value)}
                       readOnly={!canWrite}
-                      className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary"
+                      className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus"
                       placeholder="Initial value"
                       aria-label="Initial value"
                     />
@@ -633,7 +633,7 @@ export function EnvironmentTabEditor() {
                       value={v.currentValue}
                       onChange={e => handleUpdateVar(i, 'currentValue', e.target.value)}
                       readOnly={!canWrite}
-                      className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary"
+                      className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus"
                       placeholder="(uses initial)"
                       aria-label="Current value"
                     />
@@ -680,7 +680,7 @@ export function EnvironmentTabEditor() {
               <td className="p-1 border-l border-border text-text-muted max-lg:block max-lg:border-l-0" colSpan={5}>
                 <span ref={addMenuRef} className="relative inline-block">
                   <button type="button" data-testid="add-env-var-btn" aria-haspopup="menu" aria-expanded={addMenu} onClick={() => setAddMenu((m) => !m)}
-                    className="inline-flex items-center gap-1.5 h-8 px-1.5 rounded text-text-muted hover:text-text hover:bg-surface focus-visible:outline-2 focus-visible:outline-primary pointer-coarse:min-h-11">
+                    className="inline-flex items-center gap-1.5 h-8 px-1.5 rounded text-text-muted hover:text-text hover:bg-surface focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11">
                     <Plus className="w-4 h-4" aria-hidden="true" />Add variable<ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
                   {addMenu && (

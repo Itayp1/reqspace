@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
 const mocks = vi.hoisted(() => ({
@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   delete: vi.fn(),
   get: vi.fn(),
   put: vi.fn(),
+  addToast: vi.fn(),
 }));
 
 vi.mock('../../api/axios', () => ({
@@ -19,11 +20,19 @@ vi.mock('../../api/axios', () => ({
 }));
 
 vi.mock('../../store/toastStore', () => ({
-  useToastStore: { getState: () => ({ addToast: vi.fn() }) },
+  useToastStore: { getState: () => ({ addToast: mocks.addToast }) },
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
 import { GroupEditModal } from './GroupEditModal';
+import { ConfirmModal } from '../common/ConfirmModal';
+import { ModalOverlay } from '../common/ModalOverlay';
+import { useEscape } from '../../hooks/useEscape';
+import { Menu } from '../common/Menu';
+import { useTreeKeys } from './treeKeys';
+import { Listbox } from '../ui/Listbox';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { useCollectionStore } from '../../store/collectionStore';
 
 describe('ShareLinkModal revoke', () => {
@@ -73,6 +82,25 @@ describe('ShareLinkModal revoke', () => {
     });
     expect(document.body.querySelector('[data-testid="share-link-existing"]')).toBeTruthy();
     expect(mocks.delete).not.toHaveBeenCalled();
+  });
+
+  it('[UX-A10] a link that could not be copied is not shown as copied', async () => {
+    mocks.post.mockResolvedValue({ data: { url: '/share/abc123', shortId: 'abc123' } });
+    const write = vi.fn().mockRejectedValue(new Error('denied'));
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: write } });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => { root.render(<ShareLinkModal collectionId="col-1" collectionName="Shared" initialSection="link" onClose={() => {}} />); });
+    await act(async () => { (document.body.querySelector('[data-testid="share-link-generate-btn"]') as HTMLButtonElement).click(); });
+    const copy = () => document.body.querySelector('[aria-label="Copy link"]') as HTMLButtonElement | null;
+    await act(async () => { copy()!.click(); });
+    expect(mocks.addToast).toHaveBeenCalledWith('error', 'Could not copy. Select the text and copy it yourself.');
+    expect(copy()).not.toBeNull();
+    write.mockResolvedValue(undefined);
+    await act(async () => { copy()!.click(); });
+    expect(document.body.querySelector('[aria-label="Link copied"]')).not.toBeNull();
+    mocks.addToast.mockReset();
   });
 
   it('sends the expiry and code choice and shows the code once', async () => {
@@ -415,6 +443,323 @@ describe('ShareLinkModal revoke', () => {
   });
 });
 
+// UX-A2: kept here (no vitest file covers ConfirmModal; this one already drives its dialogs).
+describe('ConfirmModal Enter key', () => {
+  const press = (props: Partial<React.ComponentProps<typeof ConfirmModal>>) => {
+    const onConfirm = vi.fn();
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    act(() => { r.render(<ConfirmModal title="t" message="m" onConfirm={onConfirm} onCancel={() => {}} {...props} />); });
+    act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    act(() => r.unmount());
+    div.remove();
+    return onConfirm;
+  };
+
+  it('a destructive dialog leaves Enter to the focused button (Cancel)', () => {
+    expect(press({})).not.toHaveBeenCalled();
+  });
+  it('a non-destructive dialog still confirms on Enter', () => {
+    expect(press({ tone: 'primary' })).toHaveBeenCalled();
+  });
+  it('[UX-M1] requireText keeps the confirm button off until the text is typed', () => {
+    const onConfirm = vi.fn();
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    act(() => { r.render(<ConfirmModal title="t" message="m" requireText="Acme" onConfirm={onConfirm} onCancel={() => {}} />); });
+    const $ = <T extends HTMLElement>(id: string) => document.body.querySelector(`[data-testid="${id}"]`) as T;
+    const type = (v: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call($('confirm-type-input'), v);
+      $('confirm-type-input').dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    type('Acm');
+    expect($<HTMLButtonElement>('confirm-btn').disabled).toBe(true);
+    type('Acme');
+    act(() => { $<HTMLButtonElement>('confirm-btn').click(); });
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    act(() => r.unmount());
+    div.remove();
+  });
+  it('with "Save and close", Enter saves, but not while another button is focused', () => {
+    const save = vi.fn();
+    press({ saveAction: { label: 'Save', onClick: save } });
+    expect(save).toHaveBeenCalledTimes(1);
+    save.mockClear();
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    act(() => { r.render(<ConfirmModal title="t" message="m" saveAction={{ label: 'Save', onClick: save }} onConfirm={() => {}} onCancel={() => {}} />); });
+    const cancel = div.ownerDocument.querySelector<HTMLButtonElement>('[data-testid="confirm-cancel-btn"]')!;
+    act(() => { cancel.focus(); cancel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    expect(save).not.toHaveBeenCalled();
+    act(() => r.unmount());
+    div.remove();
+  });
+});
+
+// UX-A1: the trap lives in ModalOverlay, which every dialog uses.
+describe('dialog focus trap', () => {
+  it('focus moves in, Tab wraps inside the top-most dialog only, and an autofocused field keeps focus', async () => {
+    const page = document.body.appendChild(document.createElement('div'));
+    page.id = 'root';
+    const behind = page.appendChild(document.createElement('button'));
+    const popup = document.body.appendChild(document.createElement('button')); // a portalled list or menu
+    behind.focus();
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    const q = (t: string) => document.body.querySelector(`[data-testid="${t}"]`) as HTMLElement;
+    const tab = (shiftKey = false) => {
+      const e = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+      act(() => { document.activeElement!.dispatchEvent(e); });
+      return e.defaultPrevented;
+    };
+    const two = (second: boolean) => (
+      <>
+        <ModalOverlay><div><button data-testid="a">a</button><button data-testid="b">b</button></div></ModalOverlay>
+        {second && <ModalOverlay><div><button data-testid="c">c</button><input data-testid="d" autoFocus /></div></ModalOverlay>}
+      </>
+    );
+    act(() => { r.render(two(false)); });
+    // UX-F-d: no button takes focus on open, the dialog does (Tab then reaches its first control).
+    expect(document.activeElement).toBe(q('a').parentElement);
+    q('a').focus();
+    expect(tab()).toBe(false); // there is a next button: the browser moves
+    q('b').focus();
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(q('a'));
+    tab(true);
+    expect(document.activeElement).toBe(q('b'));
+    behind.focus();
+    tab();
+    expect(document.activeElement).toBe(q('a'));
+    popup.focus();
+    expect(tab()).toBe(false);
+    act(() => { r.render(two(true)); });
+    expect(document.activeElement).toBe(q('d'));
+    tab(); // only the top dialog acts
+    expect(document.activeElement).toBe(q('c'));
+    act(() => r.unmount());
+    div.remove(); page.remove(); popup.remove();
+  });
+
+  it('a form field gets focus before the Close button above it', () => {
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    act(() => { r.render(<ModalOverlay><div role="dialog"><button>x</button><input data-testid="first-field" /></div></ModalOverlay>); });
+    expect(document.activeElement).toBe(document.body.querySelector('[data-testid="first-field"]'));
+    act(() => r.unmount());
+    div.remove();
+  });
+});
+
+// UX-D7: the actions under a dropdown list are reachable with Tab.
+describe('Listbox footer', () => {
+  it('Tab goes from the list to the footer buttons', () => {
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    act(() => { r.render(<Listbox aria-label="Env" value="" onChange={() => {}} options={[{ value: '', label: 'none' }]} footer={[{ label: 'New', onSelect: () => {}, testId: 'f1' }, { label: 'Edit', onSelect: () => {}, testId: 'f2' }]} />); });
+    const trigger = div.querySelector('button')!;
+    act(() => { trigger.focus(); trigger.click(); });
+    const tab = () => act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })); });
+    tab();
+    expect(document.activeElement!.getAttribute('data-testid')).toBe('f1');
+    tab();
+    expect(document.activeElement!.getAttribute('data-testid')).toBe('f2');
+    tab();
+    expect(document.activeElement).toBe(trigger);
+    expect(document.body.querySelector('[role="listbox"]')).toBeNull();
+    act(() => r.unmount());
+    div.remove();
+  });
+});
+
+// UX-E1: the tree from the keyboard.
+describe('tree keys', () => {
+  it('one Tab stop, arrows move and open or close, Enter opens', () => {
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    const opened = vi.fn();
+    function Tree() {
+      const keys = useTreeKeys();
+      const [open, setOpen] = useState(false);
+      return (
+        <div role="tree" {...keys}>
+          <div role="treeitem" aria-level={1} aria-expanded={open} aria-label="col" tabIndex={-1} onClick={() => setOpen((o) => !o)} />
+          {open && <div role="treeitem" aria-level={2} aria-label="req" tabIndex={-1} onClick={opened} />}
+          <div role="treeitem" aria-level={1} aria-label="other" tabIndex={-1} />
+        </div>
+      );
+    }
+    act(() => { r.render(<Tree />); });
+    const at = () => document.activeElement!.getAttribute('aria-label');
+    const stops = () => [...div.querySelectorAll('[tabindex="0"]')].map((e) => e.getAttribute('aria-label'));
+    const key = (k: string) => act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); });
+    expect(stops()).toEqual(['col']);
+    act(() => { (div.querySelector('[aria-label="col"]') as HTMLElement).focus(); });
+    key('ArrowRight');
+    key('ArrowRight');
+    expect(at()).toBe('req');
+    expect(stops()).toEqual(['req']);
+    expect(document.activeElement!.getAttribute('aria-setsize')).toBe('1');
+    key('Enter');
+    expect(opened).toHaveBeenCalledTimes(1);
+    key('ArrowLeft');
+    expect(at()).toBe('col');
+    key('ArrowLeft');
+    expect(div.querySelector('[aria-label="req"]')).toBeNull();
+    key('End');
+    expect(at()).toBe('other');
+    key('Home');
+    expect(at()).toBe('col');
+    act(() => r.unmount());
+    div.remove();
+  });
+});
+
+// UX-A8: errors and toasts with an action stay longer, and wait while the pointer or focus is on them.
+describe('toast timing and roles', () => {
+  it('5 s plain, 10 s for errors and actions, held on hover, errors in an alert region', async () => {
+    const real = await vi.importActual<typeof import('../../store/toastStore')>('../../store/toastStore');
+    vi.useFakeTimers();
+    const { addToast, holdToast, releaseToast } = real.useToastStore.getState();
+    const shown = () => real.useToastStore.getState().toasts.map((t) => t.message);
+    addToast('success', 'ok');
+    addToast('error', 'bad');
+    addToast('info', 'undo', { label: 'Undo', run: () => {} });
+    addToast('info', 'held');
+    holdToast(real.useToastStore.getState().toasts[3].id);
+    vi.advanceTimersByTime(5000);
+    expect(shown()).toEqual(['bad', 'undo', 'held']);
+    vi.advanceTimersByTime(5000);
+    expect(shown()).toEqual(['held']);
+    releaseToast(real.useToastStore.getState().toasts[0].id);
+    vi.advanceTimersByTime(5000);
+    expect(shown()).toEqual([]);
+    vi.useRealTimers();
+  });
+
+  it('UX-E7: an action is told when its toast goes, and two of them are never merged', async () => {
+    const real = await vi.importActual<typeof import('../../store/toastStore')>('../../store/toastStore');
+    const { addToast, removeToast } = real.useToastStore.getState();
+    const a = vi.fn(), b = vi.fn();
+    addToast('info', 'Deleted', { label: 'Undo', run: () => {}, dismissed: a });
+    addToast('info', 'Deleted', { label: 'Undo', run: () => {}, dismissed: b });
+    const ids = real.useToastStore.getState().toasts.map((t) => t.id);
+    expect(ids).toHaveLength(2);
+    removeToast(ids[1]);
+    expect([a.mock.calls.length, b.mock.calls.length]).toEqual([0, 1]);
+    removeToast(ids[0]);
+    expect(a).toHaveBeenCalledTimes(1);
+  });
+});
+
+// UX-A3: the one menu.
+describe('Menu', () => {
+  it('takes focus, the arrows skip disabled items, Escape gives focus back and leaves the dialog open', () => {
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    const run = vi.fn(), closeDialog = vi.fn(), rowClick = vi.fn();
+    function Host() {
+      useEscape(closeDialog);
+      const [at, setAt] = useState<HTMLElement | null>(null);
+      return (
+        <ModalOverlay><div onClick={rowClick}>
+          <button data-testid="opener" onClick={(e) => { e.stopPropagation(); setAt(e.currentTarget); }}>...</button>
+          {at && <Menu at={at} label="Actions for x" onClose={() => setAt(null)} items={[{ label: 'one', onClick: run }, { label: 'two', onClick: run, disabled: true }, { label: 'three', onClick: run }]} />}
+        </div></ModalOverlay>
+      );
+    }
+    act(() => { r.render(<Host />); });
+    const opener = document.body.querySelector('[data-testid="opener"]') as HTMLButtonElement;
+    const item = () => document.activeElement!.textContent;
+    const key = (k: string) => act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); });
+    act(() => { opener.click(); });
+    expect(item()).toBe('one');
+    key('ArrowDown');
+    expect(item()).toBe('three');
+    key('ArrowDown');
+    expect(item()).toBe('one');
+    key('Escape');
+    expect(document.body.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(closeDialog).not.toHaveBeenCalled();
+    act(() => { opener.click(); });
+    act(() => { (document.activeElement as HTMLElement).click(); });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(rowClick).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(opener);
+    act(() => r.unmount());
+    div.remove();
+  });
+});
+
+// UX-A4: one rule for a click outside, and Escape reaches only the top layer.
+describe('closing a dialog', () => {
+  it('a click outside is ignored after typing, and Escape closes only the confirm on top', async () => {
+    const outside = vi.fn(), below = vi.fn(), cancel = vi.fn();
+    function Below() {
+      useEscape(below);
+      return <ModalOverlay onClick={outside}><div><input data-testid="field" /></div></ModalOverlay>;
+    }
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    act(() => { r.render(<Below />); });
+    const overlay = () => document.body.querySelector('[data-modal-overlay]') as HTMLElement;
+    act(() => { overlay().click(); });
+    expect(outside).toHaveBeenCalledTimes(1);
+    const field = document.body.querySelector('[data-testid="field"]') as HTMLInputElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'x');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => { overlay().click(); });
+    expect(outside).toHaveBeenCalledTimes(1);
+    act(() => { r.render(<><Below /><ConfirmModal title="t" message="m" onConfirm={() => {}} onCancel={cancel} /></>); });
+    act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(below).not.toHaveBeenCalled();
+    act(() => r.unmount());
+    div.remove();
+  });
+});
+
+// UX-A5/A6/A7/A16: the colour tokens keep their contrast in both themes, and the sources use them.
+describe('colour tokens', () => {
+  const src = join(__dirname, '../..');
+  const css = readFileSync(join(src, 'index.css'), 'utf8');
+  const tokens = (selector: string) => {
+    const from = css.indexOf(selector);
+    return Object.fromEntries([...css.slice(from, css.indexOf('\n}', from)).matchAll(/--color-([a-z-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2]]));
+  };
+  const light = tokens('@theme static {'), dark = { ...light, ...tokens('\nhtml.dark,') };
+  const hex = (t: Record<string, string>, v: string): string => (v.startsWith('var(') ? hex(t, t[v.slice(12, -1)]) : v);
+  const luminance = (c: string) => [1, 3, 5].reduce((sum, i, n) => {
+    const x = parseInt(c.slice(i, i + 2), 16) / 255;
+    return sum + [0.2126, 0.7152, 0.0722][n] * (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
+  }, 0);
+  const contrast = (a: string, b: string) => { const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+
+  it('focus ring >= 3:1 and text >= 4.5:1 on every ground', () => {
+    for (const t of [light, dark]) {
+      for (const ground of ['background', 'surface', 'surface-raised']) {
+        expect(contrast(hex(t, t.focus), hex(t, t[ground])), `ring on ${ground}`).toBeGreaterThanOrEqual(3);
+        expect(contrast(hex(t, t === light ? t['primary-strong'] : t.primary), hex(t, t[ground])), `orange text on ${ground}`).toBeGreaterThanOrEqual(4.5);
+      }
+      expect(contrast('#ffffff', t['danger-strong']), 'white on the danger button').toBeGreaterThanOrEqual(4.5);
+    }
+    expect(css).toContain('outline: 2px solid var(--color-focus)');
+  });
+
+  it('no component goes around them', () => {
+    const bad = /(ring|outline)-primary|focus(-visible|-within)?:border-primary|bg-danger(?![-/\w])[^'"`]*text-white|text-white[^'"`]*bg-danger(?![-/\w])|bg-danger hover:|hover:bg-surface-hover|bg-black\/50|(?<![-:\w])text-primary(?![-\w])/;
+    const found = (readdirSync(src, { recursive: true }) as string[])
+      .filter((f) => /\.tsx?$/.test(f) && !/\.test\./.test(f))
+      .flatMap((f) => readFileSync(join(src, f), 'utf8').split('\n').map((l, i) => [`${f}:${i + 1}`, l]))
+      .filter(([, l]) => bad.test(l)).map(([at]) => at);
+    expect(found).toEqual([]);
+    expect(readFileSync(join(src, 'components/common/monacoEditorImpl.ts'), 'utf8')).not.toMatch(/'#(121417|1e2227|2d333b)'/);
+  });
+});
+
 // R6-SETTINGS-KEEP-OVERWRITE: no existing vitest file covers GroupEditModal; this is the closest collection component test file.
 describe('GroupEditModal newer version', () => {
   let container: HTMLDivElement;
@@ -443,7 +788,7 @@ describe('GroupEditModal newer version', () => {
     if (root) act(() => { root.unmount(); });
     container?.remove();
     document.body.innerHTML = '';
-    mocks.get.mockReset(); mocks.put.mockReset();
+    mocks.get.mockReset(); mocks.put.mockReset(); mocks.addToast.mockReset();
   });
 
   it('a clean dialog follows the newer version: fields updated, no banner, a notice', async () => {
@@ -476,6 +821,23 @@ describe('GroupEditModal newer version', () => {
     await act(async () => { $('group-edit-save-btn').click(); });
     expect(mocks.put).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('[UX-A9] a 403 gets no second toast: the api interceptor already said it', async () => {
+    await mount();
+    await typeDesc('Mine');
+    mocks.put.mockRejectedValueOnce({ response: { status: 403, data: { message: 'Requires editor role' } } });
+    await act(async () => { $('group-edit-save-btn').click(); });
+    expect(mocks.addToast).not.toHaveBeenCalled();
+  });
+
+  it('[UX-J1] a Save that fails says so and keeps the dialog open', async () => {
+    const onClose = await mount();
+    await typeDesc('Mine');
+    mocks.put.mockRejectedValueOnce({ response: { status: 500, data: {} } });
+    await act(async () => { $('group-edit-save-btn').click(); });
+    expect(mocks.addToast).toHaveBeenCalledWith('error', 'The settings could not be saved. Try again.', undefined, 'Not saved');
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('a newer version that changed only other fields is merged and the edits are kept', async () => {

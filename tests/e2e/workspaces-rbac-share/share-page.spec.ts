@@ -1259,3 +1259,16 @@ test('[COLLECTION-ACCESS] a public link works, and Share > People offers no rest
   const shortId = String(link.url).split('/').pop();
   expect((await page.request.get(`/api/share/${shortId}`)).ok()).toBeTruthy();
 });
+
+test('[UX-A10] a link that could not be copied is not shown as copied', async ({ page }) => {
+  await registerUser(page, 'a10copy');
+  await createCollectionUi(page, 'Copy Col');
+  await openNodeMenu(page, 'Copy Col');
+  await page.getByTestId('action-menu-share').click();
+  await page.getByTestId('share-tab-link').click();
+  await page.getByTestId('share-link-generate-btn').click();
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new Error('denied')) } }));
+  await page.getByRole('button', { name: 'Copy link' }).click();
+  await expectToast(page, 'error', 'Could not copy. Select the text and copy it yourself.');
+  await expect(page.getByRole('button', { name: 'Link copied' })).toHaveCount(0);
+});

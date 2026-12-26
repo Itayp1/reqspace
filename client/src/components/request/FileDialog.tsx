@@ -1,3 +1,4 @@
+import { useEscape } from '../../hooks/useEscape';
 import { useEffect, useMemo, useState } from 'react';
 import { create } from 'zustand';
 import { File as FileIcon, Globe, Info, Layers } from 'lucide-react';
@@ -48,7 +49,7 @@ export function keepTemp(key: string, after?: () => void) {
 const btn = 'px-4 py-2 text-sm rounded-lg text-text hover:bg-hover border border-border transition-colors max-md:min-h-11 disabled:opacity-50';
 const primary = 'px-4 py-2 text-sm rounded-lg bg-primary-strong text-white hover:bg-primary-strong-hover font-medium transition-colors max-md:min-h-11 disabled:opacity-50';
 const card = 'flex items-start gap-2 rounded border border-border p-2 text-sm has-[:checked]:border-primary has-[:checked]:bg-primary/5 has-[:disabled]:opacity-60';
-const field = 'w-full rounded border border-border bg-background px-2 py-1.5 text-sm font-mono focus:border-primary focus-visible:outline-none';
+const field = 'w-full rounded border border-border bg-background px-2 py-1.5 text-sm font-mono focus:border-focus focus-visible:outline-none';
 
 export function FileDialogHost() {
   const open = useFileDialog((s) => s.open);
@@ -86,11 +87,7 @@ function FileDialog({ file, fileName, opts }: Open) {
   const [another, setAnother] = useState(!!opts.anotherName);
   const [replace, setReplace] = useState(false);
   useEffect(() => { if (!big) void sha256Hex(file).then(setSha, () => {}); }, [file, big]);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, []);
+  useEscape(close);
   const toast = useToastStore.getState().addToast;
   const dup = !another && sha ? all.find((x) => x.file.sha256 === sha) : undefined;
   const title = opts.title ?? `Use ${fileName}`;

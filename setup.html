@@ -79,9 +79,17 @@ input[aria-invalid=true]{border-color:var(--err-text)}
   <section class="blk main" id="blk-hosted" data-testid="block-hosted" hidden>
     <div class="error-box show" role="alert" data-testid="hosted-error" style="margin-bottom:12px">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/></svg>
-      <span>Can't reach reqSpace online. Check your internet connection and try again, or continue offline.</span>
+      <span id="hosted-text">Can't reach reqSpace online. Check your internet connection and try again, or continue offline.</span>
     </div>
     <button type="button" class="btn pri full" id="retry-btn" data-testid="hosted-retry">Try again</button>
+    <button type="button" class="btn ghost full" id="down-online" data-testid="down-online" style="margin-top:6px" hidden>Use reqSpace online</button>
+  </section>
+
+  <!-- Shown when nothing is wrong with the server: the way back online. -->
+  <section class="blk main" id="blk-online" aria-labelledby="blk-online-h" data-testid="block-online" hidden>
+    <div class="blk-h" id="blk-online-h">Sign in to your account</div>
+    <p class="p">Your work is saved in your account, on all your devices, and you can share it with your team.</p>
+    <button type="button" class="btn pri full" id="use-online" data-testid="use-online">Use reqSpace online</button>
   </section>
 
   <div class="sec" data-testid="login-other-heading">Other ways to use reqSpace</div>
@@ -93,7 +101,7 @@ input[aria-invalid=true]{border-color:var(--err-text)}
     <div class="conf" id="offline-confirm" data-testid="offline-confirm" hidden>
       Your work will be saved in
       <div class="path"><code id="db-dir" data-testid="offline-folder"></code><button type="button" class="btn sm" id="browse-btn" data-testid="offline-change-folder">Change folder…</button></div>
-      <span class="muted">You can switch to an account later from the File menu.</span>
+      <span class="muted">You can switch to an account later in Settings, under About.</span>
       <div class="acts"><button type="button" class="btn" id="offline-cancel" data-testid="offline-cancel">Cancel</button><button type="button" class="btn pri" id="offline-start" data-testid="offline-start">Start offline</button></div>
     </div>
   </section>
@@ -116,6 +124,7 @@ input[aria-invalid=true]{border-color:var(--err-text)}
         <button type="button" class="btn" id="connect-btn" data-testid="self-connect">Connect</button>
       </div>
       <p class="help" id="url-help">You can leave out https://. You sign in on the next step.</p>
+      <button type="button" class="btn sm" id="self-cancel" data-testid="self-cancel" style="margin-top:8px" hidden>Cancel</button>
     </div>
   </section>
 </main>
@@ -126,21 +135,31 @@ const $=id=>document.getElementById(id);
 const q=new URLSearchParams(location.search);
 const pick=q.get('pick'), selfUrl=q.get('self');
 const spin=t=>'<span class="spinner" aria-hidden="true"></span>'+t;
-// The hosted server could not be reached: say so and offer Try again. (A switch from the File menu has nothing to retry.)
-if(q.get('down')==='1')$('blk-hosted').hidden=false;
+// The server (reqSpace online, or the saved one in `url`) could not be reached: say so and offer Try again.
+// A switch from the File menu has nothing to retry.
+const downUrl=q.get('url');
+const downText=again=>(again?"Still can't reach ":"Can't reach ")+(q.get('host')||'reqSpace online')+". Check your internet connection and try again, or continue offline.";
+if(q.get('down')==='1'){$('blk-hosted').hidden=false;$('hosted-text').textContent=downText(false)}
+else $('blk-online').hidden=false;
+$('use-online').addEventListener('click',async()=>{
+  const btn=$('use-online');btn.innerHTML=spin('Connecting…');btn.disabled=true;
+  api.choose({mode:'remote',url:await api.hostedUrl()});
+});
+if(q.get('other')==='1')$('down-online').hidden=false;
+$('down-online').addEventListener('click',async()=>api.choose({mode:'remote',url:await api.hostedUrl()}));
 $('db-dir').textContent=q.get('dir')||'';$('db-dir').title=q.get('dir')||'';
 api.defaultDbDir().then(d=>{if(!q.get('dir')){$('db-dir').textContent=d;$('db-dir').title=d}});
 
-// Try again: ask the hosted server, then open its login page (the window may navigate to the hosted origin).
+// Try again: ask the server, then open it (the window may navigate to its origin).
 $('retry-btn').addEventListener('click',async()=>{
   const btn=$('retry-btn');btn.innerHTML=spin('Trying…');btn.disabled=true;
-  const [res,url]=await Promise.all([api.checkServer('hosted'),api.hostedUrl()]);
-  if(res.error){btn.textContent='Try again';btn.disabled=false;return}
-  location.href=url.replace(/\/+$/,'')+'/login';
+  const res=await api.checkServer(downUrl?'self':'hosted',downUrl);
+  if(res.error){btn.textContent='Try again';btn.disabled=false;$('hosted-text').textContent=downText(true);return}
+  location.href=downUrl||res.url.replace(/\/+$/,'')+'/login';
 });
 
 // Offline: a short confirm with the database folder, then start. A switch to offline opens it at once.
-const openOffline=on=>{$('offline-confirm').hidden=!on;$('offline-open').hidden=on};
+const openOffline=on=>{$('offline-confirm').hidden=!on;$('offline-open').hidden=on;$(on?'offline-start':'offline-open').focus()};
 $('offline-open').addEventListener('click',()=>openOffline(true));
 $('offline-cancel').addEventListener('click',()=>openOffline(false));
 $('browse-btn').addEventListener('click',async()=>{const d=await api.pickDbFolder();if(d){$('db-dir').textContent=d;$('db-dir').title=d}});
@@ -168,7 +187,9 @@ if(pick==='self'&&selfUrl){
   let host=selfUrl;try{host=new URL(selfUrl).host}catch{}
   $('self-host').textContent=host;$('server-url').value=selfUrl;
   $('self-connected-box').hidden=false;$('self-form').hidden=true;
-  $('self-change').addEventListener('click',()=>{$('self-connected-box').hidden=true;$('self-form').hidden=false;$('server-url').focus()});
+  const change=on=>{$('self-connected-box').hidden=on;$('self-form').hidden=!on;$('self-cancel').hidden=!on;hideError();$(on?'server-url':'self-change').focus()};
+  $('self-change').addEventListener('click',()=>change(true));
+  $('self-cancel').addEventListener('click',()=>change(false));
   $('self-online').addEventListener('click',async()=>api.choose({mode:'remote',url:await api.hostedUrl()}));
 }
 </script>

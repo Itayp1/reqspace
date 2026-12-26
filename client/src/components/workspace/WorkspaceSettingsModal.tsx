@@ -1,3 +1,5 @@
+import { useEscape } from '../../hooks/useEscape';
+import { toastError } from '../../utils/apiError';
 import { LockPanel } from '../common/GuestLock';
 import { DialogPanel } from '../ui/Dialog';
 import { Button } from '../ui/Button';
@@ -57,7 +59,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
   const [showDuplicate, setShowDuplicate] = useState(false);
   // Collection access: "Make <name> a limited member?" before a member loses the collections open to everyone.
   const [limitedAsk, setLimitedAsk] = useState<any | null>(null);
-  const [confirmConfig, setConfirmConfig] = useState<{isOpen: boolean; title: string; message: string; confirmLabel?: string; onConfirm: () => void}>({isOpen: false, title: '', message: '', onConfirm: () => {}});
+  const [confirmConfig, setConfirmConfig] = useState<{isOpen: boolean; title: string; message: string; confirmLabel?: string; requireText?: string; onConfirm: () => void}>({isOpen: false, title: '', message: '', onConfirm: () => {}});
 
   useEffect(() => {
     if (activeWorkspace) {
@@ -73,7 +75,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
         setMembers(res.data.members || []);
         setInvites(res.data.invites || []);
         setActivityLogs(actRes.data || []);
-      }).catch(err => console.error(err))
+      }).catch(err => toastError('Could not load the workspace', err))
         .finally(() => setLoading(false));
     }
   }, [activeWorkspace]);
@@ -228,13 +230,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
   const ownerCount = members.filter(m => m.role === 'owner').length;
   useSaveShortcut(() => { if (isOwner && activeTab === 'general' && !loading && !confirmConfig.isOpen && !showDuplicate) handleUpdate(); });
 
-  // The confirm dialog (rendered inside this one) owns Escape while it is open.
-  useEffect(() => {
-    if (confirmConfig.isOpen || showDuplicate) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose, confirmConfig.isOpen, showDuplicate]);
+  useEscape(onClose);
 
   if (user?.isGuest) {
     // A guest has the one local workspace: nothing to rename, share or invite.
@@ -243,7 +239,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
         <DialogPanel role="dialog" aria-modal="true" aria-labelledby="ws-settings-title" className="max-w-[600px] max-h-[min(640px,100%)]">
           <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
             <h2 id="ws-settings-title" className="text-lg font-bold">Workspace settings</h2>
-            <button data-testid="close-workspace-modal" onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
+            <button data-testid="close-workspace-modal" onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-focus"><X className="w-5 h-5" aria-hidden="true" /></button>
           </div>
           <div className="p-4 space-y-4">
             <div>
@@ -263,7 +259,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
       <DialogPanel role="dialog" aria-modal="true" aria-labelledby="ws-settings-title" className="max-w-[600px] min-h-[360px] max-h-[min(640px,100%)]">
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
           <h2 id="ws-settings-title" className="text-lg font-bold">Workspace settings</h2>
-          <button data-testid="close-workspace-modal" onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
+          <button data-testid="close-workspace-modal" onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-focus"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
 
         <Tabs ariaLabel="Workspace settings sections" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} className="shrink-0"
@@ -295,7 +291,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                   type="text" 
                   value={name} 
                   onChange={e => { edited.current.name = true; setName(e.target.value); }} 
-                  className="w-full p-2 text-sm border border-border rounded bg-surface disabled:opacity-60 focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none"
+                  className="w-full p-2 text-sm border border-border rounded bg-surface disabled:opacity-60 focus:border-focus focus-visible:ring-2 focus-visible:ring-focus outline-none"
                   disabled={!isOwner}
                 />
               </div>
@@ -305,7 +301,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                   id="ws-desc"
                   value={description} 
                   onChange={e => { edited.current.description = true; setDescription(e.target.value); }}
-                  className="w-full p-2 text-sm border border-border rounded bg-surface h-24 resize-none disabled:opacity-60 focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none"
+                  className="w-full p-2 text-sm border border-border rounded bg-surface h-24 resize-none disabled:opacity-60 focus:border-focus focus-visible:ring-2 focus-visible:ring-focus outline-none"
                   disabled={!isOwner}
                 />
               </div>
@@ -340,13 +336,15 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                     onClick={() => setConfirmConfig({
                       isOpen: true,
                       title: 'Delete Workspace',
-                      message: 'Are you sure you want to delete this workspace? This action cannot be undone and will delete all collections, requests, and environments within it.',
+                      message: `Delete “${activeWorkspace?.name}”? All its collections, requests and environments are deleted for ${members.length > 1 ? `all ${members.length} members` : 'its members'}. This cannot be undone.`,
+                      confirmLabel: 'Delete workspace',
+                      requireText: activeWorkspace?.name ?? '',
                       onConfirm: () => {
                         setConfirmConfig(prev => ({ ...prev, isOpen: false }));
                         handleDeleteWorkspace();
                       }
                     })}
-                    className="bg-danger text-white px-4 py-2 rounded hover:opacity-90 transition ml-auto"
+                    className="bg-danger-strong text-white px-4 py-2 rounded hover:bg-danger-strong-hover transition ml-auto"
                   >
                     Delete Workspace
                   </button>}
@@ -430,7 +428,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                         <span className="px-1.5 text-sm text-text-muted capitalize" data-testid="member-role-text">{m.role}</span>
                       )}
                       {isOwner && (m.role !== 'owner' || ownerCount > 1) && (
-                        <button data-testid="member-remove-btn" aria-label={`Remove ${m.userId?.name || 'member'}`} title="Remove member" onClick={() => handleRemove(m)} className="text-text-muted hover:text-danger p-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-primary">
+                        <button data-testid="member-remove-btn" aria-label={`Remove ${m.userId?.name || 'member'}`} title="Remove member" onClick={() => handleRemove(m)} className="text-text-muted hover:text-danger p-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-focus">
                           <Trash2 className="w-4 h-4" aria-hidden="true" />
                         </button>
                       )}
@@ -446,7 +444,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                     <div className="flex items-center gap-2 shrink-0">
                       <Badge tone="warning" title="Gets access the next time they open reqSpace.">Pending</Badge>
                       {isOwner && (
-                        <button data-testid="invite-cancel-btn" aria-label={`Revoke invite for ${i.email}`} onClick={() => revokeInvite(i.email)} className="text-sm text-text-muted hover:text-danger px-2 py-1 rounded-md focus-visible:ring-2 focus-visible:ring-primary">Revoke</button>
+                        <button data-testid="invite-cancel-btn" aria-label={`Revoke invite for ${i.email}`} onClick={() => revokeInvite(i.email)} className="text-sm text-text-muted hover:text-danger px-2 py-1 rounded-md focus-visible:ring-2 focus-visible:ring-focus">Revoke</button>
                       )}
                     </div>
                   </li>
@@ -465,7 +463,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                       executeRemoveMember(user.id);
                     }
                   })}
-                  className="mt-4 bg-danger text-white text-sm px-4 py-2 rounded hover:opacity-90 transition"
+                  className="mt-4 bg-danger-strong text-white text-sm px-4 py-2 rounded hover:bg-danger-strong-hover transition"
                 >
                   Leave Workspace
                 </button>
@@ -541,6 +539,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
           title={confirmConfig.title}
           confirmLabel={confirmConfig.confirmLabel}
           message={confirmConfig.message}
+          requireText={confirmConfig.requireText}
           onConfirm={confirmConfig.onConfirm}
           onCancel={() => setConfirmConfig(prev => ({ ...prev, isOpen: false }))}
         />

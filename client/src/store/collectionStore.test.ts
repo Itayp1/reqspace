@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { apiGet, apiPost, apiDelete, toArray, bulkPut } = vi.hoisted(() => ({
+const { apiGet, apiPost, apiPut, apiDelete, toArray, bulkPut } = vi.hoisted(() => ({
+  apiPut: vi.fn(),
   apiGet: vi.fn(),
   apiDelete: vi.fn(() => Promise.resolve({})),
   apiPost: vi.fn(),
@@ -8,7 +9,7 @@ const { apiGet, apiPost, apiDelete, toArray, bulkPut } = vi.hoisted(() => ({
   bulkPut: vi.fn(),
 }));
 
-vi.mock('../api/axios', () => ({ default: { get: apiGet, post: apiPost, delete: apiDelete } }));
+vi.mock('../api/axios', () => ({ default: { get: apiGet, post: apiPost, put: apiPut, delete: apiDelete } }));
 
 const table = (rows: () => unknown) => ({
   where: () => ({
@@ -422,5 +423,21 @@ describe('FOLDER-REQUEST-FOR-GOOD: a folder or request delete says it is deleted
     expect(forGoodDeleteTail(0)).toBe('? It is deleted for good: it does not go to the recycle bin.');
     expect(forGoodDeleteTail(1)).toBe(' with 1 request? It is deleted for good: it does not go to the recycle bin.');
     expect(forGoodDeleteTail(3)).toBe(' with 3 requests? It is deleted for good: it does not go to the recycle bin.');
+  });
+});
+
+describe('UX-F-e: a move the server refused is taken back', () => {
+  it('request move, folder move and reorder leave the tree as it was', async () => {
+    const r = { _id: 'r1', collectionId: 'c1', folderId: null, order: 0 };
+    const r2 = { _id: 'r2', collectionId: 'c1', folderId: null, order: 1 };
+    const f = { _id: 'f1', collectionId: 'c1', parentFolderId: null, order: 0 };
+    useCollectionStore.setState({ requestsByFolder: { c1: [r, r2], c2: [] } as never, foldersByCollection: { c1: [f], c2: [] } as never });
+    const before = { r: useCollectionStore.getState().requestsByFolder, f: useCollectionStore.getState().foldersByCollection };
+    apiPut.mockRejectedValue(new Error('403'));
+    await expect(useCollectionStore.getState().moveRequest('r1', 'c2', null)).rejects.toThrow('403');
+    await expect(useCollectionStore.getState().moveFolder('f1', 'c2', null)).rejects.toThrow('403');
+    await expect(useCollectionStore.getState().reorderItems('request', [{ id: 'r2', order: 0 }, { id: 'r1', order: 1 }])).rejects.toThrow('403');
+    expect(useCollectionStore.getState().requestsByFolder).toEqual(before.r);
+    expect(useCollectionStore.getState().foldersByCollection).toEqual(before.f);
   });
 });

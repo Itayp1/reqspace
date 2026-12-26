@@ -2402,7 +2402,7 @@ ${body}
     test('UI: UX P3 the collection WSDL tab says what is stored (N operations · N files); its footer only closes', async ({ page }) => {
       await seedUi(page, 'wsdl_refresh_tab');
       await page.getByTestId('node-RefreshSvc').click({ button: 'right' });
-      await page.getByRole('menuitem', { name: 'Edit Settings' }).click();
+      await page.getByRole('menuitem', { name: 'Settings…' }).click();
       await page.getByTestId('group-edit-wsdl-tab').click();
       const card = page.getByTestId('collection-wsdl-sources').getByTestId('wsdl-source-card');
       await expect(card.getByTestId('wsdl-source-counts')).toHaveText('3 operations · 1 file');
@@ -2444,7 +2444,7 @@ ${body}
     test('UI: paste a WSDL from the WSDL tab of the collection; errors change nothing, the same WSDL is up to date; the Body link refreshes too @electron', async ({ page }) => {
       const ids = await seedUi(page, 'wsdl_refresh_paste');
       await page.getByTestId('node-RefreshSvc').click({ button: 'right' });
-      await page.getByRole('menuitem', { name: 'Edit Settings' }).click();
+      await page.getByRole('menuitem', { name: 'Settings…' }).click();
       await page.getByTestId('group-edit-wsdl-tab').click();
       const card = page.getByTestId('collection-wsdl-sources').getByTestId('wsdl-source-card');
       await expect(card).toHaveCount(1);

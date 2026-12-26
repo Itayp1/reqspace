@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEscape } from '../../hooks/useEscape';
+import { useState } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { useNavigate } from 'react-router-dom';
 
@@ -15,11 +16,7 @@ export function JoinWithLinkModal({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState('');
   const navigate = useNavigate();
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEscape(onClose);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -42,12 +39,12 @@ export function JoinWithLinkModal({ onClose }: { onClose: () => void }) {
           value={value} onChange={e => { setValue(e.target.value); setError(''); }}
           placeholder="https://…/invite/abc123…"
           aria-invalid={error ? true : undefined} aria-describedby={error ? 'join-link-error' : undefined}
-          className="w-full p-2 border border-border rounded bg-surface text-text font-mono text-sm focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none"
+          className="w-full p-2 border border-border rounded bg-surface text-text font-mono text-sm focus:border-focus focus-visible:ring-2 focus-visible:ring-focus outline-none"
         />
         {error && <p id="join-link-error" data-testid="join-link-error" role="alert" className="text-xs text-delete mt-1">{error}</p>}
         <div className="flex justify-end gap-2 mt-4 text-sm">
-          <button type="button" data-testid="join-link-cancel-btn" onClick={onClose} className="border border-border px-4 py-2 rounded hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary">Cancel</button>
-          <button type="submit" data-testid="join-link-submit-btn" className="bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">Continue</button>
+          <button type="button" data-testid="join-link-cancel-btn" onClick={onClose} className="border border-border px-4 py-2 rounded hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">Cancel</button>
+          <button type="submit" data-testid="join-link-submit-btn" className="bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2">Continue</button>
         </div>
       </form>
     </ModalOverlay>

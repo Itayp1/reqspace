@@ -279,7 +279,7 @@ export function RequestEditor() {
                       data-testid={`path-variable-${v.key}`}
                       value={v.value}
                       onChange={(e) => updateActiveRequest({ settings: { ...activeRequest.settings, pathVariables: activeRequest.settings!.pathVariables!.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)) } })}
-                      className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary"
+                      className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-focus"
                     />
                   </label>
                 ))}
@@ -370,7 +370,7 @@ export function RequestEditor() {
                   aria-label={label}
                   value={typeof value === 'boolean' ? String(value) : 'default'}
                   onChange={(e) => (e.target.value === 'default' ? clear(key) : set({ [key]: e.target.value === 'true' }))}
-                  className="border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary"
+                  className="border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-focus"
                 >
                   <option value="default">Use global setting ({global ? 'on' : 'off'})</option>
                   <option value="true">On</option>

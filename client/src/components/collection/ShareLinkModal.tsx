@@ -1,3 +1,4 @@
+import { copyText } from '../../utils/clipboard';
 import { useEscape } from '../../hooks/useEscape';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
@@ -31,7 +32,7 @@ const ADDRESS_RE = /^https?:\/\/[^\s/?#]+\S*$/i;
 const EXPIRY = [{ days: 1, label: '1 day' }, { days: 7, label: '1 week' }, { days: 30, label: '1 month' }];
 export const SECRET_NAME_RE = /key|token|secret|pass|pwd|auth|bearer|cookie|credential/i;
 const PROD_RE = /prod|live/i;
-const field = 'w-full p-2 pointer-coarse:min-h-11 border border-border rounded bg-background text-text text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary/40';
+const field = 'w-full p-2 pointer-coarse:min-h-11 border border-border rounded bg-background text-text text-sm outline-none focus-visible:ring-2 focus-visible:ring-focus';
 
 function endDate(days: number) { return new Date(Date.now() + days * 86_400_000).toLocaleDateString(undefined, { dateStyle: 'medium' }); }
 
@@ -139,7 +140,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
     : `Shares ${withValue} value${withValue === 1 ? '' : 's'} · Recipient fills in ${fillIn}${notShared ? ` (${notShared} not shared)` : ''}`;
   const lockedCount = links.filter(l => l.locked).length;
   // Every public link you made, in all workspaces, lives in Settings.
-  const seeAll = <button type="button" data-testid="share-see-all-links" onClick={() => { onClose(); window.dispatchEvent(new CustomEvent('open-settings', { detail: { tab: 'shared' } })); }} className="underline text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-primary/40 rounded">See all your public links</button>;
+  const seeAll = <button type="button" data-testid="share-see-all-links" onClick={() => { onClose(); window.dispatchEvent(new CustomEvent('open-settings', { detail: { tab: 'shared' } })); }} className="underline text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-focus rounded">See all your public links</button>;
   const prod = mode === 'environment' && env && PROD_RE.test(env.name || '');
 
   // ── Servers ──
@@ -224,8 +225,8 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
     }
   };
 
-  const copy = (what: 'link' | 'code', text: string) => {
-    navigator.clipboard.writeText(text);
+  const copy = async (what: 'link' | 'code', text: string) => {
+    if (!(await copyText(text))) return;
     setCopied(what);
     setTimeout(() => setCopied(''), 2000);
   };
@@ -241,7 +242,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
       <div role="dialog" data-testid="share-dialog" aria-modal="true" aria-label={`Share ${collectionName}`} className="bg-background text-text border border-border rounded-lg shadow-2xl w-[560px] max-w-[95vw] max-h-[92dvh] flex flex-col overflow-hidden max-sm:w-full max-sm:max-w-none max-sm:h-dvh max-sm:max-h-none max-sm:rounded-none">
         <div className="flex items-center justify-between gap-3 p-4 sm:px-6 pb-2">
           <h2 className="text-base font-semibold truncate min-w-0" title={collectionName}>Share “{collectionName}”</h2>
-          <button aria-label="Close" onClick={onClose} className="p-1 pointer-coarse:p-3 hover:bg-surface rounded text-text-muted hover:text-text outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+          <button aria-label="Close" onClick={onClose} className="p-1 pointer-coarse:p-3 hover:bg-surface rounded text-text-muted hover:text-text outline-none focus-visible:ring-2 focus-visible:ring-focus">
             <X size={18} aria-hidden="true" />
           </button>
         </div>
@@ -350,7 +351,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
                   {mode === 'environment' && envId && rows.length === 0 && <p className="text-xs text-text-muted">This environment has no variables.</p>}
                   <div className="flex gap-2">
                     <input aria-label="Add a variable the recipient fills in" data-testid="share-var-new" value={newKey} onChange={e => setNewKey(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addRow(); } }} placeholder="Add a variable name" className={field + ' font-mono'} />
-                    <button type="button" onClick={addRow} aria-label="Add variable" className="px-3 border border-border rounded hover:bg-surface pointer-coarse:min-h-11 pointer-coarse:min-w-11 focus-visible:ring-2 focus-visible:ring-primary/40"><Plus size={16} aria-hidden="true" /></button>
+                    <button type="button" onClick={addRow} aria-label="Add variable" className="px-3 border border-border rounded hover:bg-surface pointer-coarse:min-h-11 pointer-coarse:min-w-11 focus-visible:ring-2 focus-visible:ring-focus"><Plus size={16} aria-hidden="true" /></button>
                   </div>
                 </div>
               )}
@@ -384,14 +385,14 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
                       <div className="flex flex-wrap items-center gap-3 text-sm">
                         <label className="flex items-center gap-1.5 pointer-coarse:min-h-11"><input type="radio" name="dlg-server-default" data-testid={`dlg-server-default-${i}`} checked={defIdx === i} onChange={() => setDefIdx(i)} className="accent-primary" /> Default</label>
                         <label className="flex items-center gap-1.5 pointer-coarse:min-h-11" title="Visitors are asked before a request that can change data is sent here."><input type="checkbox" data-testid={`dlg-server-live-${i}`} checked={s.live} onChange={ev => editServer(i, { live: ev.target.checked })} className="accent-primary" /> Live: ask before changing data</label>
-                        <button type="button" data-testid={`dlg-server-remove-${i}`} onClick={() => removeServer(i)} aria-label={`Remove ${s.name.trim() || 'server'}`} title="Remove server" className="ml-auto p-1 pointer-coarse:p-3 rounded text-text-muted hover:text-text hover:bg-surface focus-visible:ring-2 focus-visible:ring-primary/40"><X size={16} aria-hidden="true" /></button>
+                        <button type="button" data-testid={`dlg-server-remove-${i}`} onClick={() => removeServer(i)} aria-label={`Remove ${s.name.trim() || 'server'}`} title="Remove server" className="ml-auto p-1 pointer-coarse:p-3 rounded text-text-muted hover:text-text hover:bg-surface focus-visible:ring-2 focus-visible:ring-focus"><X size={16} aria-hidden="true" /></button>
                       </div>
                     </div>
                   );
                 })}
               </div>
               {servers.length < 3
-                ? <button type="button" data-testid="dlg-server-add" onClick={() => setServers(list => [...list, { name: '', address: '', envId: '', live: false }])} className="mt-2 inline-flex items-center gap-1 px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded text-sm hover:bg-surface focus-visible:ring-2 focus-visible:ring-primary/40"><Plus size={14} aria-hidden="true" /> Add a server</button>
+                ? <button type="button" data-testid="dlg-server-add" onClick={() => setServers(list => [...list, { name: '', address: '', envId: '', live: false }])} className="mt-2 inline-flex items-center gap-1 px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded text-sm hover:bg-surface focus-visible:ring-2 focus-visible:ring-focus"><Plus size={14} aria-hidden="true" /> Add a server</button>
                 : <p data-testid="dlg-server-max" className="text-xs text-text-muted mt-2">Up to 3 servers.</p>}
               {servers.length === 1 && <p className="text-xs text-text-muted mt-1">With one server, the page shows its address and no choice.</p>}
               {servers.length > 0 && <p data-testid="dlg-server-coverage" className="text-xs text-text-muted mt-2">Each server sets <span className="font-mono">{`{{${hostVar}}}`}</span>. It changes {coverage.uses} of {coverage.total} requests.</p>}
@@ -402,7 +403,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
                     {coverage.hard.map(({ req, match }) => <li key={req._id}><span dir="auto">{req.name}</span> · <span className="font-mono break-all">{req.url}</span>{match && <span className="text-text-muted"> (same address as {match.name})</span>}</li>)}
                   </ul>
                   {fixable.length > 0 && (canEditRequests
-                    ? <p className="flex flex-wrap items-center gap-2"><button type="button" data-testid="dlg-server-fix" disabled={fixing} onClick={fixRequests} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-surface disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40">Use {`{{${hostVar}}}`} in {fixable.length} {plural(fixable.length, 'request', 'requests')}</button><span className="text-text-muted">Changes the saved {plural(fixable.length, 'request', 'requests')} in this collection.</span></p>
+                    ? <p className="flex flex-wrap items-center gap-2"><button type="button" data-testid="dlg-server-fix" disabled={fixing} onClick={fixRequests} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-surface disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-focus">Use {`{{${hostVar}}}`} in {fixable.length} {plural(fixable.length, 'request', 'requests')}</button><span className="text-text-muted">Changes the saved {plural(fixable.length, 'request', 'requests')} in this collection.</span></p>
                     : <p data-testid="dlg-server-fix-viewer" className="text-text-muted">Only editors can change requests. Ask one to use {`{{${hostVar}}}`} there.</p>)}
                 </div>
               )}
@@ -449,15 +450,16 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
                 aria-label="Share link"
                 onFocus={e => e.currentTarget.select()}
                 value={sharedLink}
-                className="flex-1 min-w-0 p-2 border border-border rounded bg-surface text-text font-mono text-xs break-all resize-none outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="flex-1 min-w-0 p-2 border border-border rounded bg-surface text-text font-mono text-xs break-all resize-none outline-none focus-visible:ring-2 focus-visible:ring-focus"
               />
               <button
                 onClick={() => copy('link', sharedLink)}
                 aria-label={copied === 'link' ? 'Link copied' : 'Copy link'}
                 title={copied === 'link' ? 'Copied' : 'Copy link'}
-                className="bg-background border border-border hover:bg-surface text-text p-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11 rounded flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="bg-background border border-border hover:bg-surface text-text p-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11 rounded flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-focus"
               >
                 {copied === 'link' ? <Check size={18} className="text-success" aria-hidden="true" /> : <Copy size={18} aria-hidden="true" />}
+                <span role="status" className="sr-only">{copied ? 'Copied' : ''}</span>
               </button>
             </div>
             {accessCode ? (
@@ -465,7 +467,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
                 <div className="text-sm font-medium mb-1">Access code</div>
                 <div className="flex items-center gap-2">
                   <span data-testid="share-link-code" className="font-mono text-lg tracking-widest select-all">{accessCode}</span>
-                  <button onClick={() => copy('code', accessCode)} aria-label={copied === 'code' ? 'Code copied' : 'Copy code'} className="p-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11 border border-border rounded hover:bg-surface focus-visible:ring-2 focus-visible:ring-primary/40">
+                  <button onClick={() => copy('code', accessCode)} aria-label={copied === 'code' ? 'Code copied' : 'Copy code'} className="p-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11 border border-border rounded hover:bg-surface focus-visible:ring-2 focus-visible:ring-focus">
                     {copied === 'code' ? <Check size={16} className="text-success" aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
                   </button>
                 </div>
@@ -474,7 +476,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
             ) : <p className="text-xs text-text-muted">No access code: anyone with the link can open it.</p>}
             <p className="text-xs text-text-muted">
               Made a mistake?{' '}
-              <button type="button" data-testid="share-result-active-links" onClick={() => { setSharedLink(''); setAccessCode(null); setTab('active'); loadLinks(); }} className="underline hover:text-text focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Revoke it in Active links.</button>
+              <button type="button" data-testid="share-result-active-links" onClick={() => { setSharedLink(''); setAccessCode(null); setTab('active'); loadLinks(); }} className="underline hover:text-text focus-visible:ring-2 focus-visible:ring-focus rounded">Revoke it in Active links.</button>
             </p>
           </div>
         )}
@@ -482,18 +484,18 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
 
         {!sharedLink && section === 'people' && (
           <div className="border-t border-border p-3 sm:px-6 flex justify-end">
-            <button data-testid="share-done" onClick={onClose} className="bg-primary-strong text-white px-4 py-2 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary/90 outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Done</button>
+            <button data-testid="share-done" onClick={onClose} className="bg-primary-strong text-white px-4 py-2 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary/90 outline-none focus-visible:ring-2 focus-visible:ring-focus">Done</button>
           </div>
         )}
         {!sharedLink && section === 'link' && canLink && tab === 'create' && (
           <div className="border-t border-border p-3 sm:px-6 flex items-center justify-end gap-2">
             {error ? <div role="alert" className="text-danger text-sm mr-auto">{error}</div> : <span className="mr-auto text-sm">{seeAll}</span>}
-            <button onClick={onClose} className="px-4 py-2 pointer-coarse:min-h-11 hover:bg-surface rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Cancel</button>
+            <button onClick={onClose} className="px-4 py-2 pointer-coarse:min-h-11 hover:bg-surface rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-focus">Cancel</button>
             <button
               data-testid="share-link-generate-btn"
               onClick={() => handleShare()}
               disabled={loading || !valid}
-              className="bg-primary-strong text-white px-4 py-2 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary/90 disabled:opacity-50 outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+              className="bg-primary-strong text-white px-4 py-2 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary/90 disabled:opacity-50 outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             >
               {loading ? 'Generating…' : 'Generate link'}
             </button>
@@ -501,12 +503,12 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
         )}
         {!sharedLink && section === 'link' && canLink && tab === 'active' && (
           <div className="border-t border-border p-3 sm:px-6 flex justify-end">
-            <button onClick={onClose} className="px-4 py-2 pointer-coarse:min-h-11 hover:bg-surface rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Close</button>
+            <button onClick={onClose} className="px-4 py-2 pointer-coarse:min-h-11 hover:bg-surface rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-focus">Close</button>
           </div>
         )}
         {sharedLink && (
           <div className="border-t border-border p-3 sm:px-6 flex justify-end">
-            <button onClick={onClose} className="bg-primary-strong text-white px-4 py-2 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary/90 outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background">
+            <button onClick={onClose} className="bg-primary-strong text-white px-4 py-2 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary/90 outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-background">
               Done
             </button>
           </div>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import api from '../api/axios';
+import { AuthShell, authCard } from '../components/common/AuthShell';
 import { useAuthStore } from '../store/authStore';
 import { useToastStore } from '../store/toastStore';
 import { joinedHere } from '../components/common/SocketSync';
@@ -25,8 +26,8 @@ function toError(e: any): Err {
   return { title: 'Could not load the invite', body: 'Check your connection and try again.', retry: true };
 }
 
-const btnPrimary = 'w-full bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2';
-const btnSecondary = 'w-full border border-border px-4 py-2 rounded hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary';
+const btnPrimary = 'w-full bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2';
+const btnSecondary = 'w-full border border-border px-4 py-2 rounded hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus';
 
 export default function InvitePage() {
   const { token = '' } = useParams();
@@ -71,11 +72,8 @@ export default function InvitePage() {
   const state = error ? 'error' : !invite ? 'loading' : invite.alreadyMember ? 'member' : 'ready';
 
   return (
-    <div className="flex h-screen items-center justify-center bg-surface">
-      <div data-testid="invite-page" data-state={state} className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border">
-        <div className="flex flex-col items-center mb-6">
-          <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm" />
-        </div>
+    <AuthShell>
+      <div data-testid="invite-page" data-state={state} className={authCard}>
         {state === 'loading' && (
           <div role="status" className="flex flex-col items-center gap-3 text-text-muted">
             <div className="animate-spin motion-reduce:animate-none rounded-full h-8 w-8 border-t-2 border-b-2 border-primary" />
@@ -110,6 +108,6 @@ export default function InvitePage() {
           </form>
         )}
       </div>
-    </div>
+    </AuthShell>
   );
 }

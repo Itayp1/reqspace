@@ -194,7 +194,7 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
           <button type="button" data-testid="soap-op-close" aria-label="Close" onClick={close} className="p-1 rounded hover:bg-hover"><X size={16} aria-hidden="true" /></button>
         </div>
         <div className="flex gap-2 px-4 py-2 border-b border-border">
-          <div className="flex-1 flex items-center gap-1.5 border border-border rounded px-2 focus-within:border-primary bg-background">
+          <div className="flex-1 flex items-center gap-1.5 border border-border rounded px-2 focus-within:border-focus bg-background">
             <Search size={14} className="text-text-muted" aria-hidden="true" />
             <input ref={searchRef} type="search" data-testid="soap-op-search" aria-label="Search operations" placeholder="Search operations, elements, SOAPAction…"
               value={q} disabled={missing || !!loadError} onChange={(e) => setQ(e.target.value)}
@@ -218,7 +218,7 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
               <b className="text-text">The WSDL is no longer stored with this collection</b>
               Import it again to create SOAP requests from its operations.
               <button type="button" data-testid="soap-op-import-wsdl" onClick={() => { close(); window.dispatchEvent(new CustomEvent('open-import', { detail: { tab: 'wsdl' } })); }}
-                className="mt-2 h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><FileUp size={14} aria-hidden="true" />Import WSDL…</button>
+                className="mt-2 h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"><FileUp size={14} aria-hidden="true" />Import WSDL…</button>
             </div>
           ) : loadError ? (
             <div data-testid="soap-op-error" role="alert" className="flex flex-col items-center text-center gap-1.5 py-10 text-sm text-text-muted">
@@ -226,7 +226,7 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
               <b className="text-text">The operations could not be loaded</b>
               {loadError}
               <button type="button" data-testid="soap-op-retry" onClick={() => setAttempt((n) => n + 1)}
-                className="mt-2 h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><RotateCw size={14} aria-hidden="true" />Retry</button>
+                className="mt-2 h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"><RotateCw size={14} aria-hidden="true" />Retry</button>
             </div>
           ) : !ops ? (
             <div aria-busy="true" aria-label="Loading operations" className="flex flex-col gap-2 p-2">
@@ -248,7 +248,7 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
                   <span id={gid} className="font-semibold">{g.svc} / {g.port.name}</span>
                   <span data-testid="soap-op-version" className={`px-1.5 rounded ${g.port.soapVersion === '1.2' ? 'bg-info-subtle text-info' : 'bg-hover text-text-muted'}`}>SOAP {g.port.soapVersion}</span>
                   <span className="font-mono text-text-muted truncate min-w-0 flex-1" title={g.port.address}>{g.port.address}</span>
-                  <button type="button" className="text-primary hover:underline shrink-0" aria-label={`${allSel ? 'Clear' : 'Select all'} operations of ${g.port.name}`}
+                  <button type="button" className="text-primary-strong dark:text-primary hover:underline shrink-0" aria-label={`${allSel ? 'Clear' : 'Select all'} operations of ${g.port.name}`}
                     onClick={() => { setSel((s) => (allSel ? s.filter((k) => !keys.includes(k)) : [...new Set([...s, ...keys])])); setName(''); }}>
                     {allSel ? 'Clear' : `Select all ${g.ops.length}`}
                   </button>

@@ -4,7 +4,7 @@ import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import { useScriptHostStore } from '../../store/scriptHostStore';
 import { useToastStore } from '../../store/toastStore';
-import { apiErrorMessage } from '../../utils/apiError';
+import { apiErrorMessage, toastError } from '../../utils/apiError';
 import { isPrivateHost, normalizeScriptHost } from '../../utils/scriptHosts';
 
 const SRC = {
@@ -20,7 +20,7 @@ export function ScriptHostsTab({ workspaceId, canManage, canAdd }: { workspaceId
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => { void load(workspaceId).catch(() => {}); }, [workspaceId, load]);
+  useEffect(() => { void load(workspaceId).catch((e) => toastError('Could not load the script hosts', e)); }, [workspaceId, load]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,7 +74,7 @@ export function ScriptHostsTab({ workspaceId, canManage, canAdd }: { workspaceId
                 <div className="text-xs text-text-muted">{h.addedBy?.name ?? 'Unknown'} · {new Date(h.addedAt).toLocaleDateString()}</div>
               </div>
               <Badge tone={tone as any} title={tip} data-testid="script-host-source-badge">{label}</Badge>
-              {canManage && <button data-testid="script-host-remove" aria-label={`Remove ${h.host}`} title={`Remove ${h.host}`} onClick={() => del(h.id, h.host)} className="p-1.5 text-text-muted hover:text-danger rounded focus-visible:ring-2 focus-visible:ring-primary"><Trash2 className="w-4 h-4" aria-hidden="true" /></button>}
+              {canManage && <button data-testid="script-host-remove" aria-label={`Remove ${h.host}`} title={`Remove ${h.host}`} onClick={() => del(h.id, h.host)} className="p-1.5 text-text-muted hover:text-danger rounded focus-visible:ring-2 focus-visible:ring-focus"><Trash2 className="w-4 h-4" aria-hidden="true" /></button>}
             </li>
           );
         })}

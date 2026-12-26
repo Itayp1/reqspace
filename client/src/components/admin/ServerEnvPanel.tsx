@@ -1,3 +1,4 @@
+import { copyText } from '../../utils/clipboard';
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Circle, MinusCircle, Lock, Copy, RefreshCw } from 'lucide-react';
 import api from '../../api/axios';
@@ -17,7 +18,7 @@ interface ServerEnv {
   env: EnvRow[];
 }
 
-const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
+const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus';
 const STATUS = {
   set: { label: 'Set', Icon: CheckCircle2, cls: 'text-success' },
   default: { label: 'Default', Icon: Circle, cls: 'text-text-muted' },
@@ -162,7 +163,7 @@ export function ServerEnvPanel() {
                       <td className="py-2 w-10 text-right">
                         {!r.sensitive && r.status === 'set' && r.value && (
                           <button data-testid={`server-env-copy-${r.name}`} aria-label={`Copy ${r.name}`} className={`p-1 rounded hover:bg-surface ${FOCUS}`}
-                            onClick={() => navigator.clipboard.writeText(r.value!).then(() => addToast('success', 'Copied'))}>
+                            onClick={() => void copyText(r.value!).then((ok) => { if (ok) addToast('success', 'Copied'); })}>
                             <Copy size={14} aria-hidden="true" />
                           </button>
                         )}

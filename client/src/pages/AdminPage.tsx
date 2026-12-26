@@ -1,3 +1,5 @@
+import { CopyButton } from '../components/common/CopyButton';
+import { toastError } from '../utils/apiError';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { UserAutocomplete } from '../components/common/UserAutocomplete';
@@ -43,7 +45,7 @@ function useIsDesktop() {
   }, []);
   return m;
 }
-const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
+const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus';
 
 function Section({ title, testId, children }: { title: string; testId?: string; children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -112,7 +114,7 @@ export default function AdminPage() {
       const res = await api.get('/admin/users', { params: { search: search || undefined, limit: USERS_PAGE, cursor } });
       setUsers(prev => (cursor ? [...prev, ...(res.data.users || [])] : res.data.users || []));
       setUsersNext(res.data.nextCursor || null);
-    } catch (e) { console.error(e); }
+    } catch (e) { toastError('Could not load the users', e); }
     setLoading(false);
   };
   const WS_PAGE = 50;
@@ -126,7 +128,7 @@ export default function AdminPage() {
       setWsNext(res.data?.nextCursor || null);
       if (res.data?.counts) setWsCounts(res.data.counts);
       wsLoaded.current = true;
-    } catch (e) { console.error(e); }
+    } catch (e) { toastError('Could not load the workspaces', e); }
     if (req === wsReq.current) setLoading(false);
   };
   const LOGS_PAGE = 50;
@@ -145,12 +147,12 @@ export default function AdminPage() {
       setAuditLogs(res.data.logs || []);
       setLogTotal(res.data.total || 0);
       setLogPage(page);
-    } catch (e) { console.error(e); }
+    } catch (e) { toastError('Could not load the audit log', e); }
     setLoading(false);
   };
   const fetchConfig = async () => {
     setLoading(true);
-    try { const res = await api.get('/admin/config'); undoStack.current = []; setConfigRaw(res.data || null); } catch (e) { console.error(e); }
+    try { const res = await api.get('/admin/config'); undoStack.current = []; setConfigRaw(res.data || null); } catch (e) { toastError('Could not load the settings', e); }
     setLoading(false);
   };
 
@@ -192,8 +194,14 @@ export default function AdminPage() {
     }
     fetchUsers();
   };
-  const handlePromote = (id: string) => runUserAction(() => api.post(`/admin/users/${id}/promote`), 'User is now a super admin');
-  const handleRevoke = (id: string) => runUserAction(() => api.post(`/admin/users/${id}/revoke`), 'Super admin role revoked');
+  const handlePromote = async ({ _id, name, email }: { _id: string; name: string; email: string }) => {
+    if (!(await customConfirm('Make super admin', <>Make <bdi className="font-semibold text-text">{name}</bdi> ({email}) a super admin? They get full access to this dashboard and every workspace.</>, 'Make super admin'))) return;
+    runUserAction(() => api.post(`/admin/users/${_id}/promote`), 'User is now a super admin');
+  };
+  const handleRevoke = async ({ _id, name, email }: { _id: string; name: string; email: string }) => {
+    if (!(await customConfirm('Remove super admin', <>Remove super admin from <bdi className="font-semibold text-text">{name}</bdi> ({email})? They lose access to this dashboard and to workspaces they are not a member of.</>, 'Remove super admin'))) return;
+    runUserAction(() => api.post(`/admin/users/${_id}/revoke`), 'Super admin role revoked');
+  };
   // Suspending signs the user out at once, so it asks first; reactivating is harmless and stays one click.
   const handleSuspend = async (id: string, suspend: boolean, name?: string) => {
     if (suspend && !(await customConfirm('Suspend user', <>Suspend <bdi className="font-semibold text-text">{name || 'this user'}</bdi>? They are signed out at once and cannot sign in until reactivated.</>, 'Suspend'))) return;
@@ -315,9 +323,9 @@ export default function AdminPage() {
                     </div>
                     <div className="flex flex-wrap gap-x-3 gap-y-1 -ml-1">
                       {u.isSuperAdmin ? (u._id === user?.id ? null : /* the server refuses revoking yourself */
-                        <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u._id)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Revoke Admin"><ShieldOff className="w-4 h-4" /><span className="text-xs">Revoke Admin</span></button>
+                        <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Remove super admin"><ShieldOff className="w-4 h-4" /><span className="text-xs">Remove super admin</span></button>
                       ) : (
-                        <button data-testid={`user-promote-${u.name}`} onClick={() => handlePromote(u._id)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Make Admin"><Shield className="w-4 h-4" /><span className="text-xs">Make Admin</span></button>
+                        <button data-testid={`user-promote-${u.name}`} onClick={() => handlePromote(u)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Make super admin"><Shield className="w-4 h-4" /><span className="text-xs">Make super admin</span></button>
                       )}
                       {u._id !== user?.id && (<>
                       <button
@@ -349,7 +357,7 @@ export default function AdminPage() {
                   <th className="p-3">Name</th>
                   <th className="p-3">Email</th>
                   <th className="p-3">Status</th>
-                  <th className="p-3">SuperAdmin</th>
+                  <th className="p-3">Super admin</th>
                   <th className="p-3">Created</th>
                   <th className="p-3">Actions</th>
                 </tr>
@@ -369,9 +377,9 @@ export default function AdminPage() {
                     {/* The flex box sits inside the cell: a flex <td> stops being a table cell and its buttons got clipped (UX-065). */}
                     <td className="p-3"><div className="flex gap-x-3 gap-y-1 whitespace-nowrap">
                       {u.isSuperAdmin ? (u._id === user?.id ? null : /* the server refuses revoking yourself */
-                        <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u._id)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Revoke Admin"><ShieldOff className="w-4 h-4" /><span className="text-xs">Revoke Admin</span></button>
+                        <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Remove super admin"><ShieldOff className="w-4 h-4" /><span className="text-xs">Remove super admin</span></button>
                       ) : (
-                        <button data-testid={`user-promote-${u.name}`} onClick={() => handlePromote(u._id)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Make Admin"><Shield className="w-4 h-4" /><span className="text-xs">Make Admin</span></button>
+                        <button data-testid={`user-promote-${u.name}`} onClick={() => handlePromote(u)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Make super admin"><Shield className="w-4 h-4" /><span className="text-xs">Make super admin</span></button>
                       )}
                       {u._id !== user?.id && (<>
                       <button
@@ -736,7 +744,7 @@ export default function AdminPage() {
                               <div className="flex items-center gap-2 text-xs mt-1" data-testid={`admin-${provider}-redirect-url`}>
                                 <span className="text-text-muted">Register with the provider:</span>
                                 <code className="flex-1 truncate">{redirectUrlFor(p.redirectHost, provider)}</code>
-                                <button type="button" className="px-2 py-0.5 border border-border rounded hover:bg-surface-hover" onClick={() => navigator.clipboard?.writeText(redirectUrlFor(p.redirectHost, provider))}>Copy</button>
+                                <CopyButton text={redirectUrlFor(p.redirectHost, provider)} className="px-2 py-0.5 border border-border rounded hover:bg-hover" />
                               </div>
                             )}
                           </div>
@@ -1149,8 +1157,8 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
     }
   };
 
-  const handleRemove = async (userId: string) => {
-    if (!(await customConfirm('Confirm Action', 'Remove member from workspace?'))) return;
+  const handleRemove = async ({ _id: userId, name, email }: { _id: string; name?: string; email?: string }) => {
+    if (!(await customConfirm('Remove member', <>Remove <bdi className="font-semibold text-text">{name || 'this member'}</bdi>{email ? ` (${email})` : ''} from <bdi className="font-semibold text-text">{workspace?.name}</bdi>? They lose access to its collections and environments.</>, 'Remove'))) return;
     try {
       await api.delete(`/workspaces/${workspaceId}/members/${userId}`);
       fetchWorkspace();
@@ -1205,8 +1213,6 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
                 </div>
                 <div>
                   <label className="block text-xs font-semibold mb-1">Role</label>
-                  {/* The server only knows viewer / editor / owner; the old
-                      runner / tester / admin options were always rejected. */}
                   <Listbox
                     data-testid="admin-perm-invite-role"
                     aria-label="Role"
@@ -1219,7 +1225,7 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
                 <Button type="submit" data-testid="admin-perm-add-btn" disabled={!picked && !EMAIL_RE.test(email.trim())}>Add member</Button>
               </form>
               <p data-testid="admin-perm-role-help" className="-mt-3 text-xs text-text-muted">
-                <strong>Viewer</strong> can read. <strong>Editor</strong> can also change requests and collections. <strong>Owner</strong> can also manage members and delete the workspace. A workspace always keeps at least one Owner.
+                <strong>Viewer</strong> can read. <strong>Limited</strong> sees only the collections shared with them. <strong>Editor</strong> can also change requests and collections. <strong>Owner</strong> can also manage members and delete the workspace. A workspace always keeps at least one Owner.
               </p>
 
               {(notice || workspace?.invites?.length > 0) && (
@@ -1264,14 +1270,12 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
                               onChange={(e) => handleChangeRole(m.userId?._id, e.target.value)}
                               className="bg-background border border-border rounded px-2 py-1 text-xs"
                             >
-                              <option value="viewer">Viewer</option>
-                              <option value="editor">Editor</option>
-                              <option value="owner">Owner</option>
+                              {ROLE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                             </select>
                           </td>
                           <td className="p-3">
                             {m.role !== 'owner' && (
-                              <button onClick={() => handleRemove(m.userId?._id)} aria-label={`Remove ${m.userId?.name || 'member'}`} title="Remove member" className={`p-1 text-text-muted hover:text-danger rounded ${FOCUS}`}>
+                              <button onClick={() => handleRemove(m.userId ?? {})} aria-label={`Remove ${m.userId?.name || 'member'}`} title="Remove member" className={`p-1 text-text-muted hover:text-danger rounded ${FOCUS}`}>
                                 <Trash2 className="w-4 h-4" aria-hidden="true" />
                               </button>
                             )}

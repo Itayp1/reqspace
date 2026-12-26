@@ -50,11 +50,12 @@ export default function MainLayout() {
   useEffect(() => { localStorage.setItem('sidebarCollapsed', collapsed ? '1' : '0'); }, [collapsed]);
   useEffect(() => { localStorage.setItem('sidebarWidth', String(width)); }, [width]);
 
+  const clampWidth = (w: number) => Math.min(700, Math.max(200, w));
   const startResize = (e: React.MouseEvent) => {
     e.preventDefault();
     const startX = e.clientX;
     const startW = width;
-    const move = (ev: MouseEvent) => setWidth(Math.min(700, Math.max(200, startW + ev.clientX - startX)));
+    const move = (ev: MouseEvent) => setWidth(clampWidth(startW + ev.clientX - startX));
     const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', up);
@@ -65,7 +66,7 @@ export default function MainLayout() {
       {/* Overlay */}
       {isSidebarOpen && (
         <div 
-          className="min-[1000px]:hidden fixed inset-0 bg-black/50 z-30" 
+          className="min-[1000px]:hidden fixed inset-0 bg-(--color-overlay) z-30" 
           onClick={() => setIsSidebarOpen(false)}
           aria-hidden="true"
         />
@@ -90,8 +91,16 @@ export default function MainLayout() {
           aria-orientation="vertical"
           aria-label="Resize sidebar"
           data-testid="sidebar-resize"
+          aria-valuenow={width}
+          aria-valuemin={200}
+          aria-valuemax={700}
+          tabIndex={0}
           onMouseDown={startResize}
-          className="hidden min-[1000px]:block absolute top-0 bottom-0 -right-1 w-2 cursor-col-resize hover:bg-primary/40 z-10"
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowLeft') { e.preventDefault(); setWidth((w) => clampWidth(w - 20)); }
+            if (e.key === 'ArrowRight') { e.preventDefault(); setWidth((w) => clampWidth(w + 20)); }
+          }}
+          className="hidden min-[1000px]:block absolute top-0 bottom-0 -right-1 w-2 cursor-col-resize hover:bg-primary/40 focus-visible:bg-primary/60 focus-visible:outline-none z-10"
         />
       </div>
       {collapsed && (

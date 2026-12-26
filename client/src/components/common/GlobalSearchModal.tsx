@@ -1,3 +1,4 @@
+import { useEscape } from '../../hooks/useEscape';
 import { useState, useEffect, useRef } from 'react';
 import { ModalOverlay } from './ModalOverlay';
 import { useCollectionStore, useLoadedTree } from '../../store/collectionStore';
@@ -105,13 +106,7 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
     setActiveIndex(-1);
   }, [query]);
 
-  useEffect(() => {
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); onClose(); }
-    };
-    window.addEventListener('keydown', handleEsc);
-    return () => window.removeEventListener('keydown', handleEsc);
-  }, [onClose]);
+  useEscape(onClose);
 
   // Keyboard navigation for result list
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -152,6 +147,7 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
   // Portal: rendered inside the TopBar the backdrop sat under the sidebar's stacking context.
   return (
     <ModalOverlay
+      outsideAlways
       top
       onClick={onClose}
       role="presentation"
@@ -179,11 +175,11 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="Search collections, folders, requests, or URLs…"
-            className="w-full pl-10 pr-12 py-3 bg-surface text-text border-none rounded-md focus:ring-2 focus:ring-primary text-lg outline-none"
+            className="w-full pl-10 pr-12 py-3 bg-surface text-text border-none rounded-md focus:ring-2 focus:ring-focus text-lg outline-none"
           />
           <button
             onClick={onClose}
-            className="absolute right-4 p-2 text-text-muted hover:text-text rounded focus-visible:ring-2 focus-visible:ring-primary"
+            className="absolute right-4 p-2 text-text-muted hover:text-text rounded focus-visible:ring-2 focus-visible:ring-focus"
             aria-label="Close search"
           >
             <X size={20} aria-hidden="true" />
@@ -207,7 +203,7 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
               aria-selected={index === activeIndex}
               onClick={() => pick(item)}
               data-testid={item.type === 'action' ? 'gs-action' : undefined}
-              className={`p-3 mx-2 my-1 rounded-md flex items-center gap-3 cursor-pointer ${index === activeIndex ? 'bg-primary/15 ring-2 ring-primary' : 'hover:bg-surface'}`}
+              className={`p-3 mx-2 my-1 rounded-md flex items-center gap-3 cursor-pointer ${index === activeIndex ? 'bg-primary/15 ring-2 ring-focus' : 'hover:bg-surface'}`}
               aria-label={`${item.type}: ${item.name}${item.url ? ` — ${item.url}` : ''}`}
             >
               {item.type === 'action' && <Replace className="text-text-muted w-5 h-5" aria-hidden="true" />}

@@ -1,3 +1,5 @@
+import { copyText } from '../../utils/clipboard';
+import { CopyButton } from './CopyButton';
 import React, { useState, useRef, useLayoutEffect, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useEnvironmentStore } from '../../store/environmentStore';
@@ -6,7 +8,7 @@ import { VariablePopover, useFloating } from './VariablePopover';
 import { DYNAMIC_VARS, resolveAllVariables, resolveWithSource, type VarScope } from '../../utils/variables';
 import { useRequestStore } from '../../store/requestStore';
 import { useCollectionStore } from '../../store/collectionStore';
-import { ContextMenu } from './ContextMenu';
+import { Menu } from './Menu';
 
 interface VariableInputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'> {
   value: string;
@@ -256,7 +258,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
   };
   const copySelection = async (cut: boolean) => {
     const [s, end] = range();
-    try { await navigator.clipboard.writeText(value.slice(s, end)); } catch { return; }
+    if (!(await copyText(value.slice(s, end)))) return;
     if (cut) replaceRange('', s, end);
   };
   const editItems = [
@@ -270,6 +272,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
   // Determine if caret is inside a variable to show its value
   let activeVarVal = null;
   let activeVarName = null;
+  let activeVarSecret = false;
   const beforeCursor = value.slice(0, cursorPos);
   const afterCursor = value.slice(cursorPos);
   const openMatch = beforeCursor.match(/\{\{([^{}]*)$/);
@@ -280,6 +283,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
     if (winner) {
       activeVarName = varName;
       activeVarVal = winner.value;
+      activeVarSecret = !!winner.secret;
     }
   }
 
@@ -353,23 +357,23 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
       {activeVarVal !== null && activeVarName !== null && !popoverVar && (
         <div className="absolute left-0 bottom-full mb-1 z-50 bg-background text-text border border-border rounded-lg shadow-2xl px-3 py-2 text-xs font-mono max-w-sm break-all flex flex-col gap-1">
           <div className="text-2xs uppercase font-semibold text-text-muted">Value of {activeVarName}</div>
-          <div className="text-text">{activeVarVal}</div>
-          <button 
+          {/* Masked like the hover tooltip; Copy still gives the value. */}
+          <div className="text-text">{activeVarSecret ? '••••' : activeVarVal}</div>
+          <CopyButton
+            text={activeVarVal}
+            label="Copy to clipboard"
             className="text-2xs text-primary-strong dark:text-primary hover:underline self-start mt-1 cursor-pointer"
-            onClick={(e) => { e.preventDefault(); navigator.clipboard.writeText(activeVarVal as string); }}
-            onMouseDown={(e) => e.preventDefault()}
-          >
-            Copy to clipboard
-          </button>
+          />
         </div>
       )}
 
       {menu && (
-        <ContextMenu
-          x={menu.x}
-          y={menu.y}
+        <Menu
+          at={menu}
+          label="Edit and insert variable"
+          separatorTestId="context-menu-separator"
           onClose={() => setMenu(null)}
-          items={[...editItems, ...[...Array.from(new Set(allVars.map(v => v.key))), ...DYNAMIC_VARS].map((k, i) => ({ label: `Insert ${k}`, onClick: () => addEnv(k), separator: i === 0 }))]}
+          items={[...editItems, ...[...Array.from(new Set(allVars.map(v => v.key))), ...DYNAMIC_VARS].map((k, i) => ({ label: `Insert ${k}`, onClick: () => addEnv(k), separator: i === 0 }))].map((i) => ({ testId: 'context-menu-item', ...i }))}
         />
       )}
 

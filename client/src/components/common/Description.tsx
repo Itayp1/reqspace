@@ -48,7 +48,7 @@ interface EditorProps {
   testBase: 'desc' | 'group-desc';
 }
 
-const segBtn = (on: boolean) => `h-7 px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40 ${on ? 'bg-hover text-text font-semibold' : 'bg-background text-text-muted hover:text-text'}`;
+const segBtn = (on: boolean) => `h-7 px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus ${on ? 'bg-hover text-text font-semibold' : 'bg-background text-text-muted hover:text-text'}`;
 
 export function DescriptionEditor({ value, onChange, kind, editable, mode, onMode, testBase }: EditorProps) {
   if (!editable) {
@@ -78,7 +78,7 @@ export function DescriptionEditor({ value, onChange, kind, editable, mode, onMod
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={PLACEHOLDER[kind]}
-          className="flex-1 min-h-[200px] w-full resize-y border border-border rounded-md px-3 py-2.5 font-mono text-[13px] leading-[1.55] bg-background text-text placeholder:text-text-muted focus-visible:outline-2 focus-visible:outline-primary/40"
+          className="flex-1 min-h-[200px] w-full resize-y border border-border rounded-md px-3 py-2.5 font-mono text-[13px] leading-[1.55] bg-background text-text placeholder:text-text-muted focus-visible:outline-2 focus-visible:outline-focus"
         />
       ) : (
         <div data-testid={`${testBase}-preview`} className="flex-1 min-h-[200px] border border-border rounded-md px-3.5 py-2.5 overflow-auto bg-background">

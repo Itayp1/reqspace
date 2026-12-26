@@ -71,7 +71,7 @@ export function ExtensionInstallPrompt() {
         </span>
         <button
           onClick={requestExtensionOrigin}
-          className="px-3 py-1 rounded-md bg-primary-strong hover:bg-primary-strong-hover text-white font-medium focus-visible:ring-2 focus-visible:ring-primary"
+          className="px-3 py-1 rounded-md bg-primary-strong hover:bg-primary-strong-hover text-white font-medium focus-visible:ring-2 focus-visible:ring-focus"
         >
           Add to extension
         </button>
@@ -95,7 +95,7 @@ export function ExtensionInstallPrompt() {
           target="_blank"
           rel="noopener noreferrer"
           data-testid="ext-update-store"
-          className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-primary-strong hover:bg-primary-strong-hover text-white font-medium focus-visible:ring-2 focus-visible:ring-primary"
+          className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-primary-strong hover:bg-primary-strong-hover text-white font-medium focus-visible:ring-2 focus-visible:ring-focus"
         >
           <ExternalLink size={14} aria-hidden="true" />
           Update from Chrome Web Store
@@ -103,7 +103,7 @@ export function ExtensionInstallPrompt() {
         <button
           onClick={() => { localStorage.setItem(UPDATE_DISMISSED_KEY, update.latest); setUpdate(null); }}
           aria-label="Dismiss"
-          className="p-1 pointer-coarse:p-2 rounded hover:bg-hover text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-primary"
+          className="p-1 pointer-coarse:p-2 rounded hover:bg-hover text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-focus"
         >
           <X size={16} aria-hidden="true" />
         </button>
@@ -151,12 +151,12 @@ export function ExtensionInstallPrompt() {
         target="_blank"
         rel="noopener noreferrer"
         data-testid="ext-get-extension"
-        className="hidden lg:inline-flex shrink-0 items-center gap-1 px-3 h-7 rounded-md text-xs text-text hover:bg-hover font-medium focus-visible:ring-2 focus-visible:ring-primary"
+        className="hidden lg:inline-flex shrink-0 items-center gap-1 px-3 h-7 rounded-md text-xs text-text hover:bg-hover font-medium focus-visible:ring-2 focus-visible:ring-focus"
       >
         <ExternalLink size={14} aria-hidden="true" />
         Get extension
       </a>
-      <button onClick={dismiss} aria-label="Dismiss" className="shrink-0 p-1 pointer-coarse:p-2 rounded hover:bg-hover text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-primary">
+      <button onClick={dismiss} aria-label="Dismiss" className="shrink-0 p-1 pointer-coarse:p-2 rounded hover:bg-hover text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-focus">
         <X size={16} aria-hidden="true" />
       </button>
     </div>

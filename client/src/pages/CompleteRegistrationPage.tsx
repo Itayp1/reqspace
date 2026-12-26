@@ -2,6 +2,7 @@ import { takeReturnTo } from '../utils/returnTo';
 import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import api from '../api/axios';
+import { AuthShell, authCard } from '../components/common/AuthShell';
 import { apiErrorMessage } from '../utils/apiError';
 import { useAuthStore } from '../store/authStore';
 import { markSignedIn } from '../utils/localMove';
@@ -51,39 +52,31 @@ export default function CompleteRegistrationPage() {
     }
   };
 
-  const logo = <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />;
-
   if (state !== 'ready') {
     return (
-      <div className="flex h-screen items-center justify-center bg-surface">
-        <div className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border text-center" data-testid="register-complete-status">
-          <div className="flex flex-col items-center mb-4">{logo}
-            <h1 className="text-2xl font-bold text-balance">{state === 'checking' ? 'Checking your link…' : 'This link does not work'}</h1>
-          </div>
+      <AuthShell title={state === 'checking' ? 'Checking your link…' : 'This link does not work'}>
+        <div className={`${authCard} text-center`} data-testid="register-complete-status">
           {state === 'bad' && (
             <>
               <p role="alert" className="text-text-muted mb-6">{badReason}</p>
               {registrationOpen
-                ? <Link to="/register" data-testid="register-new-link" className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Get a new link</Link>
+                ? <Link to="/register" data-testid="register-new-link" className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded">Get a new link</Link>
                 : registrationOpen === false && (
                   <>
                     <p data-testid="register-new-link" className="text-sm text-text-muted mb-4">Ask your administrator for a new link.</p>
-                    <Link to="/login" className="inline-block py-2 text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Back to login</Link>
+                    <Link to="/login" className="inline-block py-2 text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded">Back to login</Link>
                   </>
                 )}
             </>
           )}
         </div>
-      </div>
+      </AuthShell>
     );
   }
 
   return (
-    <div className="flex h-screen items-center justify-center bg-surface">
-      <form onSubmit={submit} noValidate className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border">
-        <div className="flex flex-col items-center mb-6">{logo}
-          <h1 className="text-2xl font-bold text-center text-balance">Choose your name and password</h1>
-        </div>
+    <AuthShell title="Choose your name and password">
+      <form onSubmit={submit} noValidate className={authCard}>
         {error && <div data-testid="register-error" role="alert" className="bg-danger-subtle text-danger border border-danger p-2 rounded mb-4 text-sm">{error}</div>}
         <div className="mb-4">
           <label htmlFor="complete-email" className="block text-sm font-medium mb-1">Email</label>
@@ -92,7 +85,7 @@ export default function CompleteRegistrationPage() {
         <div className="mb-4">
           <label htmlFor="complete-name" className="block text-sm font-medium mb-1">Name</label>
           <input id="complete-name" data-testid="complete-name" name="name" autoComplete="name" autoFocus type="text" value={name} onChange={(e) => setName(e.target.value)}
-            className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40" />
+            className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus" />
         </div>
         <div className="mb-6">
           <div className="flex items-center justify-between mb-1">
@@ -100,13 +93,13 @@ export default function CompleteRegistrationPage() {
             <span id="complete-password-hint" className="text-xs text-text-muted">At least 8 characters.</span>
           </div>
           <input id="complete-password" data-testid="complete-password" name="password" autoComplete="new-password" aria-describedby="complete-password-hint" type="password" value={password} onChange={(e) => setPassword(e.target.value)}
-            className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40" />
+            className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus" />
         </div>
-        <button data-testid="complete-submit" type="submit" disabled={submitting} className="w-full bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover transition mb-4 disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">
+        <button data-testid="complete-submit" type="submit" disabled={submitting} className="w-full bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover transition mb-4 disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2">
           {submitting ? 'Creating account…' : 'Create account'}
         </button>
         <p className="text-xs text-text-muted text-center">Later you can sign in with this email and password, or with single sign-on if your admin enabled it.</p>
       </form>
-    </div>
+    </AuthShell>
   );
 }

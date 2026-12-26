@@ -23,7 +23,7 @@ interface View {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const WS_LABEL: Record<string, string> = { editor: 'Workspace editor', viewer: 'Workspace viewer', limited: 'Limited member', owner: 'Workspace owner' };
-const field = 'p-2 pointer-coarse:min-h-11 border border-border rounded bg-background text-text text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary/40';
+const field = 'p-2 pointer-coarse:min-h-11 border border-border rounded bg-background text-text text-sm outline-none focus-visible:ring-2 focus-visible:ring-focus';
 const keyOf = (p: { userId?: string; email: string }) => p.userId ?? p.email;
 const verb = (r: Access) => (r === 'editor' ? 'edit' : 'view');
 
@@ -163,7 +163,7 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
               <option value="viewer">Can view</option>
               <option value="editor">Can edit</option>
             </select>
-            <button type="button" data-testid="share-add-btn" disabled={busy} onClick={() => void add()} className="px-4 py-2 pointer-coarse:min-h-11 rounded bg-primary-strong text-white text-sm font-medium disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40">Add</button>
+            <button type="button" data-testid="share-add-btn" disabled={busy} onClick={() => void add()} className="px-4 py-2 pointer-coarse:min-h-11 rounded bg-primary-strong text-white text-sm font-medium disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-focus">Add</button>
           </div>
           <p data-testid="share-viewer-note" className="text-xs text-text-muted mt-1">{VIEWER_SECRETS_NOTE}</p>
           {addError && <p id="share-add-error" data-testid="share-add-error" role="alert" className="text-xs text-danger mt-1">{addError}</p>}

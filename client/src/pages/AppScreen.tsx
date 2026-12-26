@@ -122,7 +122,7 @@ export default function AppScreen() {
               onClick={() => setMobileView(v)}
               className={`flex-1 text-sm font-medium capitalize border-b-2 ${mobileView === v ? 'border-primary text-text' : 'border-transparent text-text-muted'}`}
             >
-              <span className="inline-flex items-center gap-1.5">{v}{v === 'response' && sendingNow && <Loader2 data-testid="mobile-view-response-sending" className="w-3 h-3 animate-spin text-primary" aria-label="Sending" role="img" />}</span>
+              <span className="inline-flex items-center gap-1.5">{v}{v === 'response' && sendingNow && <Loader2 data-testid="mobile-view-response-sending" className="w-3 h-3 animate-spin text-primary-strong dark:text-primary" aria-label="Sending" role="img" />}</span>
             </button>
           ))}
         </div>
@@ -155,7 +155,7 @@ export default function AppScreen() {
               const max = root.clientHeight - root.firstElementChild!.getBoundingClientRect().height - 10 - 220;
               setResponseH(Math.max(120, Math.min(max, h + (e.key === 'ArrowUp' ? 20 : -20))));
             }}
-            className={`h-2.5 shrink-0 cursor-row-resize select-none touch-none max-md:hidden bg-surface border-y border-border flex items-center justify-center hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${activeRequest && !emptyPane ? '' : 'hidden'}`}>
+            className={`h-2.5 shrink-0 cursor-row-resize select-none touch-none max-md:hidden bg-surface border-y border-border flex items-center justify-center hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus ${activeRequest && !emptyPane ? '' : 'hidden'}`}>
             <div className="w-10 h-1 bg-text-muted/40 rounded-full" />
           </div>
           <div data-testid="response-pane" style={emptyPane ? { flex: '0 0 auto' } : responseH == null || isMobile ? undefined : { flex: `0 0 ${responseH}px` }} className={`flex-[1_1_0%] flex ${emptyPane ? 'min-h-10' : 'min-h-[120px]'} bg-background ${activeRequest ? '' : 'hidden'} ${showRes ? '' : 'hidden'}`}>

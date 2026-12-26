@@ -1,11 +1,11 @@
 import React, { createContext, useContext, useMemo, useState } from 'react';
-import { ContextMenu } from './ContextMenu';
+import { Menu, type MenuItem } from './Menu';
 
-interface ContextMenuConfig {
-  x: number;
-  y: number;
-  items: { label: string; onClick: () => void; danger?: boolean; separator?: boolean; icon?: React.ReactNode; testId?: string; title?: string }[];
-}
+type ContextMenuConfig = {
+  items: MenuItem[];
+  /** Accessible name, "Actions for {name}". */
+  label?: string;
+} & ({ x: number; y: number; at?: undefined } | { at: HTMLElement; x?: undefined; y?: undefined });
 
 interface ContextMenuContextType {
   showContextMenu: (config: ContextMenuConfig) => void;
@@ -29,10 +29,13 @@ export const ContextMenuProvider: React.FC<{ children: React.ReactNode }> = ({ c
     <ContextMenuContext.Provider value={value}>
       {children}
       {config && (
-        <ContextMenu
-          x={config.x}
-          y={config.y}
-          items={config.items}
+        <Menu
+          key={config.at ? config.label : `${config.x},${config.y}`}
+          at={config.at ?? { x: config.x, y: config.y }}
+          alignRight={!!config.at}
+          label={config.label ?? 'Actions'}
+          separatorTestId="context-menu-separator"
+          items={config.items.map((i) => ({ testId: 'context-menu-item', ...i }))}
           onClose={() => setConfig(null)}
         />
       )}

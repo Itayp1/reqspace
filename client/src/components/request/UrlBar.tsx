@@ -1,7 +1,8 @@
 import { SCRIPT_ERROR_TEST } from '../../utils/runReport';
 import type React from 'react';
 import { withoutFileContent } from '../../utils/historySnapshot';
-import { matchesShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
+import { matchesShortcut, formatShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
+import { Menu } from '../common/Menu';
 import { runValidation, afterResponse } from '../../validation/run';
 import { xmlWellFormedProblem } from '../../validation/soap';
 import { useSampleStore } from '../../store/sampleStore';
@@ -60,7 +61,7 @@ import { canEditCollection, useCanEditCollection, saveDeniedText } from '../../u
 
 function ViewerForkModal({ onClose, onCopy, text }: { onClose: () => void, onCopy: () => void, text: string }) {
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+    <div className="fixed inset-0 bg-(--color-overlay) flex items-center justify-center z-50">
       <div data-testid="viewer-fork-modal" className="bg-background text-text rounded-lg shadow-xl w-[400px] max-w-[95vw] border border-border flex flex-col overflow-hidden">
         <div className="p-4 border-b border-border bg-surface">
           <h2 className="text-lg font-bold text-text">Permission Denied</h2>
@@ -192,24 +193,14 @@ export function UrlBar() {
     markSaved,
   } = useRequestStore();
   const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
-  const [isSaveMenuOpen, setIsSaveMenuOpen] = useState(false);
-  const saveMenuRef = useRef<HTMLDivElement>(null);
-  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
-  const moreMenuRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!isMoreMenuOpen) return;
-    const away = (e: MouseEvent) => { if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) setIsMoreMenuOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { setIsMoreMenuOpen(false); moreMenuRef.current?.querySelector<HTMLElement>('[data-testid="url-more-btn"]')?.focus(); } };
-    moreMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-    document.addEventListener('mousedown', away);
-    document.addEventListener('keydown', esc);
-    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc); };
-  }, [isMoreMenuOpen]);
+  const [saveMenu, setSaveMenu] = useState<HTMLElement | null>(null);
+  const [moreMenu, setMoreMenu] = useState<HTMLElement | null>(null);
   const [confirmConfig, setConfirmConfig] = useState<{ isOpen: boolean; testId?: string; tone?: 'danger' | 'primary'; title: string; message: string; confirmLabel: string; details?: React.ReactNode; extraAction?: { label: string; onClick: () => void }; onConfirm: () => void; onCancel: () => void }>({ isOpen: false, title: '', message: '', confirmLabel: '', onConfirm: () => {}, onCancel: () => {} });
   const [isLoadTestModalOpen, setIsLoadTestModalOpen] = useState(false);
   const [isCodeGenOpen, setIsCodeGenOpen] = useState(false);
   const [isCookieModalOpen, setIsCookieModalOpen] = useState(false);
   const [isRenamingTitle, setIsRenamingTitle] = useState(false);
+  const titleRef = useRef<HTMLButtonElement>(null);
   const [titleDraft, setTitleDraft] = useState('');
   const [isViewerForkModalOpen, setIsViewerForkModalOpen] = useState(false);
 
@@ -217,17 +208,6 @@ export function UrlBar() {
   // Collection access: Can view on this request's collection = no Save, read-only URL (like a workspace viewer).
   const canEditActive = useCanEditCollection(activeRequest?.collectionId);
   const sending = sendingTabs[activeRequest?.tabId ?? ''];
-
-  useEffect(() => {
-    if (!isSaveMenuOpen) return;
-    const close = (e: MouseEvent) => {
-      if (saveMenuRef.current && !saveMenuRef.current.contains(e.target as Node)) setIsSaveMenuOpen(false);
-    };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setIsSaveMenuOpen(false); };
-    document.addEventListener('mousedown', close);
-    document.addEventListener('keydown', esc);
-    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc); };
-  }, [isSaveMenuOpen]);
 
   const handleUrlChange = useCallback((newUrl: string) => {
     if (!activeRequest) return;
@@ -787,7 +767,7 @@ export function UrlBar() {
             <ol className="flex items-center gap-1.5 min-w-0 text-sm text-text-muted">
               {crumbs.map((c, i) => (
                 <li key={c.id} className={`flex items-center gap-1.5 min-w-0 ${c.kind === 'collection' ? 'md:max-[999px]:hidden' : ''}`}>
-                  <button type="button" dir="auto" onClick={() => revealCrumb(i)} title={`Show ${c.name} in the tree`} className="truncate text-left max-w-[10rem] hover:text-text hover:underline rounded focus-visible:ring-1 focus-visible:ring-primary">{c.name}</button>
+                  <button type="button" dir="auto" onClick={() => revealCrumb(i)} title={`Show ${c.name} in the tree`} className="truncate text-left max-w-[10rem] hover:text-text hover:underline rounded focus-visible:ring-1 focus-visible:ring-focus">{c.name}</button>
                   <span aria-hidden="true">/</span>
                 </li>
               ))}
@@ -805,26 +785,33 @@ export function UrlBar() {
         {isRenamingTitle ? (
           <input
             autoFocus
+            aria-label="Request name"
             className="text-sm font-medium text-text bg-surface border border-primary rounded px-2 py-0.5 outline-none min-w-0 w-48"
             value={titleDraft}
             onChange={(e) => setTitleDraft(e.target.value)}
             onBlur={handleTitleSave}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') handleTitleSave();
-              if (e.key === 'Escape') setIsRenamingTitle(false);
+              if (e.key !== 'Enter' && e.key !== 'Escape') return;
+              e.preventDefault();
+              if (e.key === 'Enter') handleTitleSave(); else setIsRenamingTitle(false);
+              setTimeout(() => titleRef.current?.focus(), 0);
             }}
           />
         ) : (
-          <span
+          <button
+            type="button"
+            ref={titleRef}
             aria-current="page"
             dir="auto"
-            className="text-sm font-medium text-text cursor-pointer hover:text-text select-none max-w-xs truncate text-left"
+            className="text-sm font-medium text-text cursor-pointer hover:text-text select-none max-w-xs truncate text-left rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
             onDoubleClick={handleTitleDoubleClick}
-            title="Double-click to rename"
+            onClick={(e) => { if (e.detail === 0) handleTitleDoubleClick(); }} /* Enter / Space; a mouse needs two clicks */
+            onKeyDown={(e) => { if (e.key === 'F2') { e.preventDefault(); handleTitleDoubleClick(); } }}
+            title="Rename: double-click, Enter or F2"
           >
             {activeRequest.name}
             {isUnsaved && <span className="text-warning ml-0.5">●</span>}
-          </span>
+          </button>
         )}
         {isUnsaved && !isRenamingTitle && (
           <span data-testid="unsaved-label" className="text-xs text-warning shrink-0 max-sm:hidden">Unsaved</span>
@@ -838,7 +825,7 @@ export function UrlBar() {
             <button type="button" data-testid={summary ? 'desc-summary' : 'desc-add'}
               onClick={() => openRequestDescription(activeRequest.tabId, !summary)}
               title={summary ? 'Open the description' : undefined}
-              className={`flex items-center gap-1.5 min-w-0 max-w-[46%] ml-2 px-1.5 py-0.5 rounded text-sm hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary max-sm:max-w-full max-sm:ml-0 max-sm:basis-full max-sm:order-last ${summary ? 'text-text-muted hover:text-text' : 'text-primary-strong dark:text-primary'}`}>
+              className={`flex items-center gap-1.5 min-w-0 max-w-[46%] ml-2 px-1.5 py-0.5 rounded text-sm hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus max-sm:max-w-full max-sm:ml-0 max-sm:basis-full max-sm:order-last ${summary ? 'text-text-muted hover:text-text' : 'text-primary-strong dark:text-primary'}`}>
               {summary ? <FileText size={14} aria-hidden="true" className="shrink-0" /> : <Plus size={14} aria-hidden="true" className="shrink-0" />}
               <span dir="auto" className="truncate">{summary || 'Add a description'}</span>
             </button>
@@ -848,7 +835,7 @@ export function UrlBar() {
           <button type="button" data-testid="request-favorite-btn" aria-pressed={isFavorite}
             title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
             onClick={() => toggleFavorite('request', favWsId, activeRequest._id!)}
-            className={`ml-auto shrink-0 inline-flex items-center gap-1 px-2 h-7 pointer-coarse:h-8 rounded text-xs hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${isFavorite ? 'text-text' : 'text-text-muted hover:text-text'}`}>
+            className={`ml-auto shrink-0 inline-flex items-center gap-1 px-2 h-7 pointer-coarse:h-8 rounded text-xs hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus ${isFavorite ? 'text-text' : 'text-text-muted hover:text-text'}`}>
             <Star size={14} aria-hidden="true" className={isFavorite ? 'fill-current text-warning' : ''} />
             Favorite
           </button>
@@ -858,11 +845,11 @@ export function UrlBar() {
       {/* URL Bar */}
       {/* The URL keeps at least 20rem; when the buttons do not fit beside it they wrap to one compact row below. */}
       <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-background border-b border-border">
-        <div data-testid="url-bar" className={`flex bg-surface rounded-md border border-border flex-[1_1_20rem] min-w-0 overflow-hidden transition-colors focus-within:border-primary ${addressBorder(address.problem)}`}>
+        <div data-testid="url-bar" className={`flex bg-surface rounded-md border border-border flex-[1_1_20rem] min-w-0 overflow-hidden transition-colors focus-within:border-focus ${addressBorder(address.problem)}`}>
           <select
             data-testid="method-select"
             aria-label="HTTP method"
-            className="bg-surface px-3 py-2 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary border-r border-border text-text cursor-pointer hover:bg-hover"
+            className="bg-surface px-3 py-2 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus border-r border-border text-text cursor-pointer hover:bg-hover"
             value={activeRequest.method}
             onChange={(e) => updateActiveRequest({ method: e.target.value })}
           >
@@ -905,43 +892,28 @@ export function UrlBar() {
         </button>
 
         {/* Below sm the cookie / code / load-test actions live in this menu so Save and Send stay on one row. */}
-        <div ref={moreMenuRef} className="relative sm:hidden">
-          <IconButton data-testid="url-more-btn" onClick={() => setIsMoreMenuOpen(o => !o)} aria-haspopup="menu" aria-expanded={isMoreMenuOpen} title="More actions" aria-label="More actions" className="text-text-muted">
+        <div className="relative sm:hidden">
+          <IconButton data-testid="url-more-btn" onClick={(e) => { const anchor = e.currentTarget; setMoreMenu((o) => (o ? null : anchor)); }} aria-haspopup="menu" aria-expanded={!!moreMenu} title="More actions" aria-label="More actions" className="text-text-muted">
             <MoreHorizontal size={16} />
           </IconButton>
-          {isMoreMenuOpen && (
-            <div role="menu" aria-label="More actions" className="absolute left-0 top-full mt-1 z-50 min-w-[160px] bg-surface border border-border rounded shadow-xl py-1"
-              onKeyDown={e => {
-                const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'));
-                const i = items.indexOf(document.activeElement as HTMLElement);
-                const go = (n: number) => { e.preventDefault(); items[(n + items.length) % items.length]?.focus(); };
-                if (e.key === 'ArrowDown') go(i + 1);
-                else if (e.key === 'ArrowUp') go(i - 1);
-                else if (e.key === 'Home') go(0);
-                else if (e.key === 'End') go(items.length - 1);
-              }}>
-              {[
-                { id: 'url-more-cookies', label: 'Cookies', icon: <Cookie size={16} />, run: () => setIsCookieModalOpen(true) },
-                { id: 'url-more-codegen', label: 'Code snippet', icon: <Code2 size={16} />, run: () => setIsCodeGenOpen(true) },
-                { id: 'url-more-load-test', label: 'Load test', icon: <Activity size={16} />, run: () => setIsLoadTestModalOpen(true) },
-                ...(activeRequest.settings?.schema ? [{ id: 'url-more-validate', label: 'Validate against WSDL', icon: <FileCheck2 size={16} />, run: () => { window.dispatchEvent(new CustomEvent('select-request-tab', { detail: 'Body' })); void runValidation('menu'); } }] : []),
-              ].map(it => (
-                <button key={it.id} role="menuitem" data-testid={it.id} className="w-full flex items-center gap-2 text-left px-3 py-2.5 text-sm text-text hover:bg-hover" onClick={() => { setIsMoreMenuOpen(false); it.run(); }}>
-                  {it.icon}{it.label}
-                </button>
-              ))}
-            </div>
+          {moreMenu && (
+            <Menu at={moreMenu} label="More actions" onClose={() => setMoreMenu(null)} items={[
+              { testId: 'url-more-cookies', label: 'Cookies…', icon: <Cookie size={16} aria-hidden="true" />, onClick: () => setIsCookieModalOpen(true) },
+              { testId: 'url-more-codegen', label: 'Code snippet', icon: <Code2 size={16} aria-hidden="true" />, onClick: () => setIsCodeGenOpen(true) },
+              { testId: 'url-more-load-test', label: 'Load test', icon: <Activity size={16} aria-hidden="true" />, onClick: () => setIsLoadTestModalOpen(true) },
+              ...(activeRequest.settings?.schema ? [{ testId: 'url-more-validate', label: 'Validate against WSDL', icon: <FileCheck2 size={16} aria-hidden="true" />, onClick: () => { window.dispatchEvent(new CustomEvent('select-request-tab', { detail: 'Body' })); void runValidation('menu'); } }] : []),
+            ]} />
           )}
         </div>
 
         {/* Save Button Group (Only for Editors) */}
         {canEditActive && !activeRequest.lostAccess && (
-          <div ref={saveMenuRef} className="relative flex items-stretch">
+          <div className="relative flex items-stretch">
             <div className="flex flex-1 items-stretch rounded-md border border-border divide-x divide-border transition-colors">
               <button
                 data-testid="request-save-btn"
                 onClick={() => handleSaveClick(false)}
-                className="flex flex-1 items-center justify-center gap-1.5 px-3 h-8 pointer-coarse:h-11 text-sm font-medium text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary rounded-l-md"
+                className="flex flex-1 items-center justify-center gap-1.5 px-3 h-8 pointer-coarse:h-11 text-sm font-medium text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus rounded-l-md"
                 title={isDirty ? 'Unsaved' : 'Save request'}
               >
                 <Save size={16} />
@@ -951,36 +923,22 @@ export function UrlBar() {
 
               <button
                 data-testid="request-save-menu-btn"
-                onClick={() => setIsSaveMenuOpen(o => !o)}
+                onClick={(e) => { const anchor = e.currentTarget; setSaveMenu((o) => (o ? null : anchor)); }}
                 aria-haspopup="menu"
-                aria-expanded={isSaveMenuOpen}
+                aria-expanded={!!saveMenu}
                 aria-label="Save options"
-                className="px-1.5 pointer-coarse:px-3 max-sm:px-3 h-8 pointer-coarse:h-11 flex items-center justify-center text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary rounded-r-md"
+                className="px-1.5 pointer-coarse:px-3 max-sm:px-3 h-8 pointer-coarse:h-11 flex items-center justify-center text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus rounded-r-md"
                 title="Save options"
               >
                 <ChevronDown size={14} />
               </button>
             </div>
 
-            {isSaveMenuOpen && (
-              <div role="menu" className="absolute right-0 top-full mt-1 z-50 min-w-[140px] bg-surface border border-border rounded shadow-xl py-1">
-                <button
-                  role="menuitem"
-                  data-testid="save-menu-save"
-                  className="w-full text-left px-3 py-2 text-sm text-text hover:bg-hover"
-                  onClick={() => { setIsSaveMenuOpen(false); handleSaveClick(false); }}
-                >
-                  Save
-                </button>
-                <button
-                  role="menuitem"
-                  data-testid="save-menu-save-as"
-                  className="w-full text-left px-3 py-2 text-sm text-text hover:bg-hover"
-                  onClick={() => { setIsSaveMenuOpen(false); setIsSaveModalOpen(true); }}
-                >
-                  Save As...
-                </button>
-              </div>
+            {saveMenu && (
+              <Menu at={saveMenu} label="Save options" alignRight onClose={() => setSaveMenu(null)} items={[
+                { label: 'Save', kbd: formatShortcut('ctrl+s'), testId: 'save-menu-save', onClick: () => { void handleSaveClick(false); } },
+                { label: 'Save as…', testId: 'save-menu-save-as', onClick: () => setIsSaveModalOpen(true) },
+              ]} />
             )}
           </div>
         )}
@@ -992,7 +950,7 @@ export function UrlBar() {
               data-testid="request-cancel-btn"
               aria-label="Cancel sending"
               onClick={() => sending.abort()}
-              className="bg-danger text-white hover:opacity-90 flex items-center justify-center gap-2 px-4 sm:px-6 h-8 pointer-coarse:h-11 rounded-md text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-danger focus-visible:ring-offset-1"
+              className="bg-danger-strong text-white hover:bg-danger-strong-hover flex items-center justify-center gap-2 px-4 sm:px-6 h-8 pointer-coarse:h-11 rounded-md text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-danger focus-visible:ring-offset-1"
             >
               <Loader2 size={16} className="animate-spin" aria-hidden="true" />
               <span>Cancel</span>
@@ -1005,7 +963,7 @@ export function UrlBar() {
               <button
                 data-testid="request-send-btn"
                 onClick={handleSend}
-                className="flex items-center justify-center gap-2 px-4 sm:px-6 h-8 pointer-coarse:h-11 bg-primary-strong text-white rounded-md hover:bg-primary-strong-hover text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1"
+                className="flex items-center justify-center gap-2 px-4 sm:px-6 h-8 pointer-coarse:h-11 bg-primary-strong text-white rounded-md hover:bg-primary-strong-hover text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-1"
               >
                 <Play size={16} />
                 Send

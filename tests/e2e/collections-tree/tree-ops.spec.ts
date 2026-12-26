@@ -470,10 +470,10 @@ test('QA-62: collection menu is grouped with separators and Edit is named', asyn
   await node.hover();
   await node.getByTestId('action-menu-btn').click();
 
-  const menu = page.getByRole('menu', { name: 'Item actions menu' });
+  const menu = page.getByRole('menu', { name: 'Actions for Menu Col' });
   await expect(menu.getByRole('separator').first()).toBeVisible();
   expect(await menu.getByRole('separator').count()).toBeGreaterThanOrEqual(3);
-  await expect(menu.getByRole('menuitem', { name: 'Edit Settings' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Settings…' })).toBeVisible();
   await expect(menu.getByRole('menuitem', { name: 'Edit', exact: true })).toHaveCount(0);
 });
 
@@ -537,6 +537,11 @@ test('the gear next to a collection opens its settings without right-click', asy
   await page.getByTestId('settings-Col').click();
   await expect(page.getByRole('dialog', { name: 'Edit collection Col' })).toBeVisible();
   await expect(page.getByTestId('group-edit-variables-tab')).toBeVisible();
+  // UX-J3: a real tab strip, and "Add variable" is a button.
+  await page.getByTestId('group-edit-variables-tab').click();
+  await expect(page.getByRole('tab', { name: /Variables/ })).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('button', { name: 'Add variable' }).press('Enter');
+  await expect(page.getByRole('textbox', { name: 'Variable, row 1' })).toBeVisible();
 });
 
 test('"Validate against WSDL" is in the menu of a WSDL-imported request only, and runs the check on the Body tab', async ({ page }) => {
@@ -1110,5 +1115,20 @@ test.describe('[DESCRIPTIONS] collection and folder description in Edit settings
     await expect(dialog).toBeVisible();
     await expect(dialog.getByTestId('group-desc-input')).toBeVisible(); // back on the Description tab
     expect(await collectionDescription(page, wsId, colId)).toBe('');
+  });
+});
+
+test.describe('a failed move says so (UX-A9)', () => {
+  test.use({ allowFpErrors: [/status code 500/] });
+  test('[UX-A9] dragging a request into a folder that the server refuses shows why', async ({ page }) => {
+    await registerUser(page, 'a9move');
+    await createCollectionUi(page, 'Move Col');
+    await addViaMenu(page, 'Move Col', 'new-folder', 'Target');
+    await addViaMenu(page, 'Move Col', 'new-request', 'Mover');
+    await page.route(/\/api\/requests\/[^/?]+$/, (r) => (r.request().method() === 'PUT' ? r.fulfill({ status: 500, json: { message: 'Database is busy' } }) : r.fallback()));
+    await treeNode(page, 'Mover').dragTo(treeNode(page, 'Target'));
+    const toast = page.getByTestId('toast-error');
+    await expect(toast).toContainText('Could not move “Mover”');
+    await expect(toast).toContainText('Database is busy');
   });
 });

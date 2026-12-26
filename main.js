@@ -4,6 +4,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const { fileURLToPath } = require('url');
+const { unreachableQuery, connectionOf, connectionInfo } = require('./electron/startScreen');
 
 let mainWindow;
 // Port of the embedded server: the one it used last time when free, else 3005, 3006, ... (see freePort).
@@ -424,6 +425,15 @@ function createWindow() {
   mainWindow.webContents.on('did-navigate-in-page', adoptHosted);
 
   mainWindow.on('closed', () => { mainWindow = null; docsWindow?.close(); });
+  // The page's beforeunload guard (a running collection, unsaved edits) shows nothing by itself here: the
+  // window would just refuse to close. Ask; preventDefault on this event lets the page unload.
+  mainWindow.webContents.on('will-prevent-unload', (event) => {
+    const choice = dialog.showMessageBoxSync(mainWindow, {
+      type: 'question', title: 'reqSpace', buttons: ['Stay', 'Leave'], defaultId: 0, cancelId: 0,
+      message: 'Leave reqSpace?', detail: 'A run is still going, or there are unsaved changes.',
+    });
+    if (choice === 1) event.preventDefault();
+  });
   // A reload / navigation / renderer crash skips React's unmount cleanup, so close the live
   // connections here; a Kafka consumer left running would auto-commit messages the page never shows.
   mainWindow.webContents.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => { if (isMainFrame && !isInPlace) void require('./electron/connections').closeAll(); });
@@ -511,11 +521,7 @@ async function changeDbFolder() {
 
 // The three connections of the start screen. The hosted one is the config whose address is HOSTED_URL.
 const CONNECTIONS = { hosted: 'Sign in / Register', offline: 'Continue offline', self: 'Self-hosted' };
-function currentConnection(cfg) {
-  if (!cfg || !cfg.mode) return undefined;
-  if (cfg.mode === 'local') return 'offline';
-  try { return new URL(cfg.url).origin === new URL(HOSTED_URL).origin ? 'hosted' : 'self'; } catch { return 'self'; }
-}
+const currentConnection = (cfg) => connectionOf(cfg, HOSTED_URL);
 
 // Switching does not move any data: each connection has its own. Tell the user before it happens.
 function confirmSwitch(to, cfg) {
@@ -653,8 +659,13 @@ function launchApp(config) {
     // Test hook (tests/e2e/electron-target.ts): UI specs open their own page, so the window starts blank. Loading the
     // app here raced the spec's first navigation and sometimes hung it for 30 s, and cost a full app load per test.
     if (process.argv.includes('--e2e-no-autoload')) { mainWindow.loadURL('about:blank'); return; }
-    // Remote server
-    mainWindow.loadURL(config.url);
+    // Remote server. One that does not answer leaves an empty window, so say so and offer a way out.
+    mainWindow.loadURL(config.url).catch((e) => {
+      // -3 = navigation superseded by another one (not a failure).
+      if ((e && e.errno === -3) || !mainWindow || mainWindow.isDestroyed()) return;
+      const query = unreachableQuery(config.url, HOSTED_URL, resolveDbDir(config));
+      mainWindow.loadFile(path.join(__dirname, 'setup.html'), { query }).catch(() => {});
+    });
   }
 }
 
@@ -682,7 +693,10 @@ async function withClientCertificates(payload) {
   return { ...payload, clientCertificates: await loadCertificates(`${origin} ${token[0] ? token[0].value : ''}`) };
 }
 // Settings > About and What's new: the desktop app's own version, and whether it shows a remote server's client.
-ipcMain.handle('reqspace:desktop-info', () => ({ version: app.getVersion(), remote: (readConfig() || {}).mode === 'remote' }));
+ipcMain.handle('reqspace:desktop-info', () => {
+  const cfg = readConfig() || {};
+  return { version: app.getVersion(), remote: cfg.mode === 'remote', ...connectionInfo(cfg, HOSTED_URL, resolveDbDir(cfg)) };
+});
 ipcMain.on('reqspace:certificates-changed', () => loadCertificates.forget());
 // 'System proxy': ask the operating system (through Chromium) which proxy this URL uses, e.g. "PROXY host:8080; DIRECT".
 async function withSystemProxy(payload) {

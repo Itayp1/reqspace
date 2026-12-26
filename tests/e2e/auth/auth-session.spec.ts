@@ -368,22 +368,69 @@ test.describe('signed-out forms', () => {
     await expect(page.getByTestId('register-error')).toHaveClass(/bg-danger-subtle/);
   });
 
-  test('without a mail server the register page says sign-up is not available, and login has no Register link', async ({ page }) => {
+  test('without a mail server the register page says sign-up is by invite, and login has no Create account link', async ({ page }) => {
     await mockEmailRegistration(page, false);
     await page.goto('/register');
-    await expect(page.getByText('Registration Disabled')).toBeVisible();
+    // UX-B4: no email sign-up and no provider: invite only.
+    await expect(page.getByRole('heading', { name: 'You need an invite' })).toBeVisible();
     await expect(page.getByTestId('register-email')).toHaveCount(0);
     await page.goto('/login');
     await expect(page.getByTestId('login-submit')).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Register' })).toHaveCount(0);
+    await expect(page.getByTestId('login-register')).toHaveCount(0);
     await expect(page.getByTestId('login-no-signup-hint')).toHaveText('Need an account? Ask your workspace admin for an invite link.');
   });
 
-  test('with a mail server the login page offers Register', async ({ page }) => {
+  test('with a mail server the login page offers Create account', async ({ page }) => {
     await mockEmailRegistration(page, true);
     await page.goto('/login');
-    await expect(page.getByRole('link', { name: 'Register' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Create account' })).toBeVisible();
     await expect(page.getByTestId('login-no-signup-hint')).toHaveCount(0);
+  });
+
+  // UX-B5: one frame for every page before the app; in a short window its top is reachable, not cut off.
+  test('the entry pages scroll in a short window instead of cutting off', async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 320 });
+    for (const path of ['/login', '/forgot-password', '/reset-password?token=bad', '/register/complete?token=bad']) {
+      await page.goto(path);
+      const logo = page.getByAltText('reqSpace Logo');
+      await expect(logo).toBeVisible();
+      await logo.scrollIntoViewIfNeeded();
+      expect((await logo.boundingBox())!.y, path).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  // UX-B1: a server that can't be reached is said, with a way to try again (no blank card).
+  test.describe('server unreachable', () => {
+    test.use({ allowFpErrors: [/status code 503|Network Error|Request failed/] });
+    for (const path of ['/login', '/register']) {
+      test(`${path} says it can't reach the server and recovers on Try again`, async ({ page }) => {
+        let down = true;
+        await page.route('**/api/auth/config', (route) => (down ? route.fulfill({ status: 503, json: {} }) : route.fallback()));
+        await page.goto(path);
+        await expect(page.getByTestId('login-unreachable')).toContainText("Can't reach the server. Check your connection and try again.");
+        down = false;
+        await page.getByTestId('login-retry').click();
+        await expect(page.getByTestId('login-unreachable')).toHaveCount(0);
+      });
+    }
+  });
+
+  // UX-B9: in the desktop app's blocks, focus follows the next step and comes back.
+  test('the offline confirm and Change on the desktop sign-in page move focus and can be cancelled', async ({ page }) => {
+    await page.addInitScript(() => {
+      (window as any).electron = { workOffline: () => {} };
+      (window as any).reqspaceSetup = { hostedUrl: async () => 'https://online.example.test', defaultDbDir: async () => '/home/dana/reqspace', pickDbFolder: async () => null, checkServer: async () => ({ error: 'no' }), choose: () => {} };
+    });
+    await page.goto('/login');
+    await page.getByTestId('login-work-offline').click();
+    await expect(page.getByTestId('offline-start')).toBeFocused();
+    await page.getByTestId('offline-cancel').click();
+    await expect(page.getByTestId('login-work-offline')).toBeFocused();
+    await page.getByTestId('self-change').click();
+    await expect(page.getByTestId('self-url')).toBeFocused();
+    await page.getByTestId('self-cancel').click();
+    await expect(page.getByTestId('self-connected')).toBeVisible();
+    await expect(page.getByTestId('self-change')).toBeFocused();
   });
 
   test('login error banner has a dark variant', async ({ page }) => {
@@ -567,6 +614,20 @@ test.describe('login screen and password reset', () => {
     expect(sent).toEqual(['dana@acme.test', 'nobody@acme.test']);
     await page.getByTestId('reset-resend').click();
     await expect(page.getByTestId('reset-resent')).toBeVisible();
+  });
+
+  // UX-B6: a check that didn't reach the server is not a bad link.
+  test.describe('reset link check fails to reach the server', () => {
+    test.use({ allowFpErrors: [/status code 503|Request failed/] });
+    test('it says so and checks again', async ({ page }) => {
+      let down = true;
+      await page.route('**/api/auth/password/verify**', (route) => route.fulfill(down ? { status: 503, json: {} } : { json: { email: 'dana@acme.test' } }));
+      await page.goto('/reset-password?token=abc');
+      await expect(page.getByTestId('reset-check-error')).toHaveText("Couldn't check your link. Check your connection and try again.");
+      down = false;
+      await page.getByTestId('reset-check-retry').click();
+      await expect(page.getByTestId('reset-for')).toHaveText('dana@acme.test');
+    });
   });
 
   test('the reset link page checks the passwords, saves, and Sign in returns to the form with Email filled', async ({ page }) => {

@@ -94,7 +94,7 @@ function fieldLabel({ field, key }: FrMatch): string {
 }
 const fieldGroup = (m: FrMatch) => fieldLabel(m).split(' › ')[0];
 const authLabel = (type: string) => AUTH_TYPES.find(([id]) => id === type)?.[1] ?? type;
-const inputClass = 'w-full border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary';
+const inputClass = 'w-full border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-focus';
 
 const initialForm = {
   find: '', replace: '', matchCase: false, wholeWord: false, regex: false, textTarget: 'all' as FrTarget,
@@ -436,7 +436,7 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
                 <div className="flex flex-wrap gap-3 items-start">
                   <div className="flex flex-col gap-1 flex-1 min-w-60">
                     <label htmlFor="fr-find" className="text-xs text-text-muted">Find</label>
-                    <div className="flex items-center gap-0.5 border border-border rounded pr-1 bg-background focus-within:border-primary">
+                    <div className="flex items-center gap-0.5 border border-border rounded pr-1 bg-background focus-within:border-focus">
                       <input id="fr-find" autoFocus value={form.find} maxLength={1000} placeholder="Find" spellCheck={false} autoComplete="off"
                         aria-invalid={!!regexError} onChange={(e) => set({ find: e.target.value })} className="flex-1 min-w-0 px-3 py-1.5 text-sm font-mono bg-transparent outline-none" />
                       {toggle('matchCase', 'Aa', 'Match case')}

@@ -1,3 +1,4 @@
+import { copyText } from '../../utils/clipboard';
 import { useNotSent, staleLabel } from '../../utils/notSent';
 import { Tabs } from '../ui/Tabs';
 import { queryJsonPath, isMultiPath } from '../../utils/jsonPath';
@@ -60,7 +61,7 @@ function NetworkErrorPanel({ body, canRetry }: { body: string; canRetry: boolean
       {/* The URL bar owns sending: press its Send button, so both behave the same. */}
       {canRetry && <button type="button" data-testid="network-error-retry" onClick={() => document.querySelector<HTMLElement>('[data-testid="request-send-btn"]')?.click()}
         className="px-4 py-1.5 rounded-md bg-primary-strong hover:bg-primary-strong-hover text-white font-medium pointer-coarse:min-h-11">Try again</button>}
-      <button type="button" data-testid="network-error-copy" onClick={() => { void navigator.clipboard.writeText(body); useToastStore.getState().addToast('success', 'Error details copied'); }}
+      <button type="button" data-testid="network-error-copy" onClick={() => { void copyText(body).then((ok) => { if (ok) useToastStore.getState().addToast('success', 'Error details copied'); }); }}
         className="px-4 py-1.5 rounded-md border border-border hover:bg-hover pointer-coarse:min-h-11">Copy details</button>
     </div>
   );
@@ -123,7 +124,7 @@ function SendingPane({ tabId }: { tabId: string }) {
           <span data-testid="response-sending-elapsed" role="timer" aria-label="Time waiting" className="text-xl font-semibold tabular-nums text-text">{formatElapsed(ms)}</span>
           {timeout > 0 && <span data-testid="response-sending-timeout" className="text-xs">Stops after {formatElapsed(timeout)} (Request timeout in Settings)</span>}
           <button type="button" data-testid="response-sending-cancel" onClick={() => useRequestStore.getState().sendingTabs[tabId]?.abort()}
-            className="mt-1 px-4 py-1.5 rounded-md border border-border text-sm text-text hover:bg-hover pointer-coarse:min-h-11 outline-none focus-visible:ring-2 focus-visible:ring-primary">Cancel request</button>
+            className="mt-1 px-4 py-1.5 rounded-md border border-border text-sm text-text hover:bg-hover pointer-coarse:min-h-11 outline-none focus-visible:ring-2 focus-visible:ring-focus">Cancel request</button>
         </>
       )}
     </div>
@@ -624,8 +625,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
             </button>
 
             <button
-              onClick={() => {
-                navigator.clipboard.writeText(displayBody);
+              onClick={async () => {
+                if (!(await copyText(displayBody))) return;
                 setIsCopied(true);
                 setTimeout(() => setIsCopied(false), 2000);
               }}
@@ -634,10 +635,11 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
               aria-label="Copy response"
             >
               {isCopied ? <Check className="w-4 h-4 text-get" aria-hidden="true" /> : <Copy className="w-4 h-4" aria-hidden="true" />}
+              <span role="status" className="sr-only">{isCopied ? 'Copied' : ''}</span>
             </button>
 
             {isJson && (format === 'Auto' || format === 'JSON') && (
-              <div className="flex items-center border border-border rounded px-1.5 py-0.5 pointer-coarse:min-h-8 max-sm:min-h-8 focus-within:border-primary">
+              <div className="flex items-center border border-border rounded px-1.5 py-0.5 pointer-coarse:min-h-8 max-sm:min-h-8 focus-within:border-focus">
                 <Search className="w-3 h-3 text-text-muted mr-1" aria-hidden="true" />
                 <input
                   type="text"
@@ -709,7 +711,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                           data-testid="oversized-discard"
                           disabled={oversized.state === 'saving'}
                           onClick={() => { oversized.discard(); refresh(); }}
-                          className="px-4 py-2 border border-border hover:bg-surface-hover rounded text-sm font-medium transition-colors disabled:opacity-50"
+                          className="px-4 py-2 border border-border hover:bg-hover rounded text-sm font-medium transition-colors disabled:opacity-50"
                         >
                           Discard
                         </button>
@@ -787,7 +789,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
         {activeTab === 'headers' && (
           <div className="flex flex-col h-full p-3">
             <div className="mb-3">
-              <div className="flex items-center border border-border rounded px-2 py-1 w-64 text-sm bg-background focus-within:border-primary">
+              <div className="flex items-center border border-border rounded px-2 py-1 w-64 text-sm bg-background focus-within:border-focus">
                 <Search className="w-4 h-4 text-text-muted mr-2" aria-hidden="true" />
                 <input
                   type="text"

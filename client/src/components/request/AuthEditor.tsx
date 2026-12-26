@@ -58,7 +58,7 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
         <select
           id="auth-type-select"
           data-testid="auth-type-select"
-          className="border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary"
+          className="border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-focus"
           value={auth.type}
           onChange={e => update({ type: e.target.value as RequestAuth['type'] })}
         >
@@ -85,7 +85,7 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
           <input
             data-testid="auth-bearer-prefix"
  aria-label="Prefix"
-            className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary font-mono"
+            className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-focus font-mono"
             placeholder="Bearer"
             value={auth.bearer?.prefix || ''}
             onChange={e => update({ bearer: { token: auth.bearer?.token || '', prefix: e.target.value } })}
@@ -98,7 +98,7 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
               data-testid="auth-bearer-token"
  aria-label="Token"
               type={showToken ? 'text' : 'password'}
-              className="w-full border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary font-mono pr-9"
+              className="w-full border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-focus font-mono pr-9"
               placeholder="Enter token…" autoComplete="off" spellCheck={false}
               value={auth.bearer?.token || ''}
               onChange={e => update({ bearer: { ...auth.bearer, token: e.target.value } })}
@@ -126,7 +126,7 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
               data-testid="auth-basic-username"
  aria-label="Username"
               type="text"
-              className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary"
+              className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-focus"
               placeholder="Enter username…" autoComplete="off" spellCheck={false}
               value={auth.basic?.username || ''}
               onChange={e => update({ basic: { username: e.target.value, password: auth.basic?.password || '' } })}
@@ -139,7 +139,7 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
                 data-testid="auth-basic-password"
  aria-label="Password"
                 type={showPassword ? 'text' : 'password'}
-                className="w-full border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary pr-9"
+                className="w-full border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-focus pr-9"
                 placeholder="Enter password…" autoComplete="off"
                 value={auth.basic?.password || ''}
                 onChange={e => update({ basic: { username: auth.basic?.username || '', password: e.target.value } })}
@@ -170,7 +170,7 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
               data-testid="auth-apikey-key"
  aria-label="Key"
               type="text"
-              className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary"
+              className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-focus"
               placeholder="e.g. X-API-Key"
               value={auth.apikey?.key || ''}
               onChange={e => update({ apikey: { key: e.target.value, value: auth.apikey?.value || '', in: auth.apikey?.in || 'header' } })}
@@ -182,7 +182,7 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
               data-testid="auth-apikey-value"
  aria-label="Value"
               type="text"
-              className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary font-mono"
+              className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-focus font-mono"
               placeholder="Enter API key value…" autoComplete="off" spellCheck={false}
               value={auth.apikey?.value || ''}
               onChange={e => update({ apikey: { key: auth.apikey?.key || '', value: e.target.value, in: auth.apikey?.in || 'header' } })}
@@ -226,7 +226,7 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
               data-testid="auth-oauth2-token"
  aria-label="Access token"
               type="text"
-              className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary font-mono"
+              className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-focus font-mono"
               placeholder="Token"
               value={auth.oauth2?.token || ''}
               onChange={e => update({ oauth2: { ...auth.oauth2, token: e.target.value } })}

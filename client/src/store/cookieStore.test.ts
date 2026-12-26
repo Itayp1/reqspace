@@ -5,6 +5,7 @@ import { LoadTestModal } from '../components/request/LoadTestModal';
 import { useRequestStore } from './requestStore';
 import { sendRequest } from '../transport';
 import { scriptHostRefused } from '../utils/scripts';
+import { pendingDeletes, sentDeletes, flushHistoryDeletes } from '../utils/pendingHistoryDeletes';
 import { useCookieStore, cookiePathMatches, isCookieExpired } from './cookieStore';
 import { normalizeRequestUrl } from '../transport';
 import { checkUrl, isAppOrigin } from '../transport/url';
@@ -202,5 +203,28 @@ describe('load test helpers', () => {
     expect(validateLoadTestConfig('', 1)).not.toBeNull();
     expect(validateLoadTestConfig(1_000_000, 1)).not.toBeNull();
     expect(validateLoadTestConfig(10, 0)).not.toBeNull();
+  });
+});
+
+// UX-F-f: a deleted cookie can be put back, and a delete waiting behind an Undo toast is sent when the page goes.
+describe('delete with Undo', () => {
+  it('restores a deleted domain', () => {
+    useCookieStore.setState({ cookies: [{ id: '1', name: 'a', ...base }, { id: '2', name: 'b', ...base, domain: 'x.test' }] });
+    const removed = useCookieStore.getState().cookies.filter((c) => c.domain === 'x.test');
+    useCookieStore.getState().deleteDomain('x.test');
+    useCookieStore.getState().restoreCookies(removed);
+    expect(useCookieStore.getState().cookies.map((c) => c.id)).toEqual(['1', '2']);
+    expect(useCookieStore.getState().selectedDomain).toBe('x.test');
+  });
+
+  it('pagehide sends pending history deletes with keepalive, once', () => {
+    const sent = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response());
+    pendingDeletes.add('h1');
+    window.dispatchEvent(new Event('pagehide'));
+    flushHistoryDeletes();
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(sent.mock.calls[0]).toEqual(['/api/history/h1', expect.objectContaining({ method: 'DELETE', keepalive: true, credentials: 'include' })]);
+    expect(sentDeletes.has('h1')).toBe(true);
+    sent.mockRestore();
   });
 });

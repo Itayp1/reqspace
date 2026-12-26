@@ -229,16 +229,16 @@ function OpenedSavedResponse({ id, onBack }: { id: string; onBack: () => void })
           <div className="flex items-baseline gap-2 min-w-0">
             <span dir="auto" className="font-semibold truncate text-left shrink-0 max-w-[60%]" title={rec.name}>{rec.name}</span>
             {rec.description && !descOpen && (
-              <span dir="auto" data-testid="snapshot-description" title="Show the whole description" onClick={() => setDescOpen(true)}
-                className="flex-1 min-w-0 truncate text-left text-xs text-text-muted cursor-pointer">{rec.description}</span>
+              <button type="button" dir="auto" data-testid="snapshot-description" aria-expanded={false} title="Show the whole description" onClick={() => setDescOpen(true)}
+                className="flex-1 min-w-0 truncate text-left text-xs text-text-muted cursor-pointer rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-focus">{rec.description}</button>
             )}
           </div>
           <div className="text-xs text-text-muted truncate">
             <span className={`font-mono font-semibold ${statusTone(rec)}`}>{rec.isSample ? 'Sample' : `${rec.status}${rec.statusText ? ` ${rec.statusText}` : ''}`}</span> · {savedLine(rec)}
           </div>
           {rec.description && descOpen && (
-            <p dir="auto" data-testid="snapshot-description" title="Show one line" onClick={() => setDescOpen(false)}
-              className="mt-1 text-xs whitespace-pre-wrap text-left cursor-pointer max-h-32 overflow-y-auto">{rec.description}</p>
+            <button type="button" dir="auto" data-testid="snapshot-description" aria-expanded={true} title="Show one line" onClick={() => setDescOpen(false)}
+              className="block w-full mt-1 text-xs whitespace-pre-wrap text-left cursor-pointer max-h-32 overflow-y-auto rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-focus">{rec.description}</button>
           )}
         </div>
         <div className="flex flex-wrap gap-2">
@@ -308,9 +308,10 @@ export function SavedResponsesPanel({ requestId, requestName }: { requestId: str
               onClick={() => setOpenId(s._id)}
               className="group flex items-center gap-2 px-2 py-1.5 pointer-coarse:min-h-11 rounded cursor-pointer hover:bg-hover text-sm">
               <span className={`font-mono text-xs font-semibold w-9 text-right shrink-0 tabular-nums ${statusTone(s)}`}>{s.isSample ? 'SMP' : s.status}</span>
-              <span dir="auto" className="flex-1 min-w-0 truncate text-left text-text">{s.name}</span>
+              {/* The click reaches the row's handler; the button is what the keyboard can press. */}
+              <button type="button" dir="auto" className="flex-1 min-w-0 truncate text-left text-text rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-focus">{s.name}</button>
               <span className="shrink-0 text-xs tabular-nums text-text-muted" title={fmtDate(s.createdAt)}>{relativeTime(s.createdAt)}</span>
-              <span className="opacity-60 group-hover:opacity-100 pointer-coarse:opacity-100 shrink-0"><ActionMenu options={() => menu(s)} /></span>
+              <span className="opacity-60 group-hover:opacity-100 pointer-coarse:opacity-100 shrink-0"><ActionMenu name={s.name} options={() => menu(s)} /></span>
             </li>
           ))}
         </ul>

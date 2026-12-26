@@ -14,6 +14,7 @@
   --color-primary: #ff6c37; /* ReqSpace orange */
   --color-primary-strong: #c2410c; /* button fill under white text: 5.2:1 (AA) */
   --color-primary-strong-hover: #9a3412;
+  --color-focus: var(--color-primary-strong); /* focus ring: 5.2:1 on white (the brand orange is 2.8:1) */
   --color-background: #ffffff;
   --color-surface: #f9f9f9;
   --color-border: #e6e6e6;
@@ -63,7 +64,9 @@
   --duration-base: 180ms;
 }
 
-html.dark {
+html.dark,
+.dark-tokens { /* .dark-tokens: the Monaco theme reads these while the app is light */
+  --color-focus: var(--color-primary);
   --color-background: #121417;
   --color-surface: #1e2227;
   --color-border: #2d333b;
@@ -170,7 +173,7 @@ body {
 
 /* Visible focus ring for keyboard navigation */
 *:focus-visible {
-  outline: 2px solid var(--color-primary);
+  outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
 
@@ -327,3 +330,11 @@ input.ui-switch[type="checkbox"]:disabled { opacity: 0.5; cursor: not-allowed; }
 .md th { background: var(--color-surface); font-weight: 600; }
 .md .al-center { text-align: center; } .md .al-right { text-align: right; }
 .md blockquote { margin: 0 0 8px; padding: 2px 12px; border-left: 3px solid currentColor; opacity: .8; }
+
+/* UX-D8: no dialog card is taller than a short window; it scrolls. In the base layer, so a card's own classes win. */
+@layer base {
+  :where([data-modal-overlay] > *) {
+    max-height: calc(100dvh - 2rem);
+    overflow-y: auto;
+  }
+}

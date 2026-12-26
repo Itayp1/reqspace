@@ -1,4 +1,5 @@
 import { LockPanel } from './GuestLock';
+import { ConnectionRow } from './ConnectionRow';
 import { LocalDataPanel } from './LocalDataPanel';
 import { useLocalMove } from '../../utils/localMove';
 import { useIsGuest } from '../../utils/guestMode';
@@ -55,7 +56,7 @@ function MaxOpenTabsField() {
             if (/^\d+$/.test(e.target.value.trim()) && v >= 5 && v <= 50 && v !== saved) updateSettings({ maxOpenTabs: v });
           }}
           onBlur={() => { if (!valid) setDraft(String(saved)); }}
-          className={`w-20 px-2 py-1 bg-background border rounded text-sm outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 ${valid ? 'border-border' : 'border-danger'}`}
+          className={`w-20 px-2 py-1 bg-background border rounded text-sm outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus ${valid ? 'border-border' : 'border-danger'}`}
         />
       </div>
       {!valid && <p role="alert" className="text-xs text-danger mt-1">Enter a whole number from 5 to 50.</p>}
@@ -240,7 +241,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
       <DialogPanel className="max-w-[560px] h-[min(640px,90dvh)]">
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
           <h2 className="text-lg font-bold">Global Settings</h2>
-          <button data-testid="global-settings-close-btn" onClick={onClose} disabled={tokenShown} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
+          <button data-testid="global-settings-close-btn" onClick={onClose} disabled={tokenShown} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
 
         <Tabs ariaLabel="Settings sections" value={tab} onChange={(id) => setTab(id as SettingsTab)} className="px-4"
@@ -386,7 +387,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
                   step={1000}
                   value={settings.timeout || ''}
                   onChange={(e) => updateSettings({ timeout: Math.max(0, parseInt(e.target.value, 10) || 0) })}
-                  className="w-28 px-2 py-1 bg-background border border-border rounded text-sm outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40"
+                  className="w-28 px-2 py-1 bg-background border border-border rounded text-sm outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus"
                 />
               </div>
 
@@ -590,8 +591,9 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
                 <span data-testid="desktop-version" className="font-mono text-text-muted">{desktopVer}</span>
               </div>
             )}
+            <ConnectionRow />
             <button type="button" data-testid="settings-whats-new" disabled={tokenShown} onClick={() => { onClose(); openWhatsNew(); }}
-              className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded border border-border bg-surface text-text hover:bg-hover pointer-coarse:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50">
+              className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded border border-border bg-surface text-text hover:bg-hover pointer-coarse:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50">
               <Sparkles className="w-4 h-4" aria-hidden="true" /> What's new
             </button>
           </div>

@@ -97,7 +97,7 @@ export function CommentsEditor() {
             aria-label="Add a comment"
             autoComplete="off"
             placeholder="Add a comment…"
-            className="flex-1 p-2 bg-surface text-text border border-border rounded-md focus-visible:ring-1 focus-visible:ring-primary text-sm"
+            className="flex-1 p-2 bg-surface text-text border border-border rounded-md focus-visible:ring-1 focus-visible:ring-focus text-sm"
             disabled={isSubmitting}
           />
           <button

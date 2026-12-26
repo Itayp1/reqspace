@@ -830,6 +830,9 @@ test.describe('invite links UI', () => {
     const page2 = await ctx2.newPage();
     await page2.goto(url);
     await expect(page2).toHaveURL(/\/login$/);
+    // UX-B3: the sign-in page says why it is there, and doesn't tell an invited person to ask for a link.
+    await expect(page2.getByTestId('login-invite-note')).toHaveText("Sign in to accept your invite. You'll go back to it right after.");
+    await expect(page2.getByTestId('login-no-signup-hint')).toHaveCount(0);
     await openEmailForm(page2);
     await page2.getByTestId('login-email').fill(joiner.email);
     await page2.getByTestId('login-password').fill(PASSWORD);

@@ -1084,6 +1084,8 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
 
   moveRequest: async (id, newCollectionId, newFolderId) => {
     const { db } = await import('../db');
+    const before = get().requestsByFolder;
+    const was = Object.values(before).flatMap((l) => (Array.isArray(l) ? l : [])).find((r) => r._id === id);
     await db.requests.update(id, { collectionId: newCollectionId, folderId: newFolderId });
     set((state) => {
       const nextR = { ...state.requestsByFolder };
@@ -1106,12 +1108,19 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
       }
       return { requestsByFolder: nextR };
     });
+    const after = get().requestsByFolder;
     await syncOpenTabsLocation();
-    await api.put(`/requests/${id}`, { collectionId: newCollectionId, folderId: newFolderId });
+    await orUndo(api.put(`/requests/${id}`, { collectionId: newCollectionId, folderId: newFolderId }), async () => {
+      set((s) => ({ requestsByFolder: putBack(s.requestsByFolder, before, after) }));
+      if (was) await db.requests.update(id, { collectionId: was.collectionId, folderId: was.folderId });
+      await syncOpenTabsLocation();
+    });
   },
 
   moveFolder: async (id, newCollectionId, newParentFolderId) => {
     const { db } = await import('../db');
+    const before = { folders: get().foldersByCollection, requests: get().requestsByFolder };
+    const was = Object.values(before.folders).flatMap((l) => (Array.isArray(l) ? l : [])).find((f) => f._id === id);
     await db.folders.update(id, { collectionId: newCollectionId, parentFolderId: newParentFolderId });
     set((state) => {
       const nextF = { ...state.foldersByCollection };
@@ -1153,12 +1162,18 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
       }
       return { foldersByCollection: nextF };
     });
+    const after = { folders: get().foldersByCollection, requests: get().requestsByFolder };
     await syncOpenTabsLocation();
-    await api.put(`/folders/${id}`, { collectionId: newCollectionId, parentFolderId: newParentFolderId });
+    await orUndo(api.put(`/folders/${id}`, { collectionId: newCollectionId, parentFolderId: newParentFolderId }), async () => {
+      set((s) => ({ foldersByCollection: putBack(s.foldersByCollection, before.folders, after.folders), requestsByFolder: putBack(s.requestsByFolder, before.requests, after.requests) }));
+      if (was) await db.folders.update(id, { collectionId: was.collectionId, parentFolderId: was.parentFolderId });
+      await syncOpenTabsLocation();
+    });
   },
 
   reorderItems: async (type, items) => {
     const { db } = await import('../db');
+    const before = { collections: get().collections, folders: get().foldersByCollection, requests: get().requestsByFolder };
     
     // Update local store
     if (type === 'collection') {
@@ -1199,11 +1214,36 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
       for (const item of items) await db.requests.update(item.id, { order: item.order });
     }
 
+    const after = { folders: get().foldersByCollection, requests: get().requestsByFolder };
     // Sync with backend
-    await api.put('/collections/reorder', { type, items });
+    await orUndo(api.put('/collections/reorder', { type, items }), async () => {
+      if (type === 'collection') set({ collections: before.collections });
+      else if (type === 'folder') set((s) => ({ foldersByCollection: putBack(s.foldersByCollection, before.folders, after.folders) }));
+      else set((s) => ({ requestsByFolder: putBack(s.requestsByFolder, before.requests, after.requests) }));
+      const rows: { _id: string; order?: number }[] = type === 'collection' ? before.collections
+        : Object.values(type === 'folder' ? before.folders : before.requests).flatMap((l) => (Array.isArray(l) ? l : []));
+      const table = type === 'collection' ? db.collections : type === 'folder' ? db.folders : db.requests;
+      for (const item of items) await table.update(item.id, { order: rows.find((r) => r._id === item.id)?.order });
+    });
   },
 }));
 
+
+/** Puts back the lists a move rewrote (and only those), so a move the server refused is not shown as done. */
+function putBack<T>(now: Record<string, T>, before: Record<string, T>, after: Record<string, T>): Record<string, T> {
+  const next = { ...now };
+  for (const key of Object.keys(after)) {
+    if (after[key] === before[key]) continue;
+    if (key in before) next[key] = before[key];
+    else delete next[key];
+  }
+  return next;
+}
+
+/** Runs `undo` when the server call fails, then hands the error on to the caller's toast. */
+async function orUndo(call: Promise<unknown>, undo: () => Promise<void>) {
+  try { await call; } catch (err) { await undo().catch(() => {}); throw err; }
+}
 
 function flattenLoaded<T extends { _id: string }>(byKey: Record<string, T[] | 'loading'>): T[] {
   const seen = new Set<string>();

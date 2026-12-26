@@ -98,7 +98,7 @@ test('UI-P0-3: mobile has a single header row with a More menu', async ({ page }
   await expect(page.getByTestId('settings-btn')).toBeVisible();
   await expect(page.getByLabel('Manage cookies')).toBeHidden();
   await toolbar.getByRole('button', { name: 'More actions' }).click();
-  await expect(page.getByRole('menuitem', { name: /Manage cookies/ })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /Cookies/ })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: /mode/ })).toBeVisible();
 });
 
@@ -298,6 +298,26 @@ test('UI-P0-1: mobile drawer closes when a modal opens and main stays usable', a
   await expect(page.getByLabel('Workspace Name')).toBeHidden();
   await expect(page.locator('#main-content')).not.toHaveAttribute('inert', /.*/);
   await page.getByTestId('settings-btn').click();
+});
+
+/** UX-A1: a dialog takes focus and keeps Tab inside it; the page behind cannot be reached. */
+test('[UX-A1] dialogs take focus, keep Tab inside, and give focus back', async ({ page }) => {
+  await registerUser(page, 'a1trap');
+  await page.getByTestId('create-request-btn').click();
+  await page.getByTestId('url-more-btn').click();
+  await page.getByTestId('url-more-codegen').click();
+  const dialog = page.getByTestId('codegen-dialog');
+  await expect(dialog).toBeVisible();
+  const inside = () => dialog.evaluate((el) => el.contains(document.activeElement));
+  await expect.poll(inside).toBe(true);
+  for (const key of ['Tab', 'Shift+Tab']) {
+    for (let i = 0; i < 8; i++) {
+      await page.keyboard.press(key);
+      expect(await inside(), `${key} #${i + 1}`).toBe(true);
+    }
+  }
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
 });
 
 /** UI-SHEETS: below md a modal is a full-width bottom sheet (rounded top, capped at 90dvh); on desktop it stays centred. */
@@ -1111,6 +1131,7 @@ test.describe('Tabs, history and theme', () => {
     // The row's actions only show on hover.
     await items.filter({ hasText: '/first' }).hover();
     await items.filter({ hasText: '/first' }).getByTitle('Delete').click();
+    await page.getByTestId('toast-info').filter({ hasText: 'Deleted' }).getByRole('button', { name: 'Close notification' }).click();
     expect((await del).status()).toBe(200);
     await expect(items).toHaveCount(1);
     await expect(items.first()).toContainText('/second');
@@ -1262,4 +1283,20 @@ test('[FILE-VARS] the top bar says which environment requests are sent with, and
   await expect(page.getByTestId('env-manage')).toHaveText('Edit environments…');
   await page.getByTestId('env-select-list').getByTestId('env-select-option-none').click();
   await expect(page.getByTestId('env-using-dot')).not.toHaveClass(/bg-success/);
+});
+
+test('[UX-D8] the sidebar is resized with the arrows, and a confirm dialog fits a short window', async ({ page }) => {
+  await registerUser(page, 'shell_d8');
+  const handle = page.getByTestId('sidebar-resize');
+  const before = Number(await handle.getAttribute('aria-valuenow'));
+  await handle.press('ArrowRight');
+  await expect(handle).toHaveAttribute('aria-valuenow', String(before + 20));
+  await handle.press('ArrowLeft');
+  await expect(handle).toHaveAttribute('aria-valuenow', String(before));
+  await page.setViewportSize({ width: 1100, height: 260 });
+  await page.getByTestId('tab-history').click();
+  await page.locator('#saveHistoryToggle').click(); // asks before deleting the history
+  const box = (await page.getByRole('alertdialog').boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(260);
 });

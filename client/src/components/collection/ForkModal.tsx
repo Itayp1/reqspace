@@ -1,3 +1,4 @@
+import { useEscape } from '../../hooks/useEscape';
 import { useState, useEffect } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { GitFork, X } from 'lucide-react';
@@ -40,11 +41,7 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
       .catch(() => setEnvironments([]));
   }, [activeWorkspace?._id]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEscape(onClose);
 
   const handleFork = async () => {
     if (!personalWorkspace) { setError('Could not find your personal workspace'); return; }
@@ -94,7 +91,7 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
             <GitFork className="w-5 h-5 text-primary-strong dark:text-primary" aria-hidden="true" />
             <h2 id="fork-title" className="text-base font-semibold">Fork Collection</h2>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" className="text-text-muted hover:text-text rounded focus-visible:ring-2 focus-visible:ring-primary">
+          <button type="button" onClick={onClose} aria-label="Close" className="text-text-muted hover:text-text rounded focus-visible:ring-2 focus-visible:ring-focus">
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
@@ -111,7 +108,7 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
             id="fork-name"
             autoComplete="off"
             data-testid="fork-name-input"
-            className="w-full bg-background border border-border rounded px-3 py-1.5 text-sm outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="w-full bg-background border border-border rounded px-3 py-1.5 text-sm outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus"
             value={forkName}
             onChange={e => setForkName(e.target.value)}
             placeholder="My fork name…"
@@ -148,7 +145,7 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
           <select
             id="fork-env"
             data-testid="fork-copy-env-select"
-            className="w-full bg-background border border-border rounded px-3 py-1.5 text-sm outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="w-full bg-background border border-border rounded px-3 py-1.5 text-sm outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus"
             value={copyEnvId}
             onChange={e => setCopyEnvId(e.target.value)}
           >

@@ -23,21 +23,25 @@ import cssWorker from 'monaco-editor/language/css/css.worker?worker';
 };
 loader.config({ monaco });
 
-// Dark theme on the app's own tokens (UX-013): background/surface/border of html.dark in index.css.
+// Dark theme on the app's own tokens (UX-013), read from the dark block of index.css (also while the app is light).
+const probe = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'dark-tokens', hidden: true }));
+const style = getComputedStyle(probe);
+const [background, surface, border] = ['background', 'surface', 'border'].map((n) => style.getPropertyValue(`--color-${n}`).trim());
+probe.remove();
 // Base 'vs-dark' keeps Monaco's `vs-dark` class on the editor. LazyEditor maps 'vs-dark' to it.
 monaco.editor.defineTheme('reqspace-dark', {
   base: 'vs-dark',
   inherit: true,
   rules: [],
   colors: {
-    'editor.background': '#121417',
-    'editorGutter.background': '#121417',
-    'editor.lineHighlightBackground': '#1e2227',
-    'editor.lineHighlightBorder': '#1e2227',
-    'editorWidget.background': '#1e2227',
-    'editorWidget.border': '#2d333b',
-    'editorSuggestWidget.background': '#1e2227',
-    'editorSuggestWidget.border': '#2d333b',
+    'editor.background': background,
+    'editorGutter.background': background,
+    'editor.lineHighlightBackground': surface,
+    'editor.lineHighlightBorder': surface,
+    'editorWidget.background': surface,
+    'editorWidget.border': border,
+    'editorSuggestWidget.background': surface,
+    'editorSuggestWidget.border': border,
   },
 });
 

@@ -290,6 +290,32 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await expect(page.getByTestId('collection-runner-run-btn')).toBeVisible({ timeout: 2000 });
     });
 
+    test('[UX-K1] closing mid-run asks first; Stop and close ends the run and keeps its results', async ({ page }) => {
+      const u = await newUser('k1');
+      await mkCollection(u.ctx, u.wsId, 'RunCol', [{ name: 'A', url: 'http://runner-test.local/a' }, { name: 'B', url: 'http://runner-test.local/b' }]);
+      const hits: string[] = [];
+      await page.route('http://runner-test.local/*', (r) => { hits.push(new URL(r.request().url()).pathname); return r.fulfill({ status: 200, body: 'ok' }); });
+      await loginAndOpenRunner(page, u.email, 'RunCol');
+      await page.getByTestId('collection-runner-delay').fill('8000');
+      await page.getByTestId('collection-runner-run-btn').click();
+      await expect(page.getByTestId('collection-runner-row').first()).toContainText('200');
+
+      const ask = page.getByRole('alertdialog');
+      await page.keyboard.press('Escape');
+      await expect(ask).toContainText('Stop the run and close?');
+      await ask.getByRole('button', { name: 'Keep running' }).click();
+      await page.mouse.click(5, 5); // the backdrop asks too
+      await ask.getByRole('button', { name: 'Keep running' }).click();
+      await expect(page.getByTestId('collection-runner-stop-btn')).toBeVisible();
+
+      await page.getByTestId('collection-runner-close-btn').click();
+      await ask.getByRole('button', { name: 'Stop and close' }).click();
+      await expect(page.getByTestId('collection-runner-modal')).toHaveCount(0);
+      await openRunner(page, 'RunCol');
+      await expect(page.getByTestId('collection-runner-row').nth(1)).toContainText('Not run (stopped)');
+      expect(hits).toEqual(['/a']);
+    });
+
     test('[EXPLORE-R3-RUNENV] the runner\'s environment applies to the run only; the app keeps its own', async ({ page }) => {
       const hits: string[] = [];
       await page.route('https://mock.test/**', (r) => { hits.push(new URL(r.request().url()).pathname); return r.fulfill({ status: 200, body: 'ok' }); });

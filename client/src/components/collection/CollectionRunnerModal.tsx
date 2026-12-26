@@ -4,6 +4,7 @@ import { useCookieStore } from '../../store/cookieStore';
 import { bodyWithoutFiles, typedBody } from '../../utils/historySnapshot';
 import React, { useState, useEffect, useRef } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
+import { ConfirmModal } from '../common/ConfirmModal';
 import { askScriptHost, takeBlockedHosts, useScriptHostStore } from '../../store/scriptHostStore';
 import { scriptHostChangeBlocked } from '../../utils/scriptHost';
 import { useEscape } from '../../hooks/useEscape';
@@ -147,7 +148,12 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     // Unless the user (or the dialog) picked another environment meanwhile.
     if (saved && useEnvironmentStore.getState().activeEnvironmentId === saved.run) useEnvironmentStore.setState({ activeEnvironmentId: saved.app });
   };
-  useEffect(() => () => restoreAppEnv(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // However the runner goes away, no more requests are sent.
+  const closedRef = useRef(false);
+  useEffect(() => {
+    closedRef.current = false;
+    return () => { closedRef.current = true; stopRun(); restoreAppEnv(); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const { setShowDownloadModal } = useExtensionStore();
 
   // Fetched directly rather than read from the collection tree's store: that
@@ -162,8 +168,17 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       .catch(() => {});
   }, [collectionId]);
 
-  useEscape(onClose);
   const [isRunning, setIsRunning] = useState(false);
+  // Closing mid-run would hide requests that are still being sent: ask first, also before a reload.
+  const [askStop, setAskStop] = useState(false);
+  const requestClose = () => { if (isRunning) setAskStop(true); else onClose(); };
+  useEscape(requestClose);
+  useEffect(() => {
+    if (!isRunning) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [isRunning]);
   // A ref, not state: the run loop's `await`s mean it keeps executing across
   // several ticks, and it needs to see a Stop click immediately on its next
   // iteration check rather than waiting for a re-render to read fresh state.
@@ -263,6 +278,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     ];
     const found = findMissingVariables(sources, keys, variableLookup(collectionId));
     usedNames.current = findMissingVariables(sources, [], variableLookup(collectionId)).map(m => m.name);
+    if (closedRef.current) return;
     if (found.length) setMissing(found); else startRun();
   };
 
@@ -297,6 +313,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     const abortController = new AbortController();
     abortRef.current = abortController;
     stopRequestedRef.current = false;
+    setAskStop(false);
     setIsRunning(true);
     const collection = useCollectionStore.getState().collections.find(c => c._id === collectionId);
     let folders: Folder[] = [];
@@ -518,7 +535,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
 
   return (
     <>
-    <ModalOverlay data-testid="collection-runner-modal" role="dialog" aria-modal="true" aria-label={`Run ${collectionName}`} onClick={onClose}>
+    <ModalOverlay outsideAlways data-testid="collection-runner-modal" role="dialog" aria-modal="true" aria-label={`Run ${collectionName}`} onClick={requestClose}>
       <div
         className="bg-background border border-border rounded-xl shadow-2xl w-full max-w-2xl flex flex-col max-h-[85vh] overflow-hidden"
         onClick={e => e.stopPropagation()}
@@ -529,7 +546,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             <h2 className="flex min-w-0 text-sm font-semibold text-text" title={collectionName}><span className="whitespace-pre">Run “</span><span dir="auto" className="min-w-0 truncate text-left">{collectionName}</span>”</h2>
             <p className="text-xs text-text-muted mt-0.5">{collectionRequests.length} {collectionRequests.length === 1 ? 'request' : 'requests'} in collection{excludedIds.size > 0 ? ` (${runnable.length} selected)` : ''}</p>
           </div>
-          <button onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2.5 text-text-muted hover:text-text rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X size={16} aria-hidden="true" /></button>
+          <button onClick={requestClose} aria-label="Close" className="p-1 pointer-coarse:p-2.5 text-text-muted hover:text-text rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"><X size={16} aria-hidden="true" /></button>
         </div>
 
         {/* Configuration Bar */}
@@ -537,7 +554,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           <div className="flex items-center gap-2">
             <span className="text-text-muted">Environment:</span>
             <select
-              className="h-7 bg-background border border-border rounded px-2 text-text focus-visible:outline-none focus-visible:border-primary"
+              className="h-7 bg-background border border-border rounded px-2 text-text focus-visible:outline-none focus-visible:border-focus"
               aria-label="Environment"
               data-testid="runner-env"
               value={runEnvId}
@@ -569,7 +586,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               data-testid="collection-runner-delay"
               aria-invalid={!delayValid}
               onChange={e => setDelayText(e.target.value)}
-              className={`h-7 bg-background border rounded px-2 text-text w-20 focus-visible:outline-none focus-visible:border-primary text-right ${delayValid ? 'border-border' : 'border-danger'}`}
+              className={`h-7 bg-background border rounded px-2 text-text w-20 focus-visible:outline-none focus-visible:border-focus text-right ${delayValid ? 'border-border' : 'border-danger'}`}
             />
             <span className="text-text-muted">ms</span>
             {!delayValid && (
@@ -590,7 +607,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               data-testid="collection-runner-iterations"
               aria-invalid={!iterationsValid}
               onChange={e => { setIterationsText(e.target.value); setIterationsSetNote(''); }}
-              className={`h-7 bg-background border rounded px-2 text-text w-20 focus-visible:outline-none focus-visible:border-primary text-right ${iterationsValid ? 'border-border' : 'border-danger'}`}
+              className={`h-7 bg-background border rounded px-2 text-text w-20 focus-visible:outline-none focus-visible:border-focus text-right ${iterationsValid ? 'border-border' : 'border-danger'}`}
             />
             {!iterationsValid && (
               <span data-testid="collection-runner-iterations-error" className="text-danger">
@@ -681,7 +698,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             <button
               data-testid="collection-runner-stop-btn"
               onClick={stopRun}
-              className="h-7 flex items-center gap-1.5 px-4 rounded bg-danger hover:opacity-90 text-white font-medium transition-colors"
+              className="h-7 flex items-center gap-1.5 px-4 rounded bg-danger-strong hover:bg-danger-strong-hover text-white font-medium transition-colors"
             >
               <Loader2 size={13} className="animate-spin" />
               Stop
@@ -766,7 +783,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                 <React.Fragment key={`${row.id}-${idx}`}>
                 <div
                   data-testid="collection-runner-row"
-                  className={`p-3 flex flex-wrap items-center justify-between text-xs hover:bg-surface ${canOpen ? 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary' : ''}`}
+                  className={`p-3 flex flex-wrap items-center justify-between text-xs hover:bg-surface ${canOpen ? 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus' : ''}`}
                   {...(canOpen ? {
                     role: 'button', tabIndex: 0, 'aria-expanded': isOpen, title: isOpen ? 'Hide details' : 'Show what was sent and received',
                     onClick: toggle,
@@ -876,7 +893,8 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           )}
           {completedCount > 0 && <RunExportMenu onPick={exportResults} />}
           <button
-            onClick={onClose}
+            data-testid="collection-runner-close-btn"
+            onClick={requestClose}
             className="px-4 py-1.5 text-xs rounded border border-border text-text-muted hover:bg-surface"
           >
             Close
@@ -885,6 +903,21 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       </div>
     </ModalOverlay>
       {/* Outside the backdrop: React events bubble through portals, and a backdrop click closes the runner. */}
+      {askStop && isRunning && (
+        <ConfirmModal
+          title="Stop the run and close?"
+          message="The run is still sending requests. The requests not sent yet will not run."
+          confirmLabel="Stop and close"
+          cancelLabel="Keep running"
+          onConfirm={() => {
+            stopRun();
+            // Kept for when the runner is opened again, as a finished run is.
+            savedRuns.set(collectionId, { results, stopped: true, rerunRows, last: lastRunRef.current });
+            onClose();
+          }}
+          onCancel={() => setAskStop(false)}
+        />
+      )}
       {missing && (
         <MissingVariablesModal
           missing={missing}

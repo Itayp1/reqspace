@@ -86,7 +86,7 @@ export default function ForcePasswordChangeModal() {
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full p-2.5 bg-background border border-border rounded focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none aria-invalid:border-danger aria-invalid:focus:border-danger aria-invalid:focus-visible:ring-danger/30 dark:aria-invalid:border-danger dark:aria-invalid:focus:border-danger"
+              className="w-full p-2.5 bg-background border border-border rounded focus:border-focus focus-visible:ring-2 focus-visible:ring-focus outline-none aria-invalid:border-danger aria-invalid:focus:border-danger aria-invalid:focus-visible:ring-danger/30 dark:aria-invalid:border-danger dark:aria-invalid:focus:border-danger"
               aria-invalid={newInvalid || undefined}
               aria-describedby={newInvalid ? 'force-pw-error' : undefined}
             />
@@ -101,7 +101,7 @@ export default function ForcePasswordChangeModal() {
               type="password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
-              className="w-full p-2.5 bg-background border border-border rounded focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none aria-invalid:border-danger aria-invalid:focus:border-danger aria-invalid:focus-visible:ring-danger/30 dark:aria-invalid:border-danger dark:aria-invalid:focus:border-danger"
+              className="w-full p-2.5 bg-background border border-border rounded focus:border-focus focus-visible:ring-2 focus-visible:ring-focus outline-none aria-invalid:border-danger aria-invalid:focus:border-danger aria-invalid:focus-visible:ring-danger/30 dark:aria-invalid:border-danger dark:aria-invalid:focus:border-danger"
               aria-invalid={confirmInvalid || undefined}
               aria-describedby={confirmInvalid ? 'force-pw-error' : undefined}
             />
@@ -113,7 +113,7 @@ export default function ForcePasswordChangeModal() {
             data-testid="change-password-submit"
             type="submit"
             disabled={loading}
-            className="w-full bg-primary-strong text-white p-2.5 rounded font-bold hover:bg-primary-strong-hover transition disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+            className="w-full bg-primary-strong text-white p-2.5 rounded font-bold hover:bg-primary-strong-hover transition disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
           >
             {loading ? 'Updating…' : 'Update password'}
           </button>
@@ -121,7 +121,7 @@ export default function ForcePasswordChangeModal() {
             type="button"
             data-testid="force-pw-sign-out"
             onClick={signOut}
-            className="w-full pointer-coarse:py-2.5 text-sm text-text-muted hover:underline rounded focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="w-full pointer-coarse:py-2.5 text-sm text-text-muted hover:underline rounded focus-visible:ring-2 focus-visible:ring-focus"
           >
             Sign out
           </button>

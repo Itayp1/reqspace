@@ -1,3 +1,4 @@
+import { toastError } from '../../utils/apiError';
 
 import { useEffect, useState } from 'react';
 import { NEW_ENV_EVENT, takeNewEnvironmentRequest } from '../../utils/newEnvironment';
@@ -53,7 +54,7 @@ export default function EnvironmentSidebar() {
         useToastStore.getState().addToast('success', `${res.data.name} is now active`);
       }
     } catch (e) {
-      console.error(e);
+      toastError('Could not create the environment', e);
     }
   };
 
@@ -62,7 +63,7 @@ export default function EnvironmentSidebar() {
       const res = await api.post(`/environments/${env._id}/duplicate`);
       applyEnvironmentUpserted(res.data);
     } catch (e) {
-      console.error(e);
+      toastError(`Could not duplicate ${env.name}`, e);
     }
   };
 
@@ -77,7 +78,7 @@ export default function EnvironmentSidebar() {
       applyEnvironmentDeleted(id);
       closeEnvironmentTab(id);
     } catch (e) {
-      console.error(e);
+      toastError(`Could not delete ${env?.name || 'the environment'}`, e);
     }
   };
 
@@ -90,7 +91,7 @@ export default function EnvironmentSidebar() {
       const res = await api.put(`/environments/${env._id}`, { name: newName, variables: env.variables });
       applyEnvironmentUpserted(res.data);
     } catch (e: any) {
-      useToastStore.getState().addToast('error', e?.response?.data?.message || 'Could not rename the environment');
+      toastError('Could not rename the environment', e);
     }
   };
 
@@ -99,7 +100,7 @@ export default function EnvironmentSidebar() {
       {/* Same header style as the Collections panel (UX-033). */}
       <div className="p-3 flex justify-between items-center border-b border-border font-semibold text-sm text-text">
         <span>Environments</span>
-        {canWrite && <label data-testid="env-import" title="Import environment" className="ml-auto p-1 pointer-coarse:p-2.5 hover:bg-hover rounded text-text-muted hover:text-text transition-colors cursor-pointer focus-within:outline-2 focus-within:outline-primary">
+        {canWrite && <label data-testid="env-import" title="Import environment" className="ml-auto p-1 pointer-coarse:p-2.5 hover:bg-hover rounded text-text-muted hover:text-text transition-colors cursor-pointer focus-within:outline-2 focus-within:outline-focus">
           <Upload size={16} aria-hidden="true" />
           <input type="file" accept=".json,application/json" data-testid="env-import-input" aria-label="Import environment" title="Import an environment" className="sr-only"
             onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importEnvironmentFile(f); }} />
@@ -116,24 +117,24 @@ export default function EnvironmentSidebar() {
       </div>
       <div className="flex-1 overflow-y-auto p-2 space-y-1">
         {(
-          <div
+          <button type="button"
             data-testid="env-globals-btn"
-            className="p-2 text-sm rounded cursor-pointer hover:bg-hover transition flex items-center"
+            className="w-full text-left p-2 text-sm rounded cursor-pointer hover:bg-hover transition flex items-center focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
             onClick={() => openEnvironmentTab('global', 'Global')}
           >
             <Globe size={14} className="mr-2 shrink-0 text-text-muted" aria-hidden="true" />
             <span className="truncate flex-1 font-medium">Global</span>
-          </div>
+          </button>
         )}
         
-        <div
+        <button type="button"
           data-testid="env-profile-variables-btn"
-          className="p-2 text-sm rounded cursor-pointer hover:bg-hover transition flex items-center"
+          className="w-full text-left p-2 text-sm rounded cursor-pointer hover:bg-hover transition flex items-center focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
           onClick={() => openEnvironmentTab('profile-variables', 'Personal')}
         >
           <Braces size={14} className="mr-2 shrink-0 text-text-muted" aria-hidden="true" />
           <span className="truncate flex-1 font-medium">Personal</span>
-        </div>
+        </button>
         
           {environments.map(env => {
             const menuOptions = canWrite ? [
@@ -163,19 +164,22 @@ export default function EnvironmentSidebar() {
                 onContextMenu={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
-                  showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions });
+                  showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions, label: `Actions for ${env.name}` });
                 }}
               >
-                <Layers size={14} className="mr-2 shrink-0 text-text-muted" aria-hidden="true" />
-                <span data-testid={`env-node-${env.name}`} title={env.name} className="truncate flex-1">{env.name}</span>
+                {/* The click reaches the row's handler; the button is what the keyboard can press. */}
+                <button type="button" className="flex flex-1 min-w-0 items-center text-left rounded cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-focus">
+                  <Layers size={14} className="mr-2 shrink-0 text-text-muted" aria-hidden="true" />
+                  <span data-testid={`env-node-${env.name}`} title={env.name} className="truncate flex-1">{env.name}</span>
+                </button>
                 <div className="flex opacity-60 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 items-center gap-1 shrink-0">
                   <button
                     aria-label={`Actions for ${env.name}`}
                     aria-haspopup="menu"
-                    className="p-1 text-text-muted hover:text-text rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    className="p-1 text-text-muted hover:text-text rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                     onClick={(e) => {
                       e.stopPropagation();
-                      showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions });
+                      showContextMenu({ at: e.currentTarget, items: menuOptions, label: `Actions for ${env.name}` });
                     }}
                   >
                     <MoreVertical size={16} />

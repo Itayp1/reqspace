@@ -1,3 +1,4 @@
+import { useEscape } from '../../hooks/useEscape';
 import { useEffect, useRef, useState } from 'react';
 import { useExtensionStore } from '../../store/extensionStore';
 import { X, Download, Puzzle, Copy, Check, ChevronDown, ChevronRight, ExternalLink, Bot, Lock } from 'lucide-react';
@@ -6,7 +7,8 @@ import { Button } from '../ui/Button';
 import api from '../../api/axios';
 import { useToastStore } from '../../store/toastStore';
 import { useAuthStore } from '../../store/authStore';
-import { useIsGuest } from '../../utils/guestMode';
+import { useIsGuest, useRegistrationOpen } from '../../utils/guestMode';
+import { NEED_INVITE } from './GuestLock';
 import { saveFile } from './AccessTokensTab';
 
 /**
@@ -39,6 +41,7 @@ const stepNum = 'flex-shrink-0 w-5 h-5 bg-primary-strong text-white text-2xs fon
 /** The AI agent skill (docs/plans/agent-skill-get-app-spec.md): download for an account, a sign-in hint for a guest. */
 function AgentSkillSection({ onClose }: { onClose: () => void }) {
   const isGuest = useIsGuest();
+  const canRegister = useRegistrationOpen();
   const isSuperAdmin = useAuthStore((s) => !!s.user?.isSuperAdmin);
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'failed'>('idle');
 
@@ -68,9 +71,10 @@ function AgentSkillSection({ onClose }: { onClose: () => void }) {
             <Lock size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-text-muted" />
             <span>Sign in to use the agent skill. The agent works through your account, so it needs one.</span>
           </p>
+          {!canRegister && <p className="text-sm text-text-muted">{NEED_INVITE}</p>}
           <div className="flex gap-2">
-            <Button size="sm" variant="secondary" data-testid="gx-skill-signin" onClick={() => window.location.assign('/login')}>Sign in</Button>
-            <Button size="sm" data-testid="gx-skill-register" onClick={() => window.location.assign('/register')}>Create account</Button>
+            <Button size="sm" variant={canRegister ? 'secondary' : undefined} data-testid="gx-skill-signin" onClick={() => window.location.assign('/login')}>Sign in</Button>
+            {canRegister && <Button size="sm" data-testid="gx-skill-register" onClick={() => window.location.assign('/register')}>Create account</Button>}
           </div>
         </>
       ) : (
@@ -81,7 +85,7 @@ function AgentSkillSection({ onClose }: { onClose: () => void }) {
             onClick={download}
             disabled={state === 'busy'}
             aria-busy={state === 'busy'}
-            className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-hover transition-colors text-sm disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-primary"
+            className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-hover transition-colors text-sm disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-focus"
           >
             <Download size={16} aria-hidden="true" />
             {state === 'busy' ? 'Downloading…' : state === 'failed' ? 'Try again' : 'Download skill (.zip)'}
@@ -104,7 +108,7 @@ function AgentSkillSection({ onClose }: { onClose: () => void }) {
               <p data-testid="gx-skill-superadmin" className="text-sm text-text leading-snug">Super admin accounts cannot use access tokens. Sign in with a regular account to connect an agent.</p>
             ) : (
               <p className="text-sm text-text leading-snug">
-                <button type="button" data-testid="gx-skill-token-link" onClick={openTokens} className="underline text-text hover:text-primary rounded focus-visible:ring-2 focus-visible:ring-primary">Create an access token</button>, download its {code('reqspace.env')} file and move it into that {code('reqspace')} folder.
+                <button type="button" data-testid="gx-skill-token-link" onClick={openTokens} className="underline text-text hover:text-primary rounded focus-visible:ring-2 focus-visible:ring-focus">Create an access token</button>, download its {code('reqspace.env')} file and move it into that {code('reqspace')} folder.
               </p>
             )}
           </div>
@@ -124,10 +128,8 @@ export function ExtensionDownloadModal() {
   useEffect(() => {
     if (!showDownloadModal) return;
     closeRef.current?.focus();
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); setShowDownloadModal(false); } };
-    document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
-  }, [showDownloadModal, setShowDownloadModal]);
+  }, [showDownloadModal]);
+  useEscape(() => setShowDownloadModal(false), showDownloadModal);
 
   if (!showDownloadModal) return null;
 
@@ -166,7 +168,7 @@ export function ExtensionDownloadModal() {
           <button
             ref={closeRef}
             onClick={() => setShowDownloadModal(false)}
-            className="text-text-muted hover:text-text p-1 rounded hover:bg-hover transition-colors focus-visible:ring-2 focus-visible:ring-primary"
+            className="text-text-muted hover:text-text p-1 rounded hover:bg-hover transition-colors focus-visible:ring-2 focus-visible:ring-focus"
             aria-label="Close"
           >
             <X size={18} aria-hidden="true" />
@@ -190,7 +192,7 @@ export function ExtensionDownloadModal() {
               target="_blank"
               rel="noopener noreferrer"
               data-testid="ext-store-btn"
-              className="flex items-center justify-center gap-2 w-full py-3 px-4 bg-primary-strong hover:bg-primary-strong-hover text-white font-semibold rounded transition-colors text-sm focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+              className="flex items-center justify-center gap-2 w-full py-3 px-4 bg-primary-strong hover:bg-primary-strong-hover text-white font-semibold rounded transition-colors text-sm focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
             >
               <ExternalLink size={16} aria-hidden="true" />
               Add from Chrome Web Store
@@ -203,7 +205,7 @@ export function ExtensionDownloadModal() {
                 aria-expanded={offlineOpen}
                 aria-controls="ext-offline"
                 onClick={() => setOfflineOpen((o) => !o)}
-                className="flex items-center gap-1 text-sm text-text hover:underline rounded focus-visible:ring-2 focus-visible:ring-primary"
+                className="flex items-center gap-1 text-sm text-text hover:underline rounded focus-visible:ring-2 focus-visible:ring-focus"
               >
                 {offlineOpen ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
                 No internet access on this computer?
@@ -218,7 +220,7 @@ export function ExtensionDownloadModal() {
                         href={EXTENSION_CRX_PATH}
                         download="reqspace-transport.crx"
                         data-testid="ext-download-crx"
-                        className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-hover transition-colors text-sm focus-visible:ring-2 focus-visible:ring-primary"
+                        className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-hover transition-colors text-sm focus-visible:ring-2 focus-visible:ring-focus"
                       >
                         <Download size={16} aria-hidden="true" />
                         Download extension file (.crx)
@@ -231,7 +233,7 @@ export function ExtensionDownloadModal() {
                             data-testid="ext-copy-url"
                             onClick={() => { navigator.clipboard?.writeText('chrome://extensions'); setCopied(true); }}
                             title="Copy link (browsers block opening chrome:// links from web pages)"
-                            className="inline-flex items-center gap-1 text-text bg-border px-1.5 py-0.5 rounded text-2xs font-mono hover:bg-hover/70 focus-visible:ring-2 focus-visible:ring-primary"
+                            className="inline-flex items-center gap-1 text-text bg-border px-1.5 py-0.5 rounded text-2xs font-mono hover:bg-hover/70 focus-visible:ring-2 focus-visible:ring-focus"
                           >
                             chrome://extensions {copied ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
                           </button>
@@ -276,14 +278,14 @@ export function ExtensionDownloadModal() {
           <a
             id="gx-desktop"
             href="https://github.com/Itayp1/reqspace/releases/latest/download/reqSpace-Setup.exe"
-            className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-hover transition-colors text-sm focus-visible:ring-2 focus-visible:ring-primary"
+            className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-hover transition-colors text-sm focus-visible:ring-2 focus-visible:ring-focus"
           >
             <Download size={16} aria-hidden="true" />
             Or download the Desktop app (Windows)
           </a>
           <a
             href="https://github.com/Itayp1/reqspace/releases/latest/download/reqSpace-Portable.exe"
-            className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-hover transition-colors text-sm focus-visible:ring-2 focus-visible:ring-primary"
+            className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-hover transition-colors text-sm focus-visible:ring-2 focus-visible:ring-focus"
           >
             <Download size={16} aria-hidden="true" />
             Desktop app, standalone (Windows, no install)
@@ -296,7 +298,7 @@ export function ExtensionDownloadModal() {
         <div className="shrink-0 px-6 py-4 border-t border-border">
           <button
             onClick={() => setShowDownloadModal(false)}
-            className="w-full py-2.5 pointer-coarse:py-3 text-sm text-text border border-border rounded hover:bg-hover transition-colors focus-visible:ring-2 focus-visible:ring-primary"
+            className="w-full py-2.5 pointer-coarse:py-3 text-sm text-text border border-border rounded hover:bg-hover transition-colors focus-visible:ring-2 focus-visible:ring-focus"
           >
             Dismiss
           </button>

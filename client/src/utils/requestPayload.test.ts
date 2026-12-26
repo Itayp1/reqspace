@@ -1,6 +1,9 @@
 import { sha256Js } from './sha256';
+import { act, createElement, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { KeyValueEditor } from '../components/request/KeyValueEditor';
 import { describe, it, expect, vi } from 'vitest';
-import { cleanSettings, cleanBody, toRequestPayload } from './requestPayload';
+import { cleanSettings, cleanBody, toRequestPayload, parseBulkRows } from './requestPayload';
 import { renderDescription, markdownToHtml, descriptionSummary } from './markdown';
 import { prepareRequest, type PrepareContext } from './prepareRequest';
 import api from '../api/axios';
@@ -15,6 +18,62 @@ import { cutSampleIssues, dropUnmappedLines, scanElements, checkSoap, buildXsdDo
 import { chipOf } from '../validation/store';
 import { insertInBody, setBodyEditor } from './bodyInsert';
 import { useRequestStore } from '../store/requestStore';
+
+describe('parseBulkRows (UX-G1)', () => {
+  const rows = [
+    { key: 'a', value: '1', description: 'first a', enabled: true },
+    { key: 'a', value: '2', description: 'second a', enabled: true },
+    { key: 'b', value: '3', description: 'bee', type: 'text' as const, enabled: true },
+  ];
+  it('keeps the description and type of each row, duplicated keys in order', () => {
+    expect(parseBulkRows('a:1\n// a:changed\nb:3\nc: 4 ', rows)).toEqual([
+      rows[0],
+      { ...rows[1], value: 'changed', enabled: false },
+      rows[2],
+      { key: 'c', value: '4', enabled: true },
+    ]);
+  });
+  it('a renamed key keeps the description of the row it replaced, exact matches first', () => {
+    expect(parseBulkRows('a:1\na:2\nbee:3', rows)).toEqual([rows[0], rows[1], { ...rows[2], key: 'bee' }]);
+    // b moved to the top and the first row renamed: b keeps its own, the new name takes what is left at its place.
+    expect(parseBulkRows('b:3\nx:1\na:2', rows).map((r) => r.description)).toEqual(['bee', 'second a', 'first a']);
+    expect(parseBulkRows('a:1\nz:2\nb:3', rows)[1].description).toBe('second a');
+  });
+  it('an added or removed line takes nothing by position', () => {
+    expect(parseBulkRows('new:0\na:1\na:2\nb:3', rows)[0].description).toBeUndefined();
+    expect(parseBulkRows('new:0\nb:3', rows)[0].description).toBeUndefined();
+  });
+});
+
+describe('KeyValueEditor bulk mode (UX-G1)', () => {
+  it('leaves the text alone while it is typed: a key before its ":", a new empty line', async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const div = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(div);
+    let outside!: (rows: { key: string; value: string; enabled: boolean }[]) => void;
+    function Harness() {
+      const [items, setItems] = useState([{ key: 'a', value: '1', enabled: true }]);
+      outside = setItems;
+      return createElement(KeyValueEditor, { items, onChange: setItems as any });
+    }
+    await act(async () => { root.render(createElement(Harness)); });
+    await act(async () => { [...div.querySelectorAll('button')].find((b) => b.textContent === 'Bulk edit')!.click(); });
+    const area = div.querySelector('textarea')!;
+    const type = (v: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, v);
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    for (const text of ['a:1\n', 'a:1\nb', 'a:1\nb:', 'a:1\nb:2']) {
+      await type(text);
+      expect(area.value).toBe(text);
+    }
+    // Rows changed from elsewhere (the URL bar) are still shown.
+    await act(async () => { outside([{ key: 'z', value: '9', enabled: true }]); });
+    expect(area.value).toBe('z:9');
+    await act(async () => root.unmount());
+    div.remove();
+  });
+});
 
 describe('cleanSettings', () => {
   it('saves connection passwords and tokens with the request', () => {

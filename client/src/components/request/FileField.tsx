@@ -418,8 +418,8 @@ function PickerInput({ inputRef, testId, label, onFile }: { inputRef: React.RefO
   );
 }
 
-const iconButton = 'p-1 rounded text-text-muted hover:text-text hover:bg-hover focus-visible:outline-2 focus-visible:outline-primary';
-const chooseButton = 'h-8 px-3 rounded border border-border bg-surface text-text hover:bg-hover shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary pointer-coarse:min-h-11';
+const iconButton = 'p-1 rounded text-text-muted hover:text-text hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus';
+const chooseButton = 'h-8 px-3 rounded border border-border bg-surface text-text hover:bg-hover shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus pointer-coarse:min-h-11';
 
 /** The value cell of a form-data File row. */
 export function FileCell({ index, name, fileRef, body, onFile, onVar, onRemove, onDeleteRow }: {
@@ -440,7 +440,7 @@ export function FileCell({ index, name, fileRef, body, onFile, onVar, onRemove, 
   const choose = <ChooseMenu full={a.full} head={a.head} onComputer={() => a.input.current?.click()} onVar={a.useVar} onOtherEnv={canEdit ? () => a.otherInput.current?.click() : undefined} onClose={() => a.setMenu(null)} align={has ? 'right' : 'left'} />;
 
   return (
-    <div {...handlers} onContextMenu={a.onContextMenu} className={`w-full min-w-0 flex flex-col gap-1 p-1 text-xs ${over ? 'outline-2 -outline-offset-2 outline-dashed outline-primary' : ''}`}>
+    <div {...handlers} onContextMenu={a.onContextMenu} className={`w-full min-w-0 flex flex-col gap-1 p-1 text-xs ${over ? 'outline-2 -outline-offset-2 outline-dashed outline-focus' : ''}`}>
       {canEdit && <PickerInput inputRef={a.input} testId={`kv-file-${index}`} label={`File, row ${index + 1}`} onFile={a.pick} />}
       {canEdit && <PickerInput inputRef={a.otherInput} testId={`kv-file-other-${index}`} label={`File for another environment, row ${index + 1}`} onFile={a.otherEnv} />}
       {!has ? (
@@ -546,7 +546,7 @@ export function BinaryBodyField({ body, headerType, onChange }: {
   const typeLine = headerType !== undefined ? `Content-Type: ${headerType} · set in Headers`
     : fileType && fileType !== 'application/octet-stream' ? `Content-Type: ${fileType} · from the file`
     : 'Content-Type: application/octet-stream · file type unknown';
-  const action = 'h-8 px-3 rounded border border-border bg-surface text-text text-sm hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary @max-[480px]:w-full @max-[480px]:h-11';
+  const action = 'h-8 px-3 rounded border border-border bg-surface text-text text-sm hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus @max-[480px]:w-full @max-[480px]:h-11';
   const canDownload = ref?.var ? !!varFile && (!!varFile.temp || !!varFile.sha256) : state === 'saved';
   const choose = <ChooseMenu full={a.full} head={a.head} onComputer={() => a.input.current?.click()} onVar={a.useVar} onOtherEnv={canEdit ? () => a.otherInput.current?.click() : undefined} onClose={() => a.setMenu(null)} />;
 

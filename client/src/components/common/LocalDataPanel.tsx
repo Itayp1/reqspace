@@ -8,7 +8,8 @@ import { countLocal, describeCounts } from '../../localBackend/backup';
 import { askPersist, refreshStorageInfo, useLocalStorageInfo, usedRatio } from '../../localBackend/storage';
 import { exportEverything, importBackupFile, deleteEverything } from '../../utils/localBackup';
 import { useToastStore } from '../../store/toastStore';
-import { useIsGuest } from '../../utils/guestMode';
+import { useIsGuest, useRegistrationOpen } from '../../utils/guestMode';
+import { NEED_INVITE } from './GuestLock';
 import { openMove } from '../../utils/localMove';
 
 const MB = 1024 * 1024;
@@ -19,6 +20,7 @@ const browserName = (b: string) => (b === 'safari' ? 'Safari' : 'your browser');
 export function LocalDataPanel() {
   const info = useLocalStorageInfo();
   const isGuest = useIsGuest();
+  const canRegister = useRegistrationOpen();
   const [saved, setSaved] = useState<string | null | undefined>(undefined);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const file = useRef<HTMLInputElement>(null);
@@ -53,7 +55,7 @@ export function LocalDataPanel() {
             <div>
               <b className="text-sm">Protection</b>
               <span className={desc}>{why}</span>
-              {!info.persisted && !isPrivate && <button type="button" data-testid="storage-protect-retry" onClick={protect} className="text-xs text-primary hover:underline mt-1">Ask the browser to protect it</button>}
+              {!info.persisted && !isPrivate && <button type="button" data-testid="storage-protect-retry" onClick={protect} className="text-xs text-primary-strong dark:text-primary hover:underline mt-1">Ask the browser to protect it</button>}
             </div>
             <span data-testid="storage-status" className={`inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap rounded-full px-2 py-0.5 ${pill.ok ? 'bg-success-subtle text-success' : 'bg-warning-subtle text-warning'}`}>
               {pill.ok ? <CircleCheck className="w-3.5 h-3.5" aria-hidden="true" /> : <TriangleAlert className="w-3.5 h-3.5" aria-hidden="true" />} {pill.text}
@@ -98,9 +100,9 @@ export function LocalDataPanel() {
           <div className={row}>
             <div>
               <b className="text-sm">{isGuest ? 'Save to an account' : 'Move to a workspace'}</b>
-              <span className={desc}>{isGuest ? "Create an account and your work moves there. Then it's on every device where you sign in." : "Add it to one of your workspaces. Then it's on every device where you sign in."}</span>
+              <span className={desc}>{isGuest ? (canRegister ? "Create an account and your work moves there. Then it's on every device where you sign in." : NEED_INVITE) : "Add it to one of your workspaces. Then it's on every device where you sign in."}</span>
             </div>
-            <Button size="sm" data-testid="local-move" onClick={() => (isGuest ? window.location.assign('/register') : openMove('later'))}>{isGuest ? 'Save to account' : 'Move…'}</Button>
+            <Button size="sm" data-testid="local-move" onClick={() => (isGuest ? window.location.assign(canRegister ? '/register' : '/login') : openMove('later'))}>{isGuest ? (canRegister ? 'Save to account' : 'Sign in') : 'Move…'}</Button>
           </div>
         </div>
       </section>
@@ -116,7 +118,7 @@ export function LocalDataPanel() {
       </section>
 
       {confirmDelete && (
-        <ModalOverlay z="z-[200]" onKeyDown={(e) => { if (e.key === 'Escape') setConfirmDelete(false); }}>
+        <ModalOverlay z="z-[200]" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); setConfirmDelete(false); } }}>
           <DialogPanel role="dialog" aria-modal="true" aria-labelledby="delete-local-title" data-testid="delete-local-confirm" className="max-w-sm p-5">
             <h2 id="delete-local-title" className="flex items-center gap-2 text-lg font-semibold"><TriangleAlert className="w-4 h-4 text-warning" aria-hidden="true" /> Delete local data?</h2>
             <p className="mt-3 text-sm">This deletes from this browser: {saved ? `${saved}, ` : ''}your global variables and your settings.</p>

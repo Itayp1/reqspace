@@ -550,7 +550,7 @@ export default function SharedCollectionPage() {
             <h1 className="text-2xl font-bold text-balance">This link no longer works</h1>
           </div>
           <p data-testid="shared-collection-error" data-reason={error} role="alert" className="text-text-muted mb-6 break-words">It may have expired, or the person who shared it turned it off. Ask them for a new link.</p>
-          {isAuthenticated && <Link to="/" className="inline-block py-2 text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Open reqSpace</Link>}
+          {isAuthenticated && <Link to="/" className="inline-block py-2 text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded">Open reqSpace</Link>}
         </div>
       </div>
     );
@@ -580,8 +580,8 @@ export default function SharedCollectionPage() {
             <>
               <label htmlFor="share-code" className="block text-sm font-medium mb-1">Access code</label>
               <input ref={codeRef} id="share-code" data-testid="share-code-input" value={code} onChange={e => setCode(e.target.value)} autoComplete="off" spellCheck={false} inputMode="text"
-                className="w-full p-2 pointer-coarse:min-h-11 border border-border rounded bg-surface text-text font-mono tracking-widest outline-none focus-visible:ring-2 focus-visible:ring-primary/40" />
-              <button type="submit" data-testid="share-code-submit" disabled={unlocking || !code.trim()} className="mt-4 w-full bg-primary-strong text-white px-4 py-2 pointer-coarse:min-h-11 rounded text-sm font-medium disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">
+                className="w-full p-2 pointer-coarse:min-h-11 border border-border rounded bg-surface text-text font-mono tracking-widest outline-none focus-visible:ring-2 focus-visible:ring-focus" />
+              <button type="submit" data-testid="share-code-submit" disabled={unlocking || !code.trim()} className="mt-4 w-full bg-primary-strong text-white px-4 py-2 pointer-coarse:min-h-11 rounded text-sm font-medium disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2">
                 {unlocking ? 'Checking…' : 'Open'}
               </button>
             </>
@@ -637,12 +637,12 @@ export default function SharedCollectionPage() {
     const used = usedIn(req).map(({ name }) => ({ name, state: session[name] ? 'you' as const : lookup(name) ? 'link' as const : 'fill' as const }));
     const kind = kindOf.get(key);
     return (
-      <div key={key} data-testid="shared-request-row" data-share-key={key} className={'border border-border rounded-lg bg-surface overflow-hidden transition-shadow' + (flash === key ? ' ring-2 ring-primary' : '')}>
+      <div key={key} data-testid="shared-request-row" data-share-key={key} className={'border border-border rounded-lg bg-surface overflow-hidden transition-shadow' + (flash === key ? ' ring-2 ring-focus' : '')}>
         {/* Only a row with a result needs the divider: otherwise it doubled the card's own bottom edge (UX-026). */}
         <div className={'p-4 flex items-center justify-between bg-background' + (results[key] || note || open ? ' border-b border-border' : '')}>
           <div className="flex flex-1 items-center gap-3 min-w-0">
             <button type="button" data-testid="shared-request-edit-toggle" aria-expanded={open} aria-label={`${open ? 'Close' : 'Edit'} ${req.name}`} title={open ? 'Close the editor' : 'Edit this request'} onClick={toggle}
-              className="shrink-0 p-1 pointer-coarse:p-2 -ml-1 rounded text-text-muted hover:text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">
+              className="shrink-0 p-1 pointer-coarse:p-2 -ml-1 rounded text-text-muted hover:text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">
               {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
             </button>
             <span className={'text-xs font-bold px-2 py-1 rounded shrink-0 ' + (METHOD_STYLE[req.method] ?? 'bg-text-muted/20 text-text-muted')}>
@@ -668,7 +668,7 @@ export default function SharedCollectionPage() {
             aria-label={`Send ${req.name}`}
             onClick={() => run(orig)}
             disabled={executing === key}
-            className="inline-flex items-center gap-1.5 bg-primary-strong text-white p-2 pointer-coarse:p-3 rounded hover:bg-primary-strong-hover disabled:opacity-50 shrink-0 ml-3 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2"
+            className="inline-flex items-center gap-1.5 bg-primary-strong text-white p-2 pointer-coarse:p-3 rounded hover:bg-primary-strong-hover disabled:opacity-50 shrink-0 ml-3 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2"
           >
             <Play size={16} aria-hidden="true" /><span className="text-sm font-medium">Send</span>
           </button>
@@ -708,13 +708,13 @@ export default function SharedCollectionPage() {
         {note && (
           <div data-testid={note.kind === 'cors' ? 'shared-cors-note' : 'shared-block-note'} role="alert" className="px-4 py-3 text-sm text-delete bg-delete/5 space-y-2">
             <p>{note.text}</p>
-            {note.changeVar && <button type="button" data-testid="shared-note-change-var" onClick={() => focusVar(note.changeVar!, true)} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">Change {note.changeVar}</button>}
+            {note.changeVar && <button type="button" data-testid="shared-note-change-var" onClick={() => focusVar(note.changeVar!, true)} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">Change {note.changeVar}</button>}
             {note.kind === 'cors' && (
               <div className="flex flex-wrap gap-2 text-text">
-                <button type="button" onClick={() => setShowDownloadModal(true)} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">Use the browser extension or desktop app</button>
+                <button type="button" onClick={() => setShowDownloadModal(true)} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">Use the browser extension or desktop app</button>
                 {isAuthenticated && activeWorkspace
-                  ? <button type="button" onClick={forkToWorkspace} disabled={forking} title="A one-time copy of the shared version, not your edits." className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">Save a snapshot to my workspace</button>
-                  : <Link to="/login" className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">Sign in to save a snapshot</Link>}
+                  ? <button type="button" onClick={forkToWorkspace} disabled={forking} title="A one-time copy of the shared version, not your edits." className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">Save a snapshot to my workspace</button>
+                  : <Link to="/login" className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">Sign in to save a snapshot</Link>}
               </div>
             )}
           </div>
@@ -752,7 +752,7 @@ export default function SharedCollectionPage() {
         ))}
         {reqs.map((req: any) => renderRequest(req))}
         {removed.filter(g => (folders.some(f => f.key === g.folder) ? g.folder : null) === parent).map(g => (
-          <div key={'gone' + g.key} data-testid="shared-request-row" data-removed="true" data-share-key={g.key} className={'border border-border rounded-lg bg-surface overflow-hidden opacity-60' + (flash === g.key ? ' ring-2 ring-primary' : '')}>
+          <div key={'gone' + g.key} data-testid="shared-request-row" data-removed="true" data-share-key={g.key} className={'border border-border rounded-lg bg-surface overflow-hidden opacity-60' + (flash === g.key ? ' ring-2 ring-focus' : '')}>
             <div className="p-4 flex items-center justify-between bg-background gap-3">
               <div className="flex flex-1 items-center gap-3 min-w-0">
                 <span className={'text-xs font-bold px-2 py-1 rounded shrink-0 ' + (METHOD_STYLE[g.method] ?? 'bg-text-muted/20 text-text-muted')}>{g.method}</span>
@@ -787,7 +787,7 @@ export default function SharedCollectionPage() {
                   <p className="font-medium">Not getting updates right now</p>
                   <p>The connection dropped. Changes {who || 'the person who shared this link'} makes will show here when it’s back.</p>
                 </div>
-                <button type="button" data-testid="share-check-now" onClick={() => { poll.current.last = 0; check(); }} className="ml-auto px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">Check now</button>
+                <button type="button" data-testid="share-check-now" onClick={() => { poll.current.last = 0; check(); }} className="ml-auto px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">Check now</button>
               </div>
             )}
             {diff && (
@@ -800,8 +800,8 @@ export default function SharedCollectionPage() {
                     <p data-testid="share-update-summary">{[changeCounts(diff.changes), diff.collection ? 'The collection’s name or description changed.' : '', keptEdits.length ? `Your edits to ${keptEdits.join(', ')} are kept.` : ''].filter(Boolean).join(' ')}</p>
                   </div>
                   <div className="ml-auto flex gap-2">
-                    {diff.changes.length > 0 && <button type="button" data-testid="share-show-changes" aria-expanded={showChanges} onClick={() => setShowChanges(v => !v)} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">{showChanges ? 'Hide changes' : 'Show what changed'}</button>}
-                    <button type="button" data-testid="share-changes-ok" onClick={acknowledge} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">OK</button>
+                    {diff.changes.length > 0 && <button type="button" data-testid="share-show-changes" aria-expanded={showChanges} onClick={() => setShowChanges(v => !v)} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">{showChanges ? 'Hide changes' : 'Show what changed'}</button>}
+                    <button type="button" data-testid="share-changes-ok" onClick={acknowledge} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">OK</button>
                   </div>
                 </div>
                 {hasCopy && <p data-testid="share-copy-line" className="mt-1 text-text-muted">Your synced copy in Local workspace offers these changes too: open it and choose Get updates.</p>}
@@ -834,7 +834,7 @@ export default function SharedCollectionPage() {
               onClick={forkToWorkspace}
               disabled={forking}
               title="A one-time copy of the shared version, not your edits."
-              className="mt-3 inline-flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2"
+              className="mt-3 inline-flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2"
             >
               <GitFork size={16} aria-hidden="true" /> Save a snapshot to my workspace
             </button>
@@ -845,7 +845,7 @@ export default function SharedCollectionPage() {
               onClick={saveToLocal}
               disabled={forking}
               title="Saves the shared version in this browser, not your edits. It gets the sharer’s updates when you choose."
-              className="mt-3 inline-flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2"
+              className="mt-3 inline-flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2"
             >
               <GitFork size={16} aria-hidden="true" /> Save a synced copy
             </button>
@@ -908,7 +908,7 @@ export default function SharedCollectionPage() {
                   return (
                     <button key={o.id} type="button" role="radio" aria-checked={on} data-testid={o.testId} dir="auto"
                       onClick={() => { chooseServer({ pick: o.id }); if (o.id === 'other') setTimeout(() => document.getElementById('share-server-other-input')?.focus()); }}
-                      className={'px-3 py-1.5 pointer-coarse:min-h-11 inline-flex items-center gap-1.5 border-r border-border last:border-r-0 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40 ' + (on ? 'bg-primary/10 text-text font-medium' : 'bg-background text-text-muted hover:bg-hover')}>
+                      className={'px-3 py-1.5 pointer-coarse:min-h-11 inline-flex items-center gap-1.5 border-r border-border last:border-r-0 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus ' + (on ? 'bg-primary/10 text-text font-medium' : 'bg-background text-text-muted hover:bg-hover')}>
                       {o.label}{o.live && <span title="Live server" className="text-[10px] font-semibold uppercase px-1 rounded bg-warning-subtle text-warning">Live</span>}
                     </button>
                   );
@@ -945,8 +945,8 @@ export default function SharedCollectionPage() {
                 : `Their address is ${hostPort(localFirst.url)}, inside a private network. They work only if your computer is on that network.`}
                 {onServer ? (altServer ? ` ${altServer.name} uses ${altServer.address}.` : localServer ? ' If the API runs somewhere else, choose Other address.' : ' If the API runs somewhere else, type its address under Server.')
                   : localVar ? ` If the API runs somewhere else, put its address in ${localVar} under Variables.` : ` If you can’t reach it, ask ${who || 'the person who shared this link'} for the API’s address.`}</p>
-              {altServer && <button type="button" data-testid="share-local-switch" onClick={() => chooseServer({ pick: altServer.name })} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">Switch to {altServer.name}</button>}
-              {localVar && !onServer && <button type="button" data-testid="share-local-change-var" onClick={() => focusVar(localVar, true)} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">Change {localVar}</button>}
+              {altServer && <button type="button" data-testid="share-local-switch" onClick={() => chooseServer({ pick: altServer.name })} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">Switch to {altServer.name}</button>}
+              {localVar && !onServer && <button type="button" data-testid="share-local-change-var" onClick={() => focusVar(localVar, true)} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">Change {localVar}</button>}
             </div>
           </div>
         )}
@@ -983,8 +983,8 @@ export default function SharedCollectionPage() {
             <p id="live-confirm-body" className="text-sm text-text-muted">{chosen.name} is {who ? `${who}’s` : 'the sharer’s'} live server (<span className="font-mono">{chosen.address}</span>). <b className="text-text" dir="auto">{liveAsk.req.method} {liveAsk.req.name}</b> can change real data there.</p>
             <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11"><input type="checkbox" data-testid="live-dont-ask" checked={liveAsk.dontAsk} onChange={e => setLiveAsk(a => (a ? { ...a, dontAsk: e.target.checked } : a))} className="accent-primary" /> Don’t ask again in this tab</label>
             <div className="flex gap-3 justify-end max-md:flex-col-reverse">
-              <button type="button" autoFocus data-testid="live-cancel" onClick={() => setLiveAsk(null)} className="px-4 py-2 text-sm rounded-lg text-text hover:bg-hover border border-border max-md:min-h-11 focus-visible:ring-2 focus-visible:ring-primary/40">Cancel</button>
-              <button type="button" data-testid="live-send" onClick={() => { const a = liveAsk; setLiveAsk(null); if (a.dontAsk) write(liveOkKey, '1'); send(a.req, a.values, a.blanks); }} className="px-4 py-2 text-sm rounded-lg bg-danger text-white font-medium hover:opacity-90 max-md:min-h-11 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">Send to {chosen.name}</button>
+              <button type="button" autoFocus data-testid="live-cancel" onClick={() => setLiveAsk(null)} className="px-4 py-2 text-sm rounded-lg text-text hover:bg-hover border border-border max-md:min-h-11 focus-visible:ring-2 focus-visible:ring-focus">Cancel</button>
+              <button type="button" data-testid="live-send" onClick={() => { const a = liveAsk; setLiveAsk(null); if (a.dontAsk) write(liveOkKey, '1'); send(a.req, a.values, a.blanks); }} className="px-4 py-2 text-sm rounded-lg bg-danger-strong text-white font-medium hover:bg-danger-strong-hover max-md:min-h-11 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2">Send to {chosen.name}</button>
             </div>
           </div>
         </ModalOverlay>
