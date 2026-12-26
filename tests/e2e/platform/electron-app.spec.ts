@@ -513,6 +513,12 @@ test.describe('Electron desktop app', () => {
       await page.getByTestId('start-details-toggle').click();
       await expect(page.getByTestId('start-details')).toHaveText('The server stopped with code 1. <img src=x>');
       for (const id of ['start-retry', 'start-online', 'start-copy', 'start-report']) await expect(page.getByTestId(id)).toBeVisible();
+      // UX-F-g: this file page may write to the clipboard.
+      await page.getByTestId('start-copy').click();
+      await expect(page.getByTestId('start-copy')).toHaveText('Copied');
+      expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toBe('The server stopped with code 1. <img src=x>');
+      // UX-F-h: each button stays on one line.
+      for (const id of ['start-online', 'start-copy']) expect((await page.getByTestId(id).boundingBox())!.height, id).toBeLessThanOrEqual(42);
     } finally { await app.close(); }
   });
 

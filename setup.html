@@ -80,8 +80,8 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto;f
   <section class="blk main" id="blk-fail" data-testid="desktop-start-error" hidden>
     <p data-testid="start-error" id="fail-cause" style="margin-bottom:14px"></p>
     <button type="button" class="btn pri full" id="start-retry" data-testid="start-retry">Try again</button>
-    <div class="row" style="margin-top:8px;flex-wrap:wrap"><button type="button" class="btn" id="start-online" data-testid="start-online" style="flex:1">Use reqSpace online</button><button type="button" class="btn" id="start-copy" data-testid="start-copy" style="flex:1"><span role="status" id="copy-text">Copy details</span></button></div>
-    <details style="margin-top:12px"><summary class="muted" data-testid="start-details-toggle">Details</summary><pre data-testid="start-details" id="fail-raw"></pre></details>
+    <div class="row" style="margin-top:8px;flex-wrap:wrap"><button type="button" class="btn" id="start-online" data-testid="start-online" style="flex:1 0 auto;white-space:nowrap">Use reqSpace online</button><button type="button" class="btn" id="start-copy" data-testid="start-copy" style="flex:1 0 auto;white-space:nowrap"><span role="status" id="copy-text">Copy details</span></button></div>
+    <details id="fail-details" style="margin-top:12px"><summary class="muted" data-testid="start-details-toggle">Details</summary><pre data-testid="start-details" id="fail-raw"></pre></details>
     <p class="p" style="margin:12px 0 0">Still not working? Copy the details and <button type="button" class="btn ghost sm" id="start-report" data-testid="start-report" style="padding:0;height:auto;text-decoration:underline">report the problem on GitHub</button>.</p>
   </section>
 
@@ -181,7 +181,10 @@ if(fail){
   $('fail-raw').textContent=q.get('raw')||'';
   $('start-retry').addEventListener('click',()=>{$('start-retry').disabled=true;api.retryStart()});
   $('start-online').addEventListener('click',async()=>api.choose({mode:'remote',url:await api.hostedUrl()}));
-  $('start-copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('fail-raw').textContent)}catch{return}$('copy-text').textContent='Copied';setTimeout(()=>$('copy-text').textContent='Copy details',2000)});
+  $('start-copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('fail-raw').textContent)}catch{
+    // Not allowed here: open the details with the text selected, so the system's own copy works.
+    $('fail-details').open=true;getSelection().selectAllChildren($('fail-raw'));$('copy-text').textContent='Selected, copy it';return;
+  }$('copy-text').textContent='Copied';setTimeout(()=>$('copy-text').textContent='Copy details',2000)});
   $('start-report').addEventListener('click',()=>window.open('https://github.com/Itayp1/reqspace/issues','_blank'));
 }
 
