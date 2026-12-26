@@ -2,7 +2,7 @@ import { useLocalStorageInfo } from '../../localBackend/storage';
 import { exportEverything } from '../../utils/localBackup';
 import { useState, useEffect, useRef } from 'react';
 import { useAuthStore } from '../../store/authStore';
-import { ServerCog, Settings2, DownloadCloud, LogOut, ChevronsLeft, UserPlus, Users, Trash2 } from 'lucide-react';
+import { ServerCog, Settings2, DownloadCloud, LogOut, ChevronsLeft, UserPlus, Users, Trash2, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import CollectionExplorer from '../collection/CollectionExplorer';
 import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
@@ -161,12 +161,14 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         {onCollapse && <IconButton
           data-testid="sidebar-collapse"
           size="sm"
-          className="max-md:hidden text-text-muted hover:text-text shrink-0"
+          data-drawer-first
+          className="text-text-muted hover:text-text shrink-0 max-md:min-w-10 max-md:min-h-10"
           title="Close sidebar"
           aria-label="Close sidebar"
           onClick={onCollapse}
         >
-          <ChevronsLeft className="w-4 h-4" aria-hidden="true" />
+          <ChevronsLeft className="w-4 h-4 max-md:hidden" aria-hidden="true" />
+          <X className="w-5 h-5 md:hidden" aria-hidden="true" />
         </IconButton>}
       </div>
 

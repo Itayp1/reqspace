@@ -1317,3 +1317,15 @@ test('[UX-D2] the default sidebar names Import and Recycle bin', async ({ page }
   await expect(page.getByTestId('import-btn').getByText('Import')).toBeVisible();
   await expect(page.getByTestId('recycle-bin-btn').getByText('Recycle bin')).toBeVisible();
 });
+
+// UX-D3: the phone drawer closes with a button, and focus goes in and comes back.
+test('[UX-D3] the phone drawer has a close button and keeps focus', async ({ page }) => {
+  await registerUser(page, 'drawer');
+  await page.setViewportSize({ width: 390, height: 800 });
+  const menu = page.getByRole('button', { name: 'Open navigation menu' });
+  await menu.click();
+  const close = page.getByTestId('sidebar-collapse');
+  await expect(close).toBeFocused();
+  await close.click();
+  await expect(menu).toBeFocused();
+});

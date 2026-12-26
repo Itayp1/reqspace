@@ -1,4 +1,4 @@
-import { useState, useEffect, type CSSProperties } from 'react';
+import { useState, useEffect, useRef, type CSSProperties } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import TopBar from './TopBar';
@@ -61,6 +61,19 @@ export default function MainLayout() {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !isTopLayerOpen(e)) setIsSidebarOpen(false); };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
+  }, [isSidebarOpen]);
+  // Below 1000 px the sidebar is a drawer: opening it moves focus in, closing it gives focus back to the menu button.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    const before = wasOpen.current;
+    wasOpen.current = isSidebarOpen;
+    if (before === isSidebarOpen || !window.matchMedia?.('(max-width: 999px)').matches) return;
+    const drawer = document.getElementById('sidebar-nav');
+    if (isSidebarOpen) drawer?.querySelector<HTMLElement>('[data-drawer-first]')?.focus();
+    // Only when focus has nowhere else to be: a dialog or a request that closed the drawer keeps it.
+    else if (!document.activeElement || document.activeElement === document.body || drawer?.contains(document.activeElement)) {
+      [...document.querySelectorAll<HTMLElement>('[aria-controls="sidebar-nav"]')].find((b) => b.getClientRects().length)?.focus();
+    }
   }, [isSidebarOpen]);
   useEffect(() => { localStorage.setItem('sidebarCollapsed', collapsed ? '1' : '0'); }, [collapsed]);
   useEffect(() => { localStorage.setItem('sidebarWidth', String(width)); }, [width]);
