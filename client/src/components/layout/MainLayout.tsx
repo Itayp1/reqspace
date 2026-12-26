@@ -13,6 +13,7 @@ import { useConsoleStore } from '../../store/consoleStore';
 import { useRequestStore } from '../../store/requestStore';
 import { Terminal, ChevronsRight } from 'lucide-react';
 import { isTopLayerOpen } from '../../utils/escapeLayer';
+import { storedSidebarWidth } from '../../utils/sidebarWidth';
 import { connectionLabel, useConnectionStore } from '../../store/connectionStore';
 import { useIsGuest } from '../../utils/guestMode';
 
@@ -25,9 +26,6 @@ function ConnectionStatus() {
     </span>
   );
 }
-
-// Import and Recycle bin carry their names from 320 px. 256 was the old default, saved for everyone who never resized.
-const storedSidebarWidth = (saved: string | null) => (!saved || saved === '256' ? 320 : Number(saved) || 320);
 
 export default function MainLayout() {
   const { isOpen, toggleIsOpen, logs } = useConsoleStore();

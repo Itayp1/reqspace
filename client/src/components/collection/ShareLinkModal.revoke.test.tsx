@@ -25,6 +25,7 @@ vi.mock('../../store/toastStore', () => ({
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
+import { storedSidebarWidth } from '../../utils/sidebarWidth';
 import { useExtensionStore } from '../../store/extensionStore';
 import { snippetsFor, snippetText } from '../request/ScriptEditor';
 import { AuthEditor } from '../request/AuthEditor';
@@ -927,5 +928,15 @@ describe('extension dialog', () => {
     useExtensionStore.getState().setShowDownloadModal(false);
     useExtensionStore.getState().offerDownload();
     expect(useExtensionStore.getState().showDownloadModal).toBe(false);
+  });
+});
+
+// F-k: only someone with nothing stored gets the new default; a stored 256 may have been chosen.
+describe('stored sidebar width', () => {
+  it('keeps what is stored and starts new users at 320', () => {
+    expect(storedSidebarWidth(null)).toBe(320);
+    expect(storedSidebarWidth('256')).toBe(256);
+    expect(storedSidebarWidth('450')).toBe(450);
+    expect(storedSidebarWidth('junk')).toBe(320);
   });
 });
