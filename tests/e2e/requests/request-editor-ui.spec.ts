@@ -855,5 +855,8 @@ test('[UX-J9] bulk auth: a password is dots until shown', async ({ page }) => {
   await expect(password.first()).toHaveAttribute('type', 'password');
   await page.getByRole('button', { name: 'Show password' }).click();
   await expect(password.first()).toHaveAttribute('type', 'text');
+  // [F-dd] on a phone the selects are as wide as each other.
+  const widths = await page.getByTestId('find-replace-dialog').locator('select').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().width)));
+  expect(new Set(widths).size).toBe(1);
 });
 

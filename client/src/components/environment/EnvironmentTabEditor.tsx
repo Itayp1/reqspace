@@ -521,7 +521,7 @@ export function EnvironmentTabEditor() {
                 value={targetWorkspaceId}
                 onChange={e => setTargetWorkspaceId(e.target.value)}
                 aria-label="Copy environment to workspace"
-                className="w-44 px-2 py-1.5 border border-border rounded bg-surface text-sm truncate"
+                className="w-56 max-w-full px-2 py-1.5 border border-border rounded bg-surface text-sm truncate"
               >
                 <option value="">Copy to workspace…</option>
                 {copyTargets.map(w => <option key={w._id} value={w._id}>{w.name}</option>)}

@@ -508,14 +508,14 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
               {mode === 'bulk' && target === 'auth' && (
                 <div className="flex flex-wrap gap-3 items-end">
                   <Labelled label="Set auth to">
-                    <Select id="frAuthType" value={form.authType} onChange={(e) => set({ authType: e.target.value })}>
+                    <Select id="frAuthType" className="w-full" value={form.authType} onChange={(e) => set({ authType: e.target.value })}>
                       {AUTH_TYPES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                     </Select>
                   </Labelled>
                   {form.authType === 'bearer' && (
                     <>
                       <SecretField label="Token" value={form.token} placeholder="{{token}}" onChange={(token) => set({ token })} />
-                      <Labelled label="Prefix" className="w-28"><input value={form.prefix} onChange={(e) => set({ prefix: e.target.value })} className={inputClass} /></Labelled>
+                      <Labelled label="Prefix" className="w-28 max-sm:w-full"><input value={form.prefix} onChange={(e) => set({ prefix: e.target.value })} className={inputClass} /></Labelled>
                     </>
                   )}
                   {form.authType === 'basic' && (
@@ -528,15 +528,15 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
                     <>
                       <Labelled label="Key"><input value={form.apiKey} placeholder="X-API-Key" onChange={(e) => set({ apiKey: e.target.value })} className={`${inputClass} font-mono`} /></Labelled>
                       <SecretField label="Value" value={form.apiValue} placeholder="{{apiKey}}" onChange={(apiValue) => set({ apiValue })} />
-                      <Labelled label="Add to" className="w-36">
-                        <Select value={form.apiIn} onChange={(e) => set({ apiIn: e.target.value as 'header' | 'query' })}>
+                      <Labelled label="Add to" className="w-36 max-sm:w-full">
+                        <Select className="w-full" value={form.apiIn} onChange={(e) => set({ apiIn: e.target.value as 'header' | 'query' })}>
                           <option value="header">Header</option><option value="query">Query Params</option>
                         </Select>
                       </Labelled>
                     </>
                   )}
-                  <Labelled label="Only requests whose auth is currently" className="w-60">
-                    <Select value={form.onlyIf} onChange={(e) => set({ onlyIf: e.target.value })}>
+                  <Labelled label="Only requests whose auth is currently" className="w-60 max-sm:w-full">
+                    <Select className="w-full" value={form.onlyIf} onChange={(e) => set({ onlyIf: e.target.value })}>
                       {AUTH_FILTERS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                     </Select>
                   </Labelled>
