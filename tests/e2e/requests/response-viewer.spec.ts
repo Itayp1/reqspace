@@ -905,12 +905,14 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     await expect(node).toContainText('Happy path');
     await expect(node).toContainText('200');
     await expect(page.locator('body')).not.toContainText(/snapshot/i);
-    await node.click();
+    // UX-I5: the row's name and the description are buttons.
+    await node.getByRole('button', { name: 'Happy path', exact: true }).press('Enter');
     await expect(page.getByTestId('snapshot-banner')).toContainText('Happy path');
     await expect(page.getByTestId('snapshot-banner')).toContainText('200 OK');
     // UX P3: one date format with the WSDL tab ("Dec 10, 2026, 10:25 AM").
     await expect(page.getByTestId('snapshot-banner')).toContainText(/Saved [A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s?[AP]M/);
     await expect(page.getByTestId('snapshot-description')).toHaveText('USD quote');
+    await expect(page.getByTestId('snapshot-description')).toHaveAttribute('aria-expanded', 'false');
     await expect(page.getByTestId('snapshot-compare')).toBeDisabled();
     await page.getByTestId('saved-response-request-toggle').click();
     const headers = page.getByTestId('snapshot-request-headers');
