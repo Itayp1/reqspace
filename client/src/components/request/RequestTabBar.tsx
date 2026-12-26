@@ -251,9 +251,11 @@ export const RequestTabBar: React.FC = () => {
   // A saved response has nothing to save. An environment's edits live in its editor, so only the shown one can save.
   const canSaveTab = (tab: ActiveRequest) => {
     if (tab.tabType === 'snapshot') return false;
+    // Personal variables are the user's own, whatever the role.
+    if (tab.environmentId === 'profile-variables') return tab.tabId === activeTabId;
     if (tab.tabType === 'environment') { const { activeWorkspace, user } = useAuthStore.getState(); if (activeWorkspace && !['editor', 'owner'].includes(activeWorkspace.myRole) && !user?.isSuperAdmin) return false; }
     else if (!canEditCollection(tab.collectionId) || tab.lostAccess) return false;
-    if (tab.tabType === 'environment') return tab.tabId === activeTabId && tab.environmentId !== 'profile-variables';
+    if (tab.tabType === 'environment') return tab.tabId === activeTabId;
     return true;
   };
 

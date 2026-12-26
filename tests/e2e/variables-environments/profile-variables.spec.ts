@@ -217,7 +217,7 @@ test('[PV-EDIT-DURING-SAVE] an edit typed while a save is in flight is kept and 
 
   await editor.getByPlaceholder('Value').first().fill('222');
   release();
-  await expect(page.getByTestId('toast-success')).toContainText('Profile variables saved');
+  await expect(page.getByTestId('toast-success')).toContainText('Personal variables saved');
   await expect(editor.getByPlaceholder('Value').first()).toHaveValue('222');
   await editor.getByRole('button', { name: 'Save' }).click();
   await expect.poll(serverVars).toEqual([['vphone', '222']]);

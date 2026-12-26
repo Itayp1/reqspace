@@ -8,6 +8,7 @@ import { Lock, Eye, EyeOff, Trash2, Download, Save, Plus, ArrowLeftToLine, Alert
 import { useToastStore } from '../../store/toastStore';
 import { useSaveShortcut } from '../../hooks/useSaveShortcut';
 import { useSaveAndClose } from '../../hooks/useSaveAndClose';
+import { useLeaveGuard } from '../../hooks/useLeaveGuard';
 import api from '../../api/axios';
 import { VariableNameInput } from '../common/VariableNameInput';
 import { suggestVariableNames } from '../../utils/variables';
@@ -111,15 +112,7 @@ export function EnvironmentTabEditor() {
     // reload) refreshes the buffer; keystrokes only touch localVars.
   }, [envId, env?.variables, env?.name]);
 
-  // Closing or reloading the page with unsaved edits asks first (the browser shows its own text).
-  // Not in the desktop app: it shows no dialog, so a cancelled unload would silently block closing or reloading.
-  const isDirtyNow = !!activeRequest?.isDirty;
-  useEffect(() => {
-    if (!isDirtyNow || (window as any).electron || /\bElectron\//.test(navigator.userAgent)) return;
-    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [isDirtyNow]);
+  useLeaveGuard(!!activeRequest?.isDirty);
 
   // Dirty = differs from the saved env; a blank row or a reverted edit is not a change.
   const markDirty = (vars: EnvironmentVariable[], nm: string) => {

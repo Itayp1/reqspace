@@ -2,13 +2,17 @@
 import { useAuthStore } from '../../store/authStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import type { EnvironmentVariable } from '../../store/environmentStore';
-import { Save, Plus, Trash2, Eye, EyeOff, Lock, Download } from 'lucide-react';
+import { Save, Plus, Trash2, Eye, EyeOff, Lock, Download, AlertTriangle } from 'lucide-react';
 import api from '../../api/axios';
 import { v4 as uuidv4 } from 'uuid';
 import { useToastStore } from '../../store/toastStore';
 import { VariableNameInput } from '../common/VariableNameInput';
 import { suggestVariableNames } from '../../utils/variables';
 import { useSaveShortcut } from '../../hooks/useSaveShortcut';
+import { useSaveAndClose } from '../../hooks/useSaveAndClose';
+import { useLeaveGuard } from '../../hooks/useLeaveGuard';
+import { useRequestStore } from '../../store/requestStore';
+import { unsavedRowNames } from '../../utils/unsavedRows';
 
 // Shared variable table component for the profile variables
 function VariableTable({
@@ -38,8 +42,9 @@ function VariableTable({
 
   return (
     <div ref={tableRef} className="flex-1 overflow-y-auto border border-border rounded">
-      <table className="w-full text-left border-collapse text-sm">
-        <thead>
+      {/* Below lg each variable is a small card, as in the environment editor (UX-052): same cells, only CSS. */}
+      <table className="w-full text-left border-collapse text-sm max-lg:block">
+        <thead className="max-lg:hidden">
           <tr className="bg-surface border-b border-border sticky top-0 z-10 text-xs font-medium text-text-muted">
             <th className="p-2 w-8"><span className="sr-only">Enabled</span></th>
             <th className="p-2 border-l border-border">Variable</th>
@@ -48,10 +53,10 @@ function VariableTable({
             <th className="p-2 w-16"></th>
           </tr>
         </thead>
-        <tbody>
+        <tbody className="max-lg:block">
           {vars.map((v) => (
-            <tr key={v.id} className="border-b border-border hover:bg-surface group">
-              <td className="p-2 text-center">
+            <tr key={v.id} className="border-b border-border hover:bg-surface group max-lg:grid max-lg:grid-cols-[2rem_minmax(0,1fr)_auto_auto] max-lg:py-1">
+              <td className="p-2 text-center max-lg:row-span-2">
                 <input
                   type="checkbox" className="accent-primary"
                   aria-label={`Enable ${v.key || 'variable'}`}
@@ -59,7 +64,7 @@ function VariableTable({
                   onChange={(e) => onUpdate(v.id, 'enabled', e.target.checked)}
                 />
               </td>
-              <td className="p-0 border-l border-border">
+              <td className="p-0 border-l border-border max-lg:border-l-0 max-lg:col-start-2 max-lg:row-start-1">
                 <VariableNameInput
                   className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus"
                   value={v.key}
@@ -69,7 +74,7 @@ function VariableTable({
                   getSuggestions={(q) => suggestVariableNames(q, vars.filter(x => x.id !== v.id).map(x => x.key), 'Profile', 'profile')}
                 />
               </td>
-              <td className="p-1 border-l border-border text-center">
+              <td className="p-1 border-l border-border text-center max-lg:border-l-0 max-lg:col-start-3 max-lg:row-start-1 max-lg:self-center">
                 <button
                   type="button" role="switch" aria-checked={v.type === 'secret'}
                   aria-label={`Mask value of ${v.key || 'variable'}`}
@@ -84,7 +89,8 @@ function VariableTable({
                   <span>{v.type === 'secret' ? 'Yes' : 'No'}</span>
                 </button>
               </td>
-              <td className="p-0 border-l border-border">
+              <td className="p-0 border-l border-border max-lg:border-l-0 max-lg:col-start-2 max-lg:col-span-3 max-lg:row-start-2 max-lg:flex max-lg:items-center">
+                <span className="lg:hidden shrink-0 w-14 pl-2 text-xs text-text-muted" aria-hidden="true">Value</span>
                 <input
                   className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus"
                   value={v.value || ''}
@@ -94,7 +100,7 @@ function VariableTable({
                   onChange={(e) => onUpdate(v.id, 'value', e.target.value)}
                 />
               </td>
-              <td className="p-2">
+              <td className="p-2 max-lg:col-start-4 max-lg:row-start-1">
                 <div className="flex items-center justify-center gap-1">
                   {v.type === 'secret' && (
                     <button
@@ -109,7 +115,7 @@ function VariableTable({
                   )}
                   <button
                     type="button"
-                    className="text-text-muted hover:text-danger p-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+                    className="text-text-muted hover:text-danger p-0.5 opacity-0 max-lg:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                     onClick={() => onRemove(v.id)}
                     title="Remove variable"
                     aria-label="Remove variable"
@@ -121,15 +127,15 @@ function VariableTable({
             </tr>
           ))}
           {vars.length === 0 && (
-            <tr>
-              <td colSpan={5} className="p-4 text-center text-text-muted">
+            <tr className="max-lg:block">
+              <td colSpan={5} className="max-lg:block p-4 text-center text-text-muted">
                 No variables yet. Add one, then use it in requests as <code className="font-mono">{'{{name}}'}</code>.
               </td>
             </tr>
           )}
-          <tr className="hover:bg-surface">
-            <td className="p-2"></td>
-            <td className="p-2 border-l border-border" colSpan={4}>
+          <tr className="hover:bg-surface max-lg:block">
+            <td className="p-2 max-lg:hidden"></td>
+            <td className="p-2 border-l border-border max-lg:block max-lg:border-l-0" colSpan={4}>
               <button
                 type="button"
                 className="inline-flex items-center gap-1 text-sm text-text-muted hover:text-text transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus rounded"
@@ -146,12 +152,15 @@ function VariableTable({
   );
 }
 
-// ENV-DRAFT: unsaved rows survive switching tabs (memory only). Keyed by user, so they never cross a sign-out.
+// ENV-DRAFT: unsaved rows survive switching tabs (memory only). Keyed by user (never cross a sign-out) and tab
+// (closing the tab drops them).
 const drafts = new Map<string, (EnvironmentVariable & { id: string })[]>();
 
 export default function ProfileVariablesEditor() {
   const userId = useAuthStore(s => s.user?.id ?? '');
-  const [draft] = useState(() => drafts.get(userId));
+  const tabId = useRequestStore((s) => s.activeRequest?.tabId);
+  const draftKey = `${userId}:${tabId}`;
+  const [draft] = useState(() => drafts.get(draftKey));
   const { userProfileVariables, setUserProfileVariables } = useEnvironmentStore();
 
   const [vars, setVars] = useState<(EnvironmentVariable & { id: string })[]>(
@@ -177,12 +186,23 @@ export default function ProfileVariablesEditor() {
   }, [userProfileVariables]);
 
   useEffect(() => {
-    if (dirty) drafts.set(userId, vars);
-    else drafts.delete(userId);
-  }, [userId, dirty, vars]);
+    if (dirty) drafts.set(draftKey, vars);
+    else drafts.delete(draftKey);
+  }, [draftKey, dirty, vars]);
 
-  const handleSave = async () => {
+  // The tab carries the unsaved mark, so closing it asks, as for an environment.
+  useEffect(() => {
+    const store = useRequestStore.getState();
+    if (!!store.activeRequest?.isDirty !== dirty) store.updateActiveRequest({ isDirty: dirty });
+  }, [dirty]);
+  useLeaveGuard(dirty);
+  const text = (rows: EnvironmentVariable[]) => rows.filter((v) => v.key || v.value);
+  const names = unsavedRowNames(text(userProfileVariables), text(vars),
+    (a, b) => (a.value || '') === (b.value || '') && a.enabled === b.enabled && (a.type || 'default') === (b.type || 'default'));
+
+  const handleSave = async (): Promise<boolean> => {
     setSaving(true);
+    let saved = false;
     const at = edits.current;
     try {
       const payload = vars.filter(v => v.key.trim() !== '').map(({ id, ...rest }) => rest);
@@ -192,17 +212,22 @@ export default function ProfileVariablesEditor() {
         synced.current = at;
         setVars((res.data.variables || []).map((v: any) => ({ ...v, id: uuidv4() })));
         setDirty(false);
+        if (tabId) useRequestStore.getState().updateTab(tabId, { isDirty: false });
+        saved = true;
       }
       setUserProfileVariables(res.data.variables || []);
-      useToastStore.getState().addToast('success', 'Profile variables saved');
+      useToastStore.getState().addToast('success', 'Personal variables saved');
     } catch (e: any) {
-      useToastStore.getState().addToast('error', e?.response?.data?.message || 'Failed to save profile variables');
+      const reason = e?.response?.data?.message;
+      useToastStore.getState().addToast('error', `Personal variables were not saved${reason ? `: ${reason}` : ''}`);
     } finally {
       setSaving(false);
     }
+    return saved;
   };
 
   useSaveShortcut(() => { if (dirty && !saving) handleSave(); });
+  useSaveAndClose(tabId, handleSave);
 
   const updateVar = (id: string, field: keyof EnvironmentVariable, val: any) => {
     edits.current++;
@@ -278,6 +303,10 @@ export default function ProfileVariablesEditor() {
           </button>
         </div>
       </div>
+
+      {dirty && (
+        <div data-testid="env-unsaved" className="flex items-start gap-2 -mt-1 mb-2.5 text-xs text-warning"><AlertTriangle size={14} aria-hidden="true" className="shrink-0" /><span>Not saved yet{names.length ? `: ${names.join(', ')}` : ''}. Requests do not use these changes until you Save.</span></div>
+      )}
 
       <VariableTable
         vars={vars}

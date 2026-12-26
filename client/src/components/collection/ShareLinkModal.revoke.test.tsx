@@ -25,6 +25,8 @@ vi.mock('../../store/toastStore', () => ({
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
+import ProfileVariablesEditor from '../environment/ProfileVariablesEditor';
+import { useEnvironmentStore } from '../../store/environmentStore';
 import { VariableInput } from '../common/VariableInput';
 import GlobalSearchModal from '../common/GlobalSearchModal';
 import { MemoryRouter } from 'react-router-dom';
@@ -1052,6 +1054,33 @@ describe('variable suggestions', () => {
     expect(input.getAttribute('aria-expanded')).toBe('true');
     expect(input.getAttribute('aria-activedescendant')).toBe(options[0].id);
     expect(options[0].getAttribute('aria-selected')).toBe('true');
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+// UX-H6: personal variables say they are not saved, like an environment does.
+describe('personal variables editor', () => {
+  it('marks the tab and names the unsaved rows until Save', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const tab = { tabId: 'pv', tabType: 'environment', environmentId: 'profile-variables', name: 'Personal', isDirty: false, params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' } } as any;
+    useRequestStore.setState({ activeRequest: tab, activeTabId: 'pv', tabs: [tab] });
+    useEnvironmentStore.setState({ userProfileVariables: [{ key: 'phone', value: '1', enabled: true }] as any });
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    act(() => root.render(<ProfileVariablesEditor />));
+    expect(box.querySelector('[data-testid="env-unsaved"]')).toBeNull();
+    act(() => {
+      const value = box.querySelector<HTMLInputElement>('input[aria-label="Value"]')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(value, '2');
+      value.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(box.querySelector('[data-testid="env-unsaved"]')!.textContent).toBe('Not saved yet: {{phone}}. Requests do not use these changes until you Save.');
+    expect(useRequestStore.getState().activeRequest!.isDirty).toBe(true);
+    const leave = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(leave);
+    expect(leave.defaultPrevented).toBe(true);
     act(() => root.unmount());
     box.remove();
   });

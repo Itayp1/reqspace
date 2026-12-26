@@ -225,7 +225,7 @@ test('Ctrl+S saves profile variables', async ({ page }) => {
   await editor.getByPlaceholder('New variable').last().fill('ctrlsvar');
   await editor.getByPlaceholder('Value').last().fill('1');
   await page.keyboard.press('Control+s');
-  await expect(page.getByText('Profile variables saved')).toBeVisible();
+  await expect(page.getByText('Personal variables saved')).toBeVisible();
 });
 
 test('Ctrl+S saves Workspace Settings', async ({ page }) => {
