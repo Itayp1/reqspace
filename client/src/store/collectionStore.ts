@@ -704,6 +704,11 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
       // same connection error screen as at startup.
       const status: number | undefined = e?.response?.status;
       const aborted = e?.code === 'ERR_CANCELED' || e?.code === 'ECONNABORTED';
+      // This computer is offline: the status bar says so, and the server is not to blame. Load again once it is back.
+      if (!status && !aborted && navigator.onLine === false) {
+        window.addEventListener('online', () => { if (seq === workspaceLoadSeq) void get().loadWorkspace(workspaceId); }, { once: true });
+        return;
+      }
       if (!serverApplied && e?.isAxiosError && !aborted && e.response?.data?.code !== 'SECRET_MISSING'
         && (status === 503 || ((!status || status >= 500) && !get().collections.length))) {
         window.dispatchEvent(new CustomEvent('server-unavailable', { detail: {

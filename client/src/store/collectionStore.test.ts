@@ -256,6 +256,19 @@ describe('EXPLORE-R3-EMPTY-503: a failed tree load never shows as an empty works
     l.off();
     expect(l.seen).toHaveLength(1);
   });
+
+  it('[UX-D1] an offline browser does not blame the server; the tree loads when the network is back', async () => {
+    const l = listen();
+    const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    apiGet.mockRejectedValue(fail());
+    await useCollectionStore.getState().loadWorkspace('ws-off');
+    expect(l.seen).toHaveLength(0);
+    onLine.mockRestore();
+    const before = apiGet.mock.calls.length;
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(apiGet.mock.calls.length).toBeGreaterThan(before));
+    l.off();
+  });
 });
 
 describe('R4-LIMITED-STALE-TAB: a restored tab of a collection the user can no longer open', () => {
