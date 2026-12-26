@@ -375,6 +375,12 @@ app.use((req, res, next) => {
 // EXPLORE-R3-304: API answers are live data. With only Express's ETag the browser kept them and revalidated,
 // and a 304 could reach axios as an error. Routes that cache on purpose (tree, files) set their own header.
 app.use('/api', (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+// API answers are data: a browser never loads them as a script, a JSON module or a worker, and import() in the script
+// sandbox would. Clients that send no Sec-Fetch-Dest are not browsers. Swagger UI's own scripts live under /api/docs.
+app.use('/api', (req, res, next) => {
+  if (['script', 'json', 'worker'].includes(String(req.headers['sec-fetch-dest'])) && !req.path.startsWith('/docs/')) return res.status(403).json({ message: 'Forbidden' });
+  next();
+});
 
 app.get('/api/health', (_req, res) => {
   const status = dbStatus === 'ok' ? 200 : (dbStatus === 'starting' ? 503 : 503);
@@ -556,9 +562,10 @@ const clientDistPath = process.env.CLIENT_DIST_PATH
   ? path.resolve(__dirname, '..', process.env.CLIENT_DIST_PATH)
   : path.resolve(__dirname, '../../client/dist');
 
-// The script sandbox worker (built as assets/worker-*.js) gets the same CSP as the dev server; it is appended, helmet's header stays.
+// The script sandbox worker (built as assets/worker-*.js, one file) gets its own CSP, appended to helmet's: no network,
+// and eval only, so nothing can be import()ed. The dev server keeps script sources: its worker is made of modules.
 app.use((req, res, next) => {
-  if (/assets[\\/]worker-.*\.js$/.test(req.path)) res.append('Content-Security-Policy', "connect-src 'none'; worker-src 'none'");
+  if (/assets[\\/]worker-.*\.js$/.test(req.path)) res.append('Content-Security-Policy', "connect-src 'none'; worker-src 'none'; script-src 'unsafe-eval'");
   next();
 });
 // Everything under assets/ has the content hash in its name, so it never needs revalidating; index.html and the rest keep the default.

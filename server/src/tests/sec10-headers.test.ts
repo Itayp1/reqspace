@@ -9,6 +9,7 @@ import path from 'path';
 const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'reqspace-dist-'));
 fs.mkdirSync(path.join(dist, 'assets'));
 fs.writeFileSync(path.join(dist, 'assets', 'index-abc123.js'), '');
+fs.writeFileSync(path.join(dist, 'assets', 'worker-abc123.js'), '');
 // The CSP hashes the inline script of this file at boot.
 fs.copyFileSync(path.resolve(__dirname, '../../../client/index.html'), path.join(dist, 'index.html'));
 process.env.CLIENT_DIST_PATH = dist;
@@ -142,6 +143,28 @@ describe('HTTP-BLANK: HTTPS-only headers follow the request scheme in production
     expect(cookieSecure({ secure: false, headers: { host: '192.168.1.20:3005' } })).toBe(false);
     expect(cookieSecure({ secure: false, headers: { 'x-forwarded-proto': 'https' } })).toBe(true);
     expect(cookieSecure({ secure: true, headers: {} })).toBe(true);
+  });
+});
+
+// SEC-H3: the script sandbox worker must not be able to load anything from the app.
+describe('SEC-H3: the script sandbox cannot import from the API', () => {
+  it('serves the worker with a CSP that allows eval and no script source', async () => {
+    const worker = (await request(server).get('/assets/worker-abc123.js')).headers['content-security-policy'];
+    expect(worker).toContain("connect-src 'none'; worker-src 'none'; script-src 'unsafe-eval'");
+    const other = (await request(server).get('/assets/index-abc123.js')).headers['content-security-policy'];
+    expect(other).not.toContain("script-src 'unsafe-eval';");
+    expect(other).not.toContain("connect-src 'none'");
+  });
+
+  it('refuses /api to a request the browser marks as a script, JSON module or worker load', async () => {
+    for (const dest of ['script', 'json', 'worker']) {
+      expect((await request(server).get('/api/health').set('Sec-Fetch-Dest', dest)).status).toBe(403);
+      expect((await request(server).get('/API/auth/me').set('Sec-Fetch-Dest', dest)).status).toBe(403);
+    }
+    for (const dest of ['empty', 'document']) expect((await request(server).get('/api/health').set('Sec-Fetch-Dest', dest)).status).not.toBe(403);
+    expect((await request(server).get('/api/health')).status).not.toBe(403);
+    // Swagger UI loads its own scripts from under /api/docs.
+    expect((await request(server).get('/api/docs/swagger-initializer.js').set('Sec-Fetch-Dest', 'script')).status).not.toBe(403);
   });
 });
 

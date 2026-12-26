@@ -438,6 +438,16 @@ test('[SCRIPT-NET] a middleware gets a value with axios and fetch, and puts it i
   expect(seen.at(-1)!.headers['x-token']).toBe('true,true');
 });
 
+test('[SEC-H3] a script cannot read the API with import()', async ({ page }) => {
+  const seen = await mockServer(page);
+  await scene(page, {
+    preRequestScript: "use(async (req, res, next) => { try { const m = await import('/api/auth/me', { with: { type: 'json' } }); req.headers['x-import'] = 'read:' + JSON.stringify(m.default); } catch (e) { req.headers['x-import'] = 'refused'; } next(); });",
+  });
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20000 });
+  expect(seen.at(-1)!.headers['x-import']).toBe('refused');
+});
+
 /**
  * Postman pm.request / pm.response parity (docs/specs/pm-request-response-api.md).
  * One script (fixtures/pm-api-all.js) runs as pre-request and as test script; every member is one pm.test().

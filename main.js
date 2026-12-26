@@ -62,8 +62,8 @@ function openApiDocs() {
 function attachOfflineSecret(session) {
   session.webRequest.onBeforeSendHeaders({ urls: ['<all_urls>'] }, (details, callback) => {
     const wc = mainWindow && mainWindow.webContents;
-    // Not for sub-frames: a previewed response must not act as the signed-in user.
-    if (wc && details.webContentsId === wc.id && (!details.frame || details.frame === wc.mainFrame) && localServerOrigin() && details.url.startsWith(appOrigin() + '/')) {
+    // Only the main frame: not a previewed response in a sub-frame, and not a worker (no frame), which runs scripts.
+    if (wc && details.webContentsId === wc.id && details.frame === wc.mainFrame && localServerOrigin() && details.url.startsWith(appOrigin() + '/')) {
       details.requestHeaders['X-Reqspace-Offline'] = OFFLINE_SECRET;
     }
     // The API docs window reads the API description and nothing else: "Try it out" there stays refused.
