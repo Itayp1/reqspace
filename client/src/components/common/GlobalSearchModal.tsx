@@ -84,7 +84,7 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
       .map(f => ({ collectionId: f.collectionId, folderId: f._id as string | null, label: `${collections.find(c => c._id === f.collectionId)?.name} › ${f.name}` })),
   ].slice(0, 5).flatMap(s => (['text', 'bulk'] as const).map(mode => ({
     ...s, mode, type: 'action' as const, _id: `action-${mode}-${s.folderId ?? s.collectionId}`,
-    name: mode === 'text' ? `Find and replace in ${s.label}…` : `Bulk edit requests in ${s.label}…`,
+    name: mode === 'text' ? `Find and replace in ${s.label}…` : `Find and replace in ${s.label}: set, add or remove…`,
   })));
   const found = !q ? [] : [
     ...collections.filter(c => c.name.toLowerCase().includes(q)).map(c => ({ ...c, type: 'collection' })),
