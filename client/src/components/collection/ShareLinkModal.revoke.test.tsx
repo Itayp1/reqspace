@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   delete: vi.fn(),
   get: vi.fn(),
   put: vi.fn(),
+  addToast: vi.fn(),
 }));
 
 vi.mock('../../api/axios', () => ({
@@ -19,7 +20,7 @@ vi.mock('../../api/axios', () => ({
 }));
 
 vi.mock('../../store/toastStore', () => ({
-  useToastStore: { getState: () => ({ addToast: vi.fn() }) },
+  useToastStore: { getState: () => ({ addToast: mocks.addToast }) },
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
@@ -512,6 +513,15 @@ describe('GroupEditModal newer version', () => {
     await act(async () => { $('group-edit-save-btn').click(); });
     expect(mocks.put).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('[UX-J1] a Save that fails says so and keeps the dialog open', async () => {
+    const onClose = await mount();
+    await typeDesc('Mine');
+    mocks.put.mockRejectedValueOnce({ response: { status: 500, data: {} } });
+    await act(async () => { $('group-edit-save-btn').click(); });
+    expect(mocks.addToast).toHaveBeenCalledWith('error', 'The settings could not be saved. Try again.', undefined, 'Not saved');
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('a newer version that changed only other fields is merged and the edits are kept', async () => {
