@@ -1667,7 +1667,7 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       // The attached one is copied, attached to the fork, secret values blank.
       const fork = (await as('limited').post(`/api/collections/${shut.id}/fork`, { targetWorkspaceId: mine.id, copyEnvironmentIds: [stage.id, prod.id] }).expect(201)).body.fork.collection;
       const copies = await SqlEnvironment.findAll({ where: { workspaceId: mine.id }, raw: true }) as any[];
-      expect(copies.map((e) => e.name)).toEqual(['ce-stage (Fork)']);
+      expect(copies.map((e) => e.name)).toEqual(['ce-stage (copy)']);
       expect(copies[0].variables).not.toMatch(/STAGE-SECRET/);
       expect(fork.environmentIds).toEqual([copies[0].id]);
     });

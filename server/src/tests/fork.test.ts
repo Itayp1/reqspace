@@ -236,7 +236,7 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
     expect(targetEnvs.find(e => e.name.startsWith('Secret Env'))).toBeUndefined();
   });
 
-  it('copies a source-workspace environment into the target workspace under a "(Fork)" name', async () => {
+  it('copies a source-workspace environment into the target workspace under a "(copy)" name', async () => {
     const { col } = await makeSourceCollection();
     const env = await SqlEnvironment.create({
       workspaceId: wsA.id, name: 'Fork Env',
@@ -246,7 +246,7 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
     await doFork(col._id, { copyEnvironmentId: env.id });
 
     const copies = await SqlEnvironment.findAll({ where: { workspaceId: wsB.id } });
-    expect(copies.map(e => e.name)).toEqual(['Fork Env (Fork)']);
+    expect(copies.map(e => e.name)).toEqual(['Fork Env (copy)']);
   });
 
   it('[FILE-VARS] a fork and a copy to another workspace carry the files of file variables', async () => {
@@ -258,7 +258,7 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
     expect((await FileRepository.existing(wsB.id, [sha256])).size).toBe(0);
 
     await doFork(col._id, { copyEnvironmentId: env.id });
-    const forked = (await EnvironmentRepository.findByWorkspace(wsB.id)).find((e) => e.name === 'File Env (Fork)')!;
+    const forked = (await EnvironmentRepository.findByWorkspace(wsB.id)).find((e) => e.name === 'File Env (copy)')!;
     expect(forked.variables).toEqual([{ key: 'k', value: 'v' }, { ...fileVar, file: { ...fileVar.file, size: data.length } }]);
     expect((await FileRepository.get(wsB.id, sha256))?.data.equals(data)).toBe(true);
     expect([...await FileRepository.refHashes('environment', forked.id)]).toEqual([sha256]);
