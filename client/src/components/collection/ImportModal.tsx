@@ -516,7 +516,8 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
             else await importReqSpaceCollection(doc);
             patchFile(f, { status: 'done' });
           } catch (err: any) {
-            console.error(err);
+            // A file the server refuses is the user's to fix, not a fault to report.
+            if (!(err?.response?.status < 500)) console.error(err);
             failed++;
             const message: string = err?.response?.data?.message || err?.message || 'Import failed';
             patchFile(f, { status: err instanceof PartialImport ? 'part' : 'error', message });
