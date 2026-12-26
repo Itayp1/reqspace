@@ -662,27 +662,27 @@ export default function AdminPage() {
                   {config.auth?.smtp?.enabled && (
                     <div className="space-y-3 mt-3 ml-6 border-l-2 border-border pl-4">
                       <div>
-                        <label className="block text-xs mb-1 text-text-muted">Host</label>
-                        <input autoComplete="off" data-testid="admin-smtp-host" type="text" value={config.auth.smtp.host || ''} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, host: e.target.value}}})} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="smtp.gmail.com" />
+                        <label htmlFor="admin-smtp-host" className="block text-xs mb-1 text-text-muted">Host</label>
+                        <input id="admin-smtp-host" autoComplete="off" data-testid="admin-smtp-host" type="text" value={config.auth.smtp.host || ''} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, host: e.target.value}}})} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="smtp.gmail.com" />
                       </div>
                       <div className="grid grid-cols-2 gap-4">
                         <div>
-                          <label className="block text-xs mb-1 text-text-muted">Port</label>
-                          <input autoComplete="off" data-testid="admin-smtp-port" type="number" value={config.auth.smtp.port || 587} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, port: Number(e.target.value)}}})} className="w-full p-2 border border-border rounded bg-background text-sm" />
+                          <label htmlFor="admin-smtp-port" className="block text-xs mb-1 text-text-muted">Port</label>
+                          <input id="admin-smtp-port" autoComplete="off" data-testid="admin-smtp-port" type="number" value={config.auth.smtp.port || 587} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, port: Number(e.target.value)}}})} className="w-full p-2 border border-border rounded bg-background text-sm" />
                         </div>
                         <div>
-                          <label className="block text-xs mb-1 text-text-muted">From Address</label>
-                          <input autoComplete="off" data-testid="admin-smtp-from" type="text" value={config.auth.smtp.fromAddress || ''} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, fromAddress: e.target.value}}})} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="noreply@reqspace.com" />
+                          <label htmlFor="admin-smtp-from" className="block text-xs mb-1 text-text-muted">From Address</label>
+                          <input id="admin-smtp-from" autoComplete="off" data-testid="admin-smtp-from" type="text" value={config.auth.smtp.fromAddress || ''} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, fromAddress: e.target.value}}})} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="noreply@reqspace.com" />
                         </div>
                       </div>
                       <div className="grid grid-cols-2 gap-4">
                         <div>
-                          <label className="block text-xs mb-1 text-text-muted">User</label>
-                          <input autoComplete="off" data-testid="admin-smtp-user" type="text" value={config.auth.smtp.user || ''} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, user: e.target.value}}})} className="w-full p-2 border border-border rounded bg-background text-sm" />
+                          <label htmlFor="admin-smtp-user" className="block text-xs mb-1 text-text-muted">User</label>
+                          <input id="admin-smtp-user" autoComplete="off" data-testid="admin-smtp-user" type="text" value={config.auth.smtp.user || ''} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, user: e.target.value}}})} className="w-full p-2 border border-border rounded bg-background text-sm" />
                         </div>
                         <div>
-                          <label className="block text-xs mb-1 text-text-muted">Password</label>
-                          <input autoComplete="new-password" data-testid="admin-smtp-pass" type="password" value={config.auth.smtp.pass || ''} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, pass: e.target.value}}})} className="w-full p-2 border border-border rounded bg-background text-sm" />
+                          <label htmlFor="admin-smtp-pass" className="block text-xs mb-1 text-text-muted">Password</label>
+                          <input id="admin-smtp-pass" autoComplete="new-password" data-testid="admin-smtp-pass" type="password" value={config.auth.smtp.pass || ''} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, pass: e.target.value}}})} className="w-full p-2 border border-border rounded bg-background text-sm" />
                         </div>
                       </div>
                       <button 
@@ -804,11 +804,11 @@ export default function AdminPage() {
                       {p.enabled && (
                         <div className="space-y-3 mt-3 ml-6 border-l-2 border-border pl-4">
                           <div>
-                            <label className="block text-xs mb-1 text-text-muted">OAuth URL hostname (hostname only, required)</label>
-                            <input data-testid={`admin-${provider}-redirect-host`} type="text" spellCheck={false} value={p.redirectHost || ''} onChange={e => { setHostError(null); setP({ redirectHost: e.target.value.trim() }); }} aria-invalid={hostError === provider || undefined} aria-describedby={hostError === provider ? `admin-${provider}-host-missing` : undefined} className="w-full p-2 border border-border rounded bg-background text-sm font-mono" placeholder="app.example.com" />
+                            <label htmlFor={`admin-${provider}-redirect-host`} className="block text-xs mb-1 text-text-muted">OAuth URL hostname (hostname only, required)</label>
+                            <input id={`admin-${provider}-redirect-host`} data-testid={`admin-${provider}-redirect-host`} type="text" spellCheck={false} value={p.redirectHost || ''} onChange={e => { setHostError(null); setP({ redirectHost: e.target.value.trim() }); }} aria-invalid={hostError === provider || undefined} aria-describedby={hostError === provider ? `admin-${provider}-host-missing` : undefined} className="w-full p-2 border border-border rounded bg-background text-sm font-mono" placeholder="app.example.com" />
                             {hostError === provider && <div id={`admin-${provider}-host-missing`} role="alert" className="text-xs text-danger mt-1">Enter the hostname, for example reqspace.example.com.</div>}
                             {p.redirectHost && /^(https?:\/\/)?[^/]+\/./.test(p.redirectHost) && (
-                              <div data-testid={`admin-${provider}-redirect-host-error`} className="text-xs text-danger mt-1">Enter only the hostname, without a path; the system adds /auth/{provider}/callback itself.</div>
+                              <div role="alert" data-testid={`admin-${provider}-redirect-host-error`} className="text-xs text-danger mt-1">Enter only the hostname, without a path; the system adds /auth/{provider}/callback itself.</div>
                             )}
                             {p.redirectHost && redirectUrlFor(p.redirectHost, provider) && (
                               <div className="flex items-center gap-2 text-xs mt-1" data-testid={`admin-${provider}-redirect-url`}>
@@ -825,7 +825,7 @@ export default function AdminPage() {
                             return (
                               <>
                                 {missing.length > 0 && (
-                                  <div data-testid={`admin-${provider}-missing`} className="text-xs text-danger">
+                                  <div role="status" data-testid={`admin-${provider}-missing`} className="text-xs text-danger">
                                     Not ready: missing {missing.join(', ')}. Until it is set, people cannot sign in with {label}.
                                   </div>
                                 )}
@@ -833,16 +833,16 @@ export default function AdminPage() {
                             );
                           })()}
                           <div>
-                            <label className="block text-xs mb-1 text-text-muted">{provider === 'microsoft' ? 'Application (client) ID' : 'Client ID'}</label>
-                            <input autoComplete="off" data-testid={`admin-${provider}-client-id`} type="text" value={p.clientId || ''} onChange={e => setP({ clientId: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" />
+                            <label htmlFor={`admin-${provider}-client-id`} className="block text-xs mb-1 text-text-muted">{provider === 'microsoft' ? 'Application (client) ID' : 'Client ID'}</label>
+                            <input id={`admin-${provider}-client-id`} autoComplete="off" data-testid={`admin-${provider}-client-id`} type="text" value={p.clientId || ''} onChange={e => setP({ clientId: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" />
                           </div>
                           <div>
-                            <label className="block text-xs mb-1 text-text-muted">Client Secret</label>
-                            <input autoComplete="new-password" data-testid={`admin-${provider}-client-secret`} type="password" value={p.clientSecret || ''} onChange={e => setP({ clientSecret: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" />
+                            <label htmlFor={`admin-${provider}-client-secret`} className="block text-xs mb-1 text-text-muted">Client Secret</label>
+                            <input id={`admin-${provider}-client-secret`} autoComplete="new-password" data-testid={`admin-${provider}-client-secret`} type="password" value={p.clientSecret || ''} onChange={e => setP({ clientSecret: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" />
                           </div>
                           <div>
-                            <label className="block text-xs mb-1 text-text-muted">Proxy URL (optional, for the server's calls to the provider)</label>
-                            <input autoComplete="off" data-testid={`admin-${provider}-proxy-url`} type="text" value={p.proxyUrl || ''} onChange={e => setP({ proxyUrl: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="http://user:pass@proxy.example.com:8080" />
+                            <label htmlFor={`admin-${provider}-proxy-url`} className="block text-xs mb-1 text-text-muted">Proxy URL (optional, for the server's calls to the provider)</label>
+                            <input id={`admin-${provider}-proxy-url`} autoComplete="off" data-testid={`admin-${provider}-proxy-url`} type="text" value={p.proxyUrl || ''} onChange={e => setP({ proxyUrl: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="http://user:pass@proxy.example.com:8080" />
                           </div>
                           {provider === 'custom' && (
                             <>
@@ -854,16 +854,16 @@ export default function AdminPage() {
                                 ['scope', 'Scope', 'openid email profile'],
                               ] as const).map(([field, text, ph]) => (
                                 <div key={field}>
-                                  <label className="block text-xs mb-1 text-text-muted">{text}</label>
-                                  <input autoComplete="off" data-testid={`admin-custom-${field}`} type="text" value={p[field] || ''} onChange={e => setP({ [field]: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder={ph} />
+                                  <label htmlFor={`admin-custom-${field}`} className="block text-xs mb-1 text-text-muted">{text}</label>
+                                  <input id={`admin-custom-${field}`} autoComplete="off" data-testid={`admin-custom-${field}`} type="text" value={p[field] || ''} onChange={e => setP({ [field]: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder={ph} />
                                 </div>
                               ))}
                             </>
                           )}
                           {provider === 'microsoft' && (
                             <div>
-                              <label className="block text-xs mb-1 text-text-muted">Tenant ID (or common / organizations / consumers)</label>
-                              <input autoComplete="off" data-testid="admin-microsoft-tenant-id" type="text" value={p.tenantId || ''} onChange={e => setP({ tenantId: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="common" />
+                              <label htmlFor="admin-microsoft-tenant-id" className="block text-xs mb-1 text-text-muted">Tenant ID (or common / organizations / consumers)</label>
+                              <input id="admin-microsoft-tenant-id" autoComplete="off" data-testid="admin-microsoft-tenant-id" type="text" value={p.tenantId || ''} onChange={e => setP({ tenantId: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="common" />
                               <div className="flex items-start gap-2 mt-3">
                                 <input autoComplete="off" id="admin-microsoft-require-verified" data-testid="admin-microsoft-require-verified" type="checkbox" className="mt-0.5" checked={p.requireVerifiedEmail !== false} onChange={e => setP({ requireVerifiedEmail: e.target.checked })} />
                                 <label htmlFor="admin-microsoft-require-verified" className="text-xs text-text-muted">
@@ -890,8 +890,8 @@ export default function AdminPage() {
                 return (
                   <div className="space-y-4">
                     <div>
-                      <label className="block text-sm font-medium mb-1">Session cookie "Secure" flag</label>
-                      <select
+                      <label htmlFor="admin-server-cookie-secure" className="block text-sm font-medium mb-1">Session cookie "Secure" flag</label>
+                      <select id="admin-server-cookie-secure"
                         data-testid="admin-server-cookie-secure"
                         value={server.cookieSecure || 'auto'}
                         onChange={e => setServer({ cookieSecure: e.target.value })}
@@ -914,8 +914,8 @@ export default function AdminPage() {
                     </div>
                     <div className="grid grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-sm font-medium mb-1">Login attempts per 15 min (per IP)</label>
-                        <input autoComplete="off"
+                        <label htmlFor="admin-server-login-max" className="block text-sm font-medium mb-1">Login attempts per 15 min (per IP)</label>
+                        <input id="admin-server-login-max" autoComplete="off"
                           type="number"
                           min={1}
                           data-testid="admin-server-login-max"
@@ -925,8 +925,8 @@ export default function AdminPage() {
                         />
                       </div>
                       <div>
-                        <label className="block text-sm font-medium mb-1">Registrations per hour (per IP)</label>
-                        <input autoComplete="off"
+                        <label htmlFor="admin-server-register-max" className="block text-sm font-medium mb-1">Registrations per hour (per IP)</label>
+                        <input id="admin-server-register-max" autoComplete="off"
                           type="number"
                           min={1}
                           data-testid="admin-server-register-max"
@@ -944,8 +944,8 @@ export default function AdminPage() {
                         ['errorReportMax', 'Client error reports per minute (per IP)', 30, 'admin-server-error-report-max'],
                       ] as const).map(([field, text, fallback, testId]) => (
                         <div key={field}>
-                          <label className="block text-sm font-medium mb-1">{text}</label>
-                          <input autoComplete="off"
+                          <label htmlFor={testId} className="block text-sm font-medium mb-1">{text}</label>
+                          <input id={testId} autoComplete="off"
                             type="number"
                             min={1}
                             data-testid={testId}
@@ -957,8 +957,8 @@ export default function AdminPage() {
                       ))}
                     </div>
                     <div>
-                      <label className="block text-sm font-medium mb-1">Trust proxy (empty = off, a hop count such as 1, or a comma-separated IP/CIDR list)</label>
-                      <input autoComplete="off"
+                      <label htmlFor="admin-server-trust-proxy" className="block text-sm font-medium mb-1">Trust proxy (empty = off, a hop count such as 1, or a comma-separated IP/CIDR list)</label>
+                      <input id="admin-server-trust-proxy" autoComplete="off"
                         type="text"
                         data-testid="admin-server-trust-proxy"
                         value={server.trustProxy ?? ''}
@@ -973,8 +973,8 @@ export default function AdminPage() {
                       const setRedis = (patch: any) => setServer({ redis: { ...redis, ...patch } });
                       const field = (key: string, label: string, type = 'text', numeric = false) => (
                         <div key={key}>
-                          <label className="block text-xs mb-1 text-text-muted">{label}</label>
-                          <input autoComplete={type === 'password' ? 'new-password' : 'off'} type={type} data-testid={`admin-redis-${key}`}
+                          <label htmlFor={`admin-redis-${key}`} className="block text-xs mb-1 text-text-muted">{label}</label>
+                          <input id={`admin-redis-${key}`} autoComplete={type === 'password' ? 'new-password' : 'off'} type={type} data-testid={`admin-redis-${key}`}
                             value={redis[key] ?? (numeric ? 0 : '')}
                             onChange={e => setRedis({ [key]: numeric ? +e.target.value : e.target.value })}
                             className="w-full p-2 border border-border rounded bg-background text-sm" />
@@ -1048,8 +1048,8 @@ export default function AdminPage() {
                       <label htmlFor="admin-server-capture-auth-failures" className="text-sm font-medium">Record 401/403 responses in the error log</label>
                     </div>
                     <div>
-                      <label className="block text-sm font-medium mb-1">Error log de-duplication window, ms (0 = record every occurrence)</label>
-                      <input autoComplete="off"
+                      <label htmlFor="admin-server-error-dedupe" className="block text-sm font-medium mb-1">Error log de-duplication window, ms (0 = record every occurrence)</label>
+                      <input id="admin-server-error-dedupe" autoComplete="off"
                         type="number"
                         min={0}
                         data-testid="admin-server-error-dedupe"
@@ -1069,8 +1069,8 @@ export default function AdminPage() {
             <Section title="History limits">
               <div className="space-y-4">
                 <div>
-                  <label className="block text-sm font-medium mb-1">Max Request Body KB (before truncate)</label>
-                  <input autoComplete="off" 
+                  <label htmlFor="admin-history-max-body-kb" className="block text-sm font-medium mb-1">Max Request Body KB (before truncate)</label>
+                  <input id="admin-history-max-body-kb" data-testid="admin-history-max-body-kb" autoComplete="off" 
                     type="number" 
                     value={config.history?.maxRequestBodyKB || 10} 
                     onChange={e => setConfig({...config, history: {...config.history, maxRequestBodyKB: +e.target.value}})}
@@ -1078,8 +1078,8 @@ export default function AdminPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium mb-1">Max Total History per User MB</label>
-                  <input autoComplete="off" 
+                  <label htmlFor="admin-history-max-user-mb" className="block text-sm font-medium mb-1">Max Total History per User MB</label>
+                  <input id="admin-history-max-user-mb" data-testid="admin-history-max-user-mb" autoComplete="off" 
                     type="number" 
                     value={config.history?.maxTotalPerUserMB || 20} 
                     onChange={e => setConfig({...config, history: {...config.history, maxTotalPerUserMB: +e.target.value}})}
@@ -1087,8 +1087,8 @@ export default function AdminPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium mb-1">Max History per User in a Workspace MB (0 = off, oldest entries are deleted first)</label>
-                  <input autoComplete="off"
+                  <label htmlFor="admin-history-max-workspace-mb" className="block text-sm font-medium mb-1">Max History per User in a Workspace MB (0 = off, oldest entries are deleted first)</label>
+                  <input id="admin-history-max-workspace-mb" autoComplete="off"
                     type="number"
                     min={0}
                     data-testid="admin-history-max-workspace-mb"
@@ -1098,8 +1098,8 @@ export default function AdminPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium mb-1">Max History Records per User (0 = unlimited)</label>
-                  <input autoComplete="off"
+                  <label htmlFor="admin-history-max-records" className="block text-sm font-medium mb-1">Max History Records per User (0 = unlimited)</label>
+                  <input id="admin-history-max-records" autoComplete="off"
                     type="number"
                     min={0}
                     data-testid="admin-history-max-records"
@@ -1109,8 +1109,8 @@ export default function AdminPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium mb-1">History Retention Days (0 = keep forever)</label>
-                  <input autoComplete="off"
+                  <label htmlFor="admin-history-retention-days" className="block text-sm font-medium mb-1">History Retention Days (0 = keep forever)</label>
+                  <input id="admin-history-retention-days" autoComplete="off"
                     type="number"
                     min={0}
                     data-testid="admin-history-retention-days"

@@ -1015,3 +1015,11 @@ test.describe('[UX-O4] unsaved settings', () => {
     await expect(page.getByTestId('admin-save-bar')).toHaveCount(0);
   });
 });
+
+test('[UX-O5] settings fields are tied to their labels', async ({ page }) => {
+  await openAdminTab(page, 'settings');
+  await expandAdminSections(page);
+  await expect(page.getByLabel('Session cookie "Secure" flag')).toHaveAttribute('data-testid', 'admin-server-cookie-secure');
+  await expect(page.getByLabel('Login attempts per 15 min (per IP)')).toHaveAttribute('data-testid', 'admin-server-login-max');
+  await expect(page.getByLabel('History Retention Days (0 = keep forever)')).toHaveAttribute('data-testid', 'admin-history-retention-days');
+});
