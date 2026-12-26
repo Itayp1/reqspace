@@ -47,9 +47,21 @@ test.describe('Authentication', () => {
       await expect(page.getByTestId('workspace-select')).toBeVisible({ timeout: 15000 });
       await page.waitForLoadState('networkidle');
 
+      // [SEC-L7] What must not stay on a shared computer after sign-out.
+      await page.evaluate(() => {
+        const uid = localStorage.getItem('reqspace-active-user');
+        localStorage.setItem(`reqspace_cookies_v1:${uid}`, JSON.stringify([{ id: '1', domain: 'a.test', name: 's', value: 'v', path: '/', httpOnly: false, secure: false }]));
+        localStorage.setItem('reqspace.share.abc.token', 'tok');
+      });
+
       // Logout
       await page.click('[data-testid="logout-btn"]');
       await expect(page).toHaveURL(/.*\/login/);
+      const left = await page.evaluate(() => ({
+        jars: Object.keys(localStorage).filter((k) => k.startsWith('reqspace_cookies_v1:')).map((k) => localStorage.getItem(k)),
+        token: localStorage.getItem('reqspace.share.abc.token'),
+      }));
+      expect(left).toEqual({ jars: ['[]'], token: null });
     });
   });
 

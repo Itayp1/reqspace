@@ -3,6 +3,8 @@ import { useCookieStore, cookiePathMatches, isCookieExpired } from './cookieStor
 import { normalizeRequestUrl } from '../transport';
 import { checkUrl, isAppOrigin } from '../transport/url';
 import { toHeaderSafeValue, getBrowserTransportWarnings } from '../transport/browser';
+import { forgetSecretsOnSignOut } from '../utils/localMove';
+import { rememberShareAccess, shareAccessToken } from '../utils/shareDrafts';
 import { percentile, validateLoadTestConfig } from '../components/request/LoadTestModal';
 
 const base = { domain: '127.0.0.1', value: 'v', path: '/', httpOnly: false, secure: false };
@@ -62,6 +64,16 @@ describe('cookie jar matching (D12.2/D12.3)', () => {
     expect(domainOf('http://10.1.2.3/', '2.3')).toBe('10.1.2.3');
     expect(domainOf('http://localhost:3000/', 'localhost')).toBe('localhost');
     st().deleteAllCookies();
+  });
+
+  it('sign-out empties the jar and the remembered share access (SEC-L7)', async () => {
+    useCookieStore.getState().storeSetCookies('http://127.0.0.1/', 'sid=abc');
+    rememberShareAccess('abc123', 'tok');
+    localStorage.setItem('reqspace.share.abc123.seen', 'kept');
+    await forgetSecretsOnSignOut();
+    expect(useCookieStore.getState().cookies).toEqual([]);
+    expect(shareAccessToken('abc123')).toBeNull();
+    expect(localStorage.getItem('reqspace.share.abc123.seen')).toBe('kept');
   });
 
   it('detects expiry', () => {
