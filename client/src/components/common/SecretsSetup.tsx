@@ -1,3 +1,4 @@
+import { CopyButton } from './CopyButton';
 import { useEffect, useState } from 'react';
 import api from '../../api/axios';
 
@@ -56,13 +57,7 @@ export default function SecretsSetup() {
               <div data-testid={`generated-${name}`} className="mt-2">
                 <div>Add this to the server&apos;s environment variables, then restart the server:</div>
                 <code className="mt-1 block break-all rounded bg-white p-2 font-mono text-xs select-all">{line}</code>
-                <button
-                  type="button"
-                  onClick={() => navigator.clipboard?.writeText(line)}
-                  className="mt-1 rounded border border-warning px-2 py-0.5 text-xs hover:bg-warning-subtle"
-                >
-                  Copy
-                </button>
+                <CopyButton text={line} className="mt-1 rounded border border-warning px-2 py-0.5 text-xs hover:bg-warning-subtle" />
               </div>
             )}
           </div>

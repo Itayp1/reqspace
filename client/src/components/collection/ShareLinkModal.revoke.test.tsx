@@ -77,6 +77,25 @@ describe('ShareLinkModal revoke', () => {
     expect(mocks.delete).not.toHaveBeenCalled();
   });
 
+  it('[UX-A10] a link that could not be copied is not shown as copied', async () => {
+    mocks.post.mockResolvedValue({ data: { url: '/share/abc123', shortId: 'abc123' } });
+    const write = vi.fn().mockRejectedValue(new Error('denied'));
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: write } });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => { root.render(<ShareLinkModal collectionId="col-1" collectionName="Shared" initialSection="link" onClose={() => {}} />); });
+    await act(async () => { (document.body.querySelector('[data-testid="share-link-generate-btn"]') as HTMLButtonElement).click(); });
+    const copy = () => document.body.querySelector('[aria-label="Copy link"]') as HTMLButtonElement | null;
+    await act(async () => { copy()!.click(); });
+    expect(mocks.addToast).toHaveBeenCalledWith('error', 'Could not copy. Select the text and copy it yourself.');
+    expect(copy()).not.toBeNull();
+    write.mockResolvedValue(undefined);
+    await act(async () => { copy()!.click(); });
+    expect(document.body.querySelector('[aria-label="Link copied"]')).not.toBeNull();
+    mocks.addToast.mockReset();
+  });
+
   it('sends the expiry and code choice and shows the code once', async () => {
     mocks.post.mockResolvedValue({ data: { url: '/share/gone1', shortId: 'gone1', accessCode: '123456' } });
     mocks.delete.mockRejectedValue({ response: { status: 404, data: { message: 'Link not found' } } });

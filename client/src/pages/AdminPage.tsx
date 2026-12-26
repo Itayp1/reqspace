@@ -1,3 +1,4 @@
+import { CopyButton } from '../components/common/CopyButton';
 import { toastError } from '../utils/apiError';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
@@ -743,7 +744,7 @@ export default function AdminPage() {
                               <div className="flex items-center gap-2 text-xs mt-1" data-testid={`admin-${provider}-redirect-url`}>
                                 <span className="text-text-muted">Register with the provider:</span>
                                 <code className="flex-1 truncate">{redirectUrlFor(p.redirectHost, provider)}</code>
-                                <button type="button" className="px-2 py-0.5 border border-border rounded hover:bg-surface-hover" onClick={() => navigator.clipboard?.writeText(redirectUrlFor(p.redirectHost, provider))}>Copy</button>
+                                <CopyButton text={redirectUrlFor(p.redirectHost, provider)} className="px-2 py-0.5 border border-border rounded hover:bg-surface-hover" />
                               </div>
                             )}
                           </div>

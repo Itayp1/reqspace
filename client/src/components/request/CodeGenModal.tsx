@@ -1,3 +1,4 @@
+import { copyText } from '../../utils/clipboard';
 import { useEscape } from '../../hooks/useEscape';
 import React, { useState, useMemo } from 'react';
 import { X, Copy, Check } from 'lucide-react';
@@ -61,14 +62,10 @@ export const CodeGenModal: React.FC<CodeGenModalProps> = ({ onClose }) => {
 
   const code = useMemo(() => generateCode(language, activeRequest), [language, activeRequest]);
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(code).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }).catch(() => {
-      // Clipboard API can be denied (permissions, insecure context) — fail visibly instead of silently
-      console.error('Failed to copy code to clipboard');
-    });
+  const handleCopy = async () => {
+    if (!(await copyText(code))) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
   };
 
   return (
@@ -118,7 +115,7 @@ export const CodeGenModal: React.FC<CodeGenModalProps> = ({ onClose }) => {
             className="flex items-center gap-2 px-4 py-2 text-sm rounded border border-border text-text hover:bg-hover transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
             {copied ? <Check size={14} /> : <Copy size={14} />}
-            {copied ? 'Copied!' : 'Copy'}
+            <span role="status">{copied ? 'Copied' : 'Copy'}</span>
           </button>
           <button onClick={onClose} className="px-4 py-2 text-sm rounded bg-primary-strong hover:bg-primary/90 text-white transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
             Done

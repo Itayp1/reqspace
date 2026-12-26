@@ -1,3 +1,5 @@
+import { copyText } from '../../utils/clipboard';
+import { CopyButton } from './CopyButton';
 import React, { useState, useRef, useLayoutEffect, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useEnvironmentStore } from '../../store/environmentStore';
@@ -256,7 +258,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
   };
   const copySelection = async (cut: boolean) => {
     const [s, end] = range();
-    try { await navigator.clipboard.writeText(value.slice(s, end)); } catch { return; }
+    if (!(await copyText(value.slice(s, end)))) return;
     if (cut) replaceRange('', s, end);
   };
   const editItems = [
@@ -357,13 +359,11 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
           <div className="text-2xs uppercase font-semibold text-text-muted">Value of {activeVarName}</div>
           {/* Masked like the hover tooltip; Copy still gives the value. */}
           <div className="text-text">{activeVarSecret ? '••••' : activeVarVal}</div>
-          <button 
+          <CopyButton
+            text={activeVarVal}
+            label="Copy to clipboard"
             className="text-2xs text-primary-strong dark:text-primary hover:underline self-start mt-1 cursor-pointer"
-            onClick={(e) => { e.preventDefault(); navigator.clipboard.writeText(activeVarVal as string); }}
-            onMouseDown={(e) => e.preventDefault()}
-          >
-            Copy to clipboard
-          </button>
+          />
         </div>
       )}
 

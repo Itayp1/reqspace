@@ -1,3 +1,4 @@
+import { copyText } from '../../utils/clipboard';
 import { useNotSent, staleLabel } from '../../utils/notSent';
 import { Tabs } from '../ui/Tabs';
 import { queryJsonPath, isMultiPath } from '../../utils/jsonPath';
@@ -59,7 +60,7 @@ function NetworkErrorPanel({ body, canRetry }: { body: string; canRetry: boolean
       {/* The URL bar owns sending: press its Send button, so both behave the same. */}
       {canRetry && <button type="button" data-testid="network-error-retry" onClick={() => document.querySelector<HTMLElement>('[data-testid="request-send-btn"]')?.click()}
         className="px-4 py-1.5 rounded-md bg-primary-strong hover:bg-primary-strong-hover text-white font-medium pointer-coarse:min-h-11">Try again</button>}
-      <button type="button" data-testid="network-error-copy" onClick={() => { void navigator.clipboard.writeText(body); useToastStore.getState().addToast('success', 'Error details copied'); }}
+      <button type="button" data-testid="network-error-copy" onClick={() => { void copyText(body).then((ok) => { if (ok) useToastStore.getState().addToast('success', 'Error details copied'); }); }}
         className="px-4 py-1.5 rounded-md border border-border hover:bg-hover pointer-coarse:min-h-11">Copy details</button>
     </div>
   );
@@ -623,8 +624,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
             </button>
 
             <button
-              onClick={() => {
-                navigator.clipboard.writeText(displayBody);
+              onClick={async () => {
+                if (!(await copyText(displayBody))) return;
                 setIsCopied(true);
                 setTimeout(() => setIsCopied(false), 2000);
               }}
@@ -633,6 +634,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
               aria-label="Copy response"
             >
               {isCopied ? <Check className="w-4 h-4 text-get" aria-hidden="true" /> : <Copy className="w-4 h-4" aria-hidden="true" />}
+              <span role="status" className="sr-only">{isCopied ? 'Copied' : ''}</span>
             </button>
 
             {isJson && (format === 'Auto' || format === 'JSON') && (

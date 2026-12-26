@@ -1,3 +1,4 @@
+import { copyText } from '../../utils/clipboard';
 import { useEscape } from '../../hooks/useEscape';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
@@ -224,8 +225,8 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
     }
   };
 
-  const copy = (what: 'link' | 'code', text: string) => {
-    navigator.clipboard.writeText(text);
+  const copy = async (what: 'link' | 'code', text: string) => {
+    if (!(await copyText(text))) return;
     setCopied(what);
     setTimeout(() => setCopied(''), 2000);
   };
@@ -458,6 +459,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
                 className="bg-background border border-border hover:bg-surface text-text p-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11 rounded flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
               >
                 {copied === 'link' ? <Check size={18} className="text-success" aria-hidden="true" /> : <Copy size={18} aria-hidden="true" />}
+                <span role="status" className="sr-only">{copied ? 'Copied' : ''}</span>
               </button>
             </div>
             {accessCode ? (
