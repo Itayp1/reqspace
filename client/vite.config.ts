@@ -15,9 +15,10 @@ logger.error = (msg, options) => {
 };
 
 // The script sandbox worker must not reach the API (its cookie-bearing fetch); pm.sendRequest is the only way out.
+// Same policy as the server's (server/src/index.ts); the built worker is assets/worker-*.js.
 const SANDBOX_CSP = "connect-src 'none'; worker-src 'none'";
 const sandboxCspMiddleware = (req: any, res: any, next: () => void) => {
-  if (req.url?.includes('sandbox/worker')) res.setHeader('Content-Security-Policy', SANDBOX_CSP);
+  if (/sandbox\/worker|assets\/worker-/.test(req.url ?? '')) res.setHeader('Content-Security-Policy', SANDBOX_CSP);
   next();
 };
 const sandboxCsp = {
