@@ -160,6 +160,19 @@ test.describe('guest mode', () => {
     await expect(page.getByTestId('auth-continue-guest')).toBeVisible();
   });
 
+  // UX-B12: on the web nobody is "offline": a guest uses reqSpace without an account, and can go back to the work.
+  test('the sign-in page says "without an account", and offers the way back once there is work', async ({ page, context }) => {
+    await guestServer(context);
+    await page.goto('/login');
+    await expect(page.getByTestId('block-offline')).toContainText('Use without an account');
+    await page.getByTestId('login-work-offline').click();
+    await createCollectionUi(page, 'Kept');
+    await addViaMenu(page, 'Kept', 'new-request', 'Kept request');
+    await page.goto('/login');
+    await expect(page.getByTestId('login-work-offline')).toHaveText('Back to my work in this browser');
+    await expect(page.getByTestId('block-offline')).toContainText('Your work is saved in this browser.');
+  });
+
   test('a locked feature opens the "Sign in to use this" dialog', async ({ page, context }) => {
     await guestServer(context);
     await page.goto('/');

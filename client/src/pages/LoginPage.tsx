@@ -10,7 +10,7 @@ import { useAuthStore } from '../store/authStore';
 import OAuthButtons, { enabledOAuthProviders } from '../components/common/OAuthButtons';
 import SecretsSetup from '../components/common/SecretsSetup';
 import { markSignedIn } from '../utils/localMove';
-import { LocalWorkNote } from '../components/common/LocalMove';
+import { LocalWorkNote, useReturningGuest } from '../components/common/LocalMove';
 import { enterGuestMode, guestModeAllowed } from '../utils/guestMode';
 import { sessionCookieStored, SESSION_COOKIE_BLOCKED_MESSAGE } from '../utils/sessionCookie';
 
@@ -44,6 +44,7 @@ export default function LoginPage() {
   // Desktop app only: blocks 2 (offline, with a folder confirm) and 3 (self-hosted server).
   const setup = (window as any).reqspaceSetup;
   const desktop = !!(setup && (window as any).electron?.workOffline);
+  const returning = useReturningGuest();
   const [offlineOpen, setOfflineOpen] = useState(false);
   const [folder, setFolder] = useState('');
   const [selfUrl, setSelfUrl] = useState('');
@@ -265,8 +266,8 @@ export default function LoginPage() {
 
         {offlineBlock && (
           <section aria-labelledby="blk-off" data-testid="block-offline" className="p-5 rounded-lg border border-border">
-            <h3 id="blk-off" className={blockTitle}>Work offline</h3>
-            <p className={blockLine}>{desktop ? 'No account and no internet needed. Your work stays on this computer.' : 'No account needed. Your work stays in this browser.'}</p>
+            <h3 id="blk-off" className={blockTitle}>{desktop ? 'Work offline' : 'Use without an account'}</h3>
+            <p className={blockLine}>{desktop ? 'No account and no internet needed. Your work stays on this computer.' : returning ? 'Your work is saved in this browser.' : 'No account needed. Your work stays in this browser.'}</p>
             {desktop && offlineOpen ? (
               <div data-testid="offline-confirm" className="bg-surface border border-border rounded p-3 text-sm">
                 Your work will be saved in
@@ -281,7 +282,7 @@ export default function LoginPage() {
                 </div>
               </div>
             ) : (
-              <button type="button" data-testid="login-work-offline" ref={offlineBtnRef} onClick={desktop ? () => setOfflineOpen(true) : startGuest} className={outlineBtn}>Continue offline</button>
+              <button type="button" data-testid="login-work-offline" ref={offlineBtnRef} onClick={desktop ? () => setOfflineOpen(true) : startGuest} className={outlineBtn}>{desktop ? 'Continue offline' : returning ? 'Back to my work in this browser' : 'Continue without an account'}</button>
             )}
           </section>
         )}
