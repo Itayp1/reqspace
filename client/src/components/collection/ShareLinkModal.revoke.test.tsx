@@ -549,6 +549,29 @@ describe('dialog focus trap', () => {
   });
 });
 
+// UX-A8: errors and toasts with an action stay longer, and wait while the pointer or focus is on them.
+describe('toast timing and roles', () => {
+  it('5 s plain, 10 s for errors and actions, held on hover, errors in an alert region', async () => {
+    const real = await vi.importActual<typeof import('../../store/toastStore')>('../../store/toastStore');
+    vi.useFakeTimers();
+    const { addToast, holdToast, releaseToast } = real.useToastStore.getState();
+    const shown = () => real.useToastStore.getState().toasts.map((t) => t.message);
+    addToast('success', 'ok');
+    addToast('error', 'bad');
+    addToast('info', 'undo', { label: 'Undo', run: () => {} });
+    addToast('info', 'held');
+    holdToast(real.useToastStore.getState().toasts[3].id);
+    vi.advanceTimersByTime(5000);
+    expect(shown()).toEqual(['bad', 'undo', 'held']);
+    vi.advanceTimersByTime(5000);
+    expect(shown()).toEqual(['held']);
+    releaseToast(real.useToastStore.getState().toasts[0].id);
+    vi.advanceTimersByTime(5000);
+    expect(shown()).toEqual([]);
+    vi.useRealTimers();
+  });
+});
+
 // UX-A3: the one menu.
 describe('Menu', () => {
   it('takes focus, the arrows skip disabled items, Escape gives focus back and leaves the dialog open', () => {

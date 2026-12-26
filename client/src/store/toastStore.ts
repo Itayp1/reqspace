@@ -16,26 +16,38 @@ interface ToastState {
   toasts: Toast[];
   addToast: (type: ToastType, message: string, action?: Toast['action'], title?: string, group?: string) => void;
   removeToast: (id: string) => void;
+  /** The pointer or the focus is on the toast: its clock stops. */
+  holdToast: (id: string) => void;
+  /** They left it: the clock starts again from the full time. */
+  releaseToast: (id: string) => void;
 }
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 
-export const useToastStore = create<ToastState>((set, get) => ({
-  toasts: [],
-  addToast: (type, message, action, title, group) => {
-    if (group) {
-      const old = get().toasts.filter((t) => t.group === group && !(t.type === type && t.message === message));
-      old.forEach((t) => clearTimeout(timers.get(t.id)));
-      if (old.length) set((state) => ({ toasts: state.toasts.filter((t) => !old.includes(t)) }));
-    }
-    // Identical toast already showing: refresh its timer instead of stacking a duplicate.
-    const dup = get().toasts.find((t) => t.type === type && t.message === message && t.title === title);
-    if (dup) clearTimeout(timers.get(dup.id));
-    const id = dup ? dup.id : crypto.randomUUID();
-    if (!dup) set((state) => ({ toasts: [...state.toasts, { id, type, message, action, title, group }] }));
-    timers.set(id, setTimeout(() => {
-      set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) }));
-    }, 5000)); // 5 seconds duration
-  },
-  removeToast: (id) => set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
-}));
+export const useToastStore = create<ToastState>((set, get) => {
+  const removeToast = (id: string) => {
+    clearTimeout(timers.get(id));
+    timers.delete(id);
+    set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) }));
+  };
+  /** 5 seconds; errors and toasts with an action 10 (time to read the reason or reach the button). */
+  const start = (id: string) => {
+    clearTimeout(timers.get(id));
+    const t = get().toasts.find((x) => x.id === id);
+    if (t) timers.set(id, setTimeout(() => removeToast(id), t.type === 'error' || t.action ? 10_000 : 5000));
+  };
+  return {
+    toasts: [],
+    addToast: (type, message, action, title, group) => {
+      if (group) get().toasts.filter((t) => t.group === group && !(t.type === type && t.message === message)).forEach((t) => removeToast(t.id));
+      // Identical toast already showing: refresh its timer instead of stacking a duplicate.
+      const dup = get().toasts.find((t) => t.type === type && t.message === message && t.title === title);
+      const id = dup ? dup.id : crypto.randomUUID();
+      if (!dup) set((state) => ({ toasts: [...state.toasts, { id, type, message, action, title, group }] }));
+      start(id);
+    },
+    removeToast,
+    holdToast: (id) => clearTimeout(timers.get(id)),
+    releaseToast: start,
+  };
+});
