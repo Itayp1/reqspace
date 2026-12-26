@@ -54,12 +54,41 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useCollectionStore } from '../../store/collectionStore';
 import { forRole } from './CollectionExplorer';
+import { CommentsEditor } from '../request/CommentsEditor';
 import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
 
 it('[F-v] a viewer keeps the collection and folder settings in the menu, as View settings', () => {
   const items = [{ label: 'New request' }, { label: 'Settings…', menuTestId: 'action-menu-edit-settings' }, { label: 'Export…' }];
   expect(forRole(false, items).map((o) => o.label)).toEqual(['View settings…', 'Export…']);
   expect(forRole(true, items).map((o) => o.label)).toEqual(['New request', 'Settings…', 'Export…']);
+});
+
+describe('[UX-G15] comments', () => {
+  let root: Root;
+  afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; mocks.delete.mockReset(); mocks.post.mockReset(); mocks.addToast.mockReset(); });
+  const open = async (activeRequest: unknown) => {
+    useAuthStore.setState({ user: { id: 'me', name: 'Me' } as any });
+    useRequestStore.setState({ activeRequest: activeRequest as any });
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => { root.render(<CommentsEditor />); });
+  };
+
+  it('a deleted comment can be put back', async () => {
+    mocks.delete.mockResolvedValue({ data: { comments: [] } });
+    mocks.post.mockResolvedValue({ data: { comments: [] } });
+    await open({ _id: 'r1', comments: [{ id: 'c1', userId: 'me', text: 'keep me', createdAt: '2026-12-01T10:00:00Z' }] });
+    await act(async () => { (document.body.querySelector('[data-testid="comment-delete-btn"]') as HTMLButtonElement).click(); });
+    const [type, message, action] = mocks.addToast.mock.calls.at(-1)!;
+    expect([type, message, action?.label]).toEqual(['info', 'Comment deleted', 'Undo']);
+    await act(async () => { action.run(); });
+    expect(mocks.post).toHaveBeenCalledWith('/requests/r1/comments', { text: 'keep me' });
+  });
+
+  it('an unsaved request says to save it first', async () => {
+    await open({ comments: [] });
+    expect(document.body.textContent).toContain('Save the request to add comments.');
+    expect((document.body.querySelector('[data-testid="comment-input"]') as HTMLInputElement).disabled).toBe(true);
+  });
 });
 
 describe('[UX-M2] [UX-M5] [UX-M6] Workspace settings', () => {
