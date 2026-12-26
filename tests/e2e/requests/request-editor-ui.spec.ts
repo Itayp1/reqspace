@@ -583,6 +583,8 @@ test.describe('[FILE-VARS] file intake in the request editor', () => {
     await expect(dialog).toContainText('Not uploaded. Gone when you close or reload this window.');
     await expect(dialog).toContainText('As a variable');
     await expect(dialog).toContainText('Stored in the workspace. Every request and teammate can use it.');
+    // UX-G13: the choices are named groups.
+    await expect(dialog.getByRole('radiogroup', { name: 'Keep it' })).toBeVisible();
     await dialog.getByTestId('save-how-temp').check();
     await expect(dialog.getByTestId('save-var-temp-name')).toContainText('{{temp.dropped}}');
     await expect(dialog.getByTestId('save-var-save')).toHaveText('Use for now');
