@@ -271,7 +271,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
       <ModalOverlay>
         <DialogPanel role="dialog" aria-modal="true" aria-labelledby="ws-settings-title" className="max-w-[600px] max-h-[min(640px,100%)]">
           <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
-            <h2 id="ws-settings-title" className="text-lg font-bold">Workspace settings</h2>
+            <h2 id="ws-settings-title" className="text-base font-semibold">Workspace settings</h2>
             <button data-testid="close-workspace-modal" onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-focus"><X className="w-5 h-5" aria-hidden="true" /></button>
           </div>
           <div className="p-4 space-y-4">
@@ -291,7 +291,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
     <ModalOverlay>
       <DialogPanel role="dialog" aria-modal="true" aria-labelledby="ws-settings-title" className="max-w-[600px] min-h-[360px] max-h-[min(640px,100%)]">
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
-          <h2 id="ws-settings-title" className="text-lg font-bold">Workspace settings</h2>
+          <h2 id="ws-settings-title" className="text-base font-semibold">Workspace settings</h2>
           <button data-testid="close-workspace-modal" onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-focus"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
 

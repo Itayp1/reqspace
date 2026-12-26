@@ -491,7 +491,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
 
         {!sharedLink && section === 'people' && (
           <div className="border-t border-border p-3 sm:px-6 flex justify-end">
-            <button data-testid="share-done" onClick={onClose} className="bg-primary-strong text-white px-4 py-2 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary/90 outline-none focus-visible:ring-2 focus-visible:ring-focus">Done</button>
+            <button data-testid="share-done" onClick={onClose} className="bg-primary-strong text-white px-4 py-2 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary/90 outline-none focus-visible:ring-2 focus-visible:ring-focus">{canEdit ? 'Done' : 'Close'}</button>
           </div>
         )}
         {!sharedLink && section === 'link' && canLink && tab === 'create' && (
