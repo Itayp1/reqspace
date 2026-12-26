@@ -57,3 +57,13 @@ test.describe('server still starting', () => {
     await expect(page.getByTestId('login-page')).toBeVisible();
   });
 });
+
+// UX-B10: the generated secret line is plain text on the page background (readable in dark mode).
+test('a generated secret line uses the normal text colours', async ({ page }) => {
+  await page.route('**/api/bootstrap/status', (route) => route.fulfill({ json: { JWT_SECRET: false, CERT_ENCRYPTION_KEY: true } }));
+  await page.goto('/login');
+  await page.getByTestId('generate-JWT_SECRET').click();
+  const line = page.getByTestId('generated-JWT_SECRET').locator('code');
+  await expect(line).toContainText('JWT_SECRET=');
+  await expect(line).toHaveClass(/bg-background text-text/);
+});

@@ -1,4 +1,5 @@
 import { CopyButton } from './CopyButton';
+import { TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import api from '../../api/axios';
 
@@ -32,14 +33,14 @@ export default function SecretsSetup() {
   if (missing.length === 0) return null;
 
   return (
-    <div data-testid="secrets-setup" className="mb-4 rounded-md border border-warning bg-warning-subtle p-3 text-sm text-warning">
+    <div data-testid="secrets-setup" className="mb-4 rounded-md border border-warning bg-warning-subtle p-3 text-sm text-text">
       {missing.map((name) => {
         const line = generated[name] ? `${name}=${generated[name]}` : null;
         return (
           <div key={name} className="mb-2 last:mb-0">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="font-semibold">{name} is not set</div>
+                <div className="flex items-center gap-1.5 font-semibold text-warning"><TriangleAlert size={14} aria-hidden="true" className="shrink-0" />{name} is not set</div>
                 <div>{DESCRIPTIONS[name]}</div>
               </div>
               {!line && (
@@ -56,8 +57,8 @@ export default function SecretsSetup() {
             {line && (
               <div data-testid={`generated-${name}`} className="mt-2">
                 <div>Add this to the server&apos;s environment variables, then restart the server:</div>
-                <code className="mt-1 block break-all rounded bg-background p-2 font-mono text-xs select-all">{line}</code>
-                <CopyButton text={line} className="mt-1 rounded border border-warning px-2 py-0.5 text-xs hover:bg-warning-subtle" />
+                <code className="mt-1 block break-all rounded border border-border bg-background text-text p-2 font-mono text-xs select-all">{line}</code>
+                <CopyButton text={line} className="mt-1 rounded border border-border bg-background px-2 py-0.5 text-xs hover:bg-hover" />
               </div>
             )}
           </div>
