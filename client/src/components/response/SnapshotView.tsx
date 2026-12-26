@@ -1,7 +1,8 @@
+import { AUTH_TYPES } from '../request/AuthEditor';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
-import { Bookmark, History, GitCompare, Loader2, ArrowLeft, ChevronDown, ChevronRight } from 'lucide-react';
+import { Bookmark, History, Loader2, ArrowLeft, ChevronDown, ChevronRight } from 'lucide-react';
 import api from '../../api/axios';
 import { useRequestStore, type ActiveRequest } from '../../store/requestStore';
 import { useCollectionStore } from '../../store/collectionStore';
@@ -132,7 +133,7 @@ function SavedRequestDetails({ rec }: { rec: SnapshotRecord }) {
           {headers.map((h: any, i: number) => <tr key={i} className="border-b border-border/60"><td className="px-2 py-1 w-1/3">{h.key}</td><td className="px-2 py-1 break-all">{h.value}</td></tr>)}
         </tbody></table>
       </div>
-      {q.auth?.type && q.auth.type !== 'none' && q.auth.type !== 'inherit' && <div className="text-xs text-text-muted">Auth: {q.auth.type}</div>}
+      {q.auth?.type && q.auth.type !== 'none' && q.auth.type !== 'inherit' && <div className="text-xs text-text-muted">Auth: {AUTH_TYPES.find((a) => a.value === q.auth.type)?.label ?? q.auth.type}</div>}
       {bodyText && (
         <div>
           <h3 className="text-xs font-semibold text-text-muted mb-1">Body</h3>
@@ -142,11 +143,6 @@ function SavedRequestDetails({ rec }: { rec: SnapshotRecord }) {
     </div>
   );
 }
-
-const CompareButton = () => (
-  <button type="button" data-testid="snapshot-compare" disabled title="Compare with the current response (coming later)"
-    className="inline-flex max-sm:hidden items-center gap-1 px-2.5 py-1 rounded border border-border text-xs opacity-50 cursor-not-allowed"><GitCompare size={13} aria-hidden="true" />Compare</button>
-);
 
 /** Top half of a saved-response editor tab (tabs opened before saved responses moved into the response pane). */
 export function SnapshotRequestPane({ snapshotId }: { snapshotId: string }) {
@@ -168,7 +164,6 @@ export function SnapshotRequestPane({ snapshotId }: { snapshotId: string }) {
             <button type="button" data-testid="snapshot-restore" onClick={() => void restoreSnapshot(rec._id)} title="Put this request into the request's tab as unsaved changes"
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-border hover:bg-hover text-xs"><History size={13} aria-hidden="true" />Restore request</button>
           )}
-          <CompareButton />
         </div>
       </div>
       <SavedRequestDetails rec={rec} />
@@ -249,7 +244,6 @@ function OpenedSavedResponse({ id, onBack }: { id: string; onBack: () => void })
             <button type="button" data-testid="snapshot-restore" onClick={() => void restoreSnapshot(rec._id)} title="Put this request into the request's tab as unsaved changes"
               className="inline-flex items-center gap-1 px-2.5 py-1 pointer-coarse:min-h-8 rounded border border-border hover:bg-hover text-xs"><History size={13} aria-hidden="true" />Restore request</button>
           )}
-          <CompareButton />
         </div>
       </div>
       {reqOpen && <div data-testid="saved-response-request" className="shrink-0 border-b border-border"><SavedRequestDetails rec={rec} /></div>}
@@ -307,7 +301,7 @@ export function SavedResponsesPanel({ requestId, requestName }: { requestId: str
             <li key={s._id} data-testid="snapshot-node" title={s.description || undefined}
               onClick={() => setOpenId(s._id)}
               className="group flex items-center gap-2 px-2 py-1.5 pointer-coarse:min-h-11 rounded cursor-pointer hover:bg-hover text-sm">
-              <span className={`font-mono text-xs font-semibold w-9 text-right shrink-0 tabular-nums ${statusTone(s)}`}>{s.isSample ? 'SMP' : s.status}</span>
+              <span className={`font-mono text-xs font-semibold min-w-9 text-right shrink-0 tabular-nums ${statusTone(s)}`}>{s.isSample ? 'Sample' : s.status}</span>
               {/* The click reaches the row's handler; the button is what the keyboard can press. */}
               <button type="button" dir="auto" className="flex-1 min-w-0 truncate text-left text-text rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-focus">{s.name}</button>
               <span className="shrink-0 text-xs tabular-nums text-text-muted" title={fmtDate(s.createdAt)}>{relativeTime(s.createdAt)}</span>

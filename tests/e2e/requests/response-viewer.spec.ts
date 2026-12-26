@@ -933,7 +933,7 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     await expect(page.getByTestId('snapshot-banner')).toContainText(/Saved [A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s?[AP]M/);
     await expect(page.getByTestId('snapshot-description')).toHaveText('USD quote');
     await expect(page.getByTestId('snapshot-description')).toHaveAttribute('aria-expanded', 'false');
-    await expect(page.getByTestId('snapshot-compare')).toBeDisabled();
+    await expect(page.getByTestId('snapshot-compare')).toHaveCount(0); // [UX-I8]
     await page.getByTestId('saved-response-request-toggle').click();
     const headers = page.getByTestId('snapshot-request-headers');
     await expect(headers).toContainText('••••••');
@@ -949,7 +949,7 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     // Rename, then delete (with a confirmation), from the row's ⋮ menu.
     await node.getByTestId('action-menu-btn').click();
     await page.getByTestId('action-menu-rename').click();
-    await expect(dlg).toContainText('Rename saved response');
+    await expect(dlg).toContainText('Edit saved response');
     await page.getByTestId('snapshot-name').fill('Renamed');
     await page.getByTestId('snapshot-save').click();
     await expect(node).toContainText('Renamed');

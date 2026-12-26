@@ -6,7 +6,7 @@ import { VariableInput } from '../common/VariableInput';
 import { useCollectionStore } from '../../store/collectionStore';
 import { folderChainClosestFirst, inheritedAuthSource } from '../../utils/requestAuth';
 
-const AUTH_TYPES: Array<{ value: RequestAuth['type']; label: string }> = [
+export const AUTH_TYPES: Array<{ value: RequestAuth['type']; label: string }> = [
   { value: 'inherit', label: 'Inherit auth from parent' },
   { value: 'none', label: 'No Auth' },
   { value: 'bearer', label: 'Bearer Token' },
