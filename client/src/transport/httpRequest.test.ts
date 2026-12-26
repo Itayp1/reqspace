@@ -245,6 +245,24 @@ describe('credentials on redirect', () => {
   const listen = (h: any) => new Promise<any>((resolve) => { const s = http.createServer(h); s.listen(0, '127.0.0.1', () => resolve(s)); });
   const headers = { Authorization: 'Bearer t', cookie: 'a=1', 'Proxy-Authorization': 'Basic x', 'X-Trace': '1' };
 
+  it('[SEC-L11] a custom header named like a secret does not follow to another host', async () => {
+    const seen: any[] = [];
+    const other = await listen((q: any, res: any) => { seen.push(q.headers); res.end(); });
+    const first = await listen((q: any, res: any) => {
+      if (q.url === '/same') { seen.push(q.headers); return res.end(); }
+      res.writeHead(307, { location: q.url === '/stay' ? '/same' : `http://127.0.0.1:${other.address().port}/` });
+      res.end();
+    });
+    const secret = { 'X-API-Key': 'k', 'X-Auth-Token': 't', 'X-Session-Id': 's', 'X-Trace': '1' };
+    try {
+      await sendRequest({ url: `http://127.0.0.1:${first.address().port}/stay`, headers: secret });
+      await sendRequest({ url: `http://127.0.0.1:${first.address().port}/leave`, headers: secret });
+      expect(seen[0]).toMatchObject({ 'x-api-key': 'k', 'x-auth-token': 't', 'x-session-id': 's' });
+      expect(seen[1]['x-trace']).toBe('1');
+      for (const h of ['x-api-key', 'x-auth-token', 'x-session-id']) expect(seen[1]).not.toHaveProperty(h);
+    } finally { first.close(); other.close(); }
+  });
+
   it('are dropped when the redirect leaves the host, and kept on the same host', async () => {
     const seen: any[] = [];
     const other = await listen((q: any, res: any) => { seen.push(q.headers); res.end(); });
