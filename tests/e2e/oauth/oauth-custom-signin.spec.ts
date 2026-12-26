@@ -197,7 +197,9 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
     await page.goto('/login');
     await page.getByTestId('oauth-custom').click();
 
-    await expect(page.getByText('OAuth Error')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole('heading', { name: "Sign-in didn't finish" })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole('alert')).toHaveText(/^(You cancelled the .+ sign-in\.|.+ sign-in failed\. Try again\.)$/); // [UX-B11]
+    await expect(page.getByText('Details')).toBeVisible();
     expect((await page.request.get('/api/auth/me')).status()).toBe(401);
     expect(idp.tokenRequests).toHaveLength(0);
   });
@@ -208,7 +210,7 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
     await page.goto('/login');
     await page.getByTestId('oauth-custom').click();
 
-    await expect(page.getByText('OAuth Error')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole('heading', { name: "Sign-in didn't finish" })).toBeVisible({ timeout: 15000 });
     await expect(page.getByText(/Failed to sign in/)).toBeVisible();
     expect((await page.request.get('/api/auth/me')).status()).toBe(401);
   });
@@ -219,7 +221,7 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
     await page.goto('/login');
     await page.getByTestId('oauth-custom').click();
 
-    await expect(page.getByText('OAuth Error')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole('heading', { name: "Sign-in didn't finish" })).toBeVisible({ timeout: 15000 });
     expect((await page.request.get('/api/auth/me')).status()).toBe(401);
   });
 
@@ -229,7 +231,7 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
     await page.goto('/login');
     await page.getByTestId('oauth-custom').click();
 
-    await expect(page.getByText('OAuth Error')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole('heading', { name: "Sign-in didn't finish" })).toBeVisible({ timeout: 15000 });
     expect((await page.request.get('/api/auth/me')).status()).toBe(401);
   });
 });
@@ -289,7 +291,7 @@ test.describe('OAuth sign-up honours allowed email domains', () => {
     idp.userinfo = { email: `outsider_${Date.now()}@other.test`, name: 'Outsider', email_verified: true };
     await page.goto('/login');
     await page.getByTestId('oauth-custom').click();
-    await expect(page.getByText('OAuth Error')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole('heading', { name: "Sign-in didn't finish" })).toBeVisible({ timeout: 15000 });
     expect((await page.request.get('/api/auth/me')).status()).toBe(401);
   });
 
