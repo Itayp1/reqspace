@@ -598,6 +598,20 @@ test.describe('login screen and password reset', () => {
     await expect(page.getByTestId('reset-resent')).toBeVisible();
   });
 
+  // UX-B6: a check that didn't reach the server is not a bad link.
+  test.describe('reset link check fails to reach the server', () => {
+    test.use({ allowFpErrors: [/status code 503|Request failed/] });
+    test('it says so and checks again', async ({ page }) => {
+      let down = true;
+      await page.route('**/api/auth/password/verify**', (route) => route.fulfill(down ? { status: 503, json: {} } : { json: { email: 'dana@acme.test' } }));
+      await page.goto('/reset-password?token=abc');
+      await expect(page.getByTestId('reset-check-error')).toHaveText("Couldn't check your link. Check your connection and try again.");
+      down = false;
+      await page.getByTestId('reset-check-retry').click();
+      await expect(page.getByTestId('reset-for')).toHaveText('dana@acme.test');
+    });
+  });
+
   test('the reset link page checks the passwords, saves, and Sign in returns to the form with Email filled', async ({ page }) => {
     await page.route('**/api/auth/password/verify**', (route) => route.fulfill({ json: { email: 'dana@acme.test' } }));
     await page.route('**/api/auth/password/reset', (route) => route.fulfill({ json: { message: 'Password changed', email: 'dana@acme.test' } }));

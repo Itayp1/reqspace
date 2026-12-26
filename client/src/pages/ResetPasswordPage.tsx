@@ -11,7 +11,8 @@ export default function ResetPasswordPage() {
   const [params] = useSearchParams();
   const token = params.get('token') || '';
   const navigate = useNavigate();
-  const [state, setState] = useState<'checking' | 'ready' | 'bad' | 'done'>('checking');
+  const [state, setState] = useState<'checking' | 'ready' | 'bad' | 'linkdown' | 'done'>('checking');
+  const [attempt, setAttempt] = useState(0);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -22,8 +23,9 @@ export default function ResetPasswordPage() {
   useEffect(() => {
     api.get('/auth/password/verify', { params: { token } })
       .then((res) => { setEmail(res.data.email); setState('ready'); })
-      .catch(() => setState('bad'));
-  }, [token]);
+      // Only a 400 says something about the link; anything else is the connection or the server.
+      .catch((err) => setState(err?.response?.status === 400 ? 'bad' : 'linkdown'));
+  }, [token, attempt]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -58,6 +60,13 @@ export default function ResetPasswordPage() {
   );
 
   if (state === 'checking') return shell('reset-checking', 'Checking your link…', null);
+  if (state === 'linkdown') {
+    return shell('reset-check-down', 'Reset your password', <>
+      <p role="alert" data-testid="reset-check-error" className="bg-danger-subtle text-danger border border-danger p-2 rounded mb-4 text-sm">Couldn't check your link. Check your connection and try again.</p>
+      <button type="button" data-testid="reset-check-retry" onClick={() => { setState('checking'); setAttempt((n) => n + 1); }} className={primary}>Try again</button>
+      {backBtn}
+    </>);
+  }
   if (state === 'bad') {
     return shell('reset-bad', 'This link does not work', <>
       <p role="alert" data-testid="reset-bad-text" className="text-text-muted mb-4">This link is invalid or has expired. A reset link works for one hour, and only once.</p>
