@@ -209,7 +209,8 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false, body 
                       />
                     )}
                   </div>
-                  <div className={`${cell} @max-[480px]:hidden`}>
+                  {/* On a phone there is no Description column: it goes under the value. */}
+                  <div className={`${cell} ${isLast && !item.description ? '@max-[480px]:hidden' : `@max-[480px]:col-start-2 @max-[480px]:col-span-2 @max-[480px]:border-t @max-[480px]:border-border ${item.type === 'file' ? '@max-[480px]:row-start-3' : '@max-[480px]:row-start-2'}`}`}>
                     <input
                       type="text"
                       aria-label={`Description, row ${i + 1}`}
@@ -220,7 +221,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false, body 
                       className={`${field} text-text-muted`}
                     />
                   </div>
-                  <div className={`p-2 flex justify-center items-center ${item.type === 'file' && (item.value || item.var) ? '@max-[480px]:hidden' : ''}`}>
+                  <div className={`p-2 flex justify-center items-center @max-[480px]:row-start-1 @max-[480px]:col-start-4 ${item.type === 'file' && (item.value || item.var) ? '@max-[480px]:hidden' : ''}`}>
                     {!isLast && (
                       <button
                         type="button"

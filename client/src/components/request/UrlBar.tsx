@@ -820,7 +820,7 @@ export function UrlBar() {
             title={viewOnly ? undefined : 'Rename: double-click, Enter or F2'}
           >
             {activeRequest.name}
-            {isUnsaved && <span className="text-warning ml-0.5">●</span>}
+            {isUnsaved && <span role="img" aria-label="Unsaved" className="text-warning ml-0.5">●</span>}
           </button>
         )}
         {isUnsaved && !isRenamingTitle && (

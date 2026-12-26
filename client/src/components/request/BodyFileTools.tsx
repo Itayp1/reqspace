@@ -11,7 +11,7 @@ import { base64Size, isTextType, limitLabel, patchScopeVariable, refusal, scopeF
 import { bodyEditor, insertInBody, lineOf, undoBody, type TextRange } from '../../utils/bodyInsert';
 import { openGlobalsToAdd } from '../../utils/useInRequest';
 import { sha256Hex } from '../../utils/sha256';
-import { customConfirm } from '../../utils/dialog';
+
 import { fileFromBase64 } from '../environment/FileVariableRow';
 import { openFileDialog } from './FileDialog';
 import { TEMP_SCOPE } from './FileField';
@@ -75,7 +75,7 @@ export function registerInsertFile(ed: any) {
 }
 
 const tooBig = (name: string, size: number, max: number) =>
-  void customConfirm('File too big for a text body', `${name} is ${sizeLabel(size)}. A text body can take a file up to ${limitLabel(max)}. Send bigger files as a form-data file or as the binary body.`, 'OK');
+  useToastStore.getState().addToast('warning', `${name} is ${sizeLabel(size)}. A text body can take a file up to ${limitLabel(max)}. Send bigger files as a form-data file or as the binary body.`, undefined, 'File too big for a text body');
 
 /** Above the raw editor: written-out base64 files, "as is" files that are not text; and the Insert file list. */
 export function BodyFileTools({ body, canEdit }: { body: RequestBody; canEdit: boolean }) {

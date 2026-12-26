@@ -318,6 +318,17 @@ test.describe('URL, headers and body of a sent request', () => {
     await page.getByTestId('req-tab-body').click();
   }
 
+  test('[UX-G16] on a phone a parameter keeps its description, under the value', async ({ page }) => {
+    await newRequestPage(page, 'g16');
+    await page.getByTestId('kv-key-0').fill('q');
+    await page.getByLabel('Description, row 1').fill('the search text');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByLabel('Description, row 1')).toBeVisible();
+    const [value, desc] = await Promise.all([page.getByTestId('kv-val-0').boundingBox(), page.getByLabel('Description, row 1').boundingBox()]);
+    expect(desc!.y).toBeGreaterThan(value!.y);
+    await expect(page.getByRole('img', { name: 'Unsaved' }).first()).toBeVisible();
+  });
+
   test('[D3.4][FILE-ATTACH] a small form-data file is saved with the request: after reload it is sent and downloadable', async ({ page }) => {
     await fileRow(page, '/formfile');
     await page.locator('input[type=file]').first().setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hello-saved-file') });
