@@ -376,7 +376,7 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
 
   const toggle = (key: 'matchCase' | 'wholeWord' | 'regex', text: string, label: string) => (
     <button type="button" title={label} aria-label={label} aria-pressed={form[key]} onClick={() => set({ [key]: !form[key] })}
-      className={`h-6 min-w-6 px-1 rounded text-xs font-mono ${form[key] ? 'bg-primary-strong text-white' : 'text-text-muted hover:bg-hover'}`}>{text}</button>
+      className={`h-6 min-w-6 pointer-coarse:h-11 pointer-coarse:min-w-11 px-1 rounded text-xs font-mono ${form[key] ? 'bg-primary-strong text-white' : 'text-text-muted hover:bg-hover'}`}>{text}</button>
   );
 
   // One Tab stop for the group; the arrow keys move and choose, as in a native radio group.
@@ -393,7 +393,7 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
 
   const chip = (selected: boolean, label: string, onClick: () => void, count?: number) => (
     <button key={label} type="button" role="radio" aria-checked={selected} tabIndex={selected ? 0 : -1} onClick={onClick}
-      className={`px-3 py-1 rounded-full text-xs border ${selected ? 'border-primary bg-primary/15 text-text' : 'border-border text-text-muted hover:bg-hover'}`}>
+      className={`px-3 py-1 pointer-coarse:min-h-11 pointer-coarse:min-w-11 rounded-full text-xs border ${selected ? 'border-primary bg-primary/15 text-text' : 'border-border text-text-muted hover:bg-hover'}`}>
       {label}{count ? <span className="ml-1 text-text-muted">{count}</span> : null}
     </button>
   );

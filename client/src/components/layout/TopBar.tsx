@@ -29,7 +29,7 @@ function QuickVarRow({ v, shown, hidden, canWrite, onSave }: {
   const real = v.currentValue || v.initialValue || '';
   // A secret is never put back on screen: its edit starts empty, and leaving it empty changes nothing.
   const [draft, setDraft] = useState<string | null>(null);
-  const icon = 'p-0.5 text-text-muted hover:text-text shrink-0';
+  const icon = 'hit text-text-muted hover:text-text';
   const save = async () => { const d = draft!; setDraft(null); if (d !== real && !(v.isSecret && !d)) await onSave(d); };
   return (
     <div className="flex items-center gap-1.5">
@@ -219,7 +219,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
         {/* Mobile drawer toggle (replaces the old separate brand bar) */}
         <button
           onClick={onMenu}
-          className="md:hidden mr-auto p-1.5 hover:bg-border rounded text-text-muted hover:text-text shrink-0 flex items-center justify-center min-w-10 min-h-10"
+          className="md:hidden mr-auto p-1.5 hover:bg-border rounded text-text-muted hover:text-text shrink-0 flex items-center justify-center min-w-10 min-h-10 pointer-coarse:min-w-11 pointer-coarse:min-h-11"
           aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
           aria-expanded={menuOpen}
           aria-controls="sidebar-nav"
@@ -230,7 +230,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
         <button
           onClick={onMenu}
           data-testid="sidebar-open"
-          className="relative hidden md:max-[999px]:flex mr-auto p-1.5 hover:bg-border rounded text-text-muted hover:text-text shrink-0 items-center justify-center min-w-10 min-h-10"
+          className="relative hidden md:max-[999px]:flex mr-auto p-1.5 hover:bg-border rounded text-text-muted hover:text-text shrink-0 items-center justify-center min-w-10 min-h-10 pointer-coarse:min-w-11 pointer-coarse:min-h-11"
           aria-label="Show sidebar"
           title="Show sidebar"
           aria-expanded={menuOpen}
@@ -243,8 +243,8 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
 
         {isGuest && (
           <div className="max-sm:hidden flex items-center gap-2 shrink-0">
-            <button data-testid="header-signin" onClick={() => window.location.assign('/login')} className="px-3 h-8 rounded-md text-sm font-medium border border-border hover:bg-hover">Sign in</button>
-            {canRegister && <button data-testid="header-save-account" onClick={() => window.location.assign('/register')} title="Create an account and move your work there" className="px-3 h-8 rounded-md text-sm font-medium bg-primary-strong text-white hover:bg-primary-strong-hover whitespace-nowrap">Save to account</button>}
+            <button data-testid="header-signin" onClick={() => window.location.assign('/login')} className="px-3 h-8 pointer-coarse:h-11 rounded-md text-sm font-medium border border-border hover:bg-hover">Sign in</button>
+            {canRegister && <button data-testid="header-save-account" onClick={() => window.location.assign('/register')} title="Create an account and move your work there" className="px-3 h-8 pointer-coarse:h-11 rounded-md text-sm font-medium bg-primary-strong text-white hover:bg-primary-strong-hover whitespace-nowrap">Save to account</button>}
           </div>
         )}
 
@@ -253,7 +253,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
           onClick={toggleTheme}
           data-testid="theme-toggle"
           aria-pressed={theme === 'dark'}
-          className="max-sm:hidden p-1.5 px-2 hover:bg-border rounded text-text-muted hover:text-text transition-colors shrink-0 flex items-center gap-1.5 text-sm max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
+          className="max-sm:hidden p-1.5 px-2 hover:bg-border rounded text-text-muted hover:text-text transition-colors shrink-0 flex items-center gap-1.5 text-sm max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-11 pointer-coarse:min-h-11 justify-center"
           title="Switch between light and dark mode"
           aria-label="Switch between light and dark mode"
         >
@@ -265,7 +265,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
         {/* Cookies Manager Button */}
         <button
           onClick={() => setIsCookieModalOpen(true)}
-          className="max-sm:hidden p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors shrink-0 flex items-center gap-1 text-xs max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
+          className="max-sm:hidden p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors shrink-0 flex items-center gap-1 text-xs max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-11 pointer-coarse:min-h-11 justify-center"
           title="Manage cookies"
           aria-label="Manage cookies"
         >
@@ -277,7 +277,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
         {!(window as any).electron && (
           <button
             onClick={() => setShowDownloadModal(true, true)}
-            className="max-sm:hidden p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors shrink-0 flex items-center gap-1 text-xs max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
+            className="max-sm:hidden p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors shrink-0 flex items-center gap-1 text-xs max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-11 pointer-coarse:min-h-11 justify-center"
             title="Download desktop app / browser extension"
             aria-label="Download desktop app or browser extension"
             data-testid="get-app-btn"
@@ -314,7 +314,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
           <div className="h-4 w-px bg-border my-auto mx-0.5 sm:mx-1 shrink-0" aria-hidden="true" />
 
           <button
-            className="p-1.5 hover:bg-border rounded-r text-text-muted hover:text-text transition-colors shrink-0 flex items-center gap-1 max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
+            className="p-1.5 hover:bg-border rounded-r text-text-muted hover:text-text transition-colors shrink-0 flex items-center gap-1 max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-11 pointer-coarse:min-h-11 justify-center"
             title="Environment quick look & edit"
             aria-label="Environment quick look and edit"
             aria-expanded={isQuickLookOpen}
@@ -346,7 +346,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
                     {anySecret && (
                       <button
                         onClick={() => setRevealSecrets(r => !r)}
-                        className="p-0.5 pointer-coarse:min-w-8 pointer-coarse:min-h-8 max-sm:min-w-8 max-sm:min-h-8 inline-flex items-center justify-center text-text-muted hover:text-text"
+                        className="hit pointer-fine:max-sm:min-w-8 pointer-fine:max-sm:min-h-8 text-text-muted hover:text-text"
                         title={revealSecrets ? 'Hide secret values' : 'Show secret values'}
                         aria-label={revealSecrets ? 'Hide secret values' : 'Show secret values'}
                         aria-pressed={revealSecrets}
@@ -354,7 +354,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
                         {revealSecrets ? <EyeOff className="w-3.5 h-3.5" aria-hidden="true" /> : <Eye className="w-3.5 h-3.5" aria-hidden="true" />}
                       </button>
                     )}
-                    <button onClick={() => setIsQuickLookOpen(false)} className="p-0.5 pointer-coarse:min-w-8 pointer-coarse:min-h-8 max-sm:min-w-8 max-sm:min-h-8 inline-flex items-center justify-center text-text-muted hover:text-text" aria-label="Close environment quick look">
+                    <button onClick={() => setIsQuickLookOpen(false)} className="hit pointer-fine:max-sm:min-w-8 pointer-fine:max-sm:min-h-8 text-text-muted hover:text-text" aria-label="Close environment quick look">
                       <X className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                   </div>
@@ -370,7 +370,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
                           openEnvironmentTab(activeEnv?._id || 'global', activeEnv?.name || 'Global');
                           setIsQuickLookOpen(false);
                         }}
-                        className="text-primary-strong dark:text-primary hover:underline text-2xs flex items-center gap-1 pointer-coarse:min-h-8 max-sm:min-h-8 px-1"
+                        className="text-primary-strong dark:text-primary hover:underline text-2xs flex items-center gap-1 pointer-coarse:min-h-11 max-sm:min-h-8 px-1"
                         aria-label={`Edit ${activeEnv?.name || 'environment'} variables`}
                       >
                         <SlidersHorizontal className="w-3 h-3" aria-hidden="true" /> Edit
@@ -397,7 +397,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
                           openEnvironmentTab('global', 'Global');
                           setIsQuickLookOpen(false);
                         }}
-                        className="text-primary-strong dark:text-primary hover:underline text-2xs flex items-center gap-1 pointer-coarse:min-h-8 max-sm:min-h-8 px-1"
+                        className="text-primary-strong dark:text-primary hover:underline text-2xs flex items-center gap-1 pointer-coarse:min-h-11 max-sm:min-h-8 px-1"
                         aria-label="Edit global variables"
                       >
                         <Settings className="w-3 h-3" aria-hidden="true" /> Edit globals
@@ -426,7 +426,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
         {/* Action Buttons */}
         <div className="flex items-center gap-1 shrink-0">
           <button
-            className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text flex items-center max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
+            className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text flex items-center max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-11 pointer-coarse:min-h-11 justify-center"
             data-testid="search-btn"
             title="Search requests"
             aria-label="Search requests"
@@ -437,7 +437,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
           </button>
           <button
             data-testid="settings-btn"
-            className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text flex items-center max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
+            className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text flex items-center max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-11 pointer-coarse:min-h-11 justify-center"
             title="General settings"
             aria-label="Open general settings"
             onClick={() => setIsSettingsModalOpen(true)}
@@ -446,7 +446,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
           </button>
           <div className="relative sm:hidden">
             <button
-              className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text flex items-center min-w-8 min-h-8 justify-center"
+              className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text flex items-center min-w-8 min-h-8 justify-center pointer-coarse:min-w-11 pointer-coarse:min-h-11"
               data-testid="more-actions"
               title="More actions"
               aria-label="More actions"

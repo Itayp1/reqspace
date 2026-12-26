@@ -181,7 +181,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                             e.stopPropagation();
                             removeWithUndo(cookies.filter(c => c.domain === dom), () => deleteDomain(dom));
                           }}
-                          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-text-muted hover:text-danger p-0.5 rounded transition"
+                          className="hit opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 text-text-muted hover:text-danger rounded transition"
                           title="Delete domain"
                           aria-label={`Delete domain ${dom}`}
                         >

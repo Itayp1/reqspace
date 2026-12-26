@@ -82,7 +82,7 @@ function VariableTable({
                     onUpdate(v.id, 'type', v.type === 'secret' ? 'default' : 'secret');
                     if (v.type === 'secret') useToastStore.getState().addToast('info', `“${v.key || 'variable'}” is now plain text.`, { label: 'Undo', run: () => onUpdate(v.id, 'type', 'secret') });
                   }}
-                  className={`inline-flex items-center justify-center gap-1 px-2 py-0.5 text-xs rounded w-full hover:bg-surface ${v.type === 'secret' ? 'text-warning' : 'text-text-muted'}`}
+                  className={`inline-flex items-center justify-center gap-1 px-2 py-0.5 min-h-6 pointer-coarse:min-h-11 pointer-coarse:min-w-11 text-xs rounded w-full hover:bg-surface ${v.type === 'secret' ? 'text-warning' : 'text-text-muted'}`}
                   title={v.type === 'secret' ? 'Secret: value is masked. Click to show it as plain text.' : 'Plain text. Click to mask the value as a secret.'}
                 >
                   {v.type === 'secret' ? <Lock className="w-3 h-3" aria-hidden="true" /> : <Eye className="w-3 h-3" aria-hidden="true" />}
@@ -115,7 +115,7 @@ function VariableTable({
                   )}
                   <button
                     type="button"
-                    className="text-text-muted hover:text-danger p-0.5 opacity-0 max-lg:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+                    className="hit text-text-muted hover:text-danger opacity-0 max-lg:opacity-100 pointer-coarse:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                     onClick={() => onRemove(v.id)}
                     title="Remove variable"
                     aria-label="Remove variable"
@@ -138,7 +138,7 @@ function VariableTable({
             <td className="p-2 border-l border-border max-lg:block max-lg:border-l-0" colSpan={4}>
               <button
                 type="button"
-                className="inline-flex items-center gap-1 text-sm text-text-muted hover:text-text transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus rounded"
+                className="inline-flex items-center gap-1 min-h-6 pointer-coarse:min-h-11 text-sm text-text-muted hover:text-text transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus rounded"
                 onClick={() => { focusNew.current = true; onAdd(); }}
               >
                 <Plus className="w-4 h-4" aria-hidden="true" />
@@ -286,7 +286,7 @@ export default function ProfileVariablesEditor() {
             type="button"
             data-testid="env-export-btn"
             onClick={handleExport}
-            className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 rounded transition text-sm flex items-center gap-1.5"
+            className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 pointer-coarse:min-h-11 rounded transition text-sm flex items-center gap-1.5"
             title="Export Variables JSON"
           >
             <Download className="w-4 h-4" aria-hidden="true" />
@@ -296,7 +296,7 @@ export default function ProfileVariablesEditor() {
             data-testid="env-save-btn"
             onClick={handleSave}
             disabled={saving || !dirty}
-            className="flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 rounded hover:bg-primary/90 transition text-sm font-medium disabled:opacity-50"
+            className="flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 pointer-coarse:min-h-11 rounded hover:bg-primary/90 transition text-sm font-medium disabled:opacity-50"
           >
             <Save className="w-4 h-4" aria-hidden="true" />
             {saving ? 'Saving…' : 'Save'}

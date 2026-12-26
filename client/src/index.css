@@ -340,3 +340,17 @@ input.ui-switch[type="checkbox"]:disabled { opacity: 0.5; cursor: not-allowed; }
     overflow-y: auto;
   }
 }
+
+/* A small control's target: 24 px with a mouse, 44 px with a finger (A14). */
+@utility hit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  @media (pointer: coarse) {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+}

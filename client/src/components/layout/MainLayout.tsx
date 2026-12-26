@@ -170,7 +170,7 @@ export default function MainLayout() {
             onClick={toggleIsOpen}
             aria-expanded={isOpen}
             aria-controls="console-drawer"
-            className={`flex items-center gap-1.5 px-2 py-0.5 max-sm:min-h-8 pointer-coarse:min-h-8 rounded hover:bg-border transition-colors ${
+            className={`flex items-center gap-1.5 px-2 py-0.5 min-h-6 max-sm:min-h-8 pointer-coarse:min-h-11 rounded hover:bg-border transition-colors ${
               isOpen ? 'text-primary-strong dark:text-primary font-semibold' : 'text-text-muted hover:text-text'
             }`}
           >

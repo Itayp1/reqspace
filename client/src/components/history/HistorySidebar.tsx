@@ -351,7 +351,7 @@ export default function HistorySidebar() {
                     Absolutely placed, so they no longer take width from the URL. */}
                 <div className="absolute right-2 top-1 pointer-coarse:static pointer-coarse:mt-1 pointer-coarse:justify-end flex items-center gap-1 rounded group-hover:bg-background group-focus-within:bg-background">
                   <button
-                    className="opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 p-1 pointer-coarse:p-2 text-text-muted hover:text-info hover:bg-info-subtle rounded transition-colors"
+                    className="opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 hit text-text-muted hover:text-info hover:bg-info-subtle rounded transition-colors"
                     onClick={(e) => handleSaveFromHistory(item, e)}
                     title="Save to Collection"
                     aria-label="Save to collection"
@@ -359,7 +359,7 @@ export default function HistorySidebar() {
                     <Save className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
                   <button
-                    className="opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 p-1 pointer-coarse:p-2 text-text-muted hover:text-danger hover:bg-danger-subtle rounded transition-colors"
+                    className="opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 hit text-text-muted hover:text-danger hover:bg-danger-subtle rounded transition-colors"
                     onClick={(e) => handleDelete(item._id, e)}
                     title="Delete"
                     aria-label="Delete"

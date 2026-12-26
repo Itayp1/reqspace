@@ -188,7 +188,7 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
             <h2 className="text-base font-semibold flex items-center gap-2"><RefreshCw size={16} aria-hidden="true" />{title}</h2>
             <p className="text-xs text-text-muted truncate">{sub}</p>
           </div>
-          <button type="button" aria-label="Close" disabled={busy} onClick={onClose} className="p-1 pointer-coarse:p-2.5 rounded text-text-muted hover:text-text hover:bg-hover"><X size={16} aria-hidden="true" /></button>
+          <button type="button" aria-label="Close" disabled={busy} onClick={onClose} className="hit rounded text-text-muted hover:text-text hover:bg-hover"><X size={16} aria-hidden="true" /></button>
         </div>
 
         {step === 'source' && (<>
@@ -311,7 +311,7 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
                                 <span data-testid="wsdl-refresh-decision" role="group" aria-label={`What to do with ${r.name}`} className="ml-auto inline-flex rounded border border-border overflow-hidden">
                                   {([['overwrite', 'Overwrite'], ['keep', 'Keep mine'], ['new', 'Create new']] as [Decision, string][]).map(([d, label]) => (
                                     <button key={d} type="button" data-testid={`wsdl-refresh-decision-${d}`} aria-pressed={(dec[r.id] ?? 'overwrite') === d} onClick={() => setDec((x) => ({ ...x, [r.id]: d }))}
-                                      className={`px-2 h-6 ${(dec[r.id] ?? 'overwrite') === d ? 'bg-primary-strong text-white' : 'hover:bg-hover'}`}>{label}</button>
+                                      className={`px-2 h-6 pointer-coarse:h-11 ${(dec[r.id] ?? 'overwrite') === d ? 'bg-primary-strong text-white' : 'hover:bg-hover'}`}>{label}</button>
                                   ))}
                                 </span>
                                 {opts.keepValues && (dec[r.id] ?? 'overwrite') === 'overwrite' && (r.valuesLost || !!r.valuesDropped?.length) && (
@@ -319,7 +319,7 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
                                     {r.valuesLost ? 'Values could not be kept: the body is not well-formed XML, so Overwrite puts the new sample in its place.' : `Not kept (no place in the new sample): ${r.valuesDropped!.join(', ')}`}
                                   </span>
                                 )}
-                                <button type="button" data-testid="wsdl-refresh-show-diff" aria-expanded={!!diffOpen[r.id]} onClick={() => setDiffOpen((x) => ({ ...x, [r.id]: !x[r.id] }))} className="underline text-text-muted hover:text-text">{diffOpen[r.id] ? 'Hide' : 'Show'} body diff</button>
+                                <button type="button" data-testid="wsdl-refresh-show-diff" aria-expanded={!!diffOpen[r.id]} onClick={() => setDiffOpen((x) => ({ ...x, [r.id]: !x[r.id] }))} className="hit underline text-text-muted hover:text-text">{diffOpen[r.id] ? 'Hide' : 'Show'} body diff</button>
                               </>)}
                             </div>
                             {diffOpen[r.id] && (

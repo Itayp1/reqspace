@@ -305,7 +305,7 @@ export function SavedResponsesPanel({ requestId, requestName }: { requestId: str
               {/* The click reaches the row's handler; the button is what the keyboard can press. */}
               <button type="button" dir="auto" className="flex-1 min-w-0 truncate text-left text-text rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-focus">{s.name}</button>
               <span className="shrink-0 text-xs tabular-nums text-text-muted" title={fmtDate(s.createdAt)}>{relativeTime(s.createdAt)}</span>
-              <span className="opacity-60 group-hover:opacity-100 pointer-coarse:opacity-100 shrink-0"><ActionMenu name={s.name} options={() => menu(s)} /></span>
+              <span className="opacity-80 group-hover:opacity-100 pointer-coarse:opacity-100 shrink-0"><ActionMenu name={s.name} options={() => menu(s)} /></span>
             </li>
           ))}
         </ul>

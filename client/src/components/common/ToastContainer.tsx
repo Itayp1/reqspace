@@ -50,7 +50,7 @@ export const ToastContainer: React.FC = () => {
         )}
         <button
           onClick={() => removeToast(toast.id)}
-          className="shrink-0 p-0.5 hover:bg-hover rounded text-text-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          className="hit -my-0.5 hover:bg-hover rounded text-text-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           aria-label="Close notification"
           title="Close"
         >

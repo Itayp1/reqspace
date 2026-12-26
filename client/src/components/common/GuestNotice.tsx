@@ -51,10 +51,10 @@ export function GuestNotice() {
       <span className="flex-1 min-w-0">
         {n.text}
         <span className="max-sm:block">
-          {n.acts.map(([act, label, run]) => <button key={act} type="button" data-testid={`notice-${kind}-${act}`} onClick={run} className="sm:ml-3 max-sm:mr-3 max-sm:min-h-7 underline font-medium whitespace-nowrap rounded focus-visible:ring-2 focus-visible:ring-focus">{label}</button>)}
+          {n.acts.map(([act, label, run]) => <button key={act} type="button" data-testid={`notice-${kind}-${act}`} onClick={run} className="sm:ml-3 max-sm:mr-3 hit underline font-medium whitespace-nowrap rounded focus-visible:ring-2 focus-visible:ring-focus">{label}</button>)}
         </span>
       </span>
-      <button type="button" data-testid="notice-dismiss" aria-label="Dismiss" title="Dismiss" className="p-1 rounded hover:bg-hover"
+      <button type="button" data-testid="notice-dismiss" aria-label="Dismiss" title="Dismiss" className="hit rounded hover:bg-hover"
         onClick={() => { dismissNotice(kind); setDismissed(dismissedNotices()); }}><X className="w-4 h-4" aria-hidden="true" /></button>
     </div>
   );

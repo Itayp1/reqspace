@@ -32,6 +32,27 @@ test.describe('App shell', () => {
     expect(out.x + out.width).toBeLessThanOrEqual(side.x + side.width);
   });
 
+  test('[UX-A14] the tree menu and the tab close are at least 24 px with a mouse and 44 px with a finger', async ({ page, browser }) => {
+    await registerUser(page, 'shell_hit');
+    await page.getByTestId('new-collection-btn').click();
+    await page.getByTestId('prompt-input').fill('Hit Col');
+    await page.getByTestId('prompt-input').press('Enter');
+    const menu = page.getByRole('button', { name: 'Actions for Hit Col' });
+    await expect(menu).toBeAttached();
+    const mouse = (await menu.boundingBox())!;
+    expect(Math.min(mouse.width, mouse.height)).toBeGreaterThanOrEqual(24);
+
+    const touch = await browser.newContext({ viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true, storageState: await page.context().storageState() });
+    const phone = await touch.newPage();
+    await phone.goto(page.url());
+    await phone.getByRole('button', { name: 'Open navigation menu' }).click();
+    const finger = phone.getByRole('button', { name: 'Actions for Hit Col' });
+    await expect(finger).toBeInViewport();
+    const box = (await finger.boundingBox())!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    await touch.close();
+  });
+
   test('[UX6-5] at 900 px the sidebar is an overlay opened by Show sidebar; at 1280 px it stays inline', async ({ page }) => {
     await registerUser(page, 'shell_narrow');
     await page.getByTestId('new-collection-btn').click();

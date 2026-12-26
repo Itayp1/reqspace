@@ -172,11 +172,11 @@ export default function EnvironmentSidebar() {
                   <Layers size={14} className="mr-2 shrink-0 text-text-muted" aria-hidden="true" />
                   <span data-testid={`env-node-${env.name}`} title={env.name} dir="auto" className="truncate flex-1 text-left">{env.name}</span>
                 </button>
-                <div className="flex opacity-60 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 items-center gap-1 shrink-0">
+                <div className="flex opacity-80 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 items-center gap-1 shrink-0">
                   <button
                     aria-label={`Actions for ${env.name}`}
                     aria-haspopup="menu"
-                    className="p-1 text-text-muted hover:text-text rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                    className="hit -my-0.5 pointer-coarse:-my-2 text-text-muted hover:text-text rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                     onClick={(e) => {
                       e.stopPropagation();
                       showContextMenu({ at: e.currentTarget, items: menuOptions, label: `Actions for ${env.name}` });

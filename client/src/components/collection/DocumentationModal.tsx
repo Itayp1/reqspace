@@ -39,7 +39,7 @@ const MaskedValue: React.FC<{ name: string; value: string }> = ({ name, value })
         data-testid="doc-reveal-btn"
         aria-label={shown ? 'Hide value' : 'Reveal value'}
         onClick={() => setShown(v => !v)}
-        className="text-text-muted hover:text-text outline-none focus-visible:ring-2 focus-visible:ring-focus rounded"
+        className="hit text-text-muted hover:text-text outline-none focus-visible:ring-2 focus-visible:ring-focus rounded"
       >
         {shown ? <EyeOff size={12} /> : <Eye size={12} />}
       </button>
@@ -97,7 +97,7 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
         No description yet.
         <button type="button" data-testid={`docs-add-${id}`}
           onClick={() => { onClose(); window.dispatchEvent(new CustomEvent('edit-group', { detail: { type: kind, id, name, tab: 'description' } })); }}
-          className="text-primary-strong dark:text-primary hover:underline rounded outline-none focus-visible:ring-2 focus-visible:ring-focus">
+          className="hit text-primary-strong dark:text-primary hover:underline rounded outline-none focus-visible:ring-2 focus-visible:ring-focus">
           Add a description
         </button>
       </div>
@@ -244,7 +244,7 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
             <BookOpen className="text-text-muted shrink-0" size={18} aria-hidden="true" />
             <span className="truncate" title={title}>{title} Documentation</span>
           </h2>
-          <button data-testid="documentation-close-btn" aria-label="Close" onClick={onClose} className="p-1 pointer-coarse:p-2 rounded text-text-muted hover:text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus">
+          <button data-testid="documentation-close-btn" aria-label="Close" onClick={onClose} className="hit rounded text-text-muted hover:text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus">
             <X size={18} aria-hidden="true" />
           </button>
         </div>
@@ -271,11 +271,11 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
           )}
           <div className="flex items-center gap-2 ml-auto">
             {onShare && (
-              <button type="button" data-testid="docs-share-link-btn" onClick={onShare} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-border text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-focus">
+              <button type="button" data-testid="docs-share-link-btn" onClick={onShare} className="pointer-coarse:min-h-11 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-border text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-focus">
                 <Link2 size={14} aria-hidden="true" /> Public link…
               </button>
             )}
-            <button type="button" data-testid="docs-download-html-btn" onClick={download} disabled={downloading} title="One HTML file people can open in a browser, read and try the requests, without reqspace" className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-primary-strong hover:bg-primary-strong-hover text-white disabled:opacity-60 outline-none focus-visible:ring-2 focus-visible:ring-focus">
+            <button type="button" data-testid="docs-download-html-btn" onClick={download} disabled={downloading} title="One HTML file people can open in a browser, read and try the requests, without reqspace" className="pointer-coarse:min-h-11 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-primary-strong hover:bg-primary-strong-hover text-white disabled:opacity-60 outline-none focus-visible:ring-2 focus-visible:ring-focus">
               <Download size={14} aria-hidden="true" /> {downloading ? 'Preparing…' : 'Download HTML'}
             </button>
           </div>

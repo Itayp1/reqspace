@@ -155,7 +155,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
     <nav aria-label="Application sidebar" className="flex flex-col w-full bg-surface border-r border-border h-full text-sm select-none">
       {/* Row 1: logo, workspace switcher, collapse. Row 2: Share and the icon actions. */}
       <div className="p-2 pt-3 flex items-center gap-2">
-        <Link to="/" className="shrink-0 hover:opacity-80 transition-opacity" aria-label="reqSpace home" title="reqSpace home">
+        <Link to="/" className="hit hover:opacity-80 transition-opacity" aria-label="reqSpace home" title="reqSpace home">
           <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-8 w-8 rounded-md object-cover border border-border" />
         </Link>
         <WorkspacePicker items={workspaces} activeId={activeWorkspace?._id || ''} current={activeWorkspace} onSelect={setActiveWorkspace} onJoinWithLink={unlessGuest('join', () => setJoiningByLink(true))} onCreate={unlessGuest('newws', () => setCreatingWs(true))} locked={isGuest} onLocalWork={localWork ? () => openMove('later') : undefined} invites={invites} onInvites={() => useInviteStore.getState().setDialog(true)} />
@@ -163,7 +163,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           data-testid="sidebar-collapse"
           size="sm"
           data-drawer-first
-          className="text-text-muted hover:text-text shrink-0 max-md:min-w-10 max-md:min-h-10"
+          className="text-text-muted hover:text-text shrink-0 max-md:min-w-10 max-md:min-h-10 pointer-coarse:min-w-11 pointer-coarse:min-h-11"
           title="Close sidebar"
           aria-label="Close sidebar"
           onClick={onCollapse}
@@ -207,7 +207,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         <IconButton
           data-testid="workspace-settings-btn"
           onClick={() => openWsModal('general')}
-          className="text-text-muted hover:text-text shrink-0"
+          className="hit text-text-muted hover:text-text"
           title="Workspace settings"
           aria-label="Workspace settings"
         >
@@ -269,7 +269,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           </div>
           <div className="flex items-center gap-1 shrink-0">
             {user?.isSuperAdmin && (
-              <Link data-testid="admin-dashboard-link" to="/admin" className="flex items-center gap-1 px-1.5 py-1 max-md:py-1.5 pointer-coarse:py-1.5 hover:bg-border rounded text-xs font-medium text-text-muted hover:text-text transition-colors" title="System Settings (admin)" aria-label="System administration settings">
+              <Link data-testid="admin-dashboard-link" to="/admin" className="flex items-center gap-1 px-1.5 py-1 max-md:py-1.5 pointer-coarse:min-h-11 hover:bg-border rounded text-xs font-medium text-text-muted hover:text-text transition-colors" title="System Settings (admin)" aria-label="System administration settings">
                 <ServerCog className="w-4 h-4" aria-hidden="true" />
                 <span>Admin</span>
               </Link>
@@ -277,7 +277,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
             <button 
               data-testid="logout-btn"
               onClick={handleLogout}
-              className="p-1 max-md:p-1.5 pointer-coarse:p-1.5 hover:bg-danger-subtle rounded text-text-muted hover:text-danger transition-colors"
+              className="hit p-1 max-md:p-1.5 hover:bg-danger-subtle rounded text-text-muted hover:text-danger transition-colors"
               title="Logout"
               aria-label="Log out of your account"
             >

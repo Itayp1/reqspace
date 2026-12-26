@@ -490,7 +490,7 @@ export function EnvironmentTabEditor() {
             data-testid="env-save-btn"
             onClick={handleSave}
             disabled={saving || !activeRequest?.isDirty}
-            className="flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 rounded hover:bg-primary-strong-hover transition text-sm font-medium disabled:bg-border disabled:text-text-muted disabled:cursor-not-allowed"
+            className="flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 pointer-coarse:min-h-11 rounded hover:bg-primary-strong-hover transition text-sm font-medium disabled:bg-border disabled:text-text-muted disabled:cursor-not-allowed"
           >
             <Save className="w-4 h-4" aria-hidden="true" />
             {saving ? 'Saving…' : 'Save'}
@@ -500,7 +500,7 @@ export function EnvironmentTabEditor() {
             onClick={handlePersistAll}
             disabled={!persistable}
             title={persistable ? 'Makes every Current value the Initial value too. Files are not touched.' : 'Nothing to copy: every Current value is empty or the same as Initial.'}
-            className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 rounded transition text-sm flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 pointer-coarse:min-h-11 rounded transition text-sm flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <ArrowLeftToLine className="w-4 h-4" aria-hidden="true" />
             Copy current to initial
@@ -508,7 +508,7 @@ export function EnvironmentTabEditor() {
           <button
             data-testid="env-export-btn"
             onClick={handleExport}
-            className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 rounded transition text-sm flex items-center gap-1.5"
+            className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 pointer-coarse:min-h-11 rounded transition text-sm flex items-center gap-1.5"
             title="Export Environment JSON"
           >
             <Download className="w-4 h-4" aria-hidden="true" />
@@ -531,7 +531,7 @@ export function EnvironmentTabEditor() {
                 data-testid="env-copy-btn"
                 onClick={handleCopyToWorkspace}
                 disabled={!targetWorkspaceId}
-                className="border border-border text-text-muted hover:text-text hover:bg-surface px-3 py-1.5 rounded transition text-sm disabled:opacity-50"
+                className="border border-border text-text-muted hover:text-text hover:bg-surface px-3 py-1.5 pointer-coarse:min-h-11 rounded transition text-sm disabled:opacity-50"
               >
                 Copy
               </button>
@@ -602,7 +602,7 @@ export function EnvironmentTabEditor() {
                         handleUpdateVar(i, 'isSecret', !v.isSecret);
                         if (v.isSecret) useToastStore.getState().addToast('info', `“${v.key || 'variable'}” is now plain text.`, { label: 'Undo', run: () => handleUpdateVar(i, 'isSecret', true) });
                       }}
-                      className={`inline-flex items-center justify-center gap-1 px-2 py-0.5 text-xs rounded w-full hover:bg-surface ${v.isSecret ? 'text-warning' : 'text-text-muted'}`}
+                      className={`inline-flex items-center justify-center gap-1 px-2 py-0.5 min-h-6 pointer-coarse:min-h-11 pointer-coarse:min-w-11 text-xs rounded w-full hover:bg-surface ${v.isSecret ? 'text-warning' : 'text-text-muted'}`}
                       title={v.isSecret ? 'Secret: value is masked. Click to show it as plain text.' : 'Plain text. Click to mask the value as a secret.'}
                     >
                       {v.isSecret && <Lock className="w-3 h-3" aria-hidden="true" />}
@@ -640,14 +640,14 @@ export function EnvironmentTabEditor() {
                       <button
                         type="button"
                         onClick={() => toggleRevealSecret(i)}
-                        className="text-text-muted hover:text-text p-0.5"
+                        className="hit text-text-muted hover:text-text"
                         title={isRevealed ? 'Hide value' : 'Show value'}
                         aria-label={isRevealed ? 'Hide value' : 'Show value'}
                       >
                         {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                       </button>
                     )}
-                    {canWrite && <button onClick={() => handleRemoveVar(i)} aria-label="Remove variable" title="Remove variable" className="text-text-muted hover:text-danger p-0.5 opacity-0 max-lg:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity">
+                    {canWrite && <button onClick={() => handleRemoveVar(i)} aria-label="Remove variable" title="Remove variable" className="hit text-text-muted hover:text-danger opacity-0 max-lg:opacity-100 pointer-coarse:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity">
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>}
                   </td>

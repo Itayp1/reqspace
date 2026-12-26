@@ -146,7 +146,7 @@ export function ShareCopyBar() {
       <div data-testid="copy-info" className={BAR + ' bg-surface text-text-muted'}>
         <Info size={14} className="shrink-0" aria-hidden="true" />
         <span className="flex-1 min-w-48">Copy of {fork.sharedBy ? `${fork.sharedBy}’s` : 'a shared'} link, saved on {on}. It doesn’t get later updates.</span>
-        <button type="button" data-testid="copy-open-link" onClick={() => navigate(`/share/${fork.shortId}`)} className="underline text-text hover:text-primary-strong">Open the link</button>
+        <button type="button" data-testid="copy-open-link" onClick={() => navigate(`/share/${fork.shortId}`)} className="hit underline text-text hover:text-primary-strong">Open the link</button>
       </div>
     );
   }
@@ -165,7 +165,7 @@ export function ShareCopyBar() {
       <div data-testid="copy-link-code" className={BAR + ' bg-surface text-text-muted'}>
         <Info size={14} className="shrink-0" aria-hidden="true" />
         <span className="flex-1 min-w-48">The shared link asks for its access code. Open the link, enter the code, then come back here to get its updates.</span>
-        <button type="button" data-testid="copy-open-link" onClick={() => navigate(`/share/${origin.shortId}`)} className="underline text-text hover:text-primary-strong">Open the link</button>
+        <button type="button" data-testid="copy-open-link" onClick={() => navigate(`/share/${origin.shortId}`)} className="hit underline text-text hover:text-primary-strong">Open the link</button>
       </div>
     );
   }

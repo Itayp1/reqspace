@@ -328,7 +328,7 @@ export const RequestTabBar: React.FC = () => {
   ];
   const scrollBy = (dir: 1 | -1) => { const el = stripRef.current; if (el) el.scrollBy({ left: dir * el.clientWidth * 0.8, behavior: 'smooth' }); };
   const arrowCls = 'shrink-0 w-6 h-7 inline-flex items-center justify-center rounded text-text-muted hover:not-disabled:bg-border hover:not-disabled:text-text disabled:opacity-40 max-sm:hidden';
-  const toolBtn = 'p-1 pointer-coarse:p-2.5 max-sm:p-2.5 text-text-muted hover:text-text hover:bg-border rounded transition-colors';
+  const toolBtn = 'hit p-1 max-sm:p-2.5 text-text-muted hover:text-text hover:bg-border rounded transition-colors';
 
   return (
     <div
@@ -418,7 +418,7 @@ export const RequestTabBar: React.FC = () => {
                   data-testid="close-tab-btn"
                   tabIndex={-1}
                   onClick={(e) => handleClose(e, tab)}
-                  className="opacity-60 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-focus p-0.5 pointer-coarse:p-2 max-sm:p-2 pointer-coarse:min-w-8 pointer-coarse:min-h-8 max-sm:min-w-8 max-sm:min-h-8 inline-flex items-center justify-center pointer-coarse:opacity-100 hover:bg-border rounded text-text-muted hover:text-text transition-opacity shrink-0"
+                  className="opacity-80 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-focus hit pointer-fine:max-sm:min-w-8 pointer-fine:max-sm:min-h-8 inline-flex items-center justify-center pointer-coarse:opacity-100 hover:bg-border rounded text-text-muted hover:text-text transition-opacity shrink-0"
                   title="Close tab"
                   aria-label="Close tab"
                 >
@@ -580,7 +580,7 @@ function OpenTabsList({ limit, onClose, closeOne }: { limit: number; onClose: ()
               aria-label={`Close ${t.name}`}
               title="Close tab"
               onClick={(e) => { e.stopPropagation(); void closeOne(t); }}
-              className="shrink-0 p-0.5 rounded text-text-muted hover:text-text hover:bg-border"
+              className="hit rounded text-text-muted hover:text-text hover:bg-border"
             >
               <X size={12} aria-hidden="true" />
             </button>

@@ -81,7 +81,7 @@ export function CommentsEditor() {
                 <button 
                   data-testid="comment-delete-btn"
                   onClick={() => handleDelete(commentId, comment.text)}
-                  className="absolute top-2 right-2 p-1 rounded text-text-muted hover:text-delete opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+                  className="hit absolute top-2 right-2 rounded text-text-muted hover:text-delete opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                   title="Delete comment"
                   aria-label="Delete comment"
                 >

@@ -88,7 +88,7 @@ export const ActionMenu = ({
         type="button"
         data-testid="action-menu-btn"
         tabIndex={inTree ? -1 : undefined}
-        className="p-1 pointer-coarse:p-2.5 hover:bg-hover rounded text-text-muted hover:text-text cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+        className="hit -my-px pointer-coarse:-my-1.5 hover:bg-hover rounded text-text-muted hover:text-text cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         onClick={(e) => {
           e.stopPropagation();
           const anchor = e.currentTarget;
@@ -507,7 +507,7 @@ const RequestNodeImpl = ({
       )}
       {!isRenaming && isFavorite && <FavoriteMark name={request.name} onRemove={() => removeFavorite('request', activeWsId, request._id, request.name)} />}
       {!isRenaming && (
-        <div className="opacity-60 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 flex items-center shrink-0 self-center">
+        <div className="opacity-80 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 flex items-center shrink-0 self-center">
           <ActionMenu inTree name={request.name} options={menuOptions} />
         </div>
       )}
@@ -520,7 +520,7 @@ const RequestNodeImpl = ({
 const FavoriteMark = ({ name, onRemove }: { name: string; onRemove: () => void }) => (
   <button type="button" data-testid={`favorite-mark-${name}`} tabIndex={-1} title="Remove from favorites" aria-label={`Remove ${name} from favorites`}
     onClick={(e) => { e.stopPropagation(); onRemove(); }}
-    className="self-center shrink-0 inline-flex items-center justify-center mx-1 p-0.5 pointer-coarse:min-w-11 pointer-coarse:min-h-11 rounded text-warning hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus">
+    className="self-center mx-1 hit -my-px pointer-coarse:-my-1.5 rounded text-warning hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus">
     <Star size={12} className="fill-current" aria-hidden="true" />
   </button>
 );
@@ -716,7 +716,7 @@ const FolderNodeImpl = ({
           <span data-testid={`node-${folder.name}`} dir="auto" title={folder.name} className="flex-1 min-w-0 truncate text-left text-sm">{folder.name}</span>
         )}
         {!isRenaming && (
-          <div className="opacity-60 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 flex items-center shrink-0">
+          <div className="opacity-80 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 flex items-center shrink-0">
             {canEdit && (
               <button
                 type="button"
@@ -724,7 +724,7 @@ const FolderNodeImpl = ({
                 aria-label={`Add request to ${folder.name}`}
                 title="Add request"
                 onClick={(e) => { e.stopPropagation(); setIsOpen(true); setCreating('request'); }}
-                className="p-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus pointer-coarse:hidden text-text-muted hover:text-text"
+                className="hit -my-px pointer-coarse:-my-1.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus pointer-coarse:hidden text-text-muted hover:text-text"
               >
                 <Plus size={13} aria-hidden="true" />
               </button>
@@ -1025,7 +1025,7 @@ const CollectionNodeImpl = ({
         )}
         {!isRenaming && isFavorite && <FavoriteMark name={collection.name} onRemove={() => removeFavorite('collection', activeWorkspace?._id, collection._id, collection.name)} />}
         {!isRenaming && (
-          <div className="opacity-60 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 flex items-center shrink-0">
+          <div className="opacity-80 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 flex items-center shrink-0">
             {canEdit && (
               <button
                 type="button"
@@ -1033,7 +1033,7 @@ const CollectionNodeImpl = ({
                 aria-label={`Settings for ${collection.name}`}
                 title="Collection Settings"
                 onClick={(e) => { e.stopPropagation(); window.dispatchEvent(new CustomEvent('edit-group', { detail: { type: 'collection', id: collection._id, name: collection.name } })); }}
-                className="p-1 pointer-coarse:p-2.5 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden text-text-muted hover:text-text"
+                className="hit -my-px pointer-coarse:-my-1.5 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden text-text-muted hover:text-text"
               >
                 <Settings size={12} aria-hidden="true" />
               </button>
@@ -1045,7 +1045,7 @@ const CollectionNodeImpl = ({
                 aria-label={`Add request to ${collection.name}`}
                 title="Add request"
                 onClick={(e) => { e.stopPropagation(); if (!isOpen) onToggle(); setCreating('request'); }}
-                className="p-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus pointer-coarse:hidden text-text-muted hover:text-text"
+                className="hit -my-px pointer-coarse:-my-1.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus pointer-coarse:hidden text-text-muted hover:text-text"
               >
                 <Plus size={13} aria-hidden="true" />
               </button>
@@ -1239,7 +1239,7 @@ const FavoriteRow = ({ request: r, collectionName, onShow, ...actions }: { reque
           <span dir="auto" data-testid="favorite-row-collection" className="truncate text-left text-[11px] leading-4 text-text-muted">{collectionName}</span>
         </span>
       )}
-      <span className="self-center opacity-60 group-hover:opacity-100 pointer-coarse:opacity-100 shrink-0">
+      <span className="self-center opacity-80 group-hover:opacity-100 pointer-coarse:opacity-100 shrink-0">
         <ActionMenu inTree name={r.name} options={favMenu} />
       </span>
     </li>
@@ -1595,7 +1595,7 @@ export const CollectionExplorer: React.FC = () => {
           </span>
           {canEdit && <button
             data-testid="new-collection-btn"
-            className="inline-flex items-center gap-0.5 p-1 pointer-coarse:p-2.5 rounded hover:bg-hover text-text-muted hover:text-text transition-colors shrink-0"
+            className="hit gap-0.5 px-1 rounded hover:bg-hover text-text-muted hover:text-text transition-colors shrink-0"
             title="New Collection"
             aria-label="New collection"
             onClick={handleCreateCollection}
