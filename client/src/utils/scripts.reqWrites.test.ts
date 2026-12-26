@@ -46,6 +46,7 @@ vi.mock('../transport', () => ({
 }));
 
 import { runPreRequestScript } from './scripts';
+import { prepareRequest } from './prepareRequest';
 
 describe('pre-request req writes', () => {
   it('lowercases header writes and sets local variables for the send', async () => {
@@ -54,5 +55,15 @@ describe('pre-request req writes', () => {
 
     expect(result?.headerWrites).toEqual({ 'x-collection-script': 'from-script' });
     expect(localVariables.get('colVar')).toBe('alpha');
+  });
+});
+
+describe('pre-request body (SEC-H1)', () => {
+  it('refuses an object body from a script: the request\'s own body is sent', async () => {
+    const request: any = { method: 'POST', url: 'https://api.example.com/', headers: [], body: { mode: 'raw', rawLanguage: 'text', raw: 'own' } };
+    const ctx: any = { resolve: (v: string) => v, settings: {}, folders: [], mods: { body: { _isFormData: true, items: [] } } };
+    expect((await prepareRequest(request, ctx)).payload.body).toBe('own');
+    ctx.mods.body = 'from-script';
+    expect((await prepareRequest(request, ctx)).payload.body).toBe('from-script');
   });
 });

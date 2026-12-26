@@ -224,13 +224,14 @@ async function sendRequest(payload, opts = {}, _redirects = 0) {
   let bodyBlob; // files: streamed into the socket, not read into one buffer
   let b = payload.body;
   if (b != null && method !== 'GET' && method !== 'HEAD') {
-    if (b._isFormData) {
+    if (b._isBinary && b._isFormData) throw new Error('Invalid request body');
+    if (b._isBinary) {
+      bodyBlob = await fileBlob(b);
+    } else if (b._isFormData) {
       const form = await multipart(b.items);
       bodyBlob = form.blob;
       for (const k of Object.keys(headers)) if (/^content-(type|length)$/i.test(k)) delete headers[k];
       headers['Content-Type'] = form.contentType;
-    } else if (b._isBinary) {
-      bodyBlob = await fileBlob(b);
     } else {
       bodyBuf = Buffer.isBuffer(b) ? b : typeof b === 'string' ? Buffer.from(b) : b && b.base64 ? Buffer.from(b.base64, 'base64') : Buffer.from(JSON.stringify(b));
     }

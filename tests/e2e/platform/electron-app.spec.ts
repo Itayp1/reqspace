@@ -282,6 +282,45 @@ test.describe('Electron desktop app', () => {
     }
   });
 
+  test('[SEC-H1] a file path written by the page is never read from disk', async () => {
+    const bodies: string[] = [];
+    const own = createServer((req, res) => {
+      let data = '';
+      req.on('data', (c) => { data += c; });
+      req.on('end', () => {
+        if (req.url === '/upload') bodies.push(data);
+        res.setHeader('content-type', 'text/html');
+        res.end('<h1>app</h1>');
+      });
+    });
+    await new Promise<void>((r) => own.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${(own.address() as AddressInfo).port}`;
+    const secret = `${userData}/h1.txt`;
+    fs.writeFileSync(secret, 'only-on-disk');
+    fs.writeFileSync(`${userData}/reqspace/config.json`, JSON.stringify({ mode: 'remote', url: base }));
+    const app = await launchDesktopApp(userData);
+    try {
+      const page = await app.firstWindow();
+      await expect(page.getByRole('heading', { name: 'app' })).toBeVisible();
+      // The embedded server is not involved: the target is another loopback port than the app's own.
+      const other = createServer((req, res) => { let d = ''; req.on('data', (c) => { d += c; }); req.on('end', () => { bodies.push(d); res.end('ok'); }); });
+      await new Promise<void>((r) => other.listen(0, '127.0.0.1', r));
+      const url = `http://127.0.0.1:${(other.address() as AddressInfo).port}/upload`;
+      const send = (body: object) => page.evaluate(([u, b]) => Promise.resolve()
+        .then(() => (window as any).electron.sendRequest({ method: 'POST', url: u, headers: {}, body: b }))
+        .then((r: any) => r.error || 'sent', (e: Error) => e.message), [url, body] as const);
+      const item = { type: 'file', key: 'f', filename: 'x', filePath: secret };
+      expect(await send({ _isBinary: true, _isFormData: true, items: [item] })).toMatch(/Invalid request body/);
+      expect(await send({ _isFormData: true, items: [item] })).toBe('sent');
+      expect(await send({ _isBinary: true, filePath: secret })).toBe('sent');
+      expect(bodies.join()).not.toContain('only-on-disk');
+      other.close();
+    } finally {
+      await app.close();
+      own.close();
+    }
+  });
+
   test('[SEC-IPC] a foreign page in the window gets no IPC, and the app cannot be redirected to a foreign site', async () => {
     const foreign = createServer((_req, res) => { res.setHeader('content-type', 'text/html'); res.end('<h1>foreign</h1>'); });
     await new Promise<void>((r) => foreign.listen(0, '127.0.0.1', r));

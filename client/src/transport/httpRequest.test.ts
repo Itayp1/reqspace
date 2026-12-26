@@ -156,6 +156,38 @@ describe('file bodies (FILE-ATTACH)', () => {
     expect(s.got[1].headers['content-length']).toBe(String(s.got[1].body.length));
   });
 
+  it('desktop: a body with both file flags is refused and reads no file (SEC-H1)', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const fs = require('fs'), path = require('path').join(require('os').tmpdir(), `reqspace-file-h1-${Date.now()}`);
+    fs.writeFileSync(path, 'on-disk-only');
+    const s = await echo();
+    try {
+      const both = { _isBinary: true, _isFormData: true, items: [{ type: 'file', key: 'f', filename: 'x', filePath: path }] };
+      await expect(sendRequest({ method: 'POST', url: s.url, headers: {}, body: both })).rejects.toThrow(/body/);
+    } finally { s.close(); fs.unlinkSync(path); }
+    expect(s.got).toHaveLength(0);
+  });
+
+  it('desktop: the preload drops every filePath the page wrote and refuses both file flags (SEC-H1)', () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const code = require('fs').readFileSync(require('path').resolve(__dirname, '../../../preload.js'), 'utf8');
+    const api: any = {};
+    let sent: any;
+    const electron = {
+      contextBridge: { exposeInMainWorld: (name: string, value: unknown) => { api[name] = value; } },
+      ipcRenderer: { invoke: (_channel: string, payload: unknown) => { sent = payload; }, send: () => {}, on: () => {} },
+      webUtils: { getPathForFile: () => '/picked' },
+    };
+    new Function('require', 'process', code)(() => electron, { argv: [] });
+    const send = (body: unknown) => { api.electron.sendRequest({ body }, 'id', [{}]); return sent.body; };
+
+    expect(send({ filePath: '/x' })).toEqual({});
+    expect(send({ _isBinary: true, filePath: '/x', items: [{ filePath: '/y' }] })).toEqual({ _isBinary: true, items: [{}] });
+    expect(send({ _isFormData: true, filePath: '/x', items: [{ filePath: '/y' }, { fileIndex: 0 }] })).toEqual({ _isFormData: true, items: [{}, { fileIndex: 0, filePath: '/picked' }] });
+    expect(() => send({ _isBinary: true, _isFormData: true, items: [{ filePath: '/x' }] })).toThrow();
+    expect(() => send({ _isFormData: true, items: new Set([{ filePath: '/x' }]) })).toThrow();
+  });
+
   it('desktop: a big binary response comes back as bytes, not as base64', async () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const srv = require('http').createServer((_q: any, res: any) => { res.setHeader('content-type', 'application/octet-stream'); res.end(Buffer.alloc(6 * 1024 * 1024, 1)); });
