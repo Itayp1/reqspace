@@ -203,7 +203,7 @@ test.describe('Admin settings that change the saved config', () => {
 
     // Save
     const savePromise = page.waitForResponse(res => res.url().includes('/admin/config') && res.request().method() === 'PUT');
-    await page.getByRole('button', { name: 'Save system config' }).click();
+    await page.getByRole('button', { name: 'Save settings' }).click();
     const saveRes = await savePromise;
     if (saveRes.status() !== 200) {
       console.error('SAVE CONFIG FAILED:', saveRes.status(), await saveRes.text());
@@ -220,7 +220,7 @@ test.describe('Admin settings that change the saved config', () => {
     // Revert to the value it had before
     await historyInput.fill(original);
     const revertPromise = page.waitForResponse(res => res.url().includes('/admin/config') && res.request().method() === 'PUT');
-    await page.getByRole('button', { name: 'Save system config' }).click();
+    await page.getByRole('button', { name: 'Save settings' }).click();
     await revertPromise;
   });
 
@@ -386,8 +386,15 @@ test.describe('Admin settings that change the saved config', () => {
     await page.getByTestId('admin-dashboard-title').click(); // focus off the checkbox
     await page.keyboard.press('ControlOrMeta+z');
     await expect(box).toBeChecked({ checked: before });
+    // [UX-O4] the undone change left nothing to save; a new one brings the bar back.
+    await expect(page.getByTestId('admin-save-bar')).toHaveCount(0);
+    await box.click();
+    await expect(page.getByTestId('admin-save-bar')).toContainText('You have unsaved changes');
     await page.keyboard.press('Control+s');
-    await expect(page.getByText('Config saved')).toBeVisible();
+    await expect(page.getByText('Settings saved')).toBeVisible();
+    await expect(page.getByTestId('admin-save-bar')).toHaveCount(0);
+    await box.click(); // back as it was
+    await page.getByTestId('admin-save-config').click();
   });
 
   // HEBREW-UNDO: on a Hebrew layout Z gives e.key 'ז' and S gives 'ד'; the admin shortcuts checked e.key only.
@@ -406,8 +413,15 @@ test.describe('Admin settings that change the saved config', () => {
     }, [key, code]);
     expect(await press('ז', 'KeyZ')).toBe(true);
     await expect(box).toBeChecked({ checked: before });
+    // [UX-O4] the undone change left nothing to save; a new one brings the bar back.
+    await expect(page.getByTestId('admin-save-bar')).toHaveCount(0);
+    await box.click();
+    await expect(page.getByTestId('admin-save-bar')).toContainText('You have unsaved changes');
     expect(await press('ד', 'KeyS')).toBe(true);
-    await expect(page.getByText('Config saved')).toBeVisible();
+    await expect(page.getByText('Settings saved')).toBeVisible();
+    await expect(page.getByTestId('admin-save-bar')).toHaveCount(0);
+    await box.click(); // back as it was
+    await page.getByTestId('admin-save-config').click();
   });
 });
 
@@ -733,8 +747,7 @@ test.describe('Full system backup (admin)', () => {
     const { file } = await backupWithChangedAdmin();
     await loginAdminUi(page);
     await page.getByTestId('admin-dashboard-link').click();
-    await page.getByTestId('admin-tab-settings').click();
-    await expandAdminSections(page);
+    await page.getByTestId('admin-tab-backup').click();
     await page.getByTestId('system-import-file').setInputFiles({ name: 'b.rqsx', mimeType: 'application/octet-stream', buffer: file });
     await page.getByTestId('system-import-password').fill('backup-pass-1');
     await page.getByTestId('system-import-preview-btn').click();
@@ -839,14 +852,13 @@ test.describe('Import / Export', () => {
     await adminLink.waitFor({ state: 'visible' });
     await adminLink.click();
 
-    // Go to Settings tab in Admin Dashboard
-    const settingsTab = page.getByTestId('admin-tab-settings');
-    await settingsTab.waitFor({ state: 'visible' });
-    await settingsTab.click();
-    await expandAdminSections(page);
+    // [UX-O4] Backup has its own tab
+    const backupTab = page.getByTestId('admin-tab-backup');
+    await backupTab.waitFor({ state: 'visible' });
+    await backupTab.click();
 
     // Export Data: the screen says it covers the active workspace only
-    await expect(page.getByText('Exports the active workspace only')).toBeVisible();
+    await expect(page.getByText('Only the workspace that is open now')).toBeVisible();
     const downloadPromise = page.waitForEvent('download');
     await page.getByTestId('export-data-btn').click();
     const download = await downloadPromise;
@@ -980,4 +992,26 @@ test.describe('Admin dump import / export (API)', () => {
     expect(text).not.toContain('S3CR3T-VALUE');
   });
 });
+});
+
+test.describe('[UX-O4] unsaved settings', () => {
+  test('the Save bar shows only with changes; another tab asks first; Discard puts the settings back', async ({ page }) => {
+    await openAdminTab(page, 'settings');
+    await expandAdminSections(page);
+    await expect(page.getByTestId('admin-save-bar')).toHaveCount(0);
+    const box = page.getByTestId('admin-disable-admin-login');
+    const before = await box.isChecked();
+    await box.click();
+    await expect(page.getByTestId('admin-save-bar')).toBeInViewport();
+    await page.getByTestId('admin-tab-users').click();
+    await expect(page.getByTestId('admin-leave-dialog')).toContainText('Save your changes?');
+    await page.getByTestId('leave-stay').click();
+    await expect(box).toBeChecked({ checked: !before });
+    await page.goBack();
+    await expect(page.getByTestId('admin-leave-dialog')).toBeVisible();
+    await page.getByTestId('leave-stay').click();
+    await page.getByTestId('admin-discard').click();
+    await expect(box).toBeChecked({ checked: before });
+    await expect(page.getByTestId('admin-save-bar')).toHaveCount(0);
+  });
 });

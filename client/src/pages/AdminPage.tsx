@@ -12,7 +12,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import api from '../api/axios';
 import { apiErrorMessage } from '../utils/apiError';
-import { Shield, ShieldOff, Trash2, Ban, X, ChevronDown, Plus } from 'lucide-react';
+import { Shield, ShieldOff, Trash2, Ban, X, ChevronDown, Plus, TriangleAlert } from 'lucide-react';
 import { AddUserModal } from '../components/admin/AddUserModal';
 import { DeleteUserDialog } from '../components/admin/DeleteUserDialog';
 import { ErrorsPanel } from '../components/admin/ErrorsPanel';
@@ -22,6 +22,7 @@ import { SystemBackupPanel } from '../components/admin/SystemBackupPanel';
 import { WorkspaceTransferPanel } from '../components/admin/WorkspaceTransferPanel';
 import { customConfirm } from '../utils/dialog';
 import { useEscape } from '../hooks/useEscape';
+import { ConfirmModal } from '../components/common/ConfirmModal';
 import { useScrollFade } from '../components/common/useScrollFade';
 import { useToastStore } from '../store/toastStore';
 import { ACTION_TEXT } from '../utils/auditActions';
@@ -48,8 +49,9 @@ function useIsDesktop() {
 }
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus';
 
-function Section({ title, testId, children }: { title: string; testId?: string; children: React.ReactNode }) {
+function Section({ title, testId, reveal, children }: { title: string; testId?: string; /** Set when something inside needs the user: the section opens. */ reveal?: boolean; children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
+  useEffect(() => { if (reveal) setOpen(true); }, [reveal]);
   return (
     <div className="pt-6 border-t border-border first:border-t-0 first:pt-0" data-testid={testId}>
       <button type="button" data-testid="admin-section-toggle" aria-expanded={open} onClick={() => setOpen(o => !o)} className={`flex w-full items-center justify-between py-2 text-lg font-bold text-left ${FOCUS}`}>
@@ -77,6 +79,11 @@ export default function AdminPage() {
   const wsLoaded = useRef(false);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [config, setConfigRaw] = useState<any>(null);
+  // The settings as last loaded or saved: anything else is unsaved, and the Save bar shows.
+  const [savedConfig, setSavedConfig] = useState('null');
+  const [saving, setSaving] = useState(false);
+  const [leaving, setLeaving] = useState<(() => void) | null>(null);
+  const [hostError, setHostError] = useState<string | null>(null);
   const navigate = useNavigate();
   // Undo history of unsaved settings edits (Ctrl+Z); cleared whenever config is reloaded from the server.
   const undoStack = useRef<any[]>([]);
@@ -87,7 +94,7 @@ export default function AdminPage() {
     if (configRef.current) undoStack.current.push(configRef.current);
     setConfigRaw(next);
   };
-  const [activeTab, setActiveTab] = useState<'users' | 'workspaces' | 'logs' | 'settings' | 'errors' | 'server'>('users');
+  const [activeTab, setActiveTab] = useState<'users' | 'workspaces' | 'logs' | 'settings' | 'backup' | 'errors' | 'server'>('users');
   const [loading, setLoading] = useState(false);
   // The tab whose first page could not be loaded: it says so and offers a retry, never an empty "no data" screen.
   const [loadError, setLoadError] = useState<'users' | 'workspaces' | 'logs' | 'settings' | null>(null);
@@ -161,7 +168,7 @@ export default function AdminPage() {
   const fetchConfig = async () => {
     setLoading(true);
     setLoadError(null);
-    try { const res = await api.get('/admin/config'); undoStack.current = []; setConfigRaw(res.data || null); } catch { setLoadError('settings'); }
+    try { const res = await api.get('/admin/config'); undoStack.current = []; setConfigRaw(res.data || null); setSavedConfig(JSON.stringify(res.data || null)); setHostError(null); } catch { setLoadError('settings'); }
     setLoading(false);
   };
 
@@ -230,36 +237,72 @@ export default function AdminPage() {
     } catch (e) { console.error(e); }
   };
 
-  const saveConfig = async () => {
+  const dirty = activeTab === 'settings' && !!config && JSON.stringify(config) !== savedConfig;
+  const saveConfig = async (): Promise<boolean> => {
+    if (saving) return false;
+    const sent = JSON.stringify(config);
+    const payload = { ...config };
+    delete payload._id;
+    delete payload.id;
+    delete payload.createdAt;
+    delete payload.updatedAt;
+    const noHost = OAUTH_PROVIDERS.find(id => payload.auth?.[`${id}OAuth`]?.enabled && !String(payload.auth[`${id}OAuth`].redirectHost ?? '').trim());
+    setHostError(noHost ?? null);
+    if (noHost) return false;
+    setSaving(true);
     try {
-      const payload = { ...config };
-      delete payload._id;
-      delete (payload as any).id;
-      delete (payload as any).createdAt;
-      delete (payload as any).updatedAt;
-      const noHost = OAUTH_PROVIDERS.filter(id => payload.auth?.[`${id}OAuth`]?.enabled && !String(payload.auth[`${id}OAuth`].redirectHost ?? '').trim());
-      if (noHost.length) {
-        useToastStore.getState().addToast('error', `Set the OAuth URL hostname for: ${noHost.map(id => OAUTH_LABELS[id]).join(', ')}`);
-        return;
-      }
       await api.put('/admin/config', payload);
-      useToastStore.getState().addToast('success', 'Config saved');
+      setSavedConfig(sent);
+      useToastStore.getState().addToast('success', 'Settings saved');
+      return true;
     } catch (e: any) {
-      useToastStore.getState().addToast('error', apiErrorMessage(e, 'Failed to save config'));
-      fetchConfig(); // drop the unsaved checkbox state the server refused
-    }
+      // What was typed stays: the admin fixes it or discards it.
+      useToastStore.getState().addToast('error', apiErrorMessage(e, 'Check your connection and try again. Your changes are still here.'), undefined, 'Could not save the settings');
+      return false;
+    } finally { setSaving(false); }
   };
+  const discardConfig = () => {
+    undoStack.current = [];
+    setConfigRaw(JSON.parse(savedConfig));
+    setUndoTick(n => n + 1);
+    setHostError(null);
+  };
+  /** Another tab, Close, Back: with unsaved settings, ask first. */
+  const leave = (go: () => void) => (dirty ? setLeaving(() => go) : go());
+
+  // The refused field: its section opens (child effect), then it takes the focus.
+  useEffect(() => {
+    if (hostError) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-testid="admin-${hostError}-redirect-host"]`)?.focus());
+  }, [hostError]);
+
+  // Reload and tab close use the browser's own question. Back stays in the page, so a copy of this history entry is
+  // pushed while there are changes: the first Back lands on the original (same page) and asks.
+  useEffect(() => {
+    if (!dirty) return;
+    const unload = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    let onCopy = true;
+    window.history.pushState(window.history.state, '');
+    const back = () => { onCopy = false; setLeaving(() => () => window.history.back()); };
+    window.addEventListener('beforeunload', unload);
+    window.addEventListener('popstate', back);
+    return () => {
+      window.removeEventListener('beforeunload', unload);
+      window.removeEventListener('popstate', back);
+      // Saved or discarded here: drop the copy, so one Back still leaves.
+      if (onCopy && window.location.pathname === '/admin') window.history.back();
+    };
+  }, [dirty]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (activeTab !== 'settings') return;
       // matchesShortcut also matches by key code, so a non-Latin layout (Hebrew S gives 'ד') works.
-      if (matchesShortcut(e, 'ctrl+s')) { e.preventDefault(); saveConfig(); return; }
+      if (matchesShortcut(e, 'ctrl+s')) { e.preventDefault(); if (dirty) void saveConfig(); return; }
       // In a text field Ctrl+Z is the browser's own text undo.
       const t = e.target as HTMLElement;
       if (matchesShortcut(e, 'ctrl+z') && !(t?.matches?.('textarea, input:not([type=checkbox]):not([type=radio])') || t?.isContentEditable)) {
         const prev = undoStack.current.pop();
-        if (prev) { e.preventDefault(); setConfigRaw(prev); setUndoTick(n => n + 1); }
+        if (prev) { e.preventDefault(); setConfigRaw(prev); setUndoTick(n => n + 1); setHostError(null); }
       }
     };
     window.addEventListener('keydown', onKey);
@@ -278,15 +321,15 @@ export default function AdminPage() {
     <div className="flex-1 flex flex-col min-w-0 min-h-screen bg-surface p-4 sm:p-8">
       <div className="flex items-start justify-between gap-2 mb-6">
         <h1 data-testid="admin-dashboard-title" className="text-xl font-semibold">Super admin dashboard</h1>
-        <button type="button" data-testid="admin-close" onClick={() => navigate('/')} aria-label="Close admin and go back" title="Back to app" className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-text-muted hover:text-text hover:bg-hover ${FOCUS}`}>
+        <button type="button" data-testid="admin-close" onClick={() => leave(() => navigate('/'))} aria-label="Close admin and go back" title="Back to app" className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-text-muted hover:text-text hover:bg-hover ${FOCUS}`}>
           <X size={18} aria-hidden="true" /><span className="text-sm">Close</span>
         </button>
       </div>
 
-      <Tabs ariaLabel="Admin sections" value={activeTab} onChange={(id) => setActiveTab(id as any)} className="mb-6"
-        items={['users', 'workspaces', 'logs', 'settings', 'errors', 'server'].map(tab => ({ id: tab, label: <span className="capitalize">{tab}</span>, testId: `admin-tab-${tab}` }))} />
+      <Tabs ariaLabel="Admin sections" value={activeTab} onChange={(id) => { if (id !== activeTab) leave(() => setActiveTab(id as any)); }} className="mb-6"
+        items={['users', 'workspaces', 'logs', 'settings', 'backup', 'errors', 'server'].map(tab => ({ id: tab, label: <span className="capitalize">{tab}</span>, testId: `admin-tab-${tab}` }))} />
 
-      <div className="flex-1 min-w-0 bg-background rounded-lg border border-border shadow-sm overflow-hidden flex flex-col">
+      <div className="flex-1 min-w-0 bg-background rounded-lg border border-border shadow-sm overflow-clip flex flex-col">
         {loading && (
           <div className="flex-1 flex flex-col items-center justify-center py-20 gap-3 text-text-muted">
             <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-primary"></div>
@@ -582,6 +625,16 @@ export default function AdminPage() {
         )}
 
         {activeTab === 'errors' && <ErrorsPanel />}
+        {/* Actions, not settings: nothing here waits for Save. */}
+        {activeTab === 'backup' && (
+          <div className="p-4 sm:p-8 max-w-3xl w-full space-y-10">
+            <section><WorkspaceTransferPanel /></section>
+            <section className="pt-6 border-t border-border" data-testid="admin-system-backup-section">
+              <h2 className="text-lg font-bold mb-4">Full system backup (encrypted export / import)</h2>
+              <SystemBackupPanel />
+            </section>
+          </div>
+        )}
         {activeTab === 'server' && (
           <div className="p-4 sm:p-8 space-y-6">
             <ServerEnvPanel />
@@ -591,7 +644,7 @@ export default function AdminPage() {
 
         {!loading && loadError !== activeTab && activeTab === 'settings' && config && (
           <div className="p-4 sm:p-8 max-w-3xl w-full space-y-6">
-            <Section title="User registration & authentication" testId="admin-settings-title">
+            <Section title="User registration & authentication" testId="admin-settings-title" reveal={!!hostError}>
               <div className="space-y-6">
                 
                 {/* Email (SMTP) */}
@@ -672,7 +725,7 @@ export default function AdminPage() {
                     <input autoComplete="off" id="admin-allowed-domains" data-testid="admin-allowed-domains" type="text"
                       key={(config.auth?.allowedEmailDomains || []).join(',')}
                       defaultValue={(config.auth?.allowedEmailDomains || []).map((d: string) => d.replace(/^@/, '')).join(', ')}
-                      onBlur={e => setConfig({...config, auth: {...config.auth, allowedEmailDomains: e.target.value.split(/[\s,]+/).map(d => d.trim().replace(/^@/, '').toLowerCase()).filter(Boolean).map(d => '@' + d)}})}
+                      onBlur={e => e.target.value !== e.target.defaultValue && setConfig({...config, auth: {...config.auth, allowedEmailDomains: e.target.value.split(/[\s,]+/).map(d => d.trim().replace(/^@/, '').toLowerCase()).filter(Boolean).map(d => '@' + d)}})}
                       className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="example.com, gmail.com (empty = any domain)" />
                   </div>
                 </div>
@@ -752,7 +805,8 @@ export default function AdminPage() {
                         <div className="space-y-3 mt-3 ml-6 border-l-2 border-border pl-4">
                           <div>
                             <label className="block text-xs mb-1 text-text-muted">OAuth URL hostname (hostname only, required)</label>
-                            <input data-testid={`admin-${provider}-redirect-host`} type="text" spellCheck={false} value={p.redirectHost || ''} onChange={e => setP({ redirectHost: e.target.value.trim() })} className="w-full p-2 border border-border rounded bg-background text-sm font-mono" placeholder="app.example.com" />
+                            <input data-testid={`admin-${provider}-redirect-host`} type="text" spellCheck={false} value={p.redirectHost || ''} onChange={e => { setHostError(null); setP({ redirectHost: e.target.value.trim() }); }} aria-invalid={hostError === provider || undefined} aria-describedby={hostError === provider ? `admin-${provider}-host-missing` : undefined} className="w-full p-2 border border-border rounded bg-background text-sm font-mono" placeholder="app.example.com" />
+                            {hostError === provider && <div id={`admin-${provider}-host-missing`} role="alert" className="text-xs text-danger mt-1">Enter the hostname, for example reqspace.example.com.</div>}
                             {p.redirectHost && /^(https?:\/\/)?[^/]+\/./.test(p.redirectHost) && (
                               <div data-testid={`admin-${provider}-redirect-host-error`} className="text-xs text-danger mt-1">Enter only the hostname, without a path; the system adds /auth/{provider}/callback itself.</div>
                             )}
@@ -1068,23 +1122,31 @@ export default function AdminPage() {
               </div>
             </Section>
 
-            <Section title="Full system backup (encrypted export / import)" testId="admin-system-backup-section">
-              <SystemBackupPanel />
-            </Section>
-
-            <Section title="Export / import current workspace">
-              <WorkspaceTransferPanel />
-            </Section>
-
-            <div className="pt-6 mt-6 border-t border-border">
-              <Button size="lg" data-testid="admin-save-config" onClick={saveConfig}>
-                Save system config
-              </Button>
-            </div>
           </div>
         )}
 
+        {!loading && dirty && (
+          <div role="region" aria-label="Unsaved changes" data-testid="admin-save-bar" className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 px-4 sm:px-8 py-3 bg-surface-raised border-t border-border">
+            <span role="status" className="mr-auto text-sm font-medium flex items-center gap-2 max-sm:w-full"><TriangleAlert className="w-4 h-4 text-warning" aria-hidden="true" />You have unsaved changes</span>
+            <Button variant="secondary" data-testid="admin-discard" disabled={saving} onClick={() => { discardConfig(); useToastStore.getState().addToast('info', 'Changes discarded'); }}>Discard</Button>
+            <Button data-testid="admin-save-config" disabled={saving} onClick={() => void saveConfig()}>{saving ? 'Saving…' : 'Save settings'}</Button>
+          </div>
+        )}
       </div>
+      {leaving && (
+        <ConfirmModal
+          testId="admin-leave-dialog"
+          title="Save your changes?"
+          message="You changed the settings and did not save them."
+          cancelLabel="Keep editing"
+          cancelTestId="leave-stay"
+          confirmLabel="Discard changes"
+          confirmTestId="leave-discard"
+          saveAction={{ label: 'Save settings', onClick: async () => { const go = leaving; setLeaving(null); if (await saveConfig()) go(); } }}
+          onConfirm={() => { const go = leaving; setLeaving(null); discardConfig(); go(); }}
+          onCancel={() => setLeaving(null)}
+        />
+      )}
       
       {selectedWorkspaceId && (
         <WorkspacePermissionsModal

@@ -17,6 +17,7 @@ const activeWorkspaceId = () => {
 
 /** Admin > export / import of the active workspace: plain JSON without secrets, or an encrypted file with them. */
 export function WorkspaceTransferPanel() {
+  const workspaceName = useAuthStore((s) => s.activeWorkspace?.name ?? '');
   const [exportPw, setExportPw] = useState('');
   const [confirmPw, setConfirmPw] = useState('');
   const [encrypted, setEncrypted] = useState<File | null>(null);
@@ -83,14 +84,15 @@ export function WorkspaceTransferPanel() {
   const mismatch = confirmPw.length > 0 && confirmPw !== exportPw;
   return (
     <div className="space-y-6" data-testid="workspace-transfer">
+      <h2 className="text-lg font-bold">Export or import “<bdi>{workspaceName}</bdi>”</h2>
       <p className="text-sm text-text-muted">
-        Exports the active workspace only: its collections, folders, requests, saved responses, imported WSDL files and environments. The workspace record is included with its owner and member list (user IDs and roles). Globals, system settings and user accounts are not included. To export every workspace, use Full System Backup above.
+        Only the workspace that is open now: its collections, saved responses, WSDL files and environments. The workspace record is included with its owner and member list (user IDs and roles). Globals, system settings and user accounts are not included: for those, use the full system backup below.
       </p>
 
       <div className="space-y-3">
         <h3 className="font-semibold text-sm">Export without secrets</h3>
         <p className="text-sm text-text-muted">A JSON file. Secret variable values, passwords, tokens and credential headers are left blank, and secrets in saved responses are masked. Text you typed into scripts or descriptions is not checked.</p>
-        <button type="button" data-testid="export-data-btn" onClick={exportPlain} className={BTN}>Export Data</button>
+        <button type="button" data-testid="export-data-btn" onClick={exportPlain} className={BTN}>Export data</button>
       </div>
 
       <div className="space-y-3 border-t border-border pt-4">
