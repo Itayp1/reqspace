@@ -1,4 +1,10 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { LoadTestModal } from '../components/request/LoadTestModal';
+import { useRequestStore } from './requestStore';
+import { sendRequest } from '../transport';
+import { scriptHostRefused } from '../utils/scripts';
 import { useCookieStore, cookiePathMatches, isCookieExpired } from './cookieStore';
 import { normalizeRequestUrl } from '../transport';
 import { checkUrl, isAppOrigin } from '../transport/url';
@@ -6,6 +12,9 @@ import { toHeaderSafeValue, getBrowserTransportWarnings } from '../transport/bro
 import { forgetSecretsOnSignOut } from '../utils/localMove';
 import { rememberShareAccess, shareAccessToken } from '../utils/shareDrafts';
 import { percentile, validateLoadTestConfig } from '../components/request/LoadTestModal';
+
+vi.mock('../utils/scripts', () => ({ scriptHostRefused: vi.fn() }));
+vi.mock('../transport', async (actual) => ({ ...(await actual<object>()), sendRequest: vi.fn(async () => ({ status: 200 })) }));
 
 const base = { domain: '127.0.0.1', value: 'v', path: '/', httpOnly: false, secure: false };
 
@@ -162,6 +171,23 @@ describe('transport helpers', () => {
 });
 
 describe('load test helpers', () => {
+  it('waits for the host question once, and starts nothing after the dialog is closed (SEC-H2)', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    useRequestStore.getState().newTab();
+    let answer!: (why: null) => void;
+    vi.mocked(scriptHostRefused).mockImplementation(() => new Promise((r) => { answer = r; }));
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    await act(async () => root.render(createElement(LoadTestModal, { onClose: () => {} })));
+    const start = document.querySelector<HTMLButtonElement>('[data-testid="load-test-start-btn"]')!;
+    await act(async () => { start.click(); start.click(); });
+    expect(scriptHostRefused).toHaveBeenCalledTimes(1);
+    await act(async () => root.unmount());
+    await act(async () => answer(null));
+    expect(sendRequest).not.toHaveBeenCalled();
+    host.remove();
+  });
+
   it('computes nearest-rank percentiles', () => {
     expect(percentile([], 95)).toBe(0);
     expect(percentile([10, 20, 30, 40, 50, 60, 70, 80, 90, 100], 95)).toBe(100);
