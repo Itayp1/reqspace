@@ -163,11 +163,11 @@ describe('NEWMAN: the exported files run under Newman, Postman\'s command-line r
   it('[UX-G11] a prompt says who asked and what it read, and a host the user blocks is remembered', async () => {
     useScriptHostStore.setState({ hosts: [], prompts: true, questions: [] });
     takeBlockedHosts();
-    const asked = askScriptHost('http://b\u00fccher.example/x', { phase: 'pre-request', requestName: 'Create order', reads: ['token', 'userId', 'a', 'b'] });
+    const asked = askScriptHost('http://b\u00fccher.example/x', { phase: 'pre-request', requestName: 'Create order', reads: [{ name: 'token', secret: true }] });
     const q = useScriptHostStore.getState().questions[0] as any;
     expect(q.host).toBe('xn--bcher-kva.example');
     expect(q.url).toBe('http://xn--bcher-kva.example/x');
-    expect(q.source).toEqual({ phase: 'pre-request', requestName: 'Create order', reads: ['token', 'userId', 'a'] });
+    expect(q.source).toEqual({ phase: 'pre-request', requestName: 'Create order', reads: [{ name: 'token', secret: true }] });
     await useScriptHostStore.getState().answer(q.host, false, false);
     expect(await asked).toBe(false);
     expect(takeBlockedHosts()).toEqual(['xn--bcher-kva.example']);

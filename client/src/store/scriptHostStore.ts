@@ -83,7 +83,7 @@ export function askScriptHost(url: string, who?: ScriptAsker & { collectionName?
   }
   return new Promise<boolean>((resolve) => {
     // `href` writes a non-ASCII host as it is contacted (punycode).
-    const q: HostQuestion = { host, url: new URL(url).href, private: isPrivateHost(host), source: who && { ...who, reads: who.reads.slice(0, 3) }, resolve };
+    const q: HostQuestion = { host, url: new URL(url).href, private: isPrivateHost(host), source: who, resolve };
     let settled = false;
     const settle = (ok: boolean, timedOut?: boolean) => {
       if (settled) return;

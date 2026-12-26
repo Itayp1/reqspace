@@ -26,6 +26,8 @@ vi.mock('../../store/toastStore', () => ({
 
 import { ShareLinkModal } from './ShareLinkModal';
 import { TreeNew } from './TreeNew';
+import { ScriptHostPrompt } from '../script/ScriptHostPrompt';
+import { useScriptHostStore } from '../../store/scriptHostStore';
 import { ExtensionDownloadModal } from '../common/ExtensionDownloadModal';
 import ImportModal from './ImportModal';
 import { CollectionRunnerModal } from './CollectionRunnerModal';
@@ -1357,5 +1359,26 @@ describe('Get app', () => {
     expect(q('gx-phone-note')).not.toBeNull();
     expect(q('gx-desktop')).toBeNull();
     expect(q('gx-skill')).not.toBeNull();
+  });
+});
+
+describe('Script host prompt', () => {
+  it('[UX-F-w] says it may have read more, marks secrets and can show every name', async () => {
+    const reads = [{ name: 'password', secret: true }, { name: 'a', secret: false }, { name: 'b', secret: false }, { name: 'c', secret: false }, { name: 'd', secret: false }];
+    useScriptHostStore.setState({ questions: [{ host: 'h.test', url: 'https://h.test/', private: false, source: { phase: 'test', reads }, resolve: vi.fn() }] });
+    const div = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(div);
+    await act(async () => root.render(<ScriptHostPrompt />));
+    const vars = () => document.querySelector('[data-testid="script-host-vars"]')!;
+    expect(vars().textContent).toContain('It read at least');
+    expect(vars().textContent).toContain('passwordsecret');
+    expect([...vars().querySelectorAll('code')].map((c) => c.textContent)).toEqual(['password', 'a', 'b']);
+    const more = document.querySelector('[data-testid="script-host-vars-more"]') as HTMLButtonElement;
+    expect(more.textContent).toBe('and 2 more');
+    await act(async () => { more.click(); });
+    expect(vars().querySelectorAll('code')).toHaveLength(5);
+    act(() => root.unmount());
+    useScriptHostStore.setState({ questions: [] });
+    document.body.innerHTML = '';
   });
 });

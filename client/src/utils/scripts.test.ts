@@ -269,7 +269,33 @@ describe('[UX-G11] the host check is told who asks', () => {
       send: async () => ({}), log: () => {}, scopes: () => ({}), readScope: () => undefined, writeScope: () => {},
       checkHost: async (url: string, who: any) => { asked.push({ url, ...who }); return false; },
     } as any, 'pre-request', 'x', { request: { url: '', method: 'GET', headers: {}, name: 'Create order' } });
-    expect(asked).toEqual([{ url: 'https://api.test/x', phase: 'pre-request', requestName: 'Create order', reads: ['token'] }]);
+    expect(asked).toEqual([{ url: 'https://api.test/x', phase: 'pre-request', requestName: 'Create order', reads: [{ name: 'token', secret: false }] }]);
+  });
+});
+
+describe('[UX-F-w] the variables a script read are reported whole, secrets first', () => {
+  it('keeps every name, puts the secret ones first and caps a flood', async () => {
+    const ask = async (reads: string[]) => {
+      let asked: any;
+      await executeScript({
+        createWorker: () => {
+          const w: any = { terminate() {}, postMessage(msg: any) {
+            if (msg.type === 'run') w.onmessage({ data: { type: 'sendRequest', id: '1', request: 'https://api.test/x', reads } });
+            else w.onmessage({ data: { type: 'result', testResults: [], variableWrites: [] } });
+          } };
+          return w;
+        },
+        send: async () => ({}), log: () => {}, scopes: () => ({ environment: [{ key: 'password', value: 'p', type: 'secret', enabled: true }] }), readScope: () => undefined, writeScope: () => {},
+        checkHost: async (_u: string, who: any) => { asked = who; return false; },
+      } as any, 'pre-request', 'x', {});
+      return asked;
+    };
+    expect((await ask(['a', 'b', 'c', 'password'])).reads.map((r: any) => [r.name, r.secret])).toEqual([['password', true], ['a', false], ['b', false], ['c', false]]);
+    const flood = await ask([...Array.from({ length: 300 }, (_, i) => `n${i}`), 'password', 'x'.repeat(500)]);
+    expect(flood.reads).toHaveLength(200);
+    expect(flood.reads[0].name).toBe('password');
+    expect(flood.more).toBe(102);
+    expect(Math.max(...flood.reads.map((r: any) => r.name.length))).toBeLessThanOrEqual(100);
   });
 });
 

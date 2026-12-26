@@ -299,3 +299,30 @@ describe('sandbox worker', () => {
     expect(r.testResults.length).toBe(1000);
   });
 });
+
+describe('[UX-F-w] every way a script gets a variable value is reported with its request', () => {
+  const variables = { environment: { token: 'sk-123456', other: 'plain-value' }, globals: { g: 'global-value' }, collection: {}, profile: {}, data: { row: 'data-value' }, local: {} };
+  const readsOf = async (script: string, extra: any = {}) => {
+    posted.length = 0;
+    void (globalThis as any).self.onmessage({ data: { type: 'run', script: `${script}; pm.sendRequest('https://api.test/x', () => {});`, variables, ...extra } });
+    await new Promise((r) => setTimeout(r, 10));
+    const sent = posted.find((m) => m.type === 'sendRequest');
+    await (globalThis as any).self.onmessage({ data: { type: 'sendRequestResult', id: sent.id, response: {} } });
+    return [...sent.reads].sort();
+  };
+
+  it('bulk reads record all names', async () => {
+    expect(await readsOf('pm.environment.toObject()')).toEqual(['other', 'token']);
+    expect(await readsOf('pm.variables.toObject()')).toEqual(['g', 'other', 'row', 'token']);
+    expect(await readsOf('pm.iterationData.toJSON()')).toEqual(['row']);
+    expect(await readsOf('pm.iterationData.toObject()')).toEqual(['row']);
+  });
+
+  it('the sent request with its resolved values records the variables in it', async () => {
+    const request = { url: 'https://api.test/?q=global-value', method: 'GET', headers: { Authorization: 'Basic ' + btoa('u:sk-123456') } };
+    expect(await readsOf('pm.request.headers.toObject()', { request })).toEqual(['g', 'token']);
+    expect(await readsOf('req.headers.get("Authorization")', { request })).toEqual(['g', 'token']);
+    expect(await readsOf('use((r, s, n) => n())', { request })).toEqual(['g', 'token']);
+    expect(await readsOf('1', { request })).toEqual([]);
+  });
+});

@@ -20,9 +20,11 @@ export function ScriptHostPrompt() {
   const user = useAuthStore((s) => s.user);
   const role = useAuthStore((s) => s.activeWorkspace?.myRole);
   const [left, setLeft] = useState(SCRIPT_HOST_ASK_MS / 1000);
+  const [allReads, setAllReads] = useState(false);
   useEffect(() => {
     if (!q) return;
     setLeft(SCRIPT_HOST_ASK_MS / 1000);
+    setAllReads(false);
     const t = setInterval(() => setLeft((n) => Math.max(0, n - 1)), 1000);
     return () => clearInterval(t);
   }, [q]);
@@ -50,9 +52,20 @@ export function ScriptHostPrompt() {
               </div>
               {q.source.reads.length > 0 && (
                 <div data-testid="script-host-vars" className="flex gap-2">
-                  <dt className="shrink-0 text-text-muted">It read</dt>
+                  <dt className="shrink-0 text-text-muted">It read at least</dt>
                   <dd className="min-w-0">
-                    {q.source.reads.map((name) => <code key={name} dir="auto" className="inline-block mr-1 px-1 rounded bg-border break-all">{name.slice(0, 60)}</code>)}
+                    <span className="block max-h-24 overflow-y-auto">
+                      {(allReads ? q.source.reads : q.source.reads.slice(0, 3)).map(({ name, secret }, i) => (
+                        <span key={i} className="inline-block mr-2">
+                          <code dir="auto" className="px-1 rounded bg-border break-all">{name}</code>
+                          {secret && <span className="ml-1 text-2xs font-semibold text-danger">secret</span>}
+                        </span>
+                      ))}
+                      {!allReads && q.source.reads.length > 3 && (
+                        <button type="button" data-testid="script-host-vars-more" onClick={() => setAllReads(true)} className="underline rounded focus-visible:ring-2 focus-visible:ring-focus">and {q.source.reads.length - 3 + (q.source.more ?? 0)} more</button>
+                      )}
+                      {allReads && !!q.source.more && <span>and {q.source.more} more not listed</span>}
+                    </span>
                     <span className="block text-text-muted">The script could send these values to the host.</span>
                   </dd>
                 </div>

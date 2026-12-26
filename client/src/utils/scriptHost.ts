@@ -97,8 +97,23 @@ export interface ScriptWorker {
   onerror: ((e: any) => void) | null;
 }
 
-/** Which script asks to call a host, and the variable names it read (the first few, as the script reports them). */
-export interface ScriptAsker { phase: 'pre-request' | 'test'; requestName?: string; reads: string[] }
+/**
+ * Which script asks to call a host, and the variable names it read, secrets first. The script's own worker reports
+ * them, so the list cannot be taken as complete. `more`: names beyond the cap.
+ */
+export interface ScriptAsker { phase: 'pre-request' | 'test'; requestName?: string; reads: { name: string; secret: boolean }[]; more?: number }
+
+const MAX_READS = 200;
+const MAX_READ_NAME = 100;
+function reportedReads(given: unknown, scopes: ScopeLists): Pick<ScriptAsker, 'reads' | 'more'> {
+  const secret = new Set(Object.values(scopes).flatMap((list) => (list || []).filter((v: any) => v.type === 'secret' || v.isSecret).map((v: any) => v.key)));
+  const names = [...new Set((Array.isArray(given) ? given : []).filter((r): r is string => typeof r === 'string'))];
+  names.sort((a, b) => Number(secret.has(b)) - Number(secret.has(a)));
+  return {
+    reads: names.slice(0, MAX_READS).map((name) => ({ name: name.slice(0, MAX_READ_NAME), secret: secret.has(name) })),
+    ...(names.length > MAX_READS ? { more: names.length - MAX_READS } : {}),
+  };
+}
 
 export interface ScriptHost {
   createWorker: () => ScriptWorker;
@@ -282,7 +297,7 @@ export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'te
         new Promise((send) => send(host.checkHost
           ? host.checkHost(String(payload.url), {
               phase, requestName: options.request?.name,
-              reads: (Array.isArray(msg.reads) ? msg.reads : []).filter((r: unknown) => typeof r === 'string').slice(0, 3),
+              ...reportedReads(msg.reads, host.scopes()),
             }).then((ok) => { if (!ok) throw new Error(hostBlockedMessage(String(payload.url))); return go(); })
           : go()))
           .finally(settled)
