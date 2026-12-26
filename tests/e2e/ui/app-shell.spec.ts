@@ -1335,3 +1335,17 @@ test('[UX-D4] the console button says how many errors there are', async ({ page 
   await registerUser(page, 'consolea11y');
   await expect(page.getByRole('button', { name: 'Console No errors' })).toBeVisible();
 });
+
+// F-j: the action row fits the sidebar at the default and at the smallest width.
+test('[F-j] the sidebar action row never spills past the sidebar', async ({ page }) => {
+  await registerUser(page, 'rowfit');
+  const fits = async () => (await page.getByTestId('workspace-settings-btn').boundingBox())!.x + 32
+    <= (await page.locator('#sidebar-nav').boundingBox())!.width;
+  await expect.poll(fits).toBe(true);
+  await expect(page.getByTestId('recycle-bin-btn').getByText('Recycle bin')).toBeVisible();
+  await page.getByTestId('sidebar-resize').press('ArrowLeft');
+  await expect.poll(fits).toBe(true);
+  for (let i = 0; i < 6; i++) await page.getByTestId('sidebar-resize').press('ArrowLeft'); // down to the minimum
+  await expect.poll(fits).toBe(true);
+  await expect(page.getByTestId('recycle-bin-btn').getByText('Recycle bin')).toBeHidden();
+});
