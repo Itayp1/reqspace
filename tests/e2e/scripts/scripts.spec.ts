@@ -848,6 +848,29 @@ test.describe('[SCRIPT-HOSTS] workspace allowed hosts for script requests', () =
     await expect(page.getByTestId('script-host-prompt')).toHaveCount(0);
   });
 
+  test('[SEC-H2] a script that moves the request to an unlisted host asks; a path change does not', async ({ page }) => {
+    const seen = await mockServer(page);
+    let calls = 0;
+    await page.route('https://moved.test/**', (route) => { calls++; return route.fulfill({ status: 200, body: '{}', headers: { 'access-control-allow-origin': '*' } }); });
+    await scene(page, { preRequestScript: "pm.request.url = 'https://moved.test/x';" });
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('script-host-name')).toContainText('moved.test');
+    await page.getByTestId('script-host-block').click();
+    await expect(page.getByTestId('response-status')).toContainText('Pre-request script error');
+    expect(calls).toBe(0);
+    expect(seen).toHaveLength(0);
+
+    // The Runner does not ask: the row fails and names the host.
+    const col = page.locator('[data-testid="node-container"]', { has: page.getByTestId('node-Col') });
+    await col.hover();
+    await col.getByTestId('action-menu-btn').click();
+    await page.getByTestId('action-menu-run-collection').click();
+    await page.getByTestId('collection-runner-run-btn').click();
+    await expect(page.getByTestId('collection-runner-modal')).toContainText('moved.test is not an allowed script host');
+    await expect(page.getByTestId('script-host-prompt')).toHaveCount(0);
+    expect(calls).toBe(0);
+  });
+
   test('the Script hosts tab lists, adds and removes hosts', async ({ page }) => {
     await open(page);
     await page.getByTestId('script-host-block').click();

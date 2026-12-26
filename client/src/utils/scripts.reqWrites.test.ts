@@ -47,6 +47,7 @@ vi.mock('../transport', () => ({
 
 import { runPreRequestScript } from './scripts';
 import { prepareRequest } from './prepareRequest';
+import { scriptHostChangeBlocked } from './scriptHost';
 
 describe('pre-request req writes', () => {
   it('lowercases header writes and sets local variables for the send', async () => {
@@ -65,5 +66,34 @@ describe('pre-request body (SEC-H1)', () => {
     expect((await prepareRequest(request, ctx)).payload.body).toBe('own');
     ctx.mods.body = 'from-script';
     expect((await prepareRequest(request, ctx)).payload.body).toBe('from-script');
+  });
+});
+
+describe('a pre-request script that changes the request host (SEC-H2)', () => {
+  const asked: string[] = [];
+  const check = (own: string, sent: string, ok = false) => scriptHostChangeBlocked(own, sent, async (url) => { asked.push(url); return ok; });
+
+  it('does not ask when only the path, the query or the scheme of the same host changes', async () => {
+    asked.length = 0;
+    expect(await check('https://api.example.com/a', 'https://API.example.com:443/b?x=1')).toBeNull();
+    expect(await check('http://api.example.com/a', 'https://api.example.com/a')).toBeNull();
+    expect(await check('localhost:9000/a', 'http://localhost:9000/b')).toBeNull();
+    expect(asked).toEqual([]);
+  });
+
+  it('asks for another host or port, however it is written, and blocks on no', async () => {
+    for (const [sent, host] of [
+      ['https://other.test/a', 'other.test'],
+      ['https://api.example.com:8443/a', 'api.example.com:8443'],
+      ['//other.test/a', 'other.test'],
+      [' \\\\other.test/a', 'other.test'],
+      ['other.test/a', 'other.test'],
+      ['https://api.example.com@other.test/a', 'other.test'],
+    ]) expect(await check('https://api.example.com/a', sent)).toContain(`to ${host},`);
+    expect(await check('{{unset}}/a', 'https://other.test/a')).toContain('other.test');
+  });
+
+  it('sends when the host is allowed', async () => {
+    expect(await check('https://api.example.com/', 'https://other.test/', true)).toBeNull();
   });
 });

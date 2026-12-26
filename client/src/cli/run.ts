@@ -5,7 +5,7 @@
 import type { ParsedCollection, ParsedFolder, ParsedRequest } from '../../../server/src/utils/postmanCollection';
 import type { TransportRequest, TransportResponse } from '../transport/types';
 import { prepareRequest, scriptChain, scriptRequest, type PreparableRequest, type RequestFolder, type RequestGroup } from '../utils/prepareRequest';
-import { diffRequestMods, executeScript, type ScriptHost, type ScriptResult, type ScriptWorker } from '../utils/scriptHost';
+import { diffRequestMods, executeScript, scriptHostChangeBlocked, type ScriptHost, type ScriptResult, type ScriptWorker } from '../utils/scriptHost';
 import { resolveText, scopeValues, varMap, type FileValue, type ScopeLists } from '../utils/varScopes';
 import { hostAllowed, hostOfUrl } from '../utils/scriptHosts';
 import { jumpIndex, requestPassed, type RunResult, type RunTest } from '../utils/runReport';
@@ -111,6 +111,8 @@ export async function runCollection(input: RunInput, io: RunIo): Promise<RunResu
         const scripts = scriptChain(req, collection, folders);
         const original = scriptRequest(req);
         let pre: ScriptResult | undefined;
+        // The request's own address, before any script could change it or a variable in it.
+        const ownUrl = resolveText(req.url || '', varMap(scopeValues(lists, localVariables), iterationData, localVariables), { url: true, onWarn: () => {} });
         if (scripts.preRequest) {
           pre = await executeScript(host, 'pre-request', scripts.preRequest, { iterationData, localVariables, request: original, info: { iteration, iterationCount: input.iterations } });
           next = pre.nextRequest;
@@ -150,6 +152,8 @@ export async function runCollection(input: RunInput, io: RunIo): Promise<RunResu
           fileVarBytes: async (file) => { const path = await io.filePath?.(file); return path && io.readFile ? io.readFile(path) : null; },
           tempMissing: tempFileError,
         });
+        const hostBlocked = scripts.preRequest ? await scriptHostChangeBlocked(ownUrl, payload.url, host.checkHost!) : null;
+        if (hostBlocked) throw new Error(`${hostBlocked} Allow it with --allow-host.`);
         const res = await io.send(await wire());
         const time = Date.now() - start;
         let tests: RunTest[] = [];

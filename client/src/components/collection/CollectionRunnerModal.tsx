@@ -4,12 +4,13 @@ import { useCookieStore } from '../../store/cookieStore';
 import { bodyWithoutFiles } from '../../utils/historySnapshot';
 import React, { useState, useEffect, useRef } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
-import { takeBlockedHosts, useScriptHostStore } from '../../store/scriptHostStore';
+import { askScriptHost, takeBlockedHosts, useScriptHostStore } from '../../store/scriptHostStore';
+import { scriptHostChangeBlocked } from '../../utils/scriptHost';
 import { useEscape } from '../../hooks/useEscape';
 import { X, Play, CheckCircle, XCircle, Loader2, RotateCcw, ChevronDown, ChevronRight } from 'lucide-react';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { attachedEnvironments } from '../../utils/collectionEnvironments';
-import { variableLookup } from '../../utils/variables';
+import { variableLookup, resolveAllVariables } from '../../utils/variables';
 import { runPreRequestScript, runTestScript, diffRequestMods } from '../../utils/scripts';
 import { useCollectionStore, type Folder } from '../../store/collectionStore';
 import { sendRequest, EXTENSION_NOT_INSTALLED_ERROR } from '../../transport';
@@ -332,6 +333,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       const orig = scriptRequest(req);
       let mods: ReturnType<typeof diffRequestMods> = {};
       let preRes: Awaited<ReturnType<typeof runPreRequestScript>>;
+      const ownUrl = scripts.preRequest ? resolveAllVariables(req.url || '', collectionId, iterationData, localVariables, { url: true, onWarn: () => {} }) : '';
       if (scripts.preRequest) {
         preRes = await runPreRequestScript(scripts.preRequest, collectionId, iterationData, localVariables, orig, abortController.signal, info);
         if (preRes && preRes.nextRequest !== undefined) nextReqName = preRes.nextRequest;
@@ -340,6 +342,9 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       const { payload, wire } = await prepareRequest(req, appRequestContext(collectionId, { collection, folders, mods, scriptHeaders: preRes }, { iterationData, localVariables }));
       const { method: reqMethod, url: sentUrl, headers: sentHeaders = {}, body: requestBody } = payload;
       const reqBody = capBody(bodyWithoutFiles(requestBody));
+      // The runner does not ask (prompts are off while it runs): a host that is not allowed fails the row.
+      const hostBlocked = scripts.preRequest ? await scriptHostChangeBlocked(ownUrl, sentUrl, askScriptHost) : null;
+      if (hostBlocked) throw Object.assign(new Error(hostBlocked), { code: 'PRE_SCRIPT' });
       sent = { method: reqMethod, url: sentUrl, requestHeaders: { ...sentHeaders }, requestBody: reqBody.text || undefined, requestTruncated: reqBody.truncated, requestSize: reqBody.size };
 
       // The transport gets the file variables filled in; history and the scripts keep `payload` ({{name}} as written).
@@ -412,7 +417,8 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         ...item,
         // No answer at all (host down, refused, CORS): status 0, shown as "No response", never a made-up 500.
         status: err.response?.status || 0,
-        statusText: err.response ? 'Error' : (err?.code === 'EMPTY_URL' || err?.code === 'INVALID_URL') ? 'Invalid request' : 'No response',
+        blockedHosts: takeBlockedHosts(),
+        statusText: err.response ? 'Error' : err?.code === 'PRE_SCRIPT' ? 'Pre-request script error' : (err?.code === 'EMPTY_URL' || err?.code === 'INVALID_URL') ? 'Invalid request' : 'No response',
         time: Date.now() - startTime,
         passed: false,
         error: connectionError(err, sent?.url || req.url),

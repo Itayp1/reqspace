@@ -10,6 +10,23 @@ import { hostOfUrl } from './scriptHosts';
 
 export const hostBlockedMessage = (url: string) => `Blocked: ${hostOfUrl(url) ?? url} is not in this workspace's Script allowed hosts`;
 
+/** The URL a transport would reach: with no scheme it reads as http, and `//host` names a host, as in a browser. */
+function targetUrl(url: string): string {
+  const s = url.replace(/[\t\n\r]/g, '').trim();
+  return /^https?:/i.test(s) ? s : `http://${s.replace(/^[/\\]+/, '')}`;
+}
+
+/**
+ * A pre-request script may not move the request to another host on its own: that host passes the same check as
+ * pm.sendRequest. `ownUrl` is the request's URL resolved before the script ran. Returns why nothing is sent, or null.
+ */
+export async function scriptHostChangeBlocked(ownUrl: string, sentUrl: string, allowed: (url: string) => Promise<boolean>): Promise<string | null> {
+  const url = targetUrl(sentUrl);
+  const host = hostOfUrl(url);
+  if (!host || host === hostOfUrl(targetUrl(ownUrl))) return null;
+  return (await allowed(url)) ? null : `Nothing was sent: a pre-request script changed the request's host to ${host}, which is not in this workspace's Script allowed hosts.`;
+}
+
 /** What pm.request is built from. bodyDef/auth are the stored definitions (urlencoded, form-data, bearer...). */
 export type SandboxRequest = { url: string; method: string; headers: Record<string, string>; body?: any; id?: string; name?: string; bodyDef?: any; auth?: any };
 
