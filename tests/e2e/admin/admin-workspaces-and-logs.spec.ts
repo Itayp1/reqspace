@@ -128,9 +128,8 @@ test('ADMIN-ADD-OWNER: Manage Permissions shows the waiting invite, and the owne
   // Security L13: a waiting invite until they accept, registered or not.
   await expect(page.getByTestId('admin-perm-pending')).toContainText(EMAIL);
   await expect(page.getByTestId('admin-perm-viewer-note')).toBeVisible();
+  // F-q: the open dialog follows the answer, no reopening.
   await acceptInvites(await apiAs(EMAIL));
-  await page.getByTestId('admin-perm-close').click();
-  await page.getByTestId(`admin-manage-permissions-${wsName}`).click();
   const memberRow = page.locator('tr', { hasText: EMAIL });
   await expect(memberRow).toBeVisible();
   await expect(memberRow.locator('select')).toHaveValue('owner');

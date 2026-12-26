@@ -26,6 +26,7 @@ import { ConfirmModal } from '../components/common/ConfirmModal';
 import { useScrollFade } from '../components/common/useScrollFade';
 import { useToastStore } from '../store/toastStore';
 import { ACTION_TEXT } from '../utils/auditActions';
+import { io } from 'socket.io-client';
 import { OAUTH_LABELS, OAUTH_PROVIDERS, redirectUrlFor } from '../utils/oauth';
 import { matchesShortcut } from '../utils/shortcuts';
 
@@ -1212,8 +1213,8 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
   const memberRoles: Record<string, string> = {};
   for (const m of workspace?.members || []) if (m.userId?._id) memberRoles[m.userId._id] = m.role;
 
-  const fetchWorkspace = async () => {
-    setLoading(true);
+  const fetchWorkspace = async (quiet = false) => {
+    if (!quiet) setLoading(true);
     try {
       const res = await api.get(`/workspaces/${workspaceId}`);
       setWorkspace(res.data);
@@ -1226,6 +1227,14 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
 
   useEffect(() => {
     fetchWorkspace();
+  }, [workspaceId]);
+
+  // Live: this workspace's room says when members or invites change. The app's socket is in the active workspace's room only.
+  useEffect(() => {
+    const socket = io(window.location.origin, { path: '/ws', withCredentials: true, transports: ['websocket'] });
+    socket.on('connect', () => socket.emit('join:workspace', workspaceId));
+    socket.on('workspace:members_changed', (p: { workspaceId: string }) => { if (p.workspaceId === workspaceId) void fetchWorkspace(true); });
+    return () => { socket.disconnect(); };
   }, [workspaceId]);
 
   const handleInvite = async (e: React.FormEvent) => {
