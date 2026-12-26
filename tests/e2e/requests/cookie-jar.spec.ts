@@ -413,7 +413,14 @@ test.describe('cookies sent from the jar', () => {
     await expect(page.getByTestId('cookie-row')).toHaveCount(1);
     await expect(page.getByTestId('cookie-name-input').first()).toHaveValue('second');
     await addCookieRow(page, { name: 'third', value: 'v3' }, 1);
+    // [UX-I1] Deleting every domain's cookies asks first; Escape closes only the question.
     await page.getByTestId('cookie-delete-all-btn').click();
+    await expect(page.getByRole('alertdialog')).toContainText('Delete all cookies for every domain? This cannot be undone.');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('alertdialog')).toBeHidden();
+    await expect(page.getByTestId('cookie-row')).toHaveCount(2);
+    await page.getByTestId('cookie-delete-all-btn').click();
+    await page.getByTestId('confirm-btn').click();
     await expect(page.getByTestId('cookie-row')).toHaveCount(0);
   });
 

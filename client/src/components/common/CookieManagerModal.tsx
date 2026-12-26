@@ -3,6 +3,7 @@ import { ModalOverlay } from './ModalOverlay';
 import { X, Trash2, Plus, Globe, Cookie, ShieldCheck } from 'lucide-react';
 import { useCookieStore } from '../../store/cookieStore';
 import { isExtensionInstalled } from '../../transport';
+import { customConfirm } from '../../utils/dialog';
 
 interface CookieManagerModalProps {
   isOpen: boolean;
@@ -32,7 +33,8 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
+    // A confirm opened from here takes Escape for itself.
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('[role="alertdialog"]')) { e.preventDefault(); onClose(); } };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [isOpen, onClose]);
@@ -54,6 +56,10 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
     addDomain(newDomainInput.trim());
     setNewDomainInput('');
     setShowAddDomain(false);
+  };
+
+  const handleDeleteAll = async () => {
+    if (await customConfirm('Delete all cookies', 'Delete all cookies for every domain? This cannot be undone.', 'Delete all cookies')) deleteAllCookies();
   };
 
   const handleCreateCookie = () => {
@@ -195,12 +201,12 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
               <div className="flex items-center gap-2">
               <button
                 data-testid="cookie-delete-all-btn"
-                onClick={() => { if (cookies.length > 0) deleteAllCookies(); }}
+                onClick={() => void handleDeleteAll()}
                 disabled={cookies.length === 0}
                 className="flex items-center gap-1 text-xs px-3 py-1.5 border border-border hover:border-danger hover:text-danger disabled:opacity-50 text-text-muted rounded font-medium transition"
               >
                 <Trash2 size={13} />
-                <span>Delete All</span>
+                <span>Delete all cookies</span>
               </button>
               <button
                 data-testid="cookie-add-btn"
