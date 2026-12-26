@@ -326,6 +326,8 @@ test.describe('URL, headers and body of a sent request', () => {
     await expect(page.getByLabel('Description, row 1')).toBeVisible();
     const [value, desc] = await Promise.all([page.getByTestId('kv-val-0').boundingBox(), page.getByLabel('Description, row 1').boundingBox()]);
     expect(desc!.y).toBeGreaterThan(value!.y);
+    await page.mouse.move(0, 0);
+    await expect(page.getByRole('button', { name: 'Delete q' })).toHaveCSS('opacity', '1'); // [F-cc] no hover needed
     await expect(page.getByRole('img', { name: 'Unsaved' }).first()).toBeVisible();
   });
 

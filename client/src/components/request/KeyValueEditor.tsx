@@ -228,7 +228,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false, body 
                         aria-label={`Delete ${rowName}`}
                         title="Delete"
                         onClick={() => deleteItem(i)}
-                        className="text-text-muted hover:text-delete opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity pointer-coarse:p-1 max-sm:p-1"
+                        className="text-text-muted hover:text-delete opacity-0 @max-[480px]:opacity-100 pointer-coarse:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity pointer-coarse:p-1 max-sm:p-1"
                       >
                         <Trash2 size={16} aria-hidden="true" />
                       </button>
