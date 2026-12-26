@@ -122,7 +122,8 @@ export function InlineCreateRow({ icon, label, onCreate, onDone, testId = 'promp
               await onCreate(name);
             } catch (err: any) {
               console.error(err);
-              setError(`Could not create it. ${err?.response?.data?.message || err?.message || ''}`.trim());
+              const why = err?.response?.data?.message || (err?.message === 'Network Error' ? 'You seem to be offline. Try again when you are back online.' : err?.message);
+              setError(`Could not create it. ${why || ''}`.trim());
               throw err;
             }
             onDone();

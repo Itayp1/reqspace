@@ -13,6 +13,7 @@ import { useSettingsStore, useFavoriteIds, toggleFavorite } from '../../store/se
 import type { CollectionSort } from '../../store/settingsStore';
 import { useToastStore } from '../../store/toastStore';
 import { InlineNameInput, InlineCreateRow } from '../common/InlineNameInput';
+import { TreeNew, noteChosenPlace } from './TreeNew';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { unlessGuest, lockIcon } from '../common/GuestLock';
 import { useIsGuest, isGuestUser } from '../../utils/guestMode';
@@ -1510,6 +1511,18 @@ export const CollectionExplorer: React.FC = () => {
   const favFirst = favColIds.size ? [...filteredCollections.filter(c => favColIds.has(c._id)), ...filteredCollections.filter(c => !favColIds.has(c._id))] : filteredCollections;
   const favCount = favColIds.size ? favFirst.filter(c => favColIds.has(c._id)).length : 0;
 
+  // Cleared (a new item must not stay hidden by the filter) by remounting the input.
+  const [filterKey, setFilterKey] = useState(0);
+  const showNewItem = (id: string, at: { collectionId: string; folderId: string | null }) => {
+    setFilterKey((k) => k + 1);
+    setDebouncedFilter('');
+    setCollectionsOpen(true);
+    const { setOpen } = useCollectionStore.getState();
+    setOpen(at.collectionId, true);
+    for (let f = at.folderId ? findFolder(at.folderId) : undefined, guard = 0; f && guard < 50; f = f.parentFolderId ? findFolder(f.parentFolderId) : undefined, guard++) setOpen(f._id, true);
+    flashRow(id, false);
+  };
+
   return (
     <>
       <div className="w-full h-full text-sm text-text bg-surface flex flex-col">
@@ -1517,7 +1530,7 @@ export const CollectionExplorer: React.FC = () => {
         <div className="@container px-2 py-1.5 border-b border-border flex items-center gap-1">
           <div className="flex flex-1 min-w-0 items-center bg-border rounded px-2 gap-1">
             <Search size={12} className="text-text-muted shrink-0" />
-            <TreeFilterInput onChange={setDebouncedFilter} />
+            <TreeFilterInput key={filterKey} onChange={setDebouncedFilter} />
           </div>
           <label htmlFor="collection-sort-select" className="sr-only">Sort</label>
           <span className="relative inline-flex items-center shrink-0 min-w-0">
@@ -1551,6 +1564,7 @@ export const CollectionExplorer: React.FC = () => {
         {/* Tree (favorites scroll with it) */}
         <div
           data-testid="collection-tree"
+          onClickCapture={(e) => noteChosenPlace(e.target)}
           className="p-2 flex-1 min-h-0 overflow-y-auto space-y-0.5"
           onContextMenu={(e) => {
             // Rows stop propagation for their own menus; this is the empty space / headings.
@@ -1614,6 +1628,7 @@ export const CollectionExplorer: React.FC = () => {
               onDone={() => setCreatingCollection(false)}
             />
           )}
+          <TreeNew collections={[...collections].sort(bySortMode).sort((a, b) => Number(favColIds.has(b._id)) - Number(favColIds.has(a._id)))} onCreated={showNewItem} />
         </div>
       </div>
 

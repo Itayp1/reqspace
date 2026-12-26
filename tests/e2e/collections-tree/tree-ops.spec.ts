@@ -1137,3 +1137,23 @@ test.describe('a failed move says so (UX-A9)', () => {
     await expect(toast).toContainText('Database is busy');
   });
 });
+
+// UX-E3: a visible "New request / New folder" at the end of the tree (tree-new-item-prototype.html, option C).
+test('[UX-E3] the buttons at the end of the tree create into the chosen place', async ({ page }) => {
+  await registerUser(page, 'treenew');
+  const area = page.getByTestId('tree-new');
+  await expect(area.getByTestId('tree-new-caption')).toHaveText('a new collection "My requests"');
+  await area.getByTestId('tree-new-folder').click();
+  await page.getByTestId('tree-new-input').fill('Payments');
+  await page.getByTestId('tree-new-input').press('Enter');
+  await expect(treeNode(page, 'Payments')).toBeVisible();
+  // The new folder is the place now.
+  await expect(area.getByTestId('tree-new-caption')).toHaveText('My requests › Payments');
+  await area.getByTestId('tree-new-request').click();
+  await page.getByTestId('tree-new-input').fill('Charge');
+  await page.getByTestId('tree-new-input').press('Enter');
+  await expect(treeNode(page, 'Charge')).toBeVisible();
+  await area.getByTestId('tree-new-where').click();
+  await page.getByRole('menuitemradio', { name: 'My requests' }).click();
+  await expect(area.getByTestId('tree-new-caption')).toHaveText('My requests');
+});

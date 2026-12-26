@@ -25,6 +25,7 @@ vi.mock('../../store/toastStore', () => ({
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
+import { TreeNew } from './TreeNew';
 import { isUnsavedTab } from '../../utils/collectionAccess';
 import { useAuthStore } from '../../store/authStore';
 import { CookieManagerModal } from '../common/CookieManagerModal';
@@ -1154,5 +1155,25 @@ describe('view-only request', () => {
     const tab = useRequestStore.getState().tabs[0];
     expect(stored(tab).dropLocalEdits).toBeUndefined();
     expect(isUnsavedTab(tab)).toBe(true);
+  });
+});
+
+describe('tree: New request / New folder (UX-E3)', () => {
+  const show = async (myRole: string, collections: any[]) => {
+    useAuthStore.setState({ activeWorkspace: { _id: 'w-tn', name: 'W', myRole } as any, user: { id: 'u' } as any });
+    useCollectionStore.setState({ collections, foldersByCollection: {} });
+    useRequestStore.setState({ activeRequest: null as any });
+    const div = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(div);
+    await act(async () => root.render(<TreeNew collections={collections} onCreated={() => {}} />));
+    const text = div.textContent ?? '';
+    const names = [...div.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'));
+    act(() => root.unmount()); div.remove();
+    return { text, names };
+  };
+  it('names the place, offers a new collection when there is none, and shows viewers nothing', async () => {
+    expect((await show('owner', [{ _id: 'c1', name: 'Orders' }])).names).toEqual(['New request in Orders', 'New folder in Orders', 'New items go into Orders. Change']);
+    expect((await show('editor', [])).text).toContain('a new collection "My requests"');
+    expect((await show('viewer', [{ _id: 'c1', name: 'Orders', myRole: 'viewer' }])).text).toBe('');
   });
 });

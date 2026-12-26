@@ -16,9 +16,15 @@ export interface MenuItem {
   testId?: string;
   /** Tooltip with the full label (long labels are cut with "…"). */
   title?: string;
+  /** Makes it one of a set of choices (menuitemradio). */
+  checked?: boolean;
+  /** Nesting level, shown as left padding. */
+  indent?: number;
 }
 
 export interface MenuProps {
+  /** A caption above the items. */
+  heading?: string;
   /** The button the menu hangs under, or the pointer position of a right-click. */
   at: HTMLElement | { x: number; y: number };
   items: MenuItem[];
@@ -31,13 +37,13 @@ export interface MenuProps {
   separatorTestId?: string;
 }
 
-const ITEMS = '[role="menuitem"]:not([aria-disabled="true"])';
+const ITEMS = '[role^="menuitem"]:not([aria-disabled="true"])';
 
 /**
  * The one menu (UX-A3). Focus moves to the first item; Up/Down wrap, Home/End, Enter/Space run; Escape and Tab
  * close it and give focus back to the button or row that opened it. A press anywhere else closes it.
  */
-export function Menu({ at, items, label, onClose, alignRight, testId, separatorTestId = 'menu-separator' }: MenuProps) {
+export function Menu({ at, items, label, onClose, alignRight, testId, separatorTestId = 'menu-separator', heading }: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   // Captured during render: before the menu takes the focus.
   const [back] = useState(() => (at instanceof HTMLElement ? at : (document.activeElement as HTMLElement | null)));
@@ -62,7 +68,7 @@ export function Menu({ at, items, label, onClose, alignRight, testId, separatorT
     el.style.top = `${Math.max(4, Math.min(y, window.innerHeight - h - 4))}px`;
   }, [at, alignRight, items]);
 
-  useEffect(() => { ref.current?.querySelector<HTMLElement>(ITEMS)?.focus({ preventScroll: true }); }, [at]);
+  useEffect(() => { (ref.current?.querySelector<HTMLElement>('[aria-checked="true"]') ?? ref.current?.querySelector<HTMLElement>(ITEMS))?.focus({ preventScroll: true }); }, [at]);
 
   useEffect(() => {
     const dismiss = () => close.current();
@@ -99,15 +105,18 @@ export function Menu({ at, items, label, onClose, alignRight, testId, separatorT
     <div ref={ref} role="menu" aria-label={label} data-testid={testId} onKeyDown={onKeyDown} onClick={stop} onDoubleClick={stop} onMouseDown={stop}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}
       className="fixed z-[9999] min-w-48 w-max max-w-80 max-h-[calc(100vh-8px)] overflow-y-auto py-1 rounded-md border border-border bg-surface-raised shadow-(--shadow-raised) text-sm text-text">
+      {heading && <div aria-hidden="true" className="px-3 py-1 text-xs text-text-muted">{heading}</div>}
       {items.map((item, i) => (
         <Fragment key={i}>
           {item.separator && i > 0 && <div role="separator" data-testid={separatorTestId} className="my-1 border-t border-border" />}
-          <button type="button" role="menuitem" tabIndex={-1} data-testid={item.testId} title={item.title} aria-disabled={item.disabled || undefined}
+          <button type="button" role={item.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={item.checked} tabIndex={-1} data-testid={item.testId} title={item.title} aria-disabled={item.disabled || undefined}
+            style={item.indent ? { paddingLeft: `${12 + item.indent * 14}px` } : undefined}
             onClick={() => { if (item.disabled) return; leave(); item.onClick(); }}
             className={`w-full flex items-center gap-2 px-3 min-h-[34px] pointer-coarse:min-h-11 text-left whitespace-nowrap outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${
               item.disabled ? 'opacity-50 cursor-default' : `cursor-pointer ${item.danger ? 'text-danger hover:bg-danger-subtle focus:bg-danger-subtle' : 'hover:bg-hover focus:bg-hover'}`}`}>
             {item.icon}
             <span className="flex-1 min-w-0 truncate">{item.label}</span>
+            {item.checked && <span aria-hidden="true" className="ml-2">✓</span>}
             {item.kbd && <kbd aria-hidden="true" className="ml-4 font-mono text-2xs text-text-muted">{item.kbd}</kbd>}
           </button>
         </Fragment>
