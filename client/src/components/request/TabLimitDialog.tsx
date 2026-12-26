@@ -1,3 +1,4 @@
+import { isUnsavedTab } from '../../utils/collectionAccess';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRequestStore, suggestTabsToClose, leastRecentlyUsedToClose, tabLastUsedAt, type TabLimitPending } from '../../store/requestStore';
 import { getMaxOpenTabs } from '../../store/settingsStore';
@@ -51,7 +52,7 @@ function TabLimitDialogBody({ pending }: { pending: TabLimitPending }) {
   const cancel = () => resolve(null);
   useEscape(cancel);
 
-  const dirtyCount = useMemo(() => rows.filter((t) => t.isDirty && selected.has(t.tabId!)).length, [rows, selected]);
+  const dirtyCount = useMemo(() => rows.filter((t) => isUnsavedTab(t) && selected.has(t.tabId!)).length, [rows, selected]);
   const allTicked = rows.length > 0 && selected.size === rows.length;
   const someTicked = selected.size > 0 && !allTicked;
   const enough = selected.size >= need;
@@ -123,7 +124,7 @@ function TabLimitDialogBody({ pending }: { pending: TabLimitPending }) {
                 <input type="checkbox" className="accent-primary-strong shrink-0" checked={selected.has(t.tabId!)} onChange={(e) => toggle(t.tabId!, e.target.checked)} />
                 <span className={`text-2xs font-bold w-10 shrink-0 ${tabKindColor(t)}`}>{tabKindLabel(t)}</span>
                 <span dir="auto" className="flex-1 min-w-0 truncate text-left">{t.name}</span>
-                {t.isDirty && <Badge tone="warning">Unsaved</Badge>}
+                {isUnsavedTab(t) && <Badge tone="warning">Unsaved</Badge>}
                 {t.tabId === activeTabId && <Badge>Current</Badge>}
                 <span className="text-2xs text-text-muted whitespace-nowrap">{ago(t.lastUsedAt)}</span>
               </label>

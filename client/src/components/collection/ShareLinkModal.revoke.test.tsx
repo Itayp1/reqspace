@@ -25,6 +25,8 @@ vi.mock('../../store/toastStore', () => ({
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
+import { isUnsavedTab } from '../../utils/collectionAccess';
+import { useAuthStore } from '../../store/authStore';
 import { CookieManagerModal } from '../common/CookieManagerModal';
 import { useCookieStore } from '../../store/cookieStore';
 import ProfileVariablesEditor from '../environment/ProfileVariablesEditor';
@@ -1107,5 +1109,23 @@ describe('cookie manager', () => {
     expect(useCookieStore.getState().getCookiesHeaderForUrl('https://mv.example.test/')).toBe('');
     act(() => root.unmount());
     box.remove();
+  });
+});
+
+// UX-G5: a viewer changes what they like; nothing is saved and nothing claims it is unsaved.
+describe('view-only request', () => {
+  const tab = { tabId: 'vo', _id: 'r1', collectionId: 'col-vo', tabType: 'request', name: 'R', method: 'GET', url: 'http://x.test', params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' }, isDirty: true } as any;
+  const asRole = (myRole: string) => {
+    useAuthStore.setState({ activeWorkspace: { _id: 'w', name: 'W', myRole } as any, user: { id: 'u' } as any });
+    useCollectionStore.setState({ collections: [] });
+  };
+  it('is not "unsaved", and a reload takes the stored version again', () => {
+    asRole('viewer');
+    expect(isUnsavedTab(tab)).toBe(false);
+    const stored = useRequestStore.persist.getOptions().partialize!({ tabs: [tab], activeTabId: 'vo' } as any) as any;
+    expect(stored.tabs[0].dropLocalEdits).toBe(true);
+    asRole('editor');
+    expect(isUnsavedTab(tab)).toBe(true);
+    expect((useRequestStore.persist.getOptions().partialize!({ tabs: [tab], activeTabId: 'vo' } as any) as any).tabs[0].dropLocalEdits).toBeUndefined();
   });
 });

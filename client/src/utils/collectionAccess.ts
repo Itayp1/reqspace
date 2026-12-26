@@ -23,6 +23,13 @@ export function collectionRole(collectionId?: string | null): string {
 
 export const canEditCollection = (collectionId?: string | null) => EDIT.includes(collectionRole(collectionId));
 
+type AccessTab = { _id?: string; tabType?: string; collectionId?: string | null; lostAccess?: string; isDirty?: boolean };
+/** A stored request the caller may only view: what they change stays in the tab and is never saved (UX-G5). */
+export const isViewOnlyTab = (t: AccessTab) =>
+  t.tabType !== 'environment' && t.tabType !== 'snapshot' && !!t._id && !t.lostAccess && !canEditCollection(t.collectionId);
+/** Whether to mark the tab "Unsaved" and ask before closing it. */
+export const isUnsavedTab = (t: AccessTab) => !!t.isDirty && !isViewOnlyTab(t);
+
 /** React: whether the caller can change this collection (and what is in it). */
 export function useCanEditCollection(collectionId?: string | null): boolean {
   const activeWorkspace = useAuthStore((s) => s.activeWorkspace);

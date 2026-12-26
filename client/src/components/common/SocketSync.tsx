@@ -4,7 +4,7 @@ import { io, Socket } from 'socket.io-client';
 import { useAuthStore } from '../../store/authStore';
 import { useConnectionStore } from '../../store/connectionStore';
 import { useCollectionStore, isWorkspaceLoading, loseCollectionAccess } from '../../store/collectionStore';
-import { useRequestStore } from '../../store/requestStore';
+import { useRequestStore, freshFields } from '../../store/requestStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { closeTabsOfGoneEnvironments } from '../../utils/collectionEnvironments';
 import { useToastStore } from '../../store/toastStore';
@@ -50,26 +50,6 @@ export function SocketSync() {
       if (/^(collection|folder|request|environment|workspace|snapshot|schema)/.test(event)) window.dispatchEvent(new Event('workspace-activity-changed'));
     });
 
-    // The tab body a request update adopts when the tab has no local edits.
-    const freshFields = (r: any) => ({
-      name: r.name,
-      method: r.method,
-      url: r.url,
-      params: r.params ?? [],
-      headers: r.headers ?? [],
-      auth: r.auth,
-      body: r.body,
-      settings: r.settings ?? {},
-      preRequestScript: r.preRequestScript ?? '',
-      testScript: r.testScript ?? '',
-      description: r.description,
-      updatedAt: r.updatedAt,
-      version: r.version,
-      updatedBy: r.updatedBy ?? null,
-      updatedBySession: r.updatedBySession ?? null,
-      isConflicted: false,
-      isDirty: false,
-    });
 
     let connectedBefore = false;
     const down = (socketDown: boolean) => useConnectionStore.setState({ socketDown });

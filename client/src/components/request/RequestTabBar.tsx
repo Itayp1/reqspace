@@ -7,7 +7,7 @@ import { useSaveCloseStore } from '../../hooks/useSaveAndClose';
 import { useSettingsStore, getMaxOpenTabs } from '../../store/settingsStore';
 import { DEFAULT_SHORTCUTS, formatShortcut, matchesShortcut } from '../../utils/shortcuts';
 import { Plus, X, Settings, Plug, AlertTriangle, Loader2, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
-import { canEditCollection } from '../../utils/collectionAccess';
+import { canEditCollection, isUnsavedTab } from '../../utils/collectionAccess';
 
 const getMethodColor = (method?: string) => {
   switch (method?.toUpperCase()) {
@@ -238,7 +238,7 @@ export const RequestTabBar: React.FC = () => {
   // same way the x button does for a single tab.
   const runCloseAction = async (tabIdsToClose: string[], action: () => void) => {
     setContextMenu(null);
-    const dirty = tabs.filter(t => t.tabId && tabIdsToClose.includes(t.tabId) && t.isDirty);
+    const dirty = tabs.filter(t => t.tabId && tabIdsToClose.includes(t.tabId) && isUnsavedTab(t));
     if (!(await confirmDirty(dirty.length))) return;
     action();
   };
@@ -260,7 +260,7 @@ export const RequestTabBar: React.FC = () => {
   };
 
   const closeOne = async (tab: ActiveRequest) => {
-    if (tab.isDirty) {
+    if (isUnsavedTab(tab)) {
       const { unsavedChoice } = await import('../../utils/dialog');
       const choice = await unsavedChoice(tab.name, canSaveTab(tab));
       if (choice === 'save') {
@@ -360,7 +360,7 @@ export const RequestTabBar: React.FC = () => {
             const dropPos = drop && draggedTabId && draggedTabId !== tab.tabId
               ? (drop.index === index ? 'before' : drop.index === tabs.length && index === lastIndex ? 'after' : undefined)
               : undefined;
-            const title = `${tab.name}${tab.isDirty ? ' · Unsaved' : ''}\nDrag to reorder · ${formatShortcut(keyLeft)} / ${formatShortcut(keyRight)}`;
+            const title = `${tab.name}${isUnsavedTab(tab) ? ' · Unsaved' : ''}\nDrag to reorder · ${formatShortcut(keyLeft)} / ${formatShortcut(keyRight)}`;
 
             return (
               <div
@@ -410,7 +410,7 @@ export const RequestTabBar: React.FC = () => {
                   {tab.isConflicted && (
                     <AlertTriangle data-testid="conflict-indicator" aria-label="Conflicted with server version" className="w-3 h-3 text-warning shrink-0"><title>Conflicted with server version</title></AlertTriangle>
                   )}
-                  {tab.isDirty && !tab.isConflicted && (
+                  {isUnsavedTab(tab) && !tab.isConflicted && (
                     <div data-testid="dirty-indicator" role="img" aria-label="Unsaved" className="w-1.5 h-1.5 rounded-full bg-warning shrink-0" title="Unsaved" />
                   )}
                 </div>
@@ -572,7 +572,7 @@ function OpenTabsList({ limit, onClose, closeOne }: { limit: number; onClose: ()
             <div role="option" id={optionId(t.tabId!)} aria-selected={t.tabId === activeTabId} className="flex flex-1 min-w-0 items-center gap-2">
             <span className={`text-2xs font-bold w-10 shrink-0 ${tabKindColor(t)}`}>{tabKindLabel(t)}</span>
             <span dir="auto" className="flex-1 min-w-0 truncate text-left">{t.name}</span>
-            {t.isDirty && <span className="shrink-0 inline-flex items-center rounded-md px-1.5 h-[18px] text-2xs font-medium bg-warning-subtle text-warning">Unsaved</span>}
+            {isUnsavedTab(t) && <span className="shrink-0 inline-flex items-center rounded-md px-1.5 h-[18px] text-2xs font-medium bg-warning-subtle text-warning">Unsaved</span>}
             </div>
             <button
               type="button"

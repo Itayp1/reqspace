@@ -21,7 +21,7 @@ import { revealState } from '../collection/CollectionExplorer';
 import { useConsoleStore } from '../../store/consoleStore';
 import { useCookieStore } from '../../store/cookieStore';
 import { useSettingsStore, useFavoriteIds, toggleFavorite } from '../../store/settingsStore';
-import { Save, Play, Code2, Cookie, Activity, Loader2, ChevronDown, MoreHorizontal, FileCheck2, Star, Replace, Eye, FileText, Plus } from 'lucide-react';
+import { Save, Play, Code2, Cookie, Activity, Loader2, ChevronDown, MoreHorizontal, FileCheck2, Star, Replace,FileText, Plus } from 'lucide-react';
 import { descriptionSummary } from '../../utils/markdown';
 import { openRequestDescription, DESCRIPTION_TOO_LONG } from '../common/Description';
 import { VariableInput } from '../common/VariableInput';
@@ -734,6 +734,7 @@ export function UrlBar() {
   if (!activeRequest) return null;
 
   const handleTitleDoubleClick = () => {
+    if (activeRequest._id && !canEditActive) return; // a viewer cannot rename
     setTitleDraft(activeRequest.name);
     setIsRenamingTitle(true);
   };
@@ -745,7 +746,8 @@ export function UrlBar() {
     setIsRenamingTitle(false);
   };
 
-  const isUnsaved = !activeRequest.collectionId || isDirty;
+  const viewOnly = !!activeRequest._id && !canEditActive && !activeRequest.lostAccess;
+  const isUnsaved = !viewOnly && (!activeRequest.collectionId || isDirty);
   const crumbs: { id: string; name: string; kind: 'collection' | 'folder' }[] = [];
   if (activeRequest.collectionId) {
     const col = crumbCollections.find(c => c._id === activeRequest.collectionId);
@@ -787,11 +789,6 @@ export function UrlBar() {
             </ol>
           </nav>
         )}
-        {crumbs.length > 0 && !canEditActive && !activeRequest.lostAccess && (
-          <span data-testid="crumb-view-only" className="inline-flex items-center gap-1 text-xs text-text-muted shrink-0" title="View only: you can open and send, not change">
-            <Eye size={12} aria-hidden="true" /> View only
-          </span>
-        )}
         {crumbs.length === 0 && !activeRequest.collectionId && (
           <span data-testid="request-breadcrumb-draft" className="text-sm text-text-muted shrink-0">Not saved to a collection /</span>
         )}
@@ -820,7 +817,7 @@ export function UrlBar() {
             onDoubleClick={handleTitleDoubleClick}
             onClick={(e) => { if (e.detail === 0) handleTitleDoubleClick(); }} /* Enter / Space; a mouse needs two clicks */
             onKeyDown={(e) => { if (e.key === 'F2') { e.preventDefault(); handleTitleDoubleClick(); } }}
-            title="Rename: double-click, Enter or F2"
+            title={viewOnly ? undefined : 'Rename: double-click, Enter or F2'}
           >
             {activeRequest.name}
             {isUnsaved && <span className="text-warning ml-0.5">●</span>}
@@ -877,7 +874,6 @@ export function UrlBar() {
               aria-label="Request URL"
               multilineOnFocus
               mono
-              readOnly={!!activeRequest._id && !canEditActive}
               value={activeRequest.url}
               onChange={(val) => handleUrlChange(val)}
               onPaste={handleUrlPaste}
