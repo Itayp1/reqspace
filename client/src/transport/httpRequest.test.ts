@@ -553,6 +553,13 @@ describe('script allowed hosts: a redirect to a host outside the list is refused
 // UX-C1: a saved server that does not load is named on the start screen, with another way out for a self-hosted one.
 describe('desktop start screen', () => {
   const online = 'https://online.example.test';
+  it('describes the connection for Settings > About', () => {
+    expect(startScreen.connectionInfo({ mode: 'local' }, online, '/db')).toEqual({ connection: 'offline', where: '/db' });
+    expect(startScreen.connectionInfo({ mode: 'remote', url: online }, online, '/db')).toEqual({ connection: 'hosted', where: 'online.example.test' });
+    expect(startScreen.connectionInfo({ mode: 'remote', url: 'http://reqspace:3005' }, online, '/db')).toEqual({ connection: 'self', where: 'reqspace:3005' });
+    expect(startScreen.connectionInfo({}, online, '/db')).toEqual({ connection: 'hosted', where: 'online.example.test' });
+    expect(startScreen.connectionOf(null, online)).toBeUndefined();
+  });
   it('names the unreachable server', () => {
     expect(startScreen.unreachableQuery(online, online + '/', '/db')).toEqual({ dir: '/db', down: '1', url: online, host: 'online.example.test' });
     expect(startScreen.unreachableQuery('http://reqspace:3005', online, '/db')).toMatchObject({ host: 'reqspace:3005', other: '1' });

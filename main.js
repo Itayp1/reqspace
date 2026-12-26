@@ -4,7 +4,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const { fileURLToPath } = require('url');
-const { unreachableQuery } = require('./electron/startScreen');
+const { unreachableQuery, connectionOf, connectionInfo } = require('./electron/startScreen');
 
 let mainWindow;
 // Port of the embedded server: the one it used last time when free, else 3005, 3006, ... (see freePort).
@@ -515,11 +515,7 @@ async function changeDbFolder() {
 
 // The three connections of the start screen. The hosted one is the config whose address is HOSTED_URL.
 const CONNECTIONS = { hosted: 'Sign in / Register', offline: 'Continue offline', self: 'Self-hosted' };
-function currentConnection(cfg) {
-  if (!cfg || !cfg.mode) return undefined;
-  if (cfg.mode === 'local') return 'offline';
-  try { return new URL(cfg.url).origin === new URL(HOSTED_URL).origin ? 'hosted' : 'self'; } catch { return 'self'; }
-}
+const currentConnection = (cfg) => connectionOf(cfg, HOSTED_URL);
 
 // Switching does not move any data: each connection has its own. Tell the user before it happens.
 function confirmSwitch(to, cfg) {
@@ -688,7 +684,10 @@ async function withClientCertificates(payload) {
   return { ...payload, clientCertificates: await loadCertificates(`${origin} ${token[0] ? token[0].value : ''}`) };
 }
 // Settings > About and What's new: the desktop app's own version, and whether it shows a remote server's client.
-ipcMain.handle('reqspace:desktop-info', () => ({ version: app.getVersion(), remote: (readConfig() || {}).mode === 'remote' }));
+ipcMain.handle('reqspace:desktop-info', () => {
+  const cfg = readConfig() || {};
+  return { version: app.getVersion(), remote: cfg.mode === 'remote', ...connectionInfo(cfg, HOSTED_URL, resolveDbDir(cfg)) };
+});
 ipcMain.on('reqspace:certificates-changed', () => loadCertificates.forget());
 // 'System proxy': ask the operating system (through Chromium) which proxy this URL uses, e.g. "PROXY host:8080; DIRECT".
 async function withSystemProxy(payload) {

@@ -3,7 +3,7 @@ import { spawn } from 'child_process';
 import { createServer } from 'http';
 import { createServer as createHttpsServer } from 'https';
 import type { AddressInfo } from 'net';
-import { apiAsAdmin } from '../helpers';
+import { apiAsAdmin, registerUser } from '../helpers';
 import { startMockIdp, enableCustomProvider, disableCustomProvider } from '../mock-idp';
 import fs from 'fs';
 import { launchDesktopApp, makeUserDataDir, electronEnv, MAIN_JS, CLIENT_ORIGIN } from '../electron-target';
@@ -479,6 +479,22 @@ test.describe('Electron desktop app', () => {
       await page.getByTestId('hosted-retry').click();
       await expect(page.getByTestId('hosted-error')).toContainText(`Still can't reach ${host}.`);
       expect(readConfig()).toEqual({ mode: 'remote', url: down });
+    } finally { await app.close(); }
+  });
+
+  test('[UX-C2] Settings > About names the connection, and Change… asks before restarting', async () => {
+    const app = await launchDesktopApp(userData);
+    try {
+      const page = await app.firstWindow();
+      await page.waitForLoadState('domcontentloaded');
+      await registerUser(page, 'conn');
+      await page.getByTestId('settings-btn').click();
+      await expect(page.getByTestId('connection-row')).toContainText('Self-hosted server');
+      await page.getByTestId('connection-change').click();
+      await expect(page.getByTestId('connection-dialog')).toContainText('reqSpace restarts and shows the start screen, where you choose again.');
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('connection-dialog')).toHaveCount(0);
+      await expect(page.getByTestId('connection-row')).toBeVisible();
     } finally { await app.close(); }
   });
 

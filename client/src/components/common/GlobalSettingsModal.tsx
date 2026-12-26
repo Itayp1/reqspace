@@ -1,4 +1,5 @@
 import { LockPanel } from './GuestLock';
+import { ConnectionRow } from './ConnectionRow';
 import { LocalDataPanel } from './LocalDataPanel';
 import { useLocalMove } from '../../utils/localMove';
 import { useIsGuest } from '../../utils/guestMode';
@@ -590,6 +591,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
                 <span data-testid="desktop-version" className="font-mono text-text-muted">{desktopVer}</span>
               </div>
             )}
+            <ConnectionRow />
             <button type="button" data-testid="settings-whats-new" disabled={tokenShown} onClick={() => { onClose(); openWhatsNew(); }}
               className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded border border-border bg-surface text-text hover:bg-hover pointer-coarse:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50">
               <Sparkles className="w-4 h-4" aria-hidden="true" /> What's new

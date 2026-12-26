@@ -275,7 +275,7 @@ export default function LoginPage() {
                   <code data-testid="offline-folder" title={folder} className="flex-1 min-w-0 truncate font-mono text-xs bg-background border border-border rounded px-2 py-1" dir="rtl" style={{ textAlign: 'left' }}>{folder}</code>
                   <button type="button" data-testid="offline-change-folder" onClick={pickFolder} className="text-xs px-2 py-1 rounded border border-border hover:bg-hover whitespace-nowrap">Change folder…</button>
                 </div>
-                <span className="text-text-muted">You can switch to an account later from the File menu.</span>
+                <span className="text-text-muted">You can switch to an account later in Settings, under About.</span>
                 <div className="flex justify-end gap-2 mt-3">
                   <button type="button" data-testid="offline-cancel" onClick={() => { setOfflineOpen(false); setTimeout(() => offlineBtnRef.current?.focus()); }} className="px-3 py-1.5 rounded border border-border hover:bg-hover">Cancel</button>
                   <button type="button" data-testid="offline-start" autoFocus onClick={() => setup.choose({ mode: 'local', dbDir: folder || undefined, offline: true })} className="px-3 py-1.5 rounded bg-primary-strong text-white hover:bg-primary-strong-hover">Start offline</button>
