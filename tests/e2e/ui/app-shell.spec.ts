@@ -1284,3 +1284,19 @@ test('[FILE-VARS] the top bar says which environment requests are sent with, and
   await page.getByTestId('env-select-list').getByTestId('env-select-option-none').click();
   await expect(page.getByTestId('env-using-dot')).not.toHaveClass(/bg-success/);
 });
+
+test('[UX-D8] the sidebar is resized with the arrows, and a confirm dialog fits a short window', async ({ page }) => {
+  await registerUser(page, 'shell_d8');
+  const handle = page.getByTestId('sidebar-resize');
+  const before = Number(await handle.getAttribute('aria-valuenow'));
+  await handle.press('ArrowRight');
+  await expect(handle).toHaveAttribute('aria-valuenow', String(before + 20));
+  await handle.press('ArrowLeft');
+  await expect(handle).toHaveAttribute('aria-valuenow', String(before));
+  await page.setViewportSize({ width: 1100, height: 260 });
+  await page.getByTestId('tab-history').click();
+  await page.locator('#saveHistoryToggle').click(); // asks before deleting the history
+  const box = (await page.getByRole('alertdialog').boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(260);
+});
