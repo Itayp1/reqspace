@@ -3,6 +3,7 @@ import { Listbox, ROLE_OPTIONS, VIEWER_SECRETS_NOTE } from '../ui/Listbox';
 import { Button } from '../ui/Button';
 import api from '../../api/axios';
 import { apiErrorMessage } from '../../utils/apiError';
+import { roleLabel } from '../../utils/collectionAccess';
 import { useToastStore } from '../../store/toastStore';
 
 interface Link { id: string; role: string; singleUse: boolean; expiresAt: string; useCount: number }
@@ -77,7 +78,7 @@ export function InviteLinksTab({ workspaceId, confirm }: {
 
   const revoke = (l: Link) => confirm({
     title: 'Revoke Invite Link',
-    message: 'Anyone who has this link will no longer be able to join. People who already joined stay members.',
+    message: `Revoke the ${roleLabel(l.role)} invite link that expires ${new Intl.RelativeTimeFormat(undefined, { numeric: 'always' }).format(Math.max(1, Math.round((new Date(l.expiresAt).getTime() - Date.now()) / 60000)), 'minute')}? People who have not joined yet can no longer use it.`,
     confirmLabel: 'Revoke',
     onConfirm: async () => {
       try {
