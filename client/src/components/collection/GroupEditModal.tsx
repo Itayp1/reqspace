@@ -1,7 +1,7 @@
 import { useEscape } from '../../hooks/useEscape';
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Plus } from 'lucide-react';
-import { useScrollFade } from '../common/useScrollFade';
+import { Tabs } from '../ui/Tabs';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { useCollectionStore, type Folder } from '../../store/collectionStore';
 import api from '../../api/axios';
@@ -43,7 +43,6 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
     ? collections.find(c => c._id === id)
     : allFolders.find(f => f._id === id);
 
-  const tabsFade = useScrollFade();
   const [activeTab, setActiveTab] = useState<'description' | 'variables' | 'environments' | 'auth' | 'prerequest' | 'test' | 'wsdl'>(initialTab === 'environments' && type !== 'collection' ? 'description' : initialTab ?? 'description');
   const environments = useEnvironmentStore((s) => s.environments);
   const wsdls = useCollectionSchemas((s) => (type === 'collection' ? s.byCollection[id] : undefined));
@@ -219,16 +218,18 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
     }
   };
   handleSaveRef.current = handleSave;
+  const namedVariables = variables.filter((v) => v.key?.trim()).length;
+  const attached = type === 'collection' ? attachedEnvironments(item as any, environments).length : 0;
 
   return (
     <>
     <ModalOverlay outsideAlways onClick={requestClose}>
       <div role="dialog" aria-modal="true" aria-label={`Edit ${type} ${name}`} className="bg-background text-text border border-border rounded-lg shadow-2xl w-full max-w-3xl flex flex-col h-[70vh] overflow-hidden" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border">
-          <div>
+          <div className="min-w-0 flex-1">
             <h2 className="text-base font-semibold truncate" title={name}>Edit {type === 'collection' ? 'Collection' : 'Folder'} — {name}</h2>
           </div>
-          <button aria-label="Close" onClick={requestClose} className="p-1 pointer-coarse:p-2.5 rounded text-text-muted hover:text-text hover:bg-surface outline-none focus-visible:ring-2 focus-visible:ring-focus"><X size={16} aria-hidden="true" /></button>
+          <button aria-label="Close" onClick={requestClose} className="shrink-0 p-1 pointer-coarse:p-2.5 rounded text-text-muted hover:text-text hover:bg-surface outline-none focus-visible:ring-2 focus-visible:ring-focus"><X size={16} aria-hidden="true" /></button>
         </div>
 
         {notice && (
@@ -245,66 +246,22 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
           </div>
         )}
 
-        <div {...tabsFade} className="flex border-b border-border px-4 pt-2 overflow-x-auto scrollbar-hide">
-          <button
-            data-testid="group-tab-Description"
-            className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-focus ${activeTab === 'description' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
-            onClick={() => setActiveTab('description')}
-          >
-            Description
-          </button>
-          {type === 'collection' && (
-            <button
-              data-testid="group-edit-variables-tab"
-              className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-focus ${activeTab === 'variables' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
-              onClick={() => setActiveTab('variables')}
-            >
-              Variables{variables.filter((v) => v.key?.trim()).length > 0 && <span data-testid="group-variables-count" className="ml-1.5 text-text-muted">{variables.filter((v) => v.key?.trim()).length}</span>}
-            </button>
-          )}
-          {type === 'collection' && (() => {
-            const n = attachedEnvironments(item as any, environments).length;
-            return (
-              <button
-                data-testid="group-edit-tab-Environments"
-                className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-focus ${activeTab === 'environments' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
-                onClick={() => setActiveTab('environments')}
-              >
-                Environments{n > 0 && <span className="ml-1.5 text-text-muted">{n}</span>}
-              </button>
-            );
-          })()}
-          <button
-            data-testid="group-edit-auth-tab"
-            className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-focus ${activeTab === 'auth' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
-            onClick={() => setActiveTab('auth')}
-          >
-            Authorization
-          </button>
-          <button
-            data-testid="group-edit-prerequest-tab"
-            className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-focus ${activeTab === 'prerequest' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
-            onClick={() => setActiveTab('prerequest')}
-          >
-            Pre-request Script
-          </button>
-          <button
-            data-testid="group-edit-test-tab"
-            className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-focus ${activeTab === 'test' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
-            onClick={() => setActiveTab('test')}
-          >
-            Tests
-          </button>
-          {(wsdls?.length ?? 0) > 0 && (
-            <button
-              data-testid="group-edit-wsdl-tab"
-              className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-focus ${activeTab === 'wsdl' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
-              onClick={() => setActiveTab('wsdl')}
-            >
-              WSDL
-            </button>
-          )}
-        </div>
+        <Tabs
+          ariaLabel={`${type === 'collection' ? 'Collection' : 'Folder'} settings`}
+          className="px-4 pt-2 shrink-0"
+          value={activeTab}
+          onChange={(t) => setActiveTab(t as typeof activeTab)}
+          items={[
+            { id: 'description', label: 'Description', testId: 'group-tab-Description' },
+            { id: 'variables', label: 'Variables', testId: 'group-edit-variables-tab', hidden: type !== 'collection',
+              badge: namedVariables > 0 ? <span data-testid="group-variables-count">{namedVariables}</span> : undefined },
+            { id: 'environments', label: 'Environments', testId: 'group-edit-tab-Environments', hidden: type !== 'collection', badge: attached || undefined },
+            { id: 'auth', label: 'Authorization', testId: 'group-edit-auth-tab' },
+            { id: 'prerequest', label: 'Pre-request Script', testId: 'group-edit-prerequest-tab' },
+            { id: 'test', label: 'Tests', testId: 'group-edit-test-tab' },
+            { id: 'wsdl', label: 'WSDL', testId: 'group-edit-wsdl-tab', hidden: (wsdls?.length ?? 0) === 0 },
+          ]}
+        />
 
         <div className="flex-1 overflow-y-auto p-4 flex flex-col min-h-0 bg-surface">
           {activeTab === 'description' && (
@@ -334,22 +291,24 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
                   {variables.map((v, i) => (
                     <tr key={i} className="hover:bg-surface">
                       <td className="p-2 text-center">
-                        <input type="checkbox" checked={v.enabled} onChange={e => handleUpdateVar(i, 'enabled', e.target.checked)} className="cursor-pointer accent-primary" />
+                        <input type="checkbox" aria-label={`Enabled, row ${i + 1}`} checked={v.enabled} onChange={e => handleUpdateVar(i, 'enabled', e.target.checked)} className="cursor-pointer accent-primary" />
                       </td>
                       <td className="p-1">
-                        <input type="text" data-testid={`group-var-key-${i}`} value={v.key} onChange={e => handleUpdateVar(i, 'key', e.target.value)} className="w-full p-2 bg-transparent outline-none focus-visible:bg-surface placeholder:text-text-muted" placeholder="New key" />
+                        <input type="text" data-testid={`group-var-key-${i}`} aria-label={`Variable, row ${i + 1}`} value={v.key} onChange={e => handleUpdateVar(i, 'key', e.target.value)} className="w-full p-2 bg-transparent outline-none focus-visible:bg-surface focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus placeholder:text-text-muted" placeholder="New key" />
                       </td>
                       <td className="p-1">
-                        <input type="text" data-testid={`group-var-val-${i}`} value={v.value} onChange={e => handleUpdateVar(i, 'value', e.target.value)} className="w-full p-2 bg-transparent outline-none focus-visible:bg-surface placeholder:text-text-muted" placeholder="Value" />
+                        <input type="text" data-testid={`group-var-val-${i}`} aria-label={`Value, row ${i + 1}`} value={v.value} onChange={e => handleUpdateVar(i, 'value', e.target.value)} className="w-full p-2 bg-transparent outline-none focus-visible:bg-surface focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus placeholder:text-text-muted" placeholder="Value" />
                       </td>
                       <td className="p-2 text-center">
                         <button aria-label="Remove variable" onClick={() => handleRemoveVar(i)} className="text-text-muted hover:text-danger outline-none focus-visible:ring-2 focus-visible:ring-focus rounded"><X size={14} aria-hidden="true" /></button>
                       </td>
                     </tr>
                   ))}
-                  <tr className="hover:bg-surface cursor-pointer" onClick={handleAddVar} data-testid="group-add-var-btn">
+                  <tr className="hover:bg-surface">
                     <td className="p-2"></td>
-                    <td className="p-2 text-text-muted font-sans text-sm" colSpan={3}><span className="inline-flex items-center gap-1"><Plus className="w-4 h-4" aria-hidden="true" />Add variable</span></td>
+                    <td className="p-0 font-sans text-sm" colSpan={3}>
+                      <button type="button" data-testid="group-add-var-btn" onClick={handleAddVar} className="w-full p-2 inline-flex items-center gap-1 text-left text-text-muted hover:text-text cursor-pointer rounded outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"><Plus className="w-4 h-4" aria-hidden="true" />Add variable</button>
+                    </td>
                   </tr>
                 </tbody>
               </table>
@@ -403,6 +362,11 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
           // UX P3: what this tab changes (URL, refresh) applies at once: nothing to save here.
           <div className="px-5 py-3 border-t border-border flex items-center justify-end gap-2 shrink-0">
             <span className="mr-auto text-xs text-text-muted">Changes on this tab apply at once.</span>
+            {/* Edits made on the other tabs are still waiting. */}
+            {dirty && <>
+              <span data-testid="group-unsaved" className="text-xs text-text-muted">Unsaved changes</span>
+              <button data-testid="group-edit-save-btn" onClick={handleSave} disabled={loading} className="px-4 py-2 text-sm bg-primary-strong hover:bg-primary-strong-hover text-white rounded font-medium disabled:opacity-50 outline-none focus-visible:ring-2 focus-visible:ring-focus">{loading ? 'Saving…' : 'Save'}</button>
+            </>}
             <button data-testid="group-edit-close-btn" onClick={requestClose} className="px-4 py-2 text-sm text-text border border-border hover:bg-surface rounded transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus">Done</button>
           </div>
         ) : (

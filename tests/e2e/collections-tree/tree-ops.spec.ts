@@ -537,6 +537,11 @@ test('the gear next to a collection opens its settings without right-click', asy
   await page.getByTestId('settings-Col').click();
   await expect(page.getByRole('dialog', { name: 'Edit collection Col' })).toBeVisible();
   await expect(page.getByTestId('group-edit-variables-tab')).toBeVisible();
+  // UX-J3: a real tab strip, and "Add variable" is a button.
+  await page.getByTestId('group-edit-variables-tab').click();
+  await expect(page.getByRole('tab', { name: /Variables/ })).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('button', { name: 'Add variable' }).press('Enter');
+  await expect(page.getByRole('textbox', { name: 'Variable, row 1' })).toBeVisible();
 });
 
 test('"Validate against WSDL" is in the menu of a WSDL-imported request only, and runs the check on the Body tab', async ({ page }) => {
