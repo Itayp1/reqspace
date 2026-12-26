@@ -25,6 +25,7 @@ vi.mock('../../store/toastStore', () => ({
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
+import { useExtensionStore } from '../../store/extensionStore';
 import { snippetsFor, snippetText } from '../request/ScriptEditor';
 import { AuthEditor } from '../request/AuthEditor';
 import { GroupEditModal } from './GroupEditModal';
@@ -914,5 +915,17 @@ describe('script snippets', () => {
     expect(snippetsFor('test').length).toBeGreaterThan(5);
     expect(snippetText('', 'x()', '')).toBe('x()');
     expect(snippetText('a();', 'x()', 'b();')).toBe('\nx()\n');
+  });
+});
+
+// UX-N7: the extension dialog opens once per session, not on every blocked Send.
+describe('extension dialog', () => {
+  it('opens for the first blocked request only', () => {
+    sessionStorage.clear();
+    useExtensionStore.getState().offerDownload();
+    expect(useExtensionStore.getState().showDownloadModal).toBe(true);
+    useExtensionStore.getState().setShowDownloadModal(false);
+    useExtensionStore.getState().offerDownload();
+    expect(useExtensionStore.getState().showDownloadModal).toBe(false);
   });
 });

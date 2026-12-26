@@ -585,7 +585,6 @@ test.describe('Extension install prompt', () => {
       await page.waitForTimeout(2500); // past the 1500ms extension probe
       await expect(prompt).toHaveCount(0);
     });
-    srv.close();
     await expect(prompt).toBeVisible({ timeout: 10000 });
     await expect(prompt).toContainText('Extension not active');
 
@@ -593,6 +592,12 @@ test.describe('Extension install prompt', () => {
     await prompt.getByRole('button', { name: 'How to install' }).click();
     await expect(page.getByRole('link', { name: 'Add from Chrome Web Store' })).toBeVisible();
     await page.keyboard.press('Escape');
+
+    // UX-N7: a second blocked Send shows the error in the response, not the dialog again.
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toContainText('Could not send');
+    await expect(page.getByRole('dialog', { name: /Install reqSpace Extension/ })).toHaveCount(0);
+    srv.close();
 
     await prompt.getByLabel('Dismiss').click();
     await expect(prompt).toBeHidden();

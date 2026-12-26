@@ -494,7 +494,7 @@ export function UrlBar() {
       // Without the extension a CORS block can only be fixed by installing it (or allowing this site): show how.
       if (corsBlocked && !(window as any).electron && !isExtensionInstalled()) {
         useExtensionStore.getState().setCorsFailed(true);
-        useExtensionStore.getState().setShowDownloadModal(true);
+        useExtensionStore.getState().offerDownload();
       }
       const errorBody = err.response?.data
         ? JSON.stringify(err.response.data, null, 2)
