@@ -53,7 +53,7 @@ export function LocalDataPanel() {
             <div>
               <b className="text-sm">Protection</b>
               <span className={desc}>{why}</span>
-              {!info.persisted && !isPrivate && <button type="button" data-testid="storage-protect-retry" onClick={protect} className="text-xs text-primary hover:underline mt-1">Ask the browser to protect it</button>}
+              {!info.persisted && !isPrivate && <button type="button" data-testid="storage-protect-retry" onClick={protect} className="text-xs text-primary-strong dark:text-primary hover:underline mt-1">Ask the browser to protect it</button>}
             </div>
             <span data-testid="storage-status" className={`inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap rounded-full px-2 py-0.5 ${pill.ok ? 'bg-success-subtle text-success' : 'bg-warning-subtle text-warning'}`}>
               {pill.ok ? <CircleCheck className="w-3.5 h-3.5" aria-hidden="true" /> : <TriangleAlert className="w-3.5 h-3.5" aria-hidden="true" />} {pill.text}

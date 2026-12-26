@@ -122,7 +122,7 @@ export default function AppScreen() {
               onClick={() => setMobileView(v)}
               className={`flex-1 text-sm font-medium capitalize border-b-2 ${mobileView === v ? 'border-primary text-text' : 'border-transparent text-text-muted'}`}
             >
-              <span className="inline-flex items-center gap-1.5">{v}{v === 'response' && sendingNow && <Loader2 data-testid="mobile-view-response-sending" className="w-3 h-3 animate-spin text-primary" aria-label="Sending" role="img" />}</span>
+              <span className="inline-flex items-center gap-1.5">{v}{v === 'response' && sendingNow && <Loader2 data-testid="mobile-view-response-sending" className="w-3 h-3 animate-spin text-primary-strong dark:text-primary" aria-label="Sending" role="img" />}</span>
             </button>
           ))}
         </div>

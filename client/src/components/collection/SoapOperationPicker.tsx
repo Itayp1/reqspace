@@ -248,7 +248,7 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
                   <span id={gid} className="font-semibold">{g.svc} / {g.port.name}</span>
                   <span data-testid="soap-op-version" className={`px-1.5 rounded ${g.port.soapVersion === '1.2' ? 'bg-info-subtle text-info' : 'bg-hover text-text-muted'}`}>SOAP {g.port.soapVersion}</span>
                   <span className="font-mono text-text-muted truncate min-w-0 flex-1" title={g.port.address}>{g.port.address}</span>
-                  <button type="button" className="text-primary hover:underline shrink-0" aria-label={`${allSel ? 'Clear' : 'Select all'} operations of ${g.port.name}`}
+                  <button type="button" className="text-primary-strong dark:text-primary hover:underline shrink-0" aria-label={`${allSel ? 'Clear' : 'Select all'} operations of ${g.port.name}`}
                     onClick={() => { setSel((s) => (allSel ? s.filter((k) => !keys.includes(k)) : [...new Set([...s, ...keys])])); setName(''); }}>
                     {allSel ? 'Clear' : `Select all ${g.ops.length}`}
                   </button>

@@ -567,7 +567,7 @@ describe('closing a dialog', () => {
   });
 });
 
-// UX-A5/A6: the colour tokens keep their contrast in both themes, and the sources use them.
+// UX-A5/A6/A7: the colour tokens keep their contrast in both themes, and the sources use them.
 describe('colour tokens', () => {
   const src = join(__dirname, '../..');
   const css = readFileSync(join(src, 'index.css'), 'utf8');
@@ -583,10 +583,11 @@ describe('colour tokens', () => {
   }, 0);
   const contrast = (a: string, b: string) => { const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
 
-  it('focus ring >= 3:1 on every ground', () => {
+  it('focus ring >= 3:1 and text >= 4.5:1 on every ground', () => {
     for (const t of [light, dark]) {
       for (const ground of ['background', 'surface', 'surface-raised']) {
         expect(contrast(hex(t, t.focus), hex(t, t[ground])), `ring on ${ground}`).toBeGreaterThanOrEqual(3);
+        expect(contrast(hex(t, t === light ? t['primary-strong'] : t.primary), hex(t, t[ground])), `orange text on ${ground}`).toBeGreaterThanOrEqual(4.5);
       }
       expect(contrast('#ffffff', t['danger-strong']), 'white on the danger button').toBeGreaterThanOrEqual(4.5);
     }
@@ -594,7 +595,7 @@ describe('colour tokens', () => {
   });
 
   it('no component goes around them', () => {
-    const bad = /(ring|outline)-primary|focus(-visible|-within)?:border-primary|bg-danger(?![-/\w])[^'\"`]*text-white|text-white[^'\"`]*bg-danger(?![-/\w])|bg-danger hover:/;
+    const bad = /(ring|outline)-primary|focus(-visible|-within)?:border-primary|bg-danger(?![-/\w])[^'\"`]*text-white|text-white[^'\"`]*bg-danger(?![-/\w])|bg-danger hover:|(?<![-:\w])text-primary(?![-\w])/;
     const found = (readdirSync(src, { recursive: true }) as string[])
       .filter((f) => /\.tsx?$/.test(f) && !/\.test\./.test(f))
       .flatMap((f) => readFileSync(join(src, f), 'utf8').split('\n').map((l, i) => [`${f}:${i + 1}`, l]))

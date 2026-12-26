@@ -23,7 +23,7 @@ const getMethodColor = (method?: string) => {
 export const tabKindLabel = (t: ActiveRequest) =>
   t.tabType === 'environment' ? 'ENV' : t.tabType === 'snapshot' ? 'SAVED' : t.tabType === 'connection' ? (t.method || 'WS') : (t.method || 'GET');
 export const tabKindColor = (t: ActiveRequest) =>
-  t.tabType === 'environment' ? 'text-primary' : t.tabType === 'request' || !t.tabType ? getMethodColor(t.method) : 'text-text-muted';
+  t.tabType === 'environment' ? 'text-primary-strong dark:text-primary' : t.tabType === 'request' || !t.tabType ? getMethodColor(t.method) : 'text-text-muted';
 
 const EDGE = 48; // px: auto-scroll zone at each end of the strip while dragging
 
@@ -410,13 +410,13 @@ export const RequestTabBar: React.FC = () => {
                   className="flex items-center gap-2 min-w-0 flex-1 outline-none"
                 >
                   {tab.tabType === 'environment' ? (
-                    <Settings className="w-3 h-3 text-primary shrink-0" aria-hidden="true" />
+                    <Settings className="w-3 h-3 text-primary-strong dark:text-primary shrink-0" aria-hidden="true" />
                   ) : (
                     <span className={`text-2xs font-bold ${tabKindColor(tab)} shrink-0`}>
                       {tabKindLabel(tab)}
                     </span>
                   )}
-                  {sendingTabs[tab.tabId!] && <Loader2 data-testid="tab-sending-indicator" role="img" aria-label="Sending" className="w-3 h-3 animate-spin text-primary shrink-0" />}
+                  {sendingTabs[tab.tabId!] && <Loader2 data-testid="tab-sending-indicator" role="img" aria-label="Sending" className="w-3 h-3 animate-spin text-primary-strong dark:text-primary shrink-0" />}
                   <span dir="auto" className="truncate flex-1 text-left font-sans">{tab.name}</span>
                   {tab.isConflicted && (
                     <AlertTriangle data-testid="conflict-indicator" aria-label="Conflicted with server version" className="w-3 h-3 text-warning shrink-0"><title>Conflicted with server version</title></AlertTriangle>
