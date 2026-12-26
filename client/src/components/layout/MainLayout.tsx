@@ -65,7 +65,7 @@ export default function MainLayout() {
       {/* Overlay */}
       {isSidebarOpen && (
         <div 
-          className="min-[1000px]:hidden fixed inset-0 bg-black/50 z-30" 
+          className="min-[1000px]:hidden fixed inset-0 bg-(--color-overlay) z-30" 
           onClick={() => setIsSidebarOpen(false)}
           aria-hidden="true"
         />

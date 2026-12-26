@@ -56,7 +56,7 @@ export default function SecretsSetup() {
             {line && (
               <div data-testid={`generated-${name}`} className="mt-2">
                 <div>Add this to the server&apos;s environment variables, then restart the server:</div>
-                <code className="mt-1 block break-all rounded bg-white p-2 font-mono text-xs select-all">{line}</code>
+                <code className="mt-1 block break-all rounded bg-background p-2 font-mono text-xs select-all">{line}</code>
                 <CopyButton text={line} className="mt-1 rounded border border-warning px-2 py-0.5 text-xs hover:bg-warning-subtle" />
               </div>
             )}

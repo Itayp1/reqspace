@@ -710,7 +710,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                           data-testid="oversized-discard"
                           disabled={oversized.state === 'saving'}
                           onClick={() => { oversized.discard(); refresh(); }}
-                          className="px-4 py-2 border border-border hover:bg-surface-hover rounded text-sm font-medium transition-colors disabled:opacity-50"
+                          className="px-4 py-2 border border-border hover:bg-hover rounded text-sm font-medium transition-colors disabled:opacity-50"
                         >
                           Discard
                         </button>

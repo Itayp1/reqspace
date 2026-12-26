@@ -567,7 +567,7 @@ describe('closing a dialog', () => {
   });
 });
 
-// UX-A5/A6/A7: the colour tokens keep their contrast in both themes, and the sources use them.
+// UX-A5/A6/A7/A16: the colour tokens keep their contrast in both themes, and the sources use them.
 describe('colour tokens', () => {
   const src = join(__dirname, '../..');
   const css = readFileSync(join(src, 'index.css'), 'utf8');
@@ -575,7 +575,7 @@ describe('colour tokens', () => {
     const from = css.indexOf(selector);
     return Object.fromEntries([...css.slice(from, css.indexOf('\n}', from)).matchAll(/--color-([a-z-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2]]));
   };
-  const light = tokens('@theme static {'), dark = { ...light, ...tokens('\nhtml.dark {') };
+  const light = tokens('@theme static {'), dark = { ...light, ...tokens('\nhtml.dark,') };
   const hex = (t: Record<string, string>, v: string): string => (v.startsWith('var(') ? hex(t, t[v.slice(12, -1)]) : v);
   const luminance = (c: string) => [1, 3, 5].reduce((sum, i, n) => {
     const x = parseInt(c.slice(i, i + 2), 16) / 255;
@@ -595,12 +595,13 @@ describe('colour tokens', () => {
   });
 
   it('no component goes around them', () => {
-    const bad = /(ring|outline)-primary|focus(-visible|-within)?:border-primary|bg-danger(?![-/\w])[^'\"`]*text-white|text-white[^'\"`]*bg-danger(?![-/\w])|bg-danger hover:|(?<![-:\w])text-primary(?![-\w])/;
+    const bad = /(ring|outline)-primary|focus(-visible|-within)?:border-primary|bg-danger(?![-/\w])[^'"`]*text-white|text-white[^'"`]*bg-danger(?![-/\w])|bg-danger hover:|hover:bg-surface-hover|bg-black\/50|(?<![-:\w])text-primary(?![-\w])/;
     const found = (readdirSync(src, { recursive: true }) as string[])
       .filter((f) => /\.tsx?$/.test(f) && !/\.test\./.test(f))
       .flatMap((f) => readFileSync(join(src, f), 'utf8').split('\n').map((l, i) => [`${f}:${i + 1}`, l]))
       .filter(([, l]) => bad.test(l)).map(([at]) => at);
     expect(found).toEqual([]);
+    expect(readFileSync(join(src, 'components/common/monacoEditorImpl.ts'), 'utf8')).not.toMatch(/'#(121417|1e2227|2d333b)'/);
   });
 });
 

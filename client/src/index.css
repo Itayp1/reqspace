@@ -64,7 +64,8 @@
   --duration-base: 180ms;
 }
 
-html.dark {
+html.dark,
+.dark-tokens { /* .dark-tokens: the Monaco theme reads these while the app is light */
   --color-focus: var(--color-primary);
   --color-background: #121417;
   --color-surface: #1e2227;

@@ -58,7 +58,7 @@ import { canEditCollection, useCanEditCollection, saveDeniedText } from '../../u
 
 function ViewerForkModal({ onClose, onCopy, text }: { onClose: () => void, onCopy: () => void, text: string }) {
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+    <div className="fixed inset-0 bg-(--color-overlay) flex items-center justify-center z-50">
       <div data-testid="viewer-fork-modal" className="bg-background text-text rounded-lg shadow-xl w-[400px] max-w-[95vw] border border-border flex flex-col overflow-hidden">
         <div className="p-4 border-b border-border bg-surface">
           <h2 className="text-lg font-bold text-text">Permission Denied</h2>
