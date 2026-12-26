@@ -25,6 +25,9 @@ import { activityText } from '../../utils/auditActions';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** "Noa is now an Editor": the role with its article. */
+const nowRole = (name: string, role: string) => `${name} is now ${role === 'editor' || role === 'owner' ? 'an' : 'a'} ${role === 'limited' ? 'Limited member' : roleLabel(role)}`;
+
 /** Under a member's email (owners only get these from the server): what collection access leaves them. */
 const memberSeesLine = (m: { role?: string; seesOnly?: string[] }) =>
   m.role === 'limited' && m.seesOnly
@@ -60,11 +63,14 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
   const [showDuplicate, setShowDuplicate] = useState(false);
   // Collection access: "Make <name> a limited member?" before a member loses the collections open to everyone.
   const [limitedAsk, setLimitedAsk] = useState<any | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reload, setReload] = useState(0);
   const [confirmConfig, setConfirmConfig] = useState<{isOpen: boolean; title: string; message: string; confirmLabel?: string; requireText?: string; onConfirm: () => void}>({isOpen: false, title: '', message: '', onConfirm: () => {}});
 
   useEffect(() => {
     if (activeWorkspace) {
       setLoading(true);
+      setLoadFailed(false);
       Promise.all([
         api.get(`/workspaces/${activeWorkspace._id}`),
         // R4-LIMITED-TOAST: a limited member has no Activity tab (the server refuses it to them).
@@ -76,17 +82,47 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
         setMembers(res.data.members || []);
         setInvites(res.data.invites || []);
         setActivityLogs(actRes.data || []);
-      }).catch(err => toastError('Could not load the workspace', err))
+      }).catch(err => { setLoadFailed(true); toastError('Could not load the workspace', err); })
         .finally(() => setLoading(false));
     }
-  }, [activeWorkspace]);
+  }, [activeWorkspace, reload]);
 
   const changeRole = async (m: any, role: string) => {
     await api.put(`/workspaces/${activeWorkspace?._id}/members/${m.userId?._id}`, { role });
     await refreshMembers();
-    if (m.role === 'limited' && (role === 'viewer' || role === 'editor')) {
-      useToastStore.getState().addToast('success', 'They see every collection open to everyone.', undefined, `${m.userId?.name || 'They'} is now a ${role}`);
+    const who = nowRole(m.userId?.name || 'This member', role);
+    if (m.role === 'limited' && role !== 'limited') useToastStore.getState().addToast('success', 'They see every collection open to everyone.', undefined, who);
+    else useToastStore.getState().addToast('success', who);
+  };
+
+  const applyRole = async (m: any, role: string) => {
+    try {
+      await changeRole(m, role);
+    } catch (err: any) {
+      const message = err?.response?.data?.message || 'Failed to update role';
+      setError(message);
+      useToastStore.getState().addToast('error', message);
     }
+  };
+
+  /** Giving someone the workspace, or giving up your own role, is asked first. */
+  const pickRole = (m: any, role: string) => {
+    if (role === 'limited' && m.role !== 'limited') { setLimitedAsk(m); return; }
+    const mine = m.userId?._id === user?.id;
+    if (role === m.role || !(role === 'owner' || mine)) return void applyRole(m, role);
+    const ws = activeWorkspace?.name || 'this workspace';
+    setConfirmConfig({
+      isOpen: true,
+      title: mine ? 'Change your own role' : 'Make owner',
+      message: mine
+        ? `Change your own role in ${ws} to ${roleLabel(role)}? You can no longer manage members. Another owner can change it back.`
+        : `Make ${m.userId?.name || 'this member'} an owner of ${ws}? Owners can remove members and delete the workspace.`,
+      confirmLabel: mine ? 'Change my role' : 'Make owner',
+      onConfirm: () => {
+        setConfirmConfig(prev => ({ ...prev, isOpen: false }));
+        void applyRole(m, role);
+      }
+    });
   };
 
   // R5-PENDING-INVITE: the redeem of a signed-in invitee's invite can answer a live refresh before the refresh that
@@ -276,6 +312,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
 
           {activeTab === 'general' && (
             <div className="space-y-4">
+              {!isOwner && <p data-testid="ws-owners-only" role="note" className="text-xs text-text-muted">Only owners can change these settings.</p>}
               <div>
                 <label htmlFor="ws-name" className="block text-sm font-medium mb-1">Workspace name</label>
                 <input 
@@ -306,9 +343,11 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                   checked={isPublic} 
                   onChange={e => { edited.current.isPublic = true; setIsPublic(e.target.checked); }} 
                   disabled={!isOwner}
+                  aria-describedby="isPublic-help"
                 />
                 <label htmlFor="isPublic" className="text-sm font-medium">Public workspace (visible to all users)</label>
               </div>
+              <p id="isPublic-help" className="text-xs text-text-muted -mt-2">Everyone with an account on this server can open it as a viewer. {VIEWER_SECRETS_NOTE}</p>
               {isOwner && (
                 <div className="flex flex-wrap gap-2 pt-2 border-t border-border text-sm">
                   <button 
@@ -347,7 +386,14 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
             </div>
           )}
 
-          {activeTab === 'members' && (
+          {activeTab === 'members' && loadFailed && (
+            <div className="py-8 text-center text-sm">
+              <p role="alert" className="mb-3">Could not load members.</p>
+              <Button variant="secondary" data-testid="members-retry" onClick={() => setReload(n => n + 1)}>Try again</Button>
+            </div>
+          )}
+
+          {activeTab === 'members' && !loadFailed && (
             <div>
               <p data-testid="members-access-note" className="text-xs text-text-muted bg-info-subtle border border-info/30 rounded-md p-2 mb-4">
                 Viewers, editors and owners see <span className="font-medium text-text">every collection open to everyone in this workspace</span>. To share only one collection, use Share on the collection; a Limited member sees only the collections shared with them. {VIEWER_SECRETS_NOTE}
@@ -404,16 +450,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                           data-testid="member-role-select"
                           aria-label={`Role for ${m.userId?.name || 'member'}`}
                           value={m.role}
-                          onChange={async (role) => {
-                            if (role === 'limited' && m.role !== 'limited') { setLimitedAsk(m); return; }
-                            try {
-                              await changeRole(m, role);
-                            } catch (err: any) {
-                              const message = err?.response?.data?.message || 'Failed to update role';
-                              setError(message);
-                              useToastStore.getState().addToast('error', message);
-                            }
-                          }}
+                          onChange={(role) => pickRole(m, role)}
                           options={ROLE_OPTIONS}
                         />
                       ) : m.role === 'owner' ? (
@@ -437,7 +474,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                   onClick={() => setConfirmConfig({
                     isOpen: true,
                     title: 'Leave Workspace',
-                    message: 'Are you sure you want to leave this workspace?',
+                    message: `Leave “${activeWorkspace?.name}”? You lose access to its collections and environments. An owner must invite you again.`,
                     confirmLabel: 'Leave',
                     onConfirm: () => {
                       setConfirmConfig(prev => ({ ...prev, isOpen: false }));

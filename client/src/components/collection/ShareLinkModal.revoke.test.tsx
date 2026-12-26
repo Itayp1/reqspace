@@ -42,6 +42,58 @@ import { Listbox } from '../ui/Listbox';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useCollectionStore } from '../../store/collectionStore';
+import { useAuthStore } from '../../store/authStore';
+import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
+
+describe('[UX-M2] [UX-M5] [UX-M6] Workspace settings', () => {
+  let root: Root;
+  const $ = (id: string) => document.body.querySelector(`[data-testid="${id}"]`) as HTMLElement;
+  const click = async (el: Element) => { await act(async () => { (el as HTMLElement).click(); }); };
+  const members = [{ userId: { _id: 'me', name: 'Me', email: 'me@x.test' }, role: 'owner' }, { userId: { _id: 'u2', name: 'Noa', email: 'noa@x.test' }, role: 'viewer' }];
+  const open = async (myRole: string, tab: 'members' | 'general' | 'links', fail = false) => {
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url === '/workspaces/w1') { if (fail) throw new Error('x'); return { data: { name: 'Acme', members, invites: [] } }; }
+      if (url.endsWith('/invite-links')) return { data: [{ id: 'l1', role: 'editor', singleUse: false, expiresAt: new Date(Date.now() + 3600_000).toISOString(), useCount: 0 }] };
+      return { data: [] };
+    });
+    useAuthStore.setState({ activeWorkspace: { _id: 'w1', name: 'Acme', myRole } as any, user: { id: 'me', name: 'Me' } as any });
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => { root.render(<WorkspaceSettingsModal initialTab={tab} onClose={() => {}} />); });
+  };
+  const pick = async (row: number, label: string) => {
+    await click(document.body.querySelectorAll('[data-testid="member-role-select"]')[row]);
+    await click([...document.body.querySelectorAll('[role="option"]')].find((o) => o.textContent!.startsWith(label))!);
+  };
+  afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; mocks.get.mockReset(); mocks.put.mockReset(); mocks.addToast.mockReset(); });
+
+  it('[UX-M2] making an owner, and lowering yourself, ask first; every change is announced', async () => {
+    mocks.put.mockResolvedValue({ data: {} });
+    await open('owner', 'members');
+    await pick(0, 'Editor'); // the only owner has no select of their own
+    expect(mocks.addToast).toHaveBeenCalledWith('success', 'Noa is now an Editor');
+    mocks.put.mockClear();
+    await pick(0, 'Owner');
+    expect(document.body.textContent).toContain('Make Noa an owner of Acme? Owners can remove members and delete the workspace.');
+    expect(mocks.put).not.toHaveBeenCalled();
+    await click($('confirm-btn'));
+    expect(mocks.put).toHaveBeenCalledWith('/workspaces/w1/members/u2', { role: 'owner' });
+  });
+
+  it('[UX-M5] a non-owner is told why the fields are off; a failed load can be retried', async () => {
+    await open('editor', 'general');
+    expect(document.body.textContent).toContain('Only owners can change these settings.');
+    act(() => root.unmount()); document.body.innerHTML = '';
+    await open('owner', 'members', true);
+    expect(document.body.textContent).toContain('Could not load members.');
+    expect($('members-retry')).not.toBeNull();
+  });
+
+  it('[UX-M6] revoking an invite link names the link', async () => {
+    await open('owner', 'links');
+    await click($('invite-link-revoke-btn'));
+    expect(document.body.textContent).toMatch(/Revoke the Editor invite link that expires in .+\? People who have not joined yet can no longer use it\./);
+  });
+});
 
 describe('ShareLinkModal revoke', () => {
   let container: HTMLDivElement;
