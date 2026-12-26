@@ -424,6 +424,8 @@ test.describe('signed-out forms', () => {
     await page.goto('/login');
     await page.getByTestId('login-work-offline').click();
     await expect(page.getByTestId('offline-start')).toBeFocused();
+    // UX-C6: the path reads left to right inside the box that cuts its start.
+    await expect(page.getByTestId('offline-folder').locator('bdi[dir="ltr"]')).toHaveText('/home/dana/reqspace');
     await page.getByTestId('offline-cancel').click();
     await expect(page.getByTestId('login-work-offline')).toBeFocused();
     await page.getByTestId('self-change').click();
@@ -627,6 +629,16 @@ test.describe('login screen and password reset', () => {
       down = false;
       await page.getByTestId('reset-check-retry').click();
       await expect(page.getByTestId('reset-for')).toHaveText('dana@acme.test');
+    });
+    // UX-F-i: the sign-up link page does the same.
+    test('the sign-up link page too', async ({ page }) => {
+      let down = true;
+      await page.route('**/api/auth/register/verify**', (route) => route.fulfill(down ? { status: 503, json: {} } : { json: { email: 'new.person@example.com' } }));
+      await page.goto('/register/complete?token=abc');
+      await expect(page.getByTestId('register-check-error')).toHaveText("Couldn't check your link. Check your connection and try again.");
+      down = false;
+      await page.getByTestId('register-check-retry').click();
+      await expect(page.getByTestId('complete-email')).toHaveValue('new.person@example.com');
     });
   });
 

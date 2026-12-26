@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { connectionLabel } from '../../store/connectionStore';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
@@ -24,6 +25,13 @@ vi.mock('../../store/toastStore', () => ({
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
+import { ValidateResponsesSelect } from '../request/ValidationPanel';
+import { useRequestStore } from '../../store/requestStore';
+import { describeNetworkError } from '../request/UrlBar';
+import { storedSidebarWidth } from '../../utils/sidebarWidth';
+import { useExtensionStore } from '../../store/extensionStore';
+import { snippetsFor, snippetText } from '../request/ScriptEditor';
+import { AuthEditor } from '../request/AuthEditor';
 import { GroupEditModal } from './GroupEditModal';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { ModalOverlay } from '../common/ModalOverlay';
@@ -870,5 +878,99 @@ describe('[R6-SECRET-NAMES] SECRET_NAME_RE', () => {
     const { SECRET_NAME_RE } = await import('./ShareLinkModal');
     for (const k of ['dbPass', 'pwd', 'bearer', 'sessionCookie', 'clientCredentials', 'apiKey', 'password']) expect(SECRET_NAME_RE.test(k), k).toBe(true);
     for (const k of ['baseUrl', 'host', 'region']) expect(SECRET_NAME_RE.test(k), k).toBe(false);
+  });
+});
+
+// UX-D1: the status bar says what is true about saving.
+describe('connection status', () => {
+  it('names offline, reconnecting, guest and online', () => {
+    expect(connectionLabel({ guest: false, offline: false, socketDown: false })).toBe('Online');
+    expect(connectionLabel({ guest: false, offline: true, socketDown: true })).toBe('Offline: changes are not saved');
+    expect(connectionLabel({ guest: false, offline: false, socketDown: true })).toBe('Reconnecting…');
+    expect(connectionLabel({ guest: true, offline: true, socketDown: false })).toBe('Saved in this browser');
+  });
+});
+
+// UX-G9: the API key value and the OAuth token are masked like the other secrets, and drawn only as dots.
+describe('auth secrets', () => {
+  it('masks the API key value and the access token', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    for (const [auth, testid] of [
+      [{ type: 'apikey', apikey: { key: 'X', value: 'sekret-value', in: 'header' } }, 'auth-apikey-value'],
+      [{ type: 'oauth2', oauth2: { token: 'sekret-value' } }, 'auth-oauth2-token'],
+    ] as const) {
+      act(() => root.render(<AuthEditor value={auth as any} onChange={() => {}} />));
+      expect(box.querySelector<HTMLInputElement>(`[data-testid="${testid}"]`)!.type).toBe('password');
+      expect(box.textContent).not.toContain('sekret-value');
+    }
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+// UX-G10: no response snippets before there is a response, and a snippet lands on its own line.
+describe('script snippets', () => {
+  it('are filtered per script and inserted on their own line', () => {
+    expect(snippetsFor('pre').filter((s) => s.code.includes('pm.response'))).toEqual([]);
+    expect(snippetsFor('test').filter((s) => s.label.includes('(pre-request)'))).toEqual([]);
+    expect(snippetsFor('test').length).toBeGreaterThan(5);
+    expect(snippetText('', 'x()', '')).toBe('x()');
+    expect(snippetText('a();', 'x()', 'b();')).toBe('\nx()\n');
+  });
+});
+
+// UX-N7: the extension dialog opens once per session, not on every blocked Send.
+describe('extension dialog', () => {
+  it('opens for the first blocked request only', () => {
+    sessionStorage.clear();
+    useExtensionStore.getState().offerDownload();
+    expect(useExtensionStore.getState().showDownloadModal).toBe(true);
+    useExtensionStore.getState().setShowDownloadModal(false);
+    useExtensionStore.getState().offerDownload();
+    expect(useExtensionStore.getState().showDownloadModal).toBe(false);
+  });
+});
+
+// F-k: only someone with nothing stored gets the new default; a stored 256 may have been chosen.
+describe('stored sidebar width', () => {
+  it('keeps what is stored and starts new users at 320', () => {
+    expect(storedSidebarWidth(null)).toBe(320);
+    expect(storedSidebarWidth('256')).toBe(256);
+    expect(storedSidebarWidth('450')).toBe(450);
+    expect(storedSidebarWidth('junk')).toBe(320);
+  });
+});
+
+// F-l: the SSL hint names a setting that exists.
+describe('network error text', () => {
+  it('points to Verify SSL in Global Settings, not in a request setting', () => {
+    const text = describeNetworkError('https://api.example.com/x');
+    expect(text).toContain('turn off "Verify SSL" in Global Settings');
+    expect(text).not.toContain('request Settings');
+  });
+});
+
+// UX-G7: the per-request validation setting keeps all three values in its new home.
+describe('validate responses control', () => {
+  it('shows the global value, and can go back to it', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const req = { tabId: 't', settings: { schema: { id: 's', operation: 'o' }, validateResponse: true } } as any;
+    useRequestStore.setState({ activeRequest: req, activeTabId: 't', tabs: [req] });
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    act(() => root.render(<ValidateResponsesSelect />));
+    const select = box.querySelector('select')!;
+    expect(select.value).toBe('true');
+    expect([...select.options].map((o) => o.text)).toEqual(['Use global setting (off)', 'On', 'Off']);
+    act(() => { select.value = 'default'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect('validateResponse' in useRequestStore.getState().activeRequest!.settings!).toBe(false);
+    act(() => { select.value = 'false'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(useRequestStore.getState().activeRequest!.settings!.validateResponse).toBe(false);
+    act(() => root.unmount());
+    box.remove();
   });
 });

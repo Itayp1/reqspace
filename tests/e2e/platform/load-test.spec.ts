@@ -99,6 +99,9 @@ test.describe('Load Tester', () => {
     await expect(page.getByTestId('load-test-success')).not.toHaveText('0');
     await stop.click();
     await expect(page.getByTestId('load-test-start-btn')).toBeVisible();
+    // UX-G3: it says what was sent, and that scripts are not part of it.
+    await expect(page.getByTestId('load-test-stopped')).toHaveText(/^Stopped after \d+ of 50 requests\.$/);
+    await expect(page.getByTestId('load-test-note')).toHaveText('Sends real requests to the server. Scripts do not run here.');
 
     // Nothing new goes out after the stop — 50 iterations at 200ms each would
     // take ten seconds, so a quiet second here means it really halted.

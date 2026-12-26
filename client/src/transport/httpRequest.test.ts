@@ -587,6 +587,11 @@ describe('desktop window guards (SEC-L10)', () => {
     expect(guards.permissionAllowed('clipboard-read', false)).toBe(false);
     for (const p of ['media', 'geolocation', 'notifications', 'openExternal']) expect(guards.permissionAllowed(p, true), p).toBe(false);
   });
+  it('lets the start screen write to the clipboard, not read it', () => {
+    expect(guards.permissionAllowed('clipboard-sanitized-write', false, true)).toBe(true);
+    for (const p of ['clipboard-read', 'media', 'geolocation']) expect(guards.permissionAllowed(p, false, true), p).toBe(false);
+    expect(guards.permissionAllowed('clipboard-sanitized-write', false, false)).toBe(false);
+  });
   it('asks before a page moves the app to another server, and before an unencrypted address', () => {
     const ask = (from: string, to: string) => guards.repointQuestion(from, to, hosted);
     expect(ask('https://rs.test/login', 'https://other.test:8443').message).toBe('Connect reqSpace to other.test:8443?');
@@ -614,6 +619,10 @@ describe('desktop start screen', () => {
     expect(html).toContain('role="status"');
     expect(html).toContain('Starting reqSpace…');
     expect(html).not.toMatch(/(src|href)=["']https?:/);
+  });
+  it('gives the plain cause of a failed start and keeps the raw text', () => {
+    expect(startScreen.startFailedQuery('No free port was found for the local server (tried 3005).').fail).toBe('port');
+    expect(startScreen.startFailedQuery('The server stopped with code 1.')).toEqual({ fail: 'stopped', raw: 'The server stopped with code 1.' });
   });
   it('names the unreachable server', () => {
     expect(startScreen.unreachableQuery(online, online + '/', '/db')).toEqual({ dir: '/db', down: '1', url: online, host: 'online.example.test' });

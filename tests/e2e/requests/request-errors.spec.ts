@@ -186,6 +186,9 @@ test.describe('Cookies & Console', () => {
     await expect(page.getByTestId('console-drawer')).toBeVisible();
 
     await expect(page.getByTestId('console-log-log')).toContainText('from-pre-request');
+    // UX-D4: a message row can be copied, and only request rows open.
+    await expect(page.getByTestId('console-log-log').getByRole('button', { name: 'Copy' })).toBeVisible();
+    await expect(page.getByTestId('console-log-log').locator('[aria-expanded]')).toHaveCount(0);
 
     const reqLog = page.getByTestId('console-log-request').first();
     await expect(reqLog).toContainText('POST');

@@ -2,7 +2,7 @@ import { useLocalStorageInfo } from '../../localBackend/storage';
 import { exportEverything } from '../../utils/localBackup';
 import { useState, useEffect, useRef } from 'react';
 import { useAuthStore } from '../../store/authStore';
-import { ServerCog, Settings2, DownloadCloud, LogOut, ChevronsLeft, UserPlus, Users, Trash2 } from 'lucide-react';
+import { ServerCog, Settings2, DownloadCloud, LogOut, ChevronsLeft, UserPlus, Users, Trash2, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import CollectionExplorer from '../collection/CollectionExplorer';
 import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
@@ -163,45 +163,47 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         {onCollapse && <IconButton
           data-testid="sidebar-collapse"
           size="sm"
-          className="max-md:hidden text-text-muted hover:text-text shrink-0"
+          data-drawer-first
+          className="text-text-muted hover:text-text shrink-0 max-md:min-w-10 max-md:min-h-10"
           title="Close sidebar"
           aria-label="Close sidebar"
           onClick={onCollapse}
         >
-          <ChevronsLeft className="w-4 h-4" aria-hidden="true" />
+          <ChevronsLeft className="w-4 h-4 max-md:hidden" aria-hidden="true" />
+          <X className="w-5 h-5 md:hidden" aria-hidden="true" />
         </IconButton>}
       </div>
 
       {/* The labels show only when the sidebar has room for them, so the row never spills over the tab bar. */}
-      <div className="@container p-2 pt-0 border-b border-border flex items-center gap-1">
-        {activeWorkspace?.myRole !== 'limited' && <Button variant="secondary" data-testid={isGuest ? 'invite-btn' : 'workspace-share-btn'} onClick={unlessGuest('invite', () => openWsModal('members'))} title={canInvite ? 'Invite people to this workspace' : 'Who is in this workspace (only owners invite)'} className="shrink-0">
-          {canInvite ? <><UserPlus className="w-4 h-4" aria-hidden="true" /> Invite</> : <><Users className="w-4 h-4" aria-hidden="true" /> Members</>}
+      <div className="@container px-1 pb-2 border-b border-border flex items-center gap-1">
+        {activeWorkspace?.myRole !== 'limited' && <Button variant="secondary" data-testid={isGuest ? 'invite-btn' : 'workspace-share-btn'} onClick={unlessGuest('invite', () => openWsModal('members'))} title={canInvite ? 'Invite people to this workspace' : 'Who is in this workspace (only owners invite)'} className="shrink-0 !px-2">
+          {canInvite ? <><UserPlus className="w-4 h-4" aria-hidden="true" /> Invite</> : <><Users className="w-4 h-4" aria-hidden="true" /> <span className="@max-[200px]:sr-only">Members</span></>}
         </Button>}
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex items-center gap-0.5">
         {(!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || user?.isSuperAdmin) && <Button
           variant="ghost"
           size="sm"
           data-testid="import-btn"
-          className="text-text-muted hover:text-text shrink-0"
+          className="text-text-muted hover:text-text shrink-0 !px-1.5"
           title="Import"
           aria-label="Import"
           onClick={() => setShowImportModal(true)}
         >
           <DownloadCloud className="w-4 h-4" aria-hidden="true" />
-          <span className="hidden @[300px]:inline">Import</span>
+          <span className="hidden @[310px]:inline">Import</span>
         </Button>}
         {/* R4-LIMITED-UI: the bin is refused to limited members (it lists the workspace's deletions). */}
         {activeWorkspace && (activeWorkspace.myRole !== 'limited' || user?.isSuperAdmin) && <Button
           variant="ghost"
           size="sm"
           data-testid="recycle-bin-btn"
-          className="text-text-muted hover:text-text shrink-0"
+          className="text-text-muted hover:text-text shrink-0 !px-1.5"
           title="Recycle bin: deleted collections"
           aria-label="Recycle bin: deleted collections"
           onClick={unlessGuest('recycle', () => setShowRecycleBin(true))}
         >
           <Trash2 className="w-4 h-4" aria-hidden="true" />
-          <span className="hidden @[300px]:inline">Recycle bin</span>
+          <span className="hidden @[310px]:inline">Recycle bin</span>
         </Button>}
         <IconButton
           data-testid="workspace-settings-btn"

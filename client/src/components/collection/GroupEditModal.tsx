@@ -337,7 +337,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
             <div className="h-full flex flex-col gap-2">
               <p className="text-xs text-text-muted">Write JavaScript code to execute before sending any request in this {type}.</p>
               <div className="flex-1 min-h-0 border border-border rounded overflow-hidden" data-testid="group-prerequest-editor">
-                <ScriptEditor value={preRequestScript} onChange={setPreRequestScript} />
+                <ScriptEditor value={preRequestScript} onChange={setPreRequestScript} phase="pre" />
               </div>
             </div>
           )}
@@ -352,7 +352,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
             <div className="h-full flex flex-col gap-2">
               <p className="text-xs text-text-muted">Write JavaScript code to test the response of any request in this {type}.</p>
               <div className="flex-1 min-h-0 border border-border rounded overflow-hidden" data-testid="group-test-editor">
-                <ScriptEditor value={testScript} onChange={setTestScript} />
+                <ScriptEditor value={testScript} onChange={setTestScript} phase="test" />
               </div>
             </div>
           )}

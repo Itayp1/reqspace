@@ -139,7 +139,8 @@ test.describe('Global Settings', () => {
     await page.getByTestId('settings-btn').click();
     const searchShortcut = page.getByTestId('shortcut-search-input');
     await expect(searchShortcut).toBeVisible();
-    await searchShortcut.fill('ctrl+j');
+    await searchShortcut.click();
+    await page.keyboard.press('Control+j');
     await page.getByTestId('global-settings-close-btn').click();
     // [UI-F02] the search button tooltip follows the rebind; the help text has no raw syntax
     await expect(page.getByTestId('search-btn')).toHaveAttribute('aria-keyshortcuts', /J$/);
@@ -233,18 +234,21 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     const send = page.getByTestId('shortcut-send-input');
     const save = page.getByTestId('shortcut-save-input');
     const search = page.getByTestId('shortcut-search-input');
-    await save.fill('ctrl+shift+s');
-    await expect(page.getByTestId('shortcut-save-error')).toBeHidden();
-    await save.blur();
-    await expect(save).toHaveValue('ctrl+shift+s');
-    await send.fill('ctrl+k'); // collides with search
-    await expect(page.getByTestId('shortcut-send-error')).toBeVisible();
-    await send.blur();
-    await expect(send).toHaveValue('ctrl+enter');
-    await search.fill('alt+j');
+    // UX-N1: click, then press the keys.
+    await save.click();
+    await expect(save).toContainText('Press the new keys…');
+    await page.keyboard.press('Control+Shift+s');
+    await expect(page.getByTestId('shortcut-save-label')).toHaveText(mac ? '⇧⌘S' : 'Ctrl+Shift+S');
+    await send.click();
+    await page.keyboard.press('Control+k'); // collides with search
+    await expect(page.getByTestId('shortcut-send-error')).toContainText('is already used by “Global search”.');
+    await page.keyboard.press('Escape'); // cancels the recording, not the dialog
+    await expect(page.getByTestId('shortcut-send-label')).toHaveText(mac ? '⌘↵' : 'Ctrl+Enter');
+    await search.click();
+    await page.keyboard.press('Backspace');
+    await expect(page.getByTestId('shortcut-search-label')).toHaveText('Not set');
     await page.getByTestId('shortcuts-reset-btn').click();
-    await expect(search).toHaveValue('ctrl+k');
-    await expect(save).toHaveValue('ctrl+s');
+    await expect(page.getByTestId('shortcut-search-label')).toHaveText(mac ? '⌘K' : 'Ctrl+K');
     await expect(page.getByTestId('shortcut-save-label')).toHaveText(mac ? '⌘S' : 'Ctrl+S');
   });
 
@@ -263,10 +267,10 @@ test.describe('Settings API, shortcuts and certificates form', () => {
   test('[P3.7] browser-reserved shortcuts (ctrl+t, ctrl+w) are rejected', async ({ page }) => {
     await registerUser(page, 'p37');
     await page.getByTestId('settings-btn').click();
-    for (const k of ['ctrl+t', 'ctrl+w']) {
-      await page.getByTestId('shortcut-save-input').fill(k);
-      await expect(page.getByTestId('shortcut-save-error')).toContainText(/reserved/i);
-    }
+    // Ctrl+L: unlike Ctrl+T and Ctrl+W, the test browser lets the page see it.
+    await page.getByTestId('shortcut-save-input').click();
+    await page.keyboard.press('Control+l');
+    await expect(page.getByTestId('shortcut-save-error')).toContainText('is used by the browser');
   });
 
   test('[P4.10] a plain browser does not offer the client certificates form (Desktop only)', async ({ page }) => {
@@ -581,7 +585,6 @@ test.describe('Extension install prompt', () => {
       await page.waitForTimeout(2500); // past the 1500ms extension probe
       await expect(prompt).toHaveCount(0);
     });
-    srv.close();
     await expect(prompt).toBeVisible({ timeout: 10000 });
     await expect(prompt).toContainText('Extension not active');
 
@@ -589,6 +592,12 @@ test.describe('Extension install prompt', () => {
     await prompt.getByRole('button', { name: 'How to install' }).click();
     await expect(page.getByRole('link', { name: 'Add from Chrome Web Store' })).toBeVisible();
     await page.keyboard.press('Escape');
+
+    // UX-N7: a second blocked Send shows the error in the response, not the dialog again.
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toContainText('Could not send');
+    await expect(page.getByRole('dialog', { name: /Install reqSpace Extension/ })).toHaveCount(0);
+    srv.close();
 
     await prompt.getByLabel('Dismiss').click();
     await expect(prompt).toBeHidden();

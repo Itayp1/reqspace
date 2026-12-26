@@ -500,6 +500,28 @@ test.describe('Electron desktop app', () => {
     } finally { await app.close(); }
   });
 
+  test('[UX-C5] the could-not-start screen gives the cause, the raw text under Details and the ways out', async () => {
+    const app = await launchDesktopApp(userData);
+    try {
+      const page = await app.firstWindow();
+      await page.waitForLoadState('domcontentloaded');
+      // An unpackaged app has no local server of its own to fail, so the page is opened the way main.js opens it.
+      await app.evaluate(({ BrowserWindow }, file) => BrowserWindow.getAllWindows()[0].loadFile(file, { query: { fail: 'stopped', raw: 'The server stopped with code 1. <img src=x>' } }),
+        MAIN_JS.replace(/main\.js$/, 'setup.html'));
+      await expect(page.getByTestId('start-error')).toContainText('stopped before it was ready. Your saved work is not affected.');
+      await expect(page.getByTestId('block-offline')).toBeHidden();
+      await page.getByTestId('start-details-toggle').click();
+      await expect(page.getByTestId('start-details')).toHaveText('The server stopped with code 1. <img src=x>');
+      for (const id of ['start-retry', 'start-online', 'start-copy', 'start-report']) await expect(page.getByTestId(id)).toBeVisible();
+      // UX-F-g: this file page may write to the clipboard.
+      await page.getByTestId('start-copy').click();
+      await expect(page.getByTestId('start-copy')).toHaveText('Copied');
+      expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toBe('The server stopped with code 1. <img src=x>');
+      // UX-F-h: each button stays on one line.
+      for (const id of ['start-online', 'start-copy']) expect((await page.getByTestId(id).boundingBox())!.height, id).toBeLessThanOrEqual(42);
+    } finally { await app.close(); }
+  });
+
   test('[GUEST-4] Continue offline (on the hosted login page) saves the local, offline config', async () => {
     fs.rmSync(configFile());
     const app = await launchWithHosted(CLIENT_ORIGIN);
@@ -613,9 +635,9 @@ test.describe('Electron desktop app', () => {
     const other = await stubServer();
     const checked = (items: { label: string; checked: boolean }[]) => items.filter((i) => i.checked).map((i) => i.label);
     const cases: [object, string, boolean][] = [
-      [{ mode: 'remote', url: hosted.url }, 'Sign in / Register…', false],
+      [{ mode: 'remote', url: hosted.url }, 'reqSpace online…', false],
       [{ mode: 'remote', url: other.url }, 'Self-hosted server…', false],
-      [{ mode: 'local', offline: true }, 'Continue offline…', true],
+      [{ mode: 'local', offline: true }, 'Offline…', true],
     ];
     try {
       for (const [config, current, dbEnabled] of cases) {
@@ -624,7 +646,7 @@ test.describe('Electron desktop app', () => {
         try {
           await (await app.firstWindow()).waitForLoadState('domcontentloaded');
           const items = await fileMenu(app);
-          expect(items.slice(0, 4).map((i) => i.label)).toEqual(['Connection', 'Sign in / Register…', 'Continue offline…', 'Self-hosted server…']);
+          expect(items.slice(0, 4).map((i) => i.label)).toEqual(['Connection', 'reqSpace online…', 'Offline…', 'Self-hosted server…']);
           expect(checked(items)).toEqual([current]);
           expect(items.find((i) => i.label === 'Database location…')!.enabled).toBe(dbEnabled);
         } finally { await app.close(); }

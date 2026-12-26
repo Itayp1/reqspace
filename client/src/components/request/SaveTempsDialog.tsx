@@ -162,7 +162,7 @@ function SaveTempsDialog({ request, keys }: Open) {
             <select data-testid={`save-temps-scope-${i}`} value={r.scope} disabled={busy} className={`${field} mt-1 text-text`}
               onChange={(e) => set(i, { scope: e.target.value, error: '', taken: undefined, replace: false })}>
               <option value="global">Global (every environment)</option>
-              {environments.map((e) => <option key={e._id} value={e._id}>{e.name + (e._id === activeEnv ? ' (in use)' : '')}</option>)}
+              {environments.map((e) => <option key={e._id} value={e._id}>{e.name + (e._id === activeEnv ? ' (active)' : '')}</option>)}
             </select>
           </label>
         </div>
@@ -210,7 +210,7 @@ function SaveTempsDialog({ request, keys }: Open) {
           <button type="button" data-testid="save-temps-cancel" className={btn} disabled={busy} onClick={close}>Cancel</button>
           <button type="button" data-testid="save-temps-without" className={btn} disabled={busy} onClick={without}>{one ? 'Save the request without the file' : 'Save the request without the files'}</button>
           <button type="button" data-testid="save-temps-keep" className={primary} disabled={busy || !kept.length || over} onClick={() => void keepAndSave()}>
-            {kept.length ? `Keep ${kept.length} as variable${kept.length === 1 ? '' : 's'} and save` : 'Keep and save'}
+            {busy ? 'Saving…' : kept.length ? `Keep ${kept.length} as variable${kept.length === 1 ? '' : 's'} and save` : 'Keep and save'}
           </button>
         </div>
       </div>

@@ -290,6 +290,8 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
   const unresolvedNames = Array.from(value.matchAll(/\{\{([^{}]+)\}\}/g), (m) => m[1])
     .filter((n) => !allVars.some((v) => v.key === n) && !DYNAMIC_VARS.includes(n));
   const wrapped = !!multilineOnFocus && focused && overflowing;
+  // type="password": the dots are the input's own; the highlighted copy of the text must not be drawn over them.
+  const masked = props.type === 'password';
   const Field: any = multilineOnFocus ? 'textarea' : 'input';
 
   return (
@@ -299,7 +301,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
         className={`absolute inset-0 px-4 py-2 pointer-events-none ${mono ? 'font-mono' : 'font-sans'} text-sm overflow-hidden ${multilineOnFocus ? 'leading-5' : ''} ${wrapped ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'}`}
         style={{ padding: style?.padding, paddingLeft: style?.paddingLeft, paddingRight: style?.paddingRight, paddingTop: style?.paddingTop, paddingBottom: style?.paddingBottom }}
       >
-        {renderHighlighted()}
+        {!masked && renderHighlighted()}
       </div>
       
       {multilineOnFocus && (
@@ -322,7 +324,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
         onSelect={syncScrollSoon}
         onFocus={() => { setFocused(true); syncScrollSoon(); }}
         onBlur={(e: React.FocusEvent<any>) => { setFocused(false); syncScrollSoon(); onBlur?.(e); }}
-        className={`relative z-10 bg-transparent text-transparent caret-text outline-none w-full px-4 py-2 text-sm ${mono ? 'font-mono' : 'font-sans'} placeholder-text-muted focus:placeholder-transparent ${multilineOnFocus ? 'resize-none leading-5 block' : ''} ${wrapped ? 'break-all' : ''}`}
+        className={`relative z-10 bg-transparent ${masked ? 'text-text' : 'text-transparent'} caret-text outline-none w-full px-4 py-2 text-sm ${mono ? 'font-mono' : 'font-sans'} placeholder-text-muted focus:placeholder-transparent ${multilineOnFocus ? 'resize-none leading-5 block' : ''} ${wrapped ? 'break-all' : ''}`}
         {...props}
         style={{ ...style }}
       />

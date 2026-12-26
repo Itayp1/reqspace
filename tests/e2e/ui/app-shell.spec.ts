@@ -1300,3 +1300,52 @@ test('[UX-D8] the sidebar is resized with the arrows, and a confirm dialog fits 
   expect(box.y).toBeGreaterThanOrEqual(0);
   expect(box.y + box.height).toBeLessThanOrEqual(260);
 });
+
+// UX-D1: the status bar follows the network.
+test('[UX-D1] the status bar says when the browser is offline', async ({ page, context }) => {
+  await registerUser(page, 'statusbar');
+  await expect(page.getByTestId('connection-status')).toHaveText('Online');
+  await context.setOffline(true);
+  await expect(page.getByTestId('connection-status')).toHaveText('Offline: changes are not saved');
+  await context.setOffline(false);
+  await expect(page.getByTestId('connection-status')).toHaveText('Online');
+});
+
+// UX-D2: at the width the sidebar opens with, Import and Recycle bin are named, not icon-only.
+test('[UX-D2] the default sidebar names Import and Recycle bin', async ({ page }) => {
+  await registerUser(page, 'sidelabels');
+  await expect(page.getByTestId('import-btn').getByText('Import')).toBeVisible();
+  await expect(page.getByTestId('recycle-bin-btn').getByText('Recycle bin')).toBeVisible();
+});
+
+// UX-D3: the phone drawer closes with a button, and focus goes in and comes back.
+test('[UX-D3] the phone drawer has a close button and keeps focus', async ({ page }) => {
+  await registerUser(page, 'drawer');
+  await page.setViewportSize({ width: 390, height: 800 });
+  const menu = page.getByRole('button', { name: 'Open navigation menu' });
+  await menu.click();
+  const close = page.getByTestId('sidebar-collapse');
+  await expect(close).toBeFocused();
+  await close.click();
+  await expect(menu).toBeFocused();
+});
+
+// UX-D4: the console's error count is part of the button's name.
+test('[UX-D4] the console button says how many errors there are', async ({ page }) => {
+  await registerUser(page, 'consolea11y');
+  await expect(page.getByRole('button', { name: 'Console No errors' })).toBeVisible();
+});
+
+// F-j: the action row fits the sidebar at the default and at the smallest width.
+test('[F-j] the sidebar action row never spills past the sidebar', async ({ page }) => {
+  await registerUser(page, 'rowfit');
+  const fits = async () => (await page.getByTestId('workspace-settings-btn').boundingBox())!.x + 32
+    <= (await page.locator('#sidebar-nav').boundingBox())!.width;
+  await expect.poll(fits).toBe(true);
+  await expect(page.getByTestId('recycle-bin-btn').getByText('Recycle bin')).toBeVisible();
+  await page.getByTestId('sidebar-resize').press('ArrowLeft');
+  await expect.poll(fits).toBe(true);
+  for (let i = 0; i < 6; i++) await page.getByTestId('sidebar-resize').press('ArrowLeft'); // down to the minimum
+  await expect.poll(fits).toBe(true);
+  await expect(page.getByTestId('recycle-bin-btn').getByText('Recycle bin')).toBeHidden();
+});

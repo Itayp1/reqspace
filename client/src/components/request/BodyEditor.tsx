@@ -13,8 +13,8 @@ import { beautifyJsonWithVariables } from '../../utils/jsonComments';
 import { useToastStore } from '../../store/toastStore';
 import { setupVariableCompletion } from '../../utils/monacoVariables';
 import { useSettingsStore } from '../../store/settingsStore';
-import { formatShortcut, matchesShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
-import { ValidationPanel } from './ValidationPanel';
+import { formatShortcut, matchesShortcut, DEFAULT_SHORTCUTS, NOT_SET } from '../../utils/shortcuts';
+import { ValidationPanel, ValidateResponsesSelect } from './ValidationPanel';
 import { useValidationStore, chipOf } from '../../validation/store';
 import { runValidation } from '../../validation/run';
 import { getValidationSet, findOperation, operationLabel, severalServices as manyServices } from '../../validation';
@@ -243,7 +243,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
                     data-testid="body-validate-btn"
                     aria-disabled={running || undefined}
                     aria-busy={running || undefined}
-                    aria-keyshortcuts={formatShortcut(validateBinding, false)}
+                    aria-keyshortcuts={validateBinding === NOT_SET ? undefined : formatShortcut(validateBinding, false)}
                     title={`Validate against ${linked.operation} (${sc})`}
                     onClick={() => runValidation('button')}
                     className="flex items-center gap-1 px-2 py-1 text-sm rounded border border-border bg-background text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus"
@@ -281,6 +281,8 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
               );
             })()}
 
+            {!controlled && linked && <ValidateResponsesSelect />}
+
             {(body.rawLanguage === 'json' || !body.rawLanguage) && (
               <button
                 onClick={handleBeautifyJson}
@@ -309,7 +311,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
                 onClick={() => convertToJson('button')}
                 aria-label="Convert object to JSON"
                 aria-description="JavaScript object detected"
-                aria-keyshortcuts={formatShortcut(o2jBinding, false)}
+                aria-keyshortcuts={o2jBinding === NOT_SET ? undefined : formatShortcut(o2jBinding, false)}
                 title={o2j === 'objectErr'
                   ? `This looks like a JavaScript object. Convert object to JSON (${formatShortcut(o2jBinding)}) - some parts need fixing first`
                   : `This body is a JavaScript object, not JSON. Convert object to JSON (${formatShortcut(o2jBinding)})`}

@@ -173,12 +173,11 @@ test('QA-15: Ctrl+Enter in the URL bar sends exactly once', async ({ page }) => 
 test.describe('per-request settings', () => {
   const uniq = (p: string) => `${p}_${Date.now()}_${Math.floor(Math.random() * 1e5)}`;
 
-  test('the request Settings tab has no per-request redirect, SSL, encode or timeout overrides', async ({ page }) => {
+  test('[UX-G7] there is no request Settings tab', async ({ page }) => {
     await registerUser(page, 'p25');
     await page.getByTestId('new-tab-btn').click();
-    await page.getByTestId('req-tab-settings').click();
-    await expect(page.getByTestId('req-settings-panel')).toBeVisible();
-    for (const k of ['followRedirects', 'verifySsl', 'encodeUrl', 'timeout']) await expect(page.getByTestId(`req-setting-${k}`)).toHaveCount(0);
+    await expect(page.getByTestId('req-tab-params')).toBeVisible();
+    await expect(page.getByTestId('req-tab-settings')).toHaveCount(0);
   });
 });
 
@@ -583,6 +582,8 @@ test.describe('[FILE-VARS] file intake in the request editor', () => {
     await expect(dialog).toContainText('Not uploaded. Gone when you close or reload this window.');
     await expect(dialog).toContainText('As a variable');
     await expect(dialog).toContainText('Stored in the workspace. Every request and teammate can use it.');
+    // UX-G13: the choices are named groups.
+    await expect(dialog.getByRole('radiogroup', { name: 'Keep it' })).toBeVisible();
     await dialog.getByTestId('save-how-temp').check();
     await expect(dialog.getByTestId('save-var-temp-name')).toContainText('{{temp.dropped}}');
     await expect(dialog.getByTestId('save-var-save')).toHaveText('Use for now');
@@ -819,4 +820,20 @@ test.describe('[DESCRIPTIONS] request description', () => {
     await expect(page.getByTestId('conflict-banner')).toBeVisible();
     await expect(page.getByTestId('desc-input')).toHaveValue('My local edit.');
   });
+});
+
+// UX-G8: one name for the tool that changes many requests, and it is reachable on a phone.
+test('[UX-G8] find and replace has its own name and is in the phone More menu', async ({ page }) => {
+  await registerUser(page, 'frname');
+  await createCollectionUi(page, 'FrCol');
+  await startNewRequest(page, 'FrCol');
+  await page.getByTestId('prompt-input').fill('FrReq');
+  await page.getByTestId('prompt-input').press('Enter');
+  await treeNode(page, 'FrReq').click();
+  await page.getByTestId('req-tab-headers').click();
+  await expect(page.getByTestId('bulk-edit-link')).toHaveText('Find and replace headers in FrCol…');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId('url-more-btn').click();
+  await page.getByTestId('url-more-find-replace').click();
+  await expect(page.getByTestId('find-replace-dialog')).toBeVisible();
 });

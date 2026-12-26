@@ -619,3 +619,17 @@ test.describe('guest mode', () => {
     await expect(page.getByTestId('node-New Req')).toBeVisible();
   });
 });
+
+// UX-D5: on a phone, sign-in moves into the ⋯ menu and the notice keeps its X on the first line.
+test('[UX-D5] the phone top bar keeps the environment picker wide and the notice on one row', async ({ page, context }) => {
+  await guestServer(context);
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.goto('/');
+  await expect(page.getByTestId('header-signin')).toBeHidden();
+  expect((await page.getByTestId('env-select').boundingBox())!.width).toBeGreaterThan(90);
+  const notice = (await page.getByTestId('notice-first').boundingBox())!;
+  const x = (await page.getByTestId('notice-dismiss').boundingBox())!;
+  expect(x.y - notice.y).toBeLessThan(12);
+  await page.getByTestId('more-actions').click();
+  await expect(page.getByTestId('header-signin-phone')).toBeVisible();
+});

@@ -1,4 +1,4 @@
-import { useState, useEffect, type CSSProperties } from 'react';
+import { useState, useEffect, useRef, type CSSProperties } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import TopBar from './TopBar';
@@ -14,13 +14,26 @@ import { useConsoleStore } from '../../store/consoleStore';
 import { useRequestStore } from '../../store/requestStore';
 import { Terminal, ChevronsRight } from 'lucide-react';
 import { isTopLayerOpen } from '../../utils/escapeLayer';
+import { storedSidebarWidth } from '../../utils/sidebarWidth';
+import { connectionLabel, useConnectionStore } from '../../store/connectionStore';
+import { useIsGuest } from '../../utils/guestMode';
+
+function ConnectionStatus() {
+  const guest = useIsGuest();
+  const { offline, socketDown } = useConnectionStore();
+  return (
+    <span data-testid="connection-status" className={!guest && (offline || socketDown) ? 'text-warning font-semibold' : 'text-text-muted'}>
+      {connectionLabel({ guest, offline, socketDown })}
+    </span>
+  );
+}
 
 export default function MainLayout() {
   const { isOpen, toggleIsOpen, logs } = useConsoleStore();
   const onAdminPage = useLocation().pathname.startsWith('/admin');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('sidebarCollapsed') === '1');
-  const [width, setWidth] = useState(() => Number(localStorage.getItem('sidebarWidth')) || 256);
+  const [width, setWidth] = useState(() => storedSidebarWidth(localStorage.getItem('sidebarWidth')));
   // Tablet widths (768 to 999 px): the sidebar is an overlay, like on a phone. 1000 px and up keeps the inline sidebar.
   const [narrow, setNarrow] = useState(() => window.matchMedia?.('(min-width: 768px) and (max-width: 999px)').matches ?? false);
   useEffect(() => {
@@ -47,6 +60,19 @@ export default function MainLayout() {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !isTopLayerOpen(e)) setIsSidebarOpen(false); };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
+  }, [isSidebarOpen]);
+  // Below 1000 px the sidebar is a drawer: opening it moves focus in, closing it gives focus back to the menu button.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    const before = wasOpen.current;
+    wasOpen.current = isSidebarOpen;
+    if (before === isSidebarOpen || !window.matchMedia?.('(max-width: 999px)').matches) return;
+    const drawer = document.getElementById('sidebar-nav');
+    if (isSidebarOpen) drawer?.querySelector<HTMLElement>('[data-drawer-first]')?.focus();
+    // Only when focus has nowhere else to be: a dialog or a request that closed the drawer keeps it.
+    else if (!document.activeElement || document.activeElement === document.body || drawer?.contains(document.activeElement)) {
+      [...document.querySelectorAll<HTMLElement>('[aria-controls="sidebar-nav"]')].find((b) => b.getClientRects().length)?.focus();
+    }
   }, [isSidebarOpen]);
   useEffect(() => { localStorage.setItem('sidebarCollapsed', collapsed ? '1' : '0'); }, [collapsed]);
   useEffect(() => { localStorage.setItem('sidebarWidth', String(width)); }, [width]);
@@ -142,7 +168,6 @@ export default function MainLayout() {
           <button
             data-testid="console-toggle-btn"
             onClick={toggleIsOpen}
-            aria-label={isOpen ? 'Close console drawer' : 'Open console drawer'}
             aria-expanded={isOpen}
             aria-controls="console-drawer"
             className={`flex items-center gap-1.5 px-2 py-0.5 max-sm:min-h-8 pointer-coarse:min-h-8 rounded hover:bg-border transition-colors ${
@@ -160,9 +185,7 @@ export default function MainLayout() {
               );
             })()}
           </button>
-          <div className="flex items-center gap-3 text-text-muted" aria-label="Connection status">
-            <span>Online</span>
-          </div>
+          <ConnectionStatus />
         </div>
       </main>
     </div>

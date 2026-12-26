@@ -15,7 +15,7 @@ import { MySharedLinksTab } from '../workspace/MySharedLinksTab';
 import { useSettingsStore, isValidProxyUrl, proxyModeOf, getMaxOpenTabs, DEFAULT_MAX_OPEN_TABS } from '../../store/settingsStore';
 import { useRequestStore } from '../../store/requestStore';
 import { isExtensionInstalled } from '../../transport';
-import { DEFAULT_SHORTCUTS, validateShortcut, normalizeShortcut, formatShortcut } from '../../utils/shortcuts';
+import { DEFAULT_SHORTCUTS, NOT_SET, SHORTCUT_LABELS, validateShortcut, shortcutFromEvent, setShortcutRecording, formatShortcut } from '../../utils/shortcuts';
 import type { ShortcutName } from '../../utils/shortcuts';
 import { useState, useEffect } from 'react';
 import { AccessTokensTab } from './AccessTokensTab';
@@ -27,7 +27,6 @@ import { useToastStore } from '../../store/toastStore';
 // controls the connection; a plain browser fetch() cannot (P3.3, P4.10).
 const isPureBrowser = () => !(window as any).electron && !isExtensionInstalled();
 
-const SHORTCUT_LABELS: Record<ShortcutName, string> = { search: 'Global search', save: 'Save request', send: 'Send request', validate: 'Validate against WSDL', validateResponse: 'Validate the response', saveSnapshot: 'Save response', objectToJson: 'Convert object to JSON', moveTabLeft: 'Move tab left', moveTabRight: 'Move tab right' };
 
 /** TABS-LIMIT: "Maximum open tabs" (5-50). Lowering it closes nothing; the next open asks. */
 function MaxOpenTabsField() {
@@ -69,43 +68,75 @@ function MaxOpenTabsField() {
   );
 }
 
+/** A button that records the next key press; typing a combination as text is gone (UX-N1). */
 function ShortcutField({ name }: { name: ShortcutName }) {
   const { settings, updateSettings } = useSettingsStore();
   const saved = settings.shortcuts?.[name] || DEFAULT_SHORTCUTS[name];
-  const [draft, setDraft] = useState(saved);
+  const [recording, setRecording] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [focused, setFocused] = useState(false);
+  const [held, setHeld] = useState('');
+  const [justSaved, setJustSaved] = useState(false);
 
-  // Keep in sync when the stored value changes elsewhere (e.g. Reset to default).
-  useEffect(() => { setDraft(saved); setError(null); }, [saved]);
+  useEffect(() => {
+    if (!recording) return;
+    setShortcutRecording(true);
+    return () => setShortcutRecording(false);
+  }, [recording]);
+  useEffect(() => {
+    if (!justSaved) return;
+    const timer = setTimeout(() => setJustSaved(false), 2000);
+    return () => clearTimeout(timer);
+  }, [justSaved]);
 
-  const onChange = (value: string) => {
-    setDraft(value);
-    const err = validateShortcut(value, name, settings.shortcuts || {});
-    setError(err);
-    if (!err) updateSettings({ shortcuts: { ...DEFAULT_SHORTCUTS, ...settings.shortcuts, [name]: normalizeShortcut(value) } });
+  const stop = () => { setRecording(false); setError(null); setHeld(''); };
+  const save = (value: string) => {
+    updateSettings({ shortcuts: { ...DEFAULT_SHORTCUTS, ...settings.shortcuts, [name]: value } });
+    stop();
+    setJustSaved(true);
+  };
+  /** The modifiers that are down, written as the shortcut will read. */
+  const heldText = (e: React.KeyboardEvent) => {
+    const mods = [(e.ctrlKey || e.metaKey) && 'ctrl', e.altKey && 'alt', e.shiftKey && 'shift'].filter(Boolean).join('+');
+    return mods ? `${formatShortcut(`${mods}+…`)}` : '';
+  };
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (!recording || e.key === 'Tab') return; // Tab moves on, and leaving the field cancels
+    e.preventDefault(); // neither the browser's own action nor the dialog's Escape
+    e.stopPropagation();
+    if (e.key === 'Escape') { stop(); return; }
+    const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+    if (plain && (e.key === 'Backspace' || e.key === 'Delete')) { save(NOT_SET); return; }
+    const value = shortcutFromEvent(e.nativeEvent);
+    if (!value) { setHeld(heldText(e)); return; }
+    setHeld('');
+    const why = validateShortcut(value, name, settings.shortcuts || {});
+    if (why) setError(why); else save(value);
   };
 
   return (
     <div>
-      <div className="flex items-center justify-between gap-6">
-        <label className="text-sm font-medium block">{SHORTCUT_LABELS[name]}</label>
-        <span className="relative">
-        <input
-          type="text"
-          data-testid={`shortcut-${name}-input`}
-          aria-label={SHORTCUT_LABELS[name]}
-          aria-invalid={!!error}
-          value={draft}
-          onFocus={() => setFocused(true)}
-          onChange={(e) => onChange(e.target.value)}
-          onBlur={() => { setFocused(false); if (error) { setDraft(saved); setError(null); } }}
-          className={`w-32 p-1 border rounded bg-background text-sm text-center ${error ? 'border-danger' : 'border-border'} ${focused || error ? '' : 'text-transparent'}`}
-        />
-          {!focused && !error && <span data-testid={`shortcut-${name}-label`} aria-hidden="true" className="absolute inset-0 flex items-center justify-center text-sm pointer-events-none">{formatShortcut(draft)}</span>}
+      <div className="flex items-center justify-between gap-3">
+        <span id={`shortcut-${name}-name`} className="text-sm font-medium">{SHORTCUT_LABELS[name]}</span>
+        <span className="flex items-center gap-2">
+          <span role="status" className="text-xs text-success">{justSaved ? 'Saved' : ''}</span>
+          <button
+            type="button"
+            data-testid={`shortcut-${name}-input`}
+            aria-labelledby={`shortcut-${name}-name shortcut-${name}-value`}
+            aria-describedby={error ? `shortcut-${name}-why` : undefined}
+            onClick={(e) => { e.currentTarget.focus(); setRecording(true); }}
+            onKeyDown={onKeyDown}
+            onKeyUp={(e) => { if (recording) { e.preventDefault(); setHeld(heldText(e)); } }}
+            onBlur={stop}
+            className={`min-w-36 h-8 px-2 border rounded bg-background text-sm text-center focus-visible:ring-2 focus-visible:ring-focus ${error ? 'border-danger' : recording ? 'border-primary' : 'border-border'}`}
+          >
+            <span id={`shortcut-${name}-value`} data-testid={`shortcut-${name}-label`} className={recording || saved === NOT_SET ? 'text-text-muted' : ''}>
+              {recording ? held || 'Press the new keys…' : formatShortcut(saved)}
+            </span>
+          </button>
         </span>
       </div>
-      {error && <p role="alert" data-testid={`shortcut-${name}-error`} className="text-xs text-danger mt-1">{error}</p>}
+      {error && <p id={`shortcut-${name}-why`} role="alert" data-testid={`shortcut-${name}-error`} className="text-xs text-danger mt-1">{error}</p>}
     </div>
   );
 }
@@ -361,7 +392,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
               <div className="flex items-center justify-between gap-6">
                 <div>
                   <label htmlFor="validateResponses" className="text-sm font-medium block">Validate responses against the WSDL</label>
-                  <p className="text-xs text-text-muted">After every send of a request imported from a WSDL, check the response. A request can override this in its Settings.</p>
+                  <p className="text-xs text-text-muted">After every send of a request imported from a WSDL, check the response. To override it for one request, use “Validate responses” in its Body tab.</p>
                 </div>
                 <input
                   type="checkbox" role="switch" className="ui-switch"
@@ -447,11 +478,11 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
               <ShortcutField name="moveTabLeft" />
               <ShortcutField name="moveTabRight" />
               <div className="flex items-center justify-between pt-1">
-                <p className="text-xs text-text-muted">Click a shortcut and press the new keys. Browser-reserved keys and duplicates are rejected.</p>
+                <p className="text-xs text-text-muted">Click a shortcut, then press the new keys. Esc cancels, Backspace removes the shortcut.</p>
                 <button
                   type="button"
                   data-testid="shortcuts-reset-btn"
-                  onClick={() => updateSettings({ shortcuts: { ...DEFAULT_SHORTCUTS } })}
+                  onClick={() => { updateSettings({ shortcuts: { ...DEFAULT_SHORTCUTS } }); useToastStore.getState().addToast('success', 'Shortcuts are back to default'); }}
                   className="px-2 py-1 text-xs border border-border rounded hover:bg-hover whitespace-nowrap"
                 >Reset to default</button>
               </div>

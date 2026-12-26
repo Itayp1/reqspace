@@ -1,3 +1,5 @@
+import { useEscape } from '../../hooks/useEscape';
+import { ModalOverlay } from '../common/ModalOverlay';
 import { SCRIPT_ERROR_TEST } from '../../utils/runReport';
 import type React from 'react';
 import { withoutFileContent } from '../../utils/historySnapshot';
@@ -60,21 +62,22 @@ import { useExtensionStore } from '../../store/extensionStore';
 import { canEditCollection, useCanEditCollection, saveDeniedText } from '../../utils/collectionAccess';
 
 function ViewerForkModal({ onClose, onCopy, text }: { onClose: () => void, onCopy: () => void, text: string }) {
+  useEscape(onClose);
   return (
-    <div className="fixed inset-0 bg-(--color-overlay) flex items-center justify-center z-50">
-      <div data-testid="viewer-fork-modal" className="bg-background text-text rounded-lg shadow-xl w-[400px] max-w-[95vw] border border-border flex flex-col overflow-hidden">
+    <ModalOverlay data-testid="viewer-fork-modal" role="dialog" aria-modal="true" aria-labelledby="viewer-fork-title">
+      <div className="bg-background text-text rounded-lg shadow-xl w-[400px] max-w-[95vw] border border-border flex flex-col overflow-hidden">
         <div className="p-4 border-b border-border bg-surface">
-          <h2 className="text-lg font-bold text-text">Permission Denied</h2>
+          <h2 id="viewer-fork-title" className="text-lg font-bold text-text">You can only view this request</h2>
         </div>
         <div className="p-4 text-sm text-text-muted">
           <p>{text}</p>
         </div>
         <div className="p-4 border-t border-border bg-surface flex justify-end gap-2">
-          <button data-testid="viewer-fork-cancel" onClick={onClose} className="px-4 py-2 text-sm font-medium text-text-muted hover:text-text">Cancel</button>
+          <button data-testid="viewer-fork-cancel" onClick={onClose} className="px-4 py-2 text-sm font-medium text-text-muted hover:text-text rounded">Cancel</button>
           <button data-testid="viewer-fork-copy" onClick={onCopy} className="px-4 py-2 text-sm font-medium bg-primary-strong text-white rounded hover:bg-primary-strong-hover">Copy to my workspace</button>
         </div>
       </div>
-    </div>
+    </ModalOverlay>
   );
 }
 
@@ -134,7 +137,7 @@ async function isCorsBlocked(url: string): Promise<boolean> {
  * The text of a request that got no answer, as paragraphs split by blank lines: the cause, the advice, then (only
  * on an https app with an http URL) the mixed-content note, then the "Why?" details. NetworkErrorPanel reads it in this order.
  */
-function describeNetworkError(url: string, corsBlocked = false): string {
+export function describeNetworkError(url: string, corsBlocked = false): string {
   // An undefined {{variable}} is the cause, not the network: name it instead of listing CORS/SSL guesses.
   const undefinedVars = [...new Set([...url.matchAll(/\{\{\s*([^}$]+?)\s*\}\}/g)].map((m) => m[1]))];
   if (undefinedVars.length) {
@@ -153,24 +156,31 @@ function describeNetworkError(url: string, corsBlocked = false): string {
   const out = [`Could not connect to ${target}.`, 'Check that the server is running and the host and port are right, then send again.'];
   if (mixedContent) out.push('This app runs on https, so the browser blocks plain http requests. Use an https address.');
   const why = [`Your computer could not open a connection to ${target}: usually no server is running there or the port is wrong. The request was not sent, so the server did not see it.`];
-  if (isHttps) why.push('SSL/certificate error: for a self-signed or expired certificate the browser blocks the request and cannot say why. Hint: turn off "Verify SSL" in the request Settings (or Global Settings) to skip certificate validation - neither the web browser nor the extension can honor it, so send the request with the Desktop App.');
+  if (isHttps) why.push('SSL/certificate error: for a self-signed or expired certificate the browser blocks the request and cannot say why. Hint: turn off "Verify SSL" in Global Settings to skip certificate validation - neither the web browser nor the extension can honor it, so send the request with the Desktop App.');
   why.push('Other likely causes: the server blocks cross-origin (CORS) requests, a wrong URL or DNS failure, no network, or an ad blocker. Install the browser extension to send requests to servers that block CORS.');
   out.push(why.join('\n\n'));
   return out.join('\n\n');
 }
 
 /** Find and replace in the folder (or collection) of the open request; editors only. */
-function FindReplaceButton() {
+function useFindReplaceHere() {
   const collectionId = useRequestStore((s) => (s.activeRequest?._id ? s.activeRequest.collectionId : undefined));
   const folderId = useRequestStore((s) => s.activeRequest?.folderId);
   const collection = useCollectionStore((s) => s.collections.find((c) => c._id === collectionId));
   const folderName = useLoadedTree().folders.find((f) => f._id === folderId)?.name;
   const canBulkEdit = useCanBulkEdit()(collection);
   if (!collection || !canBulkEdit) return null;
-  const label = `Find and replace in ${(folderId && folderName) || collection.name}…`;
+  return {
+    label: `Find and replace in ${(folderId && folderName) || collection.name}…`,
+    open: () => useFindReplace.getState().open({ collectionId: collection._id, folderId: folderId || null, mode: 'text' }),
+  };
+}
+
+function FindReplaceButton() {
+  const here = useFindReplaceHere();
+  if (!here) return null;
   return (
-    <IconButton data-testid="url-find-replace" title={label} aria-label={label} className="text-text-muted max-sm:hidden"
-      onClick={() => useFindReplace.getState().open({ collectionId: collection._id, folderId: folderId || null, mode: 'text' })}>
+    <IconButton data-testid="url-find-replace" title={here.label} aria-label={here.label} className="text-text-muted max-sm:hidden" onClick={here.open}>
       <Replace size={16} />
     </IconButton>
   );
@@ -195,6 +205,7 @@ export function UrlBar() {
   const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
   const [saveMenu, setSaveMenu] = useState<HTMLElement | null>(null);
   const [moreMenu, setMoreMenu] = useState<HTMLElement | null>(null);
+  const findReplace = useFindReplaceHere();
   const [confirmConfig, setConfirmConfig] = useState<{ isOpen: boolean; testId?: string; tone?: 'danger' | 'primary'; title: string; message: string; confirmLabel: string; details?: React.ReactNode; extraAction?: { label: string; onClick: () => void }; onConfirm: () => void; onCancel: () => void }>({ isOpen: false, title: '', message: '', confirmLabel: '', onConfirm: () => {}, onCancel: () => {} });
   const [isLoadTestModalOpen, setIsLoadTestModalOpen] = useState(false);
   const [isCodeGenOpen, setIsCodeGenOpen] = useState(false);
@@ -483,7 +494,7 @@ export function UrlBar() {
       // Without the extension a CORS block can only be fixed by installing it (or allowing this site): show how.
       if (corsBlocked && !(window as any).electron && !isExtensionInstalled()) {
         useExtensionStore.getState().setCorsFailed(true);
-        useExtensionStore.getState().setShowDownloadModal(true);
+        useExtensionStore.getState().offerDownload();
       }
       const errorBody = err.response?.data
         ? JSON.stringify(err.response.data, null, 2)
@@ -899,6 +910,7 @@ export function UrlBar() {
           {moreMenu && (
             <Menu at={moreMenu} label="More actions" onClose={() => setMoreMenu(null)} items={[
               { testId: 'url-more-cookies', label: 'Cookies…', icon: <Cookie size={16} aria-hidden="true" />, onClick: () => setIsCookieModalOpen(true) },
+              ...(findReplace ? [{ testId: 'url-more-find-replace', label: findReplace.label, icon: <Replace size={16} aria-hidden="true" />, onClick: findReplace.open }] : []),
               { testId: 'url-more-codegen', label: 'Code snippet', icon: <Code2 size={16} aria-hidden="true" />, onClick: () => setIsCodeGenOpen(true) },
               { testId: 'url-more-load-test', label: 'Load test', icon: <Activity size={16} aria-hidden="true" />, onClick: () => setIsLoadTestModalOpen(true) },
               ...(activeRequest.settings?.schema ? [{ testId: 'url-more-validate', label: 'Validate against WSDL', icon: <FileCheck2 size={16} aria-hidden="true" />, onClick: () => { window.dispatchEvent(new CustomEvent('select-request-tab', { detail: 'Body' })); void runValidation('menu'); } }] : []),

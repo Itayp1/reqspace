@@ -399,7 +399,7 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
         className="max-w-[940px] h-[min(740px,94vh)]" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2 px-4 py-3 border-b border-border">
           <h2 id="fr-title" className="text-base font-semibold mr-auto min-w-0 truncate">
-            {mode === 'text' ? 'Find and replace in ' : 'Bulk edit in '}<b>{collection?.name}</b>{folder && <> › <b>{folder.name}</b></>}
+            Find and replace in <b>{collection?.name}</b>{folder && <> › <b>{folder.name}</b></>}
           </h2>
           <IconButton aria-label="Close" variant="ghost" size="sm" onClick={requestClose}><X size={16} aria-hidden="true" /></IconButton>
         </div>

@@ -242,10 +242,9 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
         </button>
 
         {isGuest && (
-          <div className="flex items-center gap-2 shrink-0">
-            <button data-testid="header-signin" onClick={() => window.location.assign('/login')} className="max-sm:hidden px-3 h-8 rounded-md text-sm font-medium border border-border hover:bg-hover">Sign in</button>
+          <div className="max-sm:hidden flex items-center gap-2 shrink-0">
+            <button data-testid="header-signin" onClick={() => window.location.assign('/login')} className="px-3 h-8 rounded-md text-sm font-medium border border-border hover:bg-hover">Sign in</button>
             {canRegister && <button data-testid="header-save-account" onClick={() => window.location.assign('/register')} title="Create an account and move your work there" className="px-3 h-8 rounded-md text-sm font-medium bg-primary-strong text-white hover:bg-primary-strong-hover whitespace-nowrap">Save to account</button>}
-            <button data-testid="header-signin-phone" onClick={() => window.location.assign('/login')} className="sm:hidden px-3 h-8 rounded-md text-sm font-medium border border-border hover:bg-hover">Sign in</button>
           </div>
         )}
 
@@ -459,6 +458,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
             </button>
             {moreMenu && (
               <ActionsMenu at={moreMenu} label="More actions" alignRight onClose={() => setMoreMenu(null)} items={[
+                ...(isGuest ? [{ label: 'Sign in', testId: 'header-signin-phone', onClick: () => window.location.assign('/login') }, ...(canRegister ? [{ label: 'Save to account', testId: 'menu-save-account', onClick: () => window.location.assign('/register') }] : [])] : []),
                 { label: `Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`, icon: theme === 'dark' ? <Sun className="w-4 h-4" aria-hidden="true" /> : <Moon className="w-4 h-4" aria-hidden="true" />, onClick: toggleTheme },
                 { label: 'Cookies…', icon: <Cookie className="w-4 h-4" aria-hidden="true" />, onClick: () => setIsCookieModalOpen(true) },
                 ...((window as any).electron ? [] : [{ label: 'Get app…', icon: <Download className="w-4 h-4" aria-hidden="true" />, onClick: () => setShowDownloadModal(true, true) }]),

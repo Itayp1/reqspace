@@ -320,7 +320,11 @@ test.describe('Viewer fork offer', () => {
 
     const modal = viewer.getByTestId('viewer-fork-modal');
     await expect(modal).toBeVisible();
-    await expect(modal).toContainText('Permission Denied');
+    // UX-G4: a real dialog, with plain words, that Escape closes.
+    await expect(viewer.getByRole('dialog', { name: 'You can only view this request' })).toContainText('You can only view this workspace. Copy this request to your own workspace?');
+    await viewer.keyboard.press('Escape');
+    await expect(modal).toBeHidden();
+    await viewer.keyboard.press('Control+s');
 
     // Cancel leaves everything alone.
     await viewer.getByTestId('viewer-fork-cancel').click();

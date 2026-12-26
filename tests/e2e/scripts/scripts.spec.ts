@@ -394,7 +394,7 @@ test('QA-43: pre-request snippet documents pm.request.headers assignment and it 
   const seen = await mockServer(page);
   await scene(page);
   await page.getByTestId('req-tab-pre-request-script').click();
-  await page.getByText('Set request header (pre-request)').click();
+  await page.getByRole('button', { name: 'Set request header (pre-request)' }).click();
   await expect(page.getByTestId('monaco-editor-container')).toContainText('headers.add() is not supported', { timeout: 20000 });
   await page.getByTestId('request-send-btn').click();
   await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20000 });
@@ -405,7 +405,7 @@ test('[EXPRESS-MW] the middleware snippets insert use((req, res, next)) and the 
   const seen = await mockServer(page);
   await scene(page);
   await page.getByTestId('req-tab-pre-request-script').click();
-  await page.getByText('Middleware: change header, body and query (pre-request)').click();
+  await page.getByRole('button', { name: 'Middleware: change header, body and query (pre-request)' }).click();
   await expect(page.getByTestId('monaco-editor-container')).toContainText('use((req, res, next)', { timeout: 20000 });
   await page.getByTestId('request-send-btn').click();
   await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20000 });
@@ -911,4 +911,15 @@ test.describe('[SCRIPT-HOSTS] workspace allowed hosts for script requests', () =
     await page.getByTestId('script-host-add').click();
     await expect(page.getByTestId('script-host-add-error')).toContainText('*.example.com');
   });
+});
+
+// UX-G10: each script offers the snippets that work in it; on a phone they are a select.
+test('[UX-G10] snippets fit the script they are for, and are a select on a phone', async ({ page }) => {
+  await mockServer(page);
+  await scene(page);
+  await page.getByTestId('req-tab-pre-request-script').click();
+  await expect(page.getByRole('button', { name: 'Check Status Code is 200' })).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId('snippet-select').selectOption({ label: 'Set Environment Variable' });
+  await expect(page.getByTestId('monaco-editor-container')).toContainText('pm.environment.set', { timeout: 20000 });
 });

@@ -4,7 +4,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const { fileURLToPath } = require('url');
-const { unreachableQuery, connectionOf, connectionInfo } = require('./electron/startScreen');
+const { unreachableQuery, connectionOf, connectionInfo, startFailedQuery } = require('./electron/startScreen');
 
 let mainWindow;
 // Port of the embedded server: the one it used last time when free, else 3005, 3006, ... (see freePort).
@@ -42,9 +42,11 @@ for (const m of ['handle', 'on', 'once']) {
 }
 const { permissionAllowed, repointQuestion } = require('./electron/guards');
 // Permissions are refused unless the app needs them, for every window and session (electron/guards.js).
+// A file: page's origin is only "file:///", so the check looks at the page itself.
+const isStartScreen = (url) => String(url).startsWith('file:') && isTrustedPage(url);
 app.on('web-contents-created', (_e, contents) => {
-  contents.session.setPermissionRequestHandler((_wc, permission, done, details) => done(permissionAllowed(permission, isAppUrl(details.requestingUrl))));
-  contents.session.setPermissionCheckHandler((_wc, permission, origin) => permissionAllowed(permission, isAppUrl(origin)));
+  contents.session.setPermissionRequestHandler((_wc, permission, done, details) => done(permissionAllowed(permission, isAppUrl(details.requestingUrl), isStartScreen(details.requestingUrl))));
+  contents.session.setPermissionCheckHandler((wc, permission, origin) => permissionAllowed(permission, isAppUrl(origin), String(origin).startsWith('file:') && !!wc && isStartScreen(wc.getURL())));
 });
 let serverProcess;
 // Offline mode: the embedded server signs in only requests carrying this (server/src/middleware/auth.ts).
@@ -247,13 +249,10 @@ async function freePort(candidates) {
   return 0;
 }
 
+// The start screen says it (setup.html is the one local page that may talk to this process).
 function showStartupError(detail) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-  const html = '<body style="font-family:Segoe UI,sans-serif;background:#0f172a;color:#e2e8f0;padding:2rem">' +
-    '<h2>reqSpace could not start its local server</h2><pre style="white-space:pre-wrap;color:#fca5a5">' + esc(detail) + '</pre>' +
-    '<p>Close the app and open it again. If it keeps failing, send this text to support.</p></body>';
-  mainWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
+  mainWindow.loadFile(path.join(__dirname, 'setup.html'), { query: startFailedQuery(detail) }).catch(() => {});
 }
 
 async function startLocalServer(onReady) {
@@ -286,7 +285,7 @@ async function startLocalServer(onReady) {
   // so no .env on a normal server can ever switch sign-in off.
   const offlineArgs = (readConfig() || {}).offline ? ['--offline'] : [];
   let errTail = '';
-  serverProcess = spawn(process.execPath, [serverEntry, ...offlineArgs], {
+  const child = serverProcess = spawn(process.execPath, [serverEntry, ...offlineArgs], {
     windowsHide: true,
     env: {
       ...process.env,
@@ -333,7 +332,8 @@ async function startLocalServer(onReady) {
     errTail = (errTail + d.toString()).slice(-2000);
   });
   serverProcess.on('error', (e) => fail('Could not launch the server: ' + e.message));
-  serverProcess.on('exit', (code) => { serverProcess = null; fail('The server stopped with code ' + code + '.'); });
+  // A retry may already have started the next one by the time this one's exit arrives.
+  serverProcess.on('exit', (code) => { if (serverProcess === child) serverProcess = null; fail('The server stopped with code ' + code + '.'); });
 
   // The message can be missed (buffering); the health endpoint cannot.
   const poll = setInterval(() => {
@@ -485,7 +485,7 @@ ipcMain.handle('reqspace:default-db-dir', () => defaultDbDir());
 async function changeDbFolder() {
   const cfg = readConfig();
   if (!cfg || cfg.mode !== 'local') {
-    dialog.showMessageBox(mainWindow, { type: 'info', message: 'The database folder only applies to Local mode.' });
+    dialog.showMessageBox(mainWindow, { type: 'info', message: 'The database folder only applies to Offline.' });
     return;
   }
   const picked = await dialog.showOpenDialog(mainWindow, {
@@ -520,7 +520,7 @@ async function changeDbFolder() {
 }
 
 // The three connections of the start screen. The hosted one is the config whose address is HOSTED_URL.
-const CONNECTIONS = { hosted: 'Sign in / Register', offline: 'Continue offline', self: 'Self-hosted' };
+const SWITCH_TO = { hosted: 'reqSpace online', offline: 'offline', self: 'a self-hosted server' };
 const currentConnection = (cfg) => connectionOf(cfg, HOSTED_URL);
 
 // Switching does not move any data: each connection has its own. Tell the user before it happens.
@@ -535,13 +535,8 @@ function confirmSwitch(to, cfg) {
     buttons: ['Cancel', 'Restart'],
     defaultId: 0,
     cancelId: 0,
-    message: `Switch to ${CONNECTIONS[to]}?`,
-    detail: `reqSpace restarts and shows the start screen. ${where}Nothing is copied.\n\n`
-      + 'Your data is not moved automatically between connections. '
-      + 'To keep what you have built, first export all your workspaces (and collections) here, '
-      + 'then switch and import them in the other one. '
-      + 'Offline data stays on this computer and comes back when you switch back.\n\n'
-      + 'Tip: export a workspace from the Admin page, or a single collection from its menu in the sidebar.',
+    message: `Switch to ${SWITCH_TO[to]}?`,
+    detail: `reqSpace restarts and shows the start screen. ${where}Nothing is copied.`,
   });
   return choice === 1;
 }
@@ -562,6 +557,12 @@ function switchConnection(to) {
   if (cfg.mode && !confirmSwitch(to, cfg)) return;
   restartAtStartScreen(to);
 }
+// "Try again" on the could-not-start screen.
+ipcMain.on('reqspace:retry-start', () => {
+  if (serverProcess) { serverProcess.kill(); serverProcess = null; }
+  const cfg = readConfig();
+  if (cfg && cfg.mode) launchApp(cfg);
+});
 ipcMain.on('reqspace:change-connection', () => restartAtStartScreen(currentConnection(readConfig()) || 'hosted'));
 
 // Straight to offline (no setup question); the database folder choice is kept.
@@ -632,8 +633,8 @@ function buildMenu() {
       label: 'File',
       submenu: [
         { label: 'Connection', enabled: false },
-        choice('hosted', 'Sign in / Register…'),
-        choice('offline', 'Continue offline…'),
+        choice('hosted', 'reqSpace online…'),
+        choice('offline', 'Offline…'),
         choice('self', 'Self-hosted server…'),
         { type: 'separator' },
         { label: 'Database location…', enabled: cur === 'offline', click: changeDbFolder },

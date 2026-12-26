@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useConsoleStore } from '../../store/consoleStore';
 import { Terminal, Trash2, X, ChevronDown, ChevronRight } from 'lucide-react';
+import { CopyButton } from '../common/CopyButton';
 
 const SENSITIVE_HEADERS = new Set(['authorization', 'proxy-authorization', 'x-api-key', 'api-key', 'cookie', 'set-cookie']);
 
@@ -47,13 +48,14 @@ export const ConsoleDrawer: React.FC = () => {
       case 'GET': return 'text-get';
       case 'POST': return 'text-post';
       case 'PUT': return 'text-put';
+      case 'PATCH': return 'text-patch';
       case 'DELETE': return 'text-delete';
       default: return 'text-text-muted';
     }
   };
 
   return (
-    <div id="console-drawer" data-testid="console-drawer" style={{ height: clamp(height) }} className="shrink-0 border-t border-border bg-background flex flex-col text-xs font-mono select-none">
+    <div id="console-drawer" data-testid="console-drawer" style={{ height: clamp(height) }} className="shrink-0 border-t border-border bg-background flex flex-col text-xs font-mono">
       <div
         role="separator"
         aria-orientation="horizontal"
@@ -71,7 +73,7 @@ export const ConsoleDrawer: React.FC = () => {
         className="relative before:absolute before:inset-x-0 before:-inset-y-2.5 before:content-[''] h-1.5 -mt-0.5 shrink-0 cursor-row-resize hover:bg-primary/40 focus-visible:bg-primary/60 focus-visible:outline-none touch-none"
       />
       {/* Console Header */}
-      <div className="flex items-center justify-between px-3 py-1.5 bg-surface border-b border-border">
+      <div className="flex items-center justify-between px-3 py-1.5 bg-surface border-b border-border select-none">
         <div className="flex items-center gap-2 text-text font-semibold text-2xs">
           <Terminal size={13} className="text-text-muted" aria-hidden="true" />
           <span>Console ({logs.length})</span>
@@ -107,7 +109,7 @@ export const ConsoleDrawer: React.FC = () => {
       </div>
 
       {/* Logs List */}
-      <div className="flex-1 overflow-y-auto divide-y divide-border p-1">
+      <div data-testid="console-list" className="flex-1 overflow-y-auto divide-y divide-border p-1 select-text">
         {logs.length === 0 ? (
           <div className="p-6 text-center text-text-muted text-xs font-sans">
             No logs yet. Network requests and script logs will appear here.
@@ -115,16 +117,19 @@ export const ConsoleDrawer: React.FC = () => {
         ) : (
           logs.map(log => {
             const isExpanded = expandedIds.has(log.id);
+            const isRequest = log.type === 'request';
+            // Only a request has more to show; a message is plain text, so it can be selected.
+            const Row = isRequest ? 'button' : 'div';
+            const line = isRequest ? [log.method, log.url, log.status, log.time !== undefined ? `${log.time} ms` : ''].filter(Boolean).join(' ') : String(log.message ?? '');
             return (
               <div key={log.id} data-testid={`console-log-${log.type}`} className="py-1 px-2 hover:bg-surface rounded">
-                <button
-                  type="button"
-                  aria-expanded={isExpanded}
-                  className="flex w-full items-center gap-2 cursor-pointer text-left rounded focus-visible:ring-2 focus-visible:ring-focus"
-                  onClick={() => toggleExpand(log.id)}
+                <div className="flex items-start gap-2">
+                <Row
+                  {...(isRequest ? { type: 'button' as const, 'aria-expanded': isExpanded, onClick: () => { if (!window.getSelection()?.toString()) toggleExpand(log.id); } } : {})}
+                  className={`flex flex-1 min-w-0 items-center gap-2 text-left select-text rounded ${isRequest ? 'cursor-pointer focus-visible:ring-2 focus-visible:ring-focus' : ''}`}
                 >
-                  <span className="text-text-muted shrink-0" aria-hidden="true">
-                    {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  <span className="text-text-muted shrink-0 w-3" aria-hidden="true">
+                    {isRequest && (isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />)}
                   </span>
                   <span className="text-text-muted shrink-0">{log.timestamp}</span>
 
@@ -158,7 +163,9 @@ export const ConsoleDrawer: React.FC = () => {
                       {log.message}
                     </span>
                   )}
-                </button>
+                </Row>
+                <CopyButton text={line} className="shrink-0 px-1.5 rounded text-2xs text-text-muted hover:text-text hover:bg-border select-none max-sm:py-2 pointer-coarse:py-2 focus-visible:ring-2 focus-visible:ring-focus" />
+                </div>
 
                 {/* Expanded Details */}
                 {isExpanded && log.type === 'request' && (
