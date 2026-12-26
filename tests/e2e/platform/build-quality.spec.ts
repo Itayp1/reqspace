@@ -217,6 +217,12 @@ test.describe('server and build source checks', () => {
   const ROOT = path.join(__dirname, '..', '..', '..');
   const src = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
+  test('[SEC-L14] every workflow limits its job token', async () => {
+    for (const f of fs.readdirSync(path.join(ROOT, '.github', 'workflows'))) {
+      expect(src(`.github/workflows/${f}`), f).toMatch(/^\s*permissions:\s*\n\s+contents: (read|write)/m);
+    }
+  });
+
   test('[R3.7] concurrent servers on one DB are protected by a migration lock', async () => {
     expect(src('server/src/db/connect.ts')).toContain('reqspace_migration_lock');
   });
