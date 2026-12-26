@@ -425,7 +425,10 @@ test.describe('errors panel', () => {
     await row.getByTestId('error-details-btn').click();
     await expect(page.getByTestId('error-occurrence').first()).toContainText('probe.js:1:1');
 
+    // [UX-O10] the button and the question say what really happens
+    await expect(row.getByTestId('error-fixed-btn')).toHaveText('Remove');
     await row.getByTestId('error-fixed-btn').click();
+    await expect(page.getByText('It comes back if it happens again.')).toBeVisible();
     await page.getByTestId('confirm-btn').click();
     await expectToast(page, 'success', 'Error removed');
     await expect(page.getByTestId('error-row').filter({ hasText: marker })).toHaveCount(0);
