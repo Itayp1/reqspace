@@ -120,7 +120,7 @@ export function UserAutocomplete({ onSelect, value, onChange, onBlur, inputRef, 
     <div className="relative w-full" ref={containerRef}>
       <div className="relative">
         <input
-          data-testid={inputTid}
+          data-testid={inputTid} dir="auto"
           ref={inputRef}
           type="text"
           role="combobox"

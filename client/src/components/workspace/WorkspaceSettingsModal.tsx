@@ -277,7 +277,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
           <div className="p-4 space-y-4">
             <div>
               <label htmlFor="ws-name" className="block text-sm font-medium mb-1">Workspace name</label>
-              <input id="ws-name" data-testid="workspace-name-input" type="text" readOnly value={activeWorkspace?.name ?? ''} className="w-full p-2 text-sm border border-border rounded bg-surface opacity-60" />
+              <input id="ws-name" data-testid="workspace-name-input" dir="auto" type="text" readOnly value={activeWorkspace?.name ?? ''} className="w-full p-2 text-sm border border-border rounded bg-surface opacity-60" />
             </div>
             <p className="text-sm text-text-muted">Your work in this browser lives in one workspace.</p>
             <LockPanel feature="members" />
@@ -323,7 +323,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                   autoComplete="off"
                   data-testid="workspace-name-input"
                   type="text" 
-                  value={name} 
+                  value={name} dir="auto"
                   onChange={e => { edited.current.name = true; setName(e.target.value); }} 
                   className="w-full p-2 text-sm border border-border rounded bg-surface disabled:opacity-60 focus:border-focus focus-visible:ring-2 focus-visible:ring-focus outline-none"
                   disabled={!isOwner}
@@ -442,7 +442,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                 {members.map(m => (
                   <li key={m.userId?._id || Math.random()} data-testid="member-row" className="flex items-center justify-between gap-2 p-2 hover:bg-surface">
                     <div className="min-w-0">
-                      <div className="text-sm truncate" data-testid="member-name">{m.userId?.name || "Deleted User"}</div>
+                      <div dir="auto" className="text-sm truncate text-left" data-testid="member-name">{m.userId?.name || "Deleted User"}</div>
                       <div className="text-xs text-text-muted truncate" data-testid="member-email">{m.userId?.email || "N/A"}</div>
                       {memberSeesLine(m) && <div className="text-xs text-text-muted truncate" data-testid={`member-sees-${m.userId?._id}`} title={memberSeesLine(m)}>{memberSeesLine(m)}</div>}
                     </div>
@@ -510,14 +510,14 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                   {activityLogs.map((log) => (
                     <div key={log._id} data-testid="activity-log-entry" className="p-3 bg-surface border border-border rounded text-sm">
                       <div className="flex justify-between items-start mb-1">
-                        <span className="font-medium text-text">{log.userId?.name || 'Unknown User'}</span>
+                        <bdi className="font-medium text-text">{log.userId?.name || 'Unknown User'}</bdi>
                         <span className="text-text-muted text-xs">{new Date(log.createdAt).toLocaleString()}</span>
                       </div>
                       {(() => {
                         const { verb, name, extra } = activityText(log);
                         return (
                           <div className="flex items-start justify-between gap-2 text-text-muted">
-                            <span>{verb}{name && <> <strong className="text-text">“{name}”</strong></>}{extra}</span>
+                            <span>{verb}{name && <> <strong className="text-text">“<bdi>{name}</bdi>”</strong></>}{extra}</span>
                             {/* Raw codes mix legacy snake_case and dotted names: not shown, kept for assistive tech / tests (UX-219). */}
                             <code className="sr-only">{log.action}</code>
                           </div>

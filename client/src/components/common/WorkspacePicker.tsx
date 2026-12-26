@@ -78,7 +78,7 @@ export function WorkspacePicker<T extends Item>({ items, activeId, current, onSe
         }}
         className="w-full flex items-center justify-between gap-1 px-2 py-1.5 pointer-coarse:min-h-11 bg-transparent rounded text-[15px] font-semibold text-left hover:bg-hover outline-none focus-visible:ring-1 focus-visible:ring-focus"
       >
-        <span className="truncate" title={active?.name}>{active?.name ?? ''}</span>
+        <span dir="auto" className="truncate" title={active?.name}>{active?.name ?? ''}</span>
         {invites > 0 && <span role="img" aria-label={`${invites} workspace invite${invites > 1 ? 's' : ''} waiting`} title="Workspace invites waiting" data-testid="workspace-invites-dot" className="w-2 h-2 ml-1 mr-auto shrink-0 rounded-full bg-primary-strong" />}
         <ChevronDown className="w-4 h-4 shrink-0 text-text-muted" aria-hidden="true" />
       </button>
@@ -98,7 +98,7 @@ export function WorkspacePicker<T extends Item>({ items, activeId, current, onSe
             <Search className="absolute left-3 top-3 w-4 h-4 text-text-muted" aria-hidden="true" />
             <input
               autoFocus
-              data-testid="workspace-search"
+              data-testid="workspace-search" dir="auto"
               type="text"
               role="combobox"
               aria-label="Search workspaces"
@@ -123,10 +123,11 @@ export function WorkspacePicker<T extends Item>({ items, activeId, current, onSe
                 aria-selected={ws._id === activeId}
                 data-testid={`workspace-option-${ws._id}`}
                 title={ws.name}
+                dir="auto"
                 onMouseEnter={() => setHi(i)}
                 onClick={() => pick(ws)}
                 className={clsx(
-                  'px-2 py-1.5 text-sm cursor-pointer truncate',
+                  'px-2 py-1.5 text-sm cursor-pointer truncate text-left',
                   i === hi && 'bg-hover',
                   ws._id === activeId && 'font-semibold text-primary-strong dark:text-primary'
                 )}

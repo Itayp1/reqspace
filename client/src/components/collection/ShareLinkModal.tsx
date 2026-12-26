@@ -241,7 +241,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
     <ModalOverlay data-testid="share-link-modal" className="max-sm:!p-0 max-sm:!items-stretch">
       <div role="dialog" data-testid="share-dialog" aria-modal="true" aria-label={`Share ${collectionName}`} className="bg-background text-text border border-border rounded-lg shadow-2xl w-[560px] max-w-[95vw] max-h-[92dvh] flex flex-col overflow-hidden max-sm:w-full max-sm:max-w-none max-sm:h-dvh max-sm:max-h-none max-sm:rounded-none">
         <div className="flex items-center justify-between gap-3 p-4 sm:px-6 pb-2">
-          <h2 className="text-base font-semibold truncate min-w-0" title={collectionName}>Share “{collectionName}”</h2>
+          <h2 className="text-base font-semibold truncate min-w-0" title={collectionName}>Share “<bdi>{collectionName}</bdi>”</h2>
           <button aria-label="Close" onClick={onClose} className="p-1 pointer-coarse:p-3 hover:bg-surface rounded text-text-muted hover:text-text outline-none focus-visible:ring-2 focus-visible:ring-focus">
             <X size={18} aria-hidden="true" />
           </button>
@@ -259,7 +259,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
         {!sharedLink && section === 'people' && (
           <div role="tabpanel" id="share-section" aria-labelledby="share-tab-people">{canEdit
             ? <CollectionPeopleTab collectionId={collectionId} onLeave={onClose} />
-            : <p data-testid="share-people-viewonly" role="note" className="text-sm text-text-muted py-4">Only people who can edit “{collectionName}” see who has access.</p>}</div>
+            : <p data-testid="share-people-viewonly" role="note" className="text-sm text-text-muted py-4">Only people who can edit “<bdi>{collectionName}</bdi>” see who has access.</p>}</div>
         )}
 
         {!sharedLink && section === 'link' && !canLink && (
@@ -332,7 +332,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
                   {env && attachedIds.includes(envId) && <p data-testid="share-values-caption" className="text-xs text-text-muted mt-1">
                     <bdi>{env.name}</bdi> is attached to <bdi>{collectionName}</bdi>.{sharedNames.length ? <> Shares <span className="font-mono" translate="no">{sharedNames.join(', ')}</span>.</> : ''} Secret values are left out unless you tick them.
                   </p>}
-                  {prod && <p role="note" data-testid="share-prod-warning" className="text-xs text-delete mt-1">“{env.name}” looks like a production environment. Check each value before you share it.</p>}
+                  {prod && <p role="note" data-testid="share-prod-warning" className="text-xs text-delete mt-1">“<bdi>{env.name}</bdi>” looks like a production environment. Check each value before you share it.</p>}
                 </div>
               )}
               {mode !== 'none' && (
@@ -418,7 +418,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
 
             <div>
               <label htmlFor="share-label" className="block text-sm font-medium mb-1">Note for the recipient <span className="text-text-muted font-normal">(optional, visible to recipients on the page and in your list)</span></label>
-              <input id="share-label" data-testid="share-label" value={label} maxLength={120} onChange={e => setLabel(e.target.value)} className={field} placeholder="e.g. Signup flow for the Acme QA team. Use your test phone number." />
+              <input id="share-label" data-testid="share-label" dir="auto" value={label} maxLength={120} onChange={e => setLabel(e.target.value)} className={field} placeholder="e.g. Signup flow for the Acme QA team. Use your test phone number." />
               <label className="flex items-center gap-2 text-sm mt-2 pointer-coarse:min-h-11">
                 <input type="checkbox" data-testid="share-show-name" checked={showName} onChange={e => setShowName(e.target.checked)} className="accent-primary" />
                 Show my name on the page (“Shared by …”)

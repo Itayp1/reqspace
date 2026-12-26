@@ -891,7 +891,7 @@ export default function SharedCollectionPage() {
                     ) : (
                     <div className="flex gap-1">
                       <input id={`sv-${name}`} data-testid={`share-var-input-${name}`} type={shown ? 'text' : 'password'} autoComplete="off" data-1p-ignore data-lpignore="true" spellCheck={false}
-                        value={session[name] ?? lv?.value ?? ''} onChange={e => setSessionValue(name, e.target.value)}
+                        value={session[name] ?? lv?.value ?? ''} dir="auto" onChange={e => setSessionValue(name, e.target.value)}
                         placeholder={lv?.value ? '' : 'Type a value'}
                         className="w-full p-2 pointer-coarse:min-h-11 border border-border rounded bg-background font-mono text-sm" />
                       {secret && <button type="button" aria-label={`${shown ? 'Hide' : 'Show'} ${name}`} onClick={() => setReveal(r => ({ ...r, [name]: !r[name] }))} className="px-2 pointer-coarse:min-w-11 border border-border rounded hover:bg-hover">{shown ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}</button>}
@@ -938,7 +938,7 @@ export default function SharedCollectionPage() {
               <p data-testid="share-server-live-legend" className="text-xs text-text-muted">Live marks a server with real data. Sending to it asks you to confirm first.</p>
             )}
             {chosen && chosen !== 'other' && chosen.live && (
-              <p data-testid="share-server-live-note" role="note" className="text-warning flex gap-1.5"><TriangleAlert size={16} className="shrink-0 mt-0.5" aria-hidden="true" />{chosen.name} is a live server. Requests here use real data.</p>
+              <p data-testid="share-server-live-note" role="note" className="text-warning flex gap-1.5"><TriangleAlert size={16} className="shrink-0 mt-0.5" aria-hidden="true" /><bdi>{chosen.name}</bdi> is a live server. Requests here use real data.</p>
             )}
           </div>
         )}
@@ -989,8 +989,8 @@ export default function SharedCollectionPage() {
           <div role="alertdialog" aria-modal="true" aria-labelledby="live-confirm-title" aria-describedby="live-confirm-body" data-testid="share-live-confirm"
             onClick={e => e.stopPropagation()} onKeyDown={e => { if (e.key === 'Escape') setLiveAsk(null); }}
             className="bg-background border border-border rounded-lg shadow-xl w-full max-w-md p-6 space-y-4">
-            <h2 id="live-confirm-title" className="text-base font-semibold">Send to {chosen.name}?</h2>
-            <p id="live-confirm-body" className="text-sm text-text-muted">{chosen.name} is {who ? `${who}’s` : 'the sharer’s'} live server (<span className="font-mono">{chosen.address}</span>). <b className="text-text" dir="auto">{liveAsk.req.method} {liveAsk.req.name}</b> can change real data there.</p>
+            <h2 id="live-confirm-title" className="text-base font-semibold">Send to <bdi>{chosen.name}</bdi>?</h2>
+            <p id="live-confirm-body" className="text-sm text-text-muted"><bdi>{chosen.name}</bdi> is {who ? `${who}’s` : 'the sharer’s'} live server (<span className="font-mono">{chosen.address}</span>). <b className="text-text" dir="auto">{liveAsk.req.method} {liveAsk.req.name}</b> can change real data there.</p>
             <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11"><input type="checkbox" data-testid="live-dont-ask" checked={liveAsk.dontAsk} onChange={e => setLiveAsk(a => (a ? { ...a, dontAsk: e.target.checked } : a))} className="accent-primary" /> Don’t ask again in this tab</label>
             <div className="flex gap-3 justify-end max-md:flex-col-reverse">
               <button type="button" autoFocus data-testid="live-cancel" onClick={() => setLiveAsk(null)} className="px-4 py-2 text-sm rounded-lg text-text hover:bg-hover border border-border max-md:min-h-11 focus-visible:ring-2 focus-visible:ring-focus">Cancel</button>

@@ -477,6 +477,7 @@ export function EnvironmentTabEditor() {
         {isGlobal ? <h2 className="min-w-0 flex-1 basis-40 text-lg font-bold">Global</h2> : <input
           type="text"
           value={name}
+          dir="auto"
           onChange={e => { setName(e.target.value); markDirty(localVars, e.target.value); }}
           className="min-w-0 flex-1 basis-40 text-lg font-bold bg-transparent border-b border-transparent focus:border-focus focus-visible:outline-none"
           aria-label="Environment name"
@@ -524,7 +525,7 @@ export function EnvironmentTabEditor() {
                 className="w-56 max-w-full px-2 py-1.5 border border-border rounded bg-surface text-sm truncate"
               >
                 <option value="">Copy to workspace…</option>
-                {copyTargets.map(w => <option key={w._id} value={w._id}>{w.name}</option>)}
+                {copyTargets.map(w => <option key={w._id} value={w._id} dir="auto">{w.name}</option>)}
               </select>
               <button
                 data-testid="env-copy-btn"
@@ -611,7 +612,7 @@ export function EnvironmentTabEditor() {
                   <td className="p-0 border-l border-border relative max-lg:border-l-0 max-lg:col-start-2 max-lg:col-span-3 max-lg:row-start-2 max-lg:flex max-lg:items-center">
                     <span className="lg:hidden shrink-0 w-14 pl-2 text-xs text-text-muted" aria-hidden="true">Initial</span>
                     <input
-                      data-testid={`env-var-initial-${i}`}
+                      data-testid={`env-var-initial-${i}`} dir="auto"
                       type={v.isSecret && !isRevealed ? 'password' : 'text'}
                       value={v.initialValue}
                       onChange={e => handleUpdateVar(i, 'initialValue', e.target.value)}
@@ -624,7 +625,7 @@ export function EnvironmentTabEditor() {
                   <td className="p-0 border-l border-border relative max-lg:border-l-0 max-lg:col-start-2 max-lg:col-span-3 max-lg:row-start-3 max-lg:flex max-lg:items-center">
                     <span className="lg:hidden shrink-0 w-14 pl-2 text-xs text-text-muted" aria-hidden="true">Current</span>
                     <input
-                      data-testid={`env-var-current-${i}`}
+                      data-testid={`env-var-current-${i}`} dir="auto"
                       type={v.isSecret && !isRevealed ? 'password' : 'text'}
                       value={v.currentValue}
                       onChange={e => handleUpdateVar(i, 'currentValue', e.target.value)}
@@ -711,7 +712,7 @@ export function EnvironmentTabEditor() {
           {Object.entries(temps).map(([key, t]) => (
             <div key={key} data-testid={`env-temp-${key}`} className="flex flex-wrap items-center gap-2 border-b border-border py-1.5">
               <span className="rounded border border-dashed border-primary px-1.5 py-0.5 font-mono text-xs text-primary-strong dark:text-primary">{`{{${key}}}`}</span>
-              <span className="min-w-0 truncate">{t.name}</span>
+              <span dir="auto" className="min-w-0 truncate">{t.name}</span>
               <span className="text-xs text-text-muted">{formatFileSize(t.size)}</span>
               <span className="text-xs text-text-muted">{`Used by ${usedBy(key).length} request${usedBy(key).length === 1 ? '' : 's'}`}</span>
               {t.size > limits.maxVariableBytes && <span className="text-xs text-warning">{`Over ${limitLabel(limits.maxVariableBytes)}: cannot be a variable`}</span>}

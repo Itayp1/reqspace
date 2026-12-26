@@ -23,7 +23,7 @@ function SnapshotDetail({ s, rec }: { s: SharedSnapshotSummary; rec: any }) {
       <div role="note" className="flex items-start gap-2 px-3 py-2 border-b border-border bg-surface">
         <Bookmark size={14} className="mt-0.5 text-text-muted" aria-hidden="true" />
         <div className="min-w-0">
-          <div className="font-semibold truncate">{s.name}</div>
+          <div dir="auto" className="font-semibold truncate text-left">{s.name}</div>
           <div className="text-text-muted">Saved {fmtDate(s.createdAt)} · read-only · secret values are not shared</div>
           {s.description && <p className="mt-1 whitespace-pre-wrap">{s.description}</p>}
         </div>
@@ -86,7 +86,7 @@ export function SharedSnapshots({ shortId, snapshots, headers }: { shortId: stri
               <button type="button" data-testid="shared-snapshot-node" aria-expanded={openKey === s.key} title={s.description || undefined} onClick={() => show(s.key)}
                 className="flex items-center gap-2 w-full text-left px-2 py-1 rounded hover:bg-hover">
                 <span className="font-mono text-xs w-10 shrink-0">{s.isSample ? 'SMP' : s.name.startsWith(String(s.status)) ? '' : s.status}</span>
-                <span className="truncate">{s.name}</span>
+                <span dir="auto" className="truncate">{s.name}</span>
                 <span className="ml-auto text-xs text-text-muted shrink-0">{fmtDate(s.createdAt)}</span>
               </button>
               {openKey === s.key && (recs[s.key] ? <SnapshotDetail s={s} rec={recs[s.key]} />

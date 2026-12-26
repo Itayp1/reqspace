@@ -258,16 +258,16 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
       ) : (
       <div className="p-4 border-t border-border">
         <div className="flex items-center justify-between">
-          <div className="flex items-center space-x-2">
-            <div className="w-8 h-8 rounded-full bg-primary-strong flex items-center justify-center text-white font-bold" aria-hidden="true">
+          <div className="flex items-center space-x-2 min-w-0">
+            <div className="w-8 h-8 rounded-full bg-primary-strong shrink-0 flex items-center justify-center text-white font-bold" aria-hidden="true">
               {user?.name.charAt(0).toUpperCase()}
             </div>
-            <div className="text-sm">
-              <div className="font-semibold">{user?.name}</div>
+            <div className="text-sm min-w-0">
+              <div data-testid="me-name" dir="auto" title={user?.name} className="font-semibold truncate text-left">{user?.name}</div>
               {activeWorkspace?.myRole && <div className="text-xs text-text-muted" data-testid="me-role">{roleLabel(activeWorkspace.myRole)}</div>}
             </div>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 shrink-0">
             {user?.isSuperAdmin && (
               <Link data-testid="admin-dashboard-link" to="/admin" className="flex items-center gap-1 px-1.5 py-1 max-md:py-1.5 pointer-coarse:py-1.5 hover:bg-border rounded text-xs font-medium text-text-muted hover:text-text transition-colors" title="System Settings (admin)" aria-label="System administration settings">
                 <ServerCog className="w-4 h-4" aria-hidden="true" />

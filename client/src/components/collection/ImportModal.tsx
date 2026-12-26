@@ -676,7 +676,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                 <UploadCloud className="w-10 h-10 text-text-muted mb-2.5" aria-hidden="true" />
                 {fileParsed ? (
                   <>
-                    <div className="font-medium text-success text-sm mb-1 break-all">✓ {fileName}</div>
+                    <div className="font-medium text-success text-sm mb-1 break-all">✓ <bdi>{fileName}</bdi></div>
                     <div className="text-xs text-text-muted">
                       Format: <span data-testid="import-detected-format" className="text-primary-strong dark:text-primary font-semibold">{importFormat === 'openapi' ? 'OpenAPI / Swagger' : fileParsed?._postman_variable_scope === 'globals' ? 'Postman globals' : importFormat === 'environment' ? (fileParsed?._postman_variable_scope === 'environment' ? 'Postman environment' : 'reqSpace environment') : 'Postman / reqSpace collection'}</span>
                       {fileQueue.length > 1 ? ` (+${fileQueue.length - 1} more)` : ''}
@@ -700,7 +700,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                       <input
                         data-testid={`import-name-${i}`}
                         aria-label={`Name for ${f.name}`}
-                        value={f.title}
+                        dir="auto" value={f.title}
                         maxLength={255}
                         onChange={(e) => setFileQueue(q => q.map((x, j) => j === i ? { ...x, title: e.target.value } : x))}
                         disabled={f.status === 'done' || f.status === 'part' || locked}
@@ -778,7 +778,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
               <div data-testid="import-wsdl-result" className="flex items-start gap-2.5">
                 <CircleCheck className="w-5 h-5 text-success shrink-0 mt-0.5" aria-hidden="true" />
                 <div className="min-w-0">
-                  <h3 className="text-sm font-semibold break-words">Imported “{wsdlResult.name}”</h3>
+                  <h3 className="text-sm font-semibold break-words">Imported “<bdi>{wsdlResult.name}</bdi>”</h3>
                   <div className="text-xs text-text-muted mt-0.5">
                     {wsdlResult.requestCount} request{wsdlResult.requestCount === 1 ? '' : 's'} in {wsdlResult.folderCount} folder{wsdlResult.folderCount === 1 ? '' : 's'}
                     {wsdlResult.ports.length > 0 && <> · {wsdlResult.ports.map((p) => `${p.name} (SOAP ${p.soapVersion})`).join(', ')}</>}

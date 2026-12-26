@@ -207,7 +207,7 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
           {(schemas?.length ?? 0) > 1 && (
             <select data-testid="soap-op-schema" aria-label="WSDL" value={schemaId ?? ''} onChange={(e) => setSchemaId(e.target.value)}
               className="border border-border rounded px-2 text-sm bg-background">
-              {schemas!.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              {schemas!.map((s) => <option key={s.id} value={s.id} dir="auto">{s.name}</option>)}
             </select>
           )}
         </div>
@@ -245,7 +245,7 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
             return (
               <div key={`${g.svc}/${g.port.name}`} role="group" aria-labelledby={gid} className="mb-3">
                 <div className="flex items-center gap-2 px-2 py-1 text-xs">
-                  <span id={gid} className="font-semibold">{g.svc} / {g.port.name}</span>
+                  <span id={gid} dir="auto" className="font-semibold">{g.svc} / {g.port.name}</span>
                   <span data-testid="soap-op-version" className={`px-1.5 rounded ${g.port.soapVersion === '1.2' ? 'bg-info-subtle text-info' : 'bg-hover text-text-muted'}`}>SOAP {g.port.soapVersion}</span>
                   <span className="font-mono text-text-muted truncate min-w-0 flex-1" title={g.port.address}>{g.port.address}</span>
                   <button type="button" className="text-primary-strong dark:text-primary hover:underline shrink-0" aria-label={`${allSel ? 'Clear' : 'Select all'} operations of ${g.port.name}`}
@@ -261,7 +261,7 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
                       className={`grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2 items-center px-2 py-1.5 rounded cursor-pointer text-sm ${sel.includes(o.key) ? 'bg-primary/10' : 'hover:bg-hover'}`}>
                       {/* A 24px target: the box itself plus the label around it (tapping the meta line toggles too). */}
                       <input type="checkbox" data-key={o.key} checked={sel.includes(o.key)} onChange={(e) => toggle(o.key, e.target.checked)} aria-describedby={mid} className="size-6 sm:size-4 m-0" />
-                      <span data-testid="soap-op-row-name" className="font-medium break-words min-w-0">{o.name}</span>
+                      <span data-testid="soap-op-row-name" dir="auto" className="font-medium break-words min-w-0">{o.name}</span>
                       <span className="flex flex-wrap justify-end gap-1 text-2xs">
                         {o.use === 'encoded' ? <span className="px-1 rounded bg-warning-subtle text-warning" title="SOAP encoding: the body cannot be validated">rpc · encoded</span>
                           : o.style === 'rpc' ? <span className="px-1 rounded bg-hover text-text-muted">rpc</span> : null}
@@ -291,9 +291,9 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
           {one && (
             <>
               <label htmlFor="soap-op-name">Name</label>
-              <input id="soap-op-name" data-testid="soap-op-name" value={name || defName} onChange={(e) => setName(e.target.value)} maxLength={200}
+              <input id="soap-op-name" data-testid="soap-op-name" dir="auto" value={name || defName} onChange={(e) => setName(e.target.value)} maxLength={200}
                 className="border border-border rounded px-2 py-1 bg-background min-w-0" />
-              {dup > 0 && <span className="col-span-2 text-xs text-text-muted">{one.o.name} already exists there; this one is saved as a new request next to it.</span>}
+              {dup > 0 && <span className="col-span-2 text-xs text-text-muted"><bdi>{one.o.name}</bdi> already exists there; this one is saved as a new request next to it.</span>}
             </>
           )}
         </div>

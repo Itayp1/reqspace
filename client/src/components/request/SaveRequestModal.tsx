@@ -124,7 +124,7 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
           onClick={() => { setSelectedLocation({ type: 'folder', id: folder._id }); if (folder.collectionId) loadFolderChildren(folder.collectionId, folder._id); }}
         >
           <FolderIcon size={14} className="mr-2 shrink-0" aria-hidden="true" />
-          <span className="truncate" title={folder.name}>{folder.name}</span>
+          <span dir="auto" className="truncate" title={folder.name}>{folder.name}</span>
         </button>
         {renderTree(collectionId, folder._id, depth + 1)}
       </React.Fragment>
@@ -231,7 +231,7 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
             <input
               type="text"
               id="save-req-name"
-              data-testid="save-req-name-input"
+              data-testid="save-req-name-input" dir="auto"
               autoComplete="off"
               className="w-full h-9 px-2 text-sm border border-border rounded bg-transparent text-text focus:border-focus outline-none"
               placeholder="Request name…"
@@ -253,7 +253,7 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
               <div className="flex gap-2 mb-2">
                 <input
                   autoFocus
-                  data-testid="save-req-new-name"
+                  data-testid="save-req-new-name" dir="auto"
                   aria-label={creating === 'collection' ? 'Collection name' : 'Folder name'}
                   className="flex-1 p-1.5 border border-border rounded bg-transparent text-text text-sm outline-none focus:border-focus"
                   placeholder={creating === 'collection' ? 'Collection name' : 'Folder name'}
@@ -278,7 +278,7 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
                       onClick={() => { setSelectedLocation({ type: 'collection', id: collection._id }); expand(collection._id); }}
                     >
                       <FolderIcon size={14} className="mr-2 shrink-0" aria-hidden="true" />
-                      <span className="truncate" title={collection.name}>{collection.name}</span>
+                      <span dir="auto" className="truncate" title={collection.name}>{collection.name}</span>
                     </button>
                     {expanded.has(collection._id) && renderTree(collection._id)}
                   </div>

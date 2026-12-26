@@ -104,7 +104,7 @@ export function LocalMoveHost() {
           {!signup && (
             <select data-testid="move-ws" aria-label="Workspace" dir="auto" value={target?._id ?? ''} onChange={(e) => { setPicked(e.target.value); setChoice('move'); }}
               className="block w-full p-1.5 border border-border rounded bg-background text-sm">
-              {workspaces.map((w) => <option key={w._id} value={w._id} disabled={w.myRole === 'viewer' || w.myRole === 'limited'}>{w.name}{w.isPersonal ? ' (personal)' : w.myRole === 'viewer' ? ' (view only)' : ''}</option>)}
+              {workspaces.map((w) => <option key={w._id} value={w._id} dir="auto" disabled={w.myRole === 'viewer' || w.myRole === 'limited'}>{w.name}{w.isPersonal ? ' (personal)' : w.myRole === 'viewer' ? ' (view only)' : ''}</option>)}
             </select>
           )}
           <span className="block text-xs text-text-muted" data-testid="move-leaves">{signup ? 'It goes to your personal workspace. It leaves this browser and lives in your account, on every device where you sign in.' : "It leaves this browser and lives in your account. It's added next to what's already there; nothing is replaced."}</span>

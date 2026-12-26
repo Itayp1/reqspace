@@ -149,7 +149,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
 
       {created && (
         <div role="alert" data-testid="token-reveal" className="bg-surface border border-border rounded p-4 space-y-3">
-          <p className="text-sm font-medium">Token “{created.name}” created. Copy it now - it will not be shown again.</p>
+          <p className="text-sm font-medium">Token “<bdi>{created.name}</bdi>” created. Copy it now - it will not be shown again.</p>
           <div className="flex items-center gap-2">
             <input readOnly dir="ltr" autoFocus data-testid="token-value" aria-label="Token value" value={created.token}
               onFocus={(e) => e.currentTarget.select()}
@@ -173,7 +173,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
       <form onSubmit={create} className="bg-surface p-4 rounded border border-border space-y-3" aria-label="New access token">
         <div>
           <label htmlFor="token-name" className="block text-xs font-medium mb-1">Name</label>
-          <input id="token-name" data-testid="token-name-input" autoComplete="off" maxLength={100} value={name} onChange={(e) => setName(e.target.value)}
+          <input id="token-name" data-testid="token-name-input" dir="auto" autoComplete="off" maxLength={100} value={name} onChange={(e) => setName(e.target.value)}
             placeholder="e.g. my agent" className="w-full p-2 border border-border rounded bg-background text-sm" />
         </div>
         <ExpirySelect id="token-days" testId="token-days-select" value={days} onChange={setDays} />
@@ -208,7 +208,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
             <tbody>
               {tokens.map(t => (
                 <tr key={t.id} data-testid="token-row" className="border-t border-border">
-                  <td className="py-2 pr-2 font-medium" data-testid="token-row-name">{t.name}</td>
+                  <td dir="auto" className="py-2 pr-2 font-medium text-left" data-testid="token-row-name">{t.name}</td>
                   <td className="pr-2">{fmt(t.createdAt)}</td>
                   <td className="pr-2">{fmt(t.expiresAt)}</td>
                   <td className="pr-2">{fmt(t.lastUsedAt, 'Not used yet')}</td>
@@ -263,7 +263,7 @@ function RotateDialog({ token, needsPassword, onCancel, onDone }: {
     <ModalOverlay onClick={() => { if (!busy) onCancel(); }} role="presentation">
       <form role="dialog" aria-modal="true" aria-labelledby="token-rotate-title" data-testid="token-rotate-dialog" onSubmit={submit}
         onClick={(e) => e.stopPropagation()} className="bg-background border border-border rounded-lg shadow-xl w-full max-w-sm p-6 space-y-3">
-        <h2 id="token-rotate-title" className="text-base font-semibold">Regenerate “{token.name}”</h2>
+        <h2 id="token-rotate-title" className="text-base font-semibold">Regenerate “<bdi>{token.name}</bdi>”</h2>
         <p className="text-sm text-text-muted">
           This creates a new token with the same name and revokes the old one immediately. Agents using the old one stop working until they get the new value.
         </p>

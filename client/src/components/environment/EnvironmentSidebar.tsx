@@ -170,7 +170,7 @@ export default function EnvironmentSidebar() {
                 {/* The click reaches the row's handler; the button is what the keyboard can press. */}
                 <button type="button" className="flex flex-1 min-w-0 items-center text-left rounded cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-focus">
                   <Layers size={14} className="mr-2 shrink-0 text-text-muted" aria-hidden="true" />
-                  <span data-testid={`env-node-${env.name}`} title={env.name} className="truncate flex-1">{env.name}</span>
+                  <span data-testid={`env-node-${env.name}`} title={env.name} dir="auto" className="truncate flex-1 text-left">{env.name}</span>
                 </button>
                 <div className="flex opacity-60 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 items-center gap-1 shrink-0">
                   <button

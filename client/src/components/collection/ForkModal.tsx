@@ -102,7 +102,7 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
           <input
             id="fork-name"
             autoComplete="off"
-            data-testid="fork-name-input"
+            data-testid="fork-name-input" dir="auto"
             className="w-full bg-background border border-border rounded px-3 py-1.5 text-sm outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus"
             value={forkName}
             onChange={e => setForkName(e.target.value)}

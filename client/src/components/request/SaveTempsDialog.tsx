@@ -136,7 +136,7 @@ function SaveTempsDialog({ request, keys }: Open) {
         <input type="checkbox" data-testid={`save-temps-keep-${i}`} aria-label={`Keep {{${r.key}}} as a variable`} checked={(r.keep && !r.big) || !!r.stored} disabled={r.big || busy || !!r.stored}
           onChange={(e) => set(i, { keep: e.target.checked, error: '', taken: undefined })} />
         <span className="rounded border border-dashed border-primary px-1.5 py-0.5 font-mono text-xs text-primary-strong dark:text-primary">{`{{${r.key}}}`}</span>
-        <span className="min-w-0 truncate text-xs text-text-muted">{`${r.t.name} · ${sizeLabel(r.t.size)}`}</span>
+        <span dir="auto" className="min-w-0 truncate text-xs text-text-muted">{`${r.t.name} · ${sizeLabel(r.t.size)}`}</span>
       </label>
     );
     const box = (off: boolean, children: React.ReactNode) => (
@@ -162,7 +162,7 @@ function SaveTempsDialog({ request, keys }: Open) {
             <select data-testid={`save-temps-scope-${i}`} value={r.scope} disabled={busy} className={`${field} mt-1 text-text`}
               onChange={(e) => set(i, { scope: e.target.value, error: '', taken: undefined, replace: false })}>
               <option value="global">Global (every environment)</option>
-              {environments.map((e) => <option key={e._id} value={e._id}>{e.name + (e._id === activeEnv ? ' (active)' : '')}</option>)}
+              {environments.map((e) => <option key={e._id} value={e._id} dir="auto">{e.name + (e._id === activeEnv ? ' (active)' : '')}</option>)}
             </select>
           </label>
         </div>

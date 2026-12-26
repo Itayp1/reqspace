@@ -167,7 +167,7 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
       >
         <div className="p-4 border-b border-border flex items-center relative">
           <Search className="w-5 h-5 text-text-muted absolute left-6" aria-hidden="true" />
-          <input
+          <input dir="auto"
             ref={inputRef}
             autoFocus
             type="text" autoComplete="off" spellCheck={false}

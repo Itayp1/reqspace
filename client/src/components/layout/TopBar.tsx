@@ -33,11 +33,11 @@ function QuickVarRow({ v, shown, hidden, canWrite, onSave }: {
   const save = async () => { const d = draft!; setDraft(null); if (d !== real && !(v.isSecret && !d)) await onSave(d); };
   return (
     <div className="flex items-center gap-1.5">
-      <span className="text-text-muted font-mono truncate w-1/3" title={v.key}>{v.key}</span>
+      <span dir="auto" className="text-text-muted font-mono truncate w-1/3 text-left" title={v.key}>{v.key}</span>
       {draft === null ? (
-        <span className="text-text font-mono truncate flex-1" title={hidden ? 'Secret value hidden' : real}>{shown}</span>
+        <span dir="auto" className="text-text font-mono truncate flex-1 text-left" title={hidden ? 'Secret value hidden' : real}>{shown}</span>
       ) : (
-        <input autoFocus type={v.isSecret ? 'password' : 'text'} autoComplete="off" placeholder={v.isSecret ? 'New value' : undefined} aria-label={`Value of ${v.key}`} value={draft} onChange={e => setDraft(e.target.value)}
+        <input autoFocus type={v.isSecret ? 'password' : 'text'} autoComplete="off" placeholder={v.isSecret ? 'New value' : undefined} aria-label={`Value of ${v.key}`} dir="auto" value={draft} onChange={e => setDraft(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') save(); if (e.key === 'Escape') { e.preventDefault(); setDraft(null); } }}
           className="flex-1 min-w-0 p-0.5 border border-border rounded bg-surface font-mono" />
       )}
@@ -364,7 +364,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
                   {/* Active Environment Variables */}
                   <div className="p-3">
                     <div className="flex justify-between items-center mb-2">
-                      <h4 className="text-text-muted uppercase font-bold text-2xs tracking-wider truncate">{activeEnv?.name || 'No environment'}</h4>
+                      <h4 dir="auto" className="text-text-muted uppercase font-bold text-2xs tracking-wider truncate">{activeEnv?.name || 'No environment'}</h4>
                       <button
                         onClick={() => {
                           openEnvironmentTab(activeEnv?._id || 'global', activeEnv?.name || 'Global');

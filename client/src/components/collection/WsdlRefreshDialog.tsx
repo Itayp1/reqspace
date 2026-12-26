@@ -197,7 +197,7 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
               <label className="flex flex-col gap-1">
                 <span className="text-xs text-text-muted">WSDL</span>
                 <select data-testid="wsdl-refresh-schema" value={schemaId} onChange={(e) => { setSchemaId(e.target.value); setUrl(null); setMode(null); }} className="h-8 px-2 rounded border border-border bg-background">
-                  {schemas!.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  {schemas!.map((s) => <option key={s.id} value={s.id} dir="auto">{s.name}</option>)}
                 </select>
               </label>
             )}
@@ -273,7 +273,7 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
                   <li key={`${o.status}:${o.key}`} data-testid="wsdl-refresh-op" data-op={o.key} data-status={o.status} className="rounded border border-border p-2 [content-visibility:auto] [contain-intrinsic-size:auto_64px]">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className={`text-2xs uppercase font-semibold px-1.5 rounded ${o.status === 'changed' ? 'bg-warning-subtle text-warning' : o.status === 'added' ? 'bg-success-subtle text-success' : o.status === 'removed' ? 'bg-danger-subtle text-danger' : 'bg-surface text-text-muted'}`}>{o.status}</span>
-                      <span className="font-mono text-[13px] break-all">{o.name}</span><span className="text-xs text-text-muted break-all">{o.service} / {o.port}</span>
+                      <span dir="auto" className="font-mono text-[13px] break-all">{o.name}</span><span className="text-xs text-text-muted break-all">{o.service} / {o.port}</span>
                       {o.renamedFrom && <span data-testid="wsdl-refresh-renamed" className="text-xs text-text-muted break-all">(was {o.renamedFrom.replace('/', ' / ')}: its requests follow it)</span>}
                       {o.status === 'added' && (
                         <label className="ml-auto inline-flex items-center gap-1.5 text-xs">
@@ -292,7 +292,7 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
                         {reqs.map((r) => (
                           <li key={r.id} data-testid="wsdl-refresh-request" data-request-id={r.id} className="rounded bg-surface px-2 py-1.5 text-xs">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-medium text-text break-all">{r.name}</span>
+                              <span dir="auto" className="font-medium text-text break-all">{r.name}</span>
                               {o.status === 'removed' ? (opts.removed === 'delete' && r.confirmDelete ? (<>
                                 <span className={confirmed.has(r.id) ? 'text-danger' : 'text-text-muted'}>{confirmed.has(r.id) ? 'Will be deleted with its saved responses; cannot be undone' : 'Holds your work: kept, marked “Not in WSDL”'}
                                   {' '}({[r.edited && 'edited', r.scripts && 'scripts', r.snapshots ? plural(r.snapshots, 'saved response') : ''].filter(Boolean).join(', ')})</span>

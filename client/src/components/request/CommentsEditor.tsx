@@ -69,13 +69,13 @@ export function CommentsEditor() {
             <div key={commentId} data-testid="comment-item" className="bg-surface rounded-lg p-3 relative group">
               <div className="flex justify-between items-start mb-1">
                 <span data-testid="comment-author" className="font-medium text-sm text-text">
-                  {isMine ? 'You' : (comment.authorName || 'Unknown user')}
+                  <bdi>{isMine ? 'You' : (comment.authorName || 'Unknown user')}</bdi>
                 </span>
                 <span className="text-xs text-text-muted tabular-nums mr-6">
                   {new Date(comment.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
                 </span>
               </div>
-              <p data-testid="comment-text" className="text-sm text-text-muted whitespace-pre-wrap break-words">{comment.text}</p>
+              <p data-testid="comment-text" dir="auto" className="text-sm text-text-muted whitespace-pre-wrap break-words">{comment.text}</p>
               
               {isMine && (
                 <button 
@@ -98,7 +98,7 @@ export function CommentsEditor() {
         <form onSubmit={handleSubmit} className="flex gap-2">
           <input
             type="text"
-            data-testid="comment-input"
+            data-testid="comment-input" dir="auto"
             value={newComment}
             onChange={(e) => setNewComment(e.target.value)}
             aria-label="Add a comment"

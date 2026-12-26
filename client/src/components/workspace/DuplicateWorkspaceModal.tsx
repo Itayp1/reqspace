@@ -57,7 +57,7 @@ export function DuplicateWorkspaceModal({ workspace, onClose, onDone }: {
         <div className="p-4 space-y-4">
           <div>
             <label htmlFor="dup-ws-name" className="block text-sm font-medium mb-1">New Workspace Name</label>
-            <input id="dup-ws-name" data-testid="duplicate-workspace-name" autoFocus autoComplete="off" value={name} disabled={busy}
+            <input id="dup-ws-name" data-testid="duplicate-workspace-name" dir="auto" autoFocus autoComplete="off" value={name} disabled={busy}
               onChange={e => setName(e.target.value)} onFocus={e => e.target.select()}
               className="w-full p-2 text-sm border border-border rounded bg-surface focus:border-focus focus-visible:ring-2 focus-visible:ring-focus outline-none" />
           </div>

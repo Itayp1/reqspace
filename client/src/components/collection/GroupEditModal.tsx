@@ -229,7 +229,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
       <div role="dialog" aria-modal="true" aria-label={`Edit ${type} ${name}`} className="bg-background text-text border border-border rounded-lg shadow-2xl w-full max-w-3xl flex flex-col h-[70vh] overflow-hidden" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border">
           <div className="min-w-0 flex-1">
-            <h2 className="text-base font-semibold truncate" title={name}>{canEdit ? 'Edit ' : ''}{type === 'collection' ? 'Collection' : 'Folder'} — {name}</h2>
+            <h2 className="text-base font-semibold truncate" title={name}>{canEdit ? 'Edit ' : ''}{type === 'collection' ? 'Collection' : 'Folder'} — <bdi>{name}</bdi></h2>
           </div>
           <button aria-label="Close" onClick={requestClose} className="shrink-0 p-1 pointer-coarse:p-2.5 rounded text-text-muted hover:text-text hover:bg-surface outline-none focus-visible:ring-2 focus-visible:ring-focus"><X size={16} aria-hidden="true" /></button>
         </div>
@@ -296,10 +296,10 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
                         <input type="checkbox" aria-label={`Enabled, row ${i + 1}`} disabled={!canEdit} checked={v.enabled} onChange={e => handleUpdateVar(i, 'enabled', e.target.checked)} className="cursor-pointer accent-primary" />
                       </td>
                       <td className="p-1">
-                        <input type="text" readOnly={!canEdit} data-testid={`group-var-key-${i}`} aria-label={`Variable, row ${i + 1}`} value={v.key} onChange={e => handleUpdateVar(i, 'key', e.target.value)} className="w-full p-2 bg-transparent outline-none focus-visible:bg-surface focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus placeholder:text-text-muted" placeholder="New key" />
+                        <input type="text" readOnly={!canEdit} data-testid={`group-var-key-${i}`} dir="auto" aria-label={`Variable, row ${i + 1}`} value={v.key} onChange={e => handleUpdateVar(i, 'key', e.target.value)} className="w-full p-2 bg-transparent outline-none focus-visible:bg-surface focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus placeholder:text-text-muted" placeholder="New key" />
                       </td>
                       <td className="p-1">
-                        <input type="text" readOnly={!canEdit} data-testid={`group-var-val-${i}`} aria-label={`Value, row ${i + 1}`} value={v.value} onChange={e => handleUpdateVar(i, 'value', e.target.value)} className="w-full p-2 bg-transparent outline-none focus-visible:bg-surface focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus placeholder:text-text-muted" placeholder="Value" />
+                        <input type="text" readOnly={!canEdit} data-testid={`group-var-val-${i}`} dir="auto" aria-label={`Value, row ${i + 1}`} value={v.value} onChange={e => handleUpdateVar(i, 'value', e.target.value)} className="w-full p-2 bg-transparent outline-none focus-visible:bg-surface focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus placeholder:text-text-muted" placeholder="Value" />
                       </td>
                       <td className="p-2 text-center">
                         {canEdit && <button aria-label="Remove variable" onClick={() => handleRemoveVar(i)} className="text-text-muted hover:text-danger outline-none focus-visible:ring-2 focus-visible:ring-focus rounded"><X size={14} aria-hidden="true" /></button>}
@@ -470,7 +470,7 @@ function CollectionEnvironmentsTab({ collectionId, onOpenEnvironment }: { collec
           <select ref={pickRef} data-testid="col-env-attach-select" aria-label="Environment to attach" value={pick} onChange={(e) => setPick(e.target.value)}
             className="h-8 min-w-0 flex-1 px-2 rounded border border-border bg-background text-sm">
             <option value="">Choose an environment…</option>
-            {others.map((e) => { const m = missingIn(e, used, globals, outside); return <option key={e._id} value={e._id}>{e.name}{m.length ? ` (missing ${m.join(', ')})` : ''}</option>; })}
+            {others.map((e) => { const m = missingIn(e, used, globals, outside); return <option key={e._id} value={e._id} dir="auto">{e.name}{m.length ? ` (missing ${m.join(', ')})` : ''}</option>; })}
           </select>
           <button type="button" data-testid="col-env-attach" disabled={busy || full} title={full ? `Up to ${MAX_COLLECTION_ENVIRONMENTS} environments per collection` : undefined} onClick={attach}
             className="h-8 px-3 rounded bg-primary-strong hover:bg-primary-strong-hover text-white text-sm inline-flex items-center gap-1 disabled:opacity-50">
@@ -510,7 +510,7 @@ function WsdlSourceCard({ schema, collectionId }: { schema: StoredSchema; collec
   return (
     <section data-testid="wsdl-source-card" data-schema-id={schema.id} aria-label={`WSDL ${schema.name}`} className="rounded border border-border bg-background p-3 text-sm">
       <div className="flex items-center gap-2">
-        <h3 className="font-semibold truncate">{schema.name}</h3>
+        <h3 dir="auto" className="font-semibold truncate text-left">{schema.name}</h3>
         <span className="text-2xs px-1.5 rounded bg-surface border border-border text-text-muted">{kind}</span>
         {!canEdit && <span className="ml-auto text-xs text-text-muted">View only</span>}
       </div>

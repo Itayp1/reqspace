@@ -143,7 +143,7 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
             request.method === 'PUT' ? 'text-put' :
             request.method === 'DELETE' ? 'text-delete' : 'text-text-muted'
           }`}>{request.method || 'GET'}</span>
-          {request.name}
+          <bdi>{request.name}</bdi>
         </h3>
         <Description text={request.description} testId="doc-request-description" className="mb-3" />
 
@@ -215,7 +215,7 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
       <div key={folderId} data-testid={`doc-folder-${folder.name}`} className={`mb-10 ${level > 0 ? 'ml-3 sm:ml-6 border-l border-border pl-3 sm:pl-4' : ''}`}>
         <h2 className="text-lg font-semibold text-text mb-4 pb-2 border-b border-border flex items-center gap-2 min-w-0 break-words">
           <FolderIcon size={18} className="text-text-muted shrink-0" aria-hidden="true" />
-          {folder.name}
+          <bdi>{folder.name}</bdi>
         </h2>
         <GroupDescription kind="folder" id={folder._id} name={folder.name} text={(folder as { description?: string }).description} testId="doc-folder-description" className="-mt-2 mb-4" />
         {childFolders.map(f => renderFolderDocs(f._id, level + 1))}
@@ -259,7 +259,7 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
             className="bg-background border border-border rounded px-2 py-1 text-xs text-text outline-none focus-visible:ring-2 focus-visible:ring-focus"
           >
             <option value="">No environment</option>
-            {environments.map(e => <option key={e._id} value={e._id}>{e.name}</option>)}
+            {environments.map(e => <option key={e._id} value={e._id} dir="auto">{e.name}</option>)}
           </select>
           <span className="text-text-muted basis-full sm:basis-auto order-last sm:order-none" data-testid="docs-download-note">
             The file leaves out secret variables, auth, credential headers, card numbers and secret-looking values in URLs and bodies (this preview still shows them).

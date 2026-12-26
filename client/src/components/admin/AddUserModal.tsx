@@ -58,7 +58,7 @@ export function AddUserModal({ onClose, onSuccess }: { onClose: () => void, onSu
 
           <div>
             <label htmlFor="add-user-name" className="block text-sm font-semibold mb-1">Name</label>
-            <input id="add-user-name" data-testid="add-user-name" type="text" required autoFocus autoComplete="off" value={name} onChange={e => setName(e.target.value)} aria-invalid={invalid.includes('name') || undefined} aria-describedby={error ? 'add-user-error' : undefined} className="w-full bg-surface border border-border rounded px-3 py-2 text-sm focus:outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus aria-[invalid=true]:border-danger dark:aria-[invalid=true]:border-danger" placeholder="Full name" />
+            <input id="add-user-name" data-testid="add-user-name" dir="auto" type="text" required autoFocus autoComplete="off" value={name} onChange={e => setName(e.target.value)} aria-invalid={invalid.includes('name') || undefined} aria-describedby={error ? 'add-user-error' : undefined} className="w-full bg-surface border border-border rounded px-3 py-2 text-sm focus:outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus aria-[invalid=true]:border-danger dark:aria-[invalid=true]:border-danger" placeholder="Full name" />
           </div>
           <div>
             <label htmlFor="add-user-email" className="block text-sm font-semibold mb-1">Email</label>

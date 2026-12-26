@@ -593,13 +593,13 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               <option value="">No environment</option>
               {attachedEnvs.length ? <>
                 <optgroup label={`Attached to ${collectionName}`}>
-                  {attachedEnvs.map((e, i) => <option key={e._id} value={e._id}>{e.name}{i === 0 ? ' (default)' : ''}</option>)}
+                  {attachedEnvs.map((e, i) => <option key={e._id} value={e._id} dir="auto">{e.name}{i === 0 ? ' (default)' : ''}</option>)}
                 </optgroup>
                 {environments.length > attachedEnvs.length && <optgroup label="Other environments">
-                  {environments.filter(e => !attachedEnvs.includes(e)).map(e => <option key={e._id} value={e._id}>{e.name}</option>)}
+                  {environments.filter(e => !attachedEnvs.includes(e)).map(e => <option key={e._id} value={e._id} dir="auto">{e.name}</option>)}
                 </optgroup>}
               </> : environments.map(e => (
-                <option key={e._id} value={e._id}>{e.name}</option>
+                <option key={e._id} value={e._id} dir="auto">{e.name}</option>
               ))}
             </select>
           </div>

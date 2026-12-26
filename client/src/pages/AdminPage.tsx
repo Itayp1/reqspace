@@ -391,7 +391,7 @@ export default function AdminPage() {
                 {users.map(u => (
                   <li key={u._id} data-testid={`user-row-${u.name}`} className="p-4 flex flex-col gap-2">
                     <div className="min-w-0">
-                      <div className="font-medium break-words">{u.name}</div>
+                      <div dir="auto" className="font-medium break-words text-left">{u.name}</div>
                       <div className="text-sm text-text-muted break-all">{u.email}</div>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
@@ -448,7 +448,7 @@ export default function AdminPage() {
               <tbody>
                 {users.map(u => (
                   <tr key={u._id} data-testid={`user-row-${u.name}`} className="border-b border-border last:border-0 hover:bg-surface">
-                    <td className="p-3">{u.name}</td>
+                    <td className="p-3"><bdi>{u.name}</bdi></td>
                     <td className="p-3 min-w-[14rem] max-w-xs truncate" title={u.email}>{u.email}</td>
                     <td className="p-3" data-testid={`user-status-${u.name}`}>
                       {u.status === 'suspended' ? <span className="text-danger font-bold">Suspended</span> : <span className="text-success">Active</span>}
@@ -553,10 +553,10 @@ export default function AdminPage() {
                 {workspaces.map(w => (
                   <tr key={w._id} data-testid={`admin-workspace-row-${w.name}`} data-new={w._id === newWsId ? 'true' : undefined} className={`border-b border-border last:border-0 hover:bg-surface ${w._id === newWsId ? 'bg-info-subtle' : ''}`}>
                     <td className="p-4 font-medium sticky left-0 bg-background">
-                      {w.name}
+                      <bdi>{w.name}</bdi>
                       {w.isPersonal && wsScope !== 'team' && <Badge data-testid={`admin-workspace-personal-badge-${w.name}`} className="ml-2 align-middle">Personal</Badge>}
                     </td>
-                    <td className="p-4">{w.owner ? `${(w.owners?.length ? w.owners : [w.owner]).map((o: any) => o.name || o.email).join(', ')}${wsScope === 'personal' ? ' (personal)' : ''}` : '—'}</td>
+                    <td className="p-4" dir="auto">{w.owner ? `${(w.owners?.length ? w.owners : [w.owner]).map((o: any) => o.name || o.email).join(', ')}${wsScope === 'personal' ? ' (personal)' : ''}` : '—'}</td>
                     <td className="p-4">{plural(w.members?.length || 0, 'member')}</td>
                     <td className="p-4 whitespace-nowrap text-text-muted">{plural(w.collectionCount ?? 0, 'collection')} · {plural(w.requestCount ?? 0, 'request')} · {sizeLabel(w.storageBytes ?? 0)}</td>
                     <td className="p-4 text-text-muted">{new Date(w.createdAt).toLocaleDateString()}</td>
@@ -627,7 +627,7 @@ export default function AdminPage() {
                   <tr key={l._id || l.id} data-testid="audit-log-row" className="border-b border-border last:border-0 hover:bg-surface">
                     <td className="p-4 whitespace-nowrap text-text-muted sticky left-0 bg-background">{new Date(l.createdAt).toLocaleString()}</td>
                     <td className="p-4 font-bold">{ACTION_TEXT[l.action] ? <>{ACTION_TEXT[l.action].charAt(0).toUpperCase() + ACTION_TEXT[l.action].slice(1)}<div className="text-xs font-mono font-normal text-text-muted">{l.action}</div></> : l.action}</td>
-                    <td className="p-4">{(typeof l.userId === 'object' ? (l.userId?.name || l.userId?.email) : l.userId) || 'System'}</td>
+                    <td className="p-4" dir="auto">{(typeof l.userId === 'object' ? (l.userId?.name || l.userId?.email) : l.userId) || 'System'}</td>
                     <td className="p-4 whitespace-nowrap" title={l.targetId || undefined}>{l.targetType || l.targetId ? `${l.targetType || '—'}${l.targetId ? ` (${l.targetName || String(l.targetId).slice(0, 8)})` : ''}` : '—'}</td>
                     <td className="p-4 font-mono text-xs max-w-xs">
                       {l.details ? (
@@ -1287,7 +1287,7 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
     <ModalOverlay role="dialog" aria-modal="true" aria-label="Manage Permissions">
       <div className="bg-background rounded-xl shadow-2xl w-full max-w-2xl flex flex-col max-h-[90vh] border border-border">
         <div className="flex items-center justify-between p-4 border-b border-border">
-          <h2 className="text-xl font-bold">Manage permissions {workspace ? `- ${workspace.name}` : ''}</h2>
+          <h2 className="text-xl font-bold">Manage permissions {workspace ? <>- <bdi>{workspace.name}</bdi></> : ''}</h2>
           <button onClick={onClose} data-testid="admin-perm-close" aria-label="Close" className={`p-1 text-text-muted hover:text-text rounded-md ${FOCUS}`}>
             <X size={20} />
           </button>
@@ -1308,7 +1308,7 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
                   <label className="block text-xs font-semibold mb-1">Person (name or email)</label>
                   {picked ? (
                     <div data-testid="admin-perm-selected-user" className="flex items-center gap-2 border border-border bg-background rounded px-2 py-1.5 text-sm">
-                      <span className="font-medium truncate">{picked.name || picked.email}</span>
+                      <span dir="auto" className="font-medium truncate">{picked.name || picked.email}</span>
                       {picked.name && <span className="text-text-muted truncate">{picked.email}</span>}
                       <button type="button" onClick={() => { setPicked(null); setEmail(''); }} aria-label="Clear selected person" className={`ml-auto p-0.5 text-text-muted hover:text-text rounded ${FOCUS}`}>
                         <X size={14} aria-hidden="true" />
@@ -1363,7 +1363,7 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
                     <tbody>
                       {workspace.members.map((m: any) => (
                         <tr key={m.userId?._id || Math.random()} className="border-b border-border last:border-0 hover:bg-surface">
-                          <td className="p-3 font-medium">{m.userId?.name || "Deleted User"}</td>
+                          <td className="p-3 font-medium"><bdi>{m.userId?.name || "Deleted User"}</bdi></td>
                           <td className="p-3 text-text-muted">{m.userId?.email || "N/A"}</td>
                           <td className="p-3">
                             <select

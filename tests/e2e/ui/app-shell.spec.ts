@@ -14,6 +14,24 @@ test.describe('App shell', () => {
     await expect(page.getByTestId('workspace-select')).toBeVisible();
   });
 
+  test('[UX-A13] a long Hebrew user name keeps its direction and does not push Admin and Log out off the sidebar', async ({ page }) => {
+    await registerUser(page, 'shell_rtl');
+    await page.route('**/api/auth/me', async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      (body.user ?? body).name = 'ישראל ישראלי בן אברהם הכהן מתל אביב יפו';
+      await route.fulfill({ response: res, json: body });
+    });
+    await page.reload();
+    const name = page.getByTestId('me-name');
+    await expect(name).toHaveAttribute('dir', 'auto');
+    expect(await name.evaluate((el) => getComputedStyle(el).direction)).toBe('rtl');
+    expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    const side = (await page.getByTestId('sidebar').boundingBox())!;
+    const out = (await page.getByTestId('logout-btn').boundingBox())!;
+    expect(out.x + out.width).toBeLessThanOrEqual(side.x + side.width);
+  });
+
   test('[UX6-5] at 900 px the sidebar is an overlay opened by Show sidebar; at 1280 px it stays inline', async ({ page }) => {
     await registerUser(page, 'shell_narrow');
     await page.getByTestId('new-collection-btn').click();

@@ -427,7 +427,7 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
         className="max-w-[940px] h-[min(740px,94vh)]" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2 px-4 py-3 border-b border-border">
           <h2 id="fr-title" className="text-base font-semibold mr-auto min-w-0 truncate">
-            Find and replace in <b>{collection?.name}</b>{folder && <> › <b>{folder.name}</b></>}
+            Find and replace in <b><bdi>{collection?.name}</bdi></b>{folder && <> › <b><bdi>{folder.name}</bdi></b></>}
           </h2>
           <IconButton aria-label="Close" variant="ghost" size="sm" onClick={requestClose}><X size={16} aria-hidden="true" /></IconButton>
         </div>
@@ -439,7 +439,7 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
 
         {mode === 'bulk' && !target ? (
           <div className="flex-1 overflow-y-auto p-4">
-            <p className="text-sm mb-3">What do you want to change in <b>{scopeName}</b>?</p>
+            <p className="text-sm mb-3">What do you want to change in <b><bdi>{scopeName}</bdi></b>?</p>
             <div className="grid sm:grid-cols-2 gap-3">
               {BULK_TARGETS.map(([id, label, text]) => (
                 <button key={id} type="button" data-testid={`bulk-pick-${id}`} onClick={() => setTarget(id)}
@@ -466,7 +466,7 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
                     <label htmlFor="fr-find" className="text-xs text-text-muted">Find</label>
                     <div className="flex items-center gap-0.5 border border-border rounded pr-1 bg-background focus-within:border-focus">
                       <input id="fr-find" autoFocus value={form.find} maxLength={1000} placeholder="Find" spellCheck={false} autoComplete="off"
-                        aria-invalid={!!regexError} onChange={(e) => set({ find: e.target.value })} className="flex-1 min-w-0 px-3 py-1.5 text-sm font-mono bg-transparent outline-none" />
+                        dir="auto" aria-invalid={!!regexError} onChange={(e) => set({ find: e.target.value })} className="flex-1 min-w-0 px-3 py-1.5 text-sm font-mono bg-transparent outline-none" />
                       {toggle('matchCase', 'Aa', 'Match case')}
                       {toggle('wholeWord', 'ab', 'Whole word')}
                       {toggle('regex', '.*', 'Use regular expression')}
@@ -474,7 +474,7 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
                     {regexError && <span role="alert" className="text-xs text-danger">{regexError}</span>}
                   </div>
                   <Labelled label="Replace with" className="flex-1 min-w-60">
-                    <input value={form.replace} maxLength={10000} placeholder="Replace" spellCheck={false} autoComplete="off"
+                    <input dir="auto" value={form.replace} maxLength={10000} placeholder="Replace" spellCheck={false} autoComplete="off"
                       onChange={(e) => set({ replace: e.target.value })} className={`${inputClass} font-mono`} />
                   </Labelled>
                 </div>
@@ -592,7 +592,7 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
                 mode === 'text'
                   ? data.zeroLengthOnly ? <p className="text-sm text-text-muted">This pattern matches empty text</p>
                   : <div className="text-sm"><p className="font-semibold">No results</p><p className="text-text-muted">Search is on saved request values; {'{{variables}}'} are not resolved, and folder and collection settings are not searched</p></div>
-                  : <p className="text-sm text-text-muted">No item in {scopeName} needs this change.</p>
+                  : <p className="text-sm text-text-muted">No item in <bdi>{scopeName}</bdi> needs this change.</p>
               )}
 
               {changed.map((it) => {
@@ -603,7 +603,7 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
                   <section key={it.id} className="border border-border rounded-lg shrink-0" aria-label={it.name}>
                     <header className="flex flex-wrap items-center gap-2 px-3 py-2 bg-surface rounded-t-lg">
                       <span className={`text-xs font-semibold ${getMethodColor(it.method)}`}>{it.method}</span>
-                      <button type="button" title={`Open ${it.name}`} onClick={() => open(it)} className="text-sm font-semibold hover:underline">{it.name}</button>
+                      <button type="button" title={`Open ${it.name}`} onClick={() => open(it)} dir="auto" className="text-sm font-semibold hover:underline">{it.name}</button>
                       <span className="text-xs text-text-muted mr-auto">{pathOf(it)}</span>
                       {warningBadges(it)}
                       {mode === 'text' && <button type="button" className="text-xs text-primary-strong dark:text-primary hover:underline" disabled={busy} onClick={() => setConfirm({ requestId: it.id })}>Replace in this request</button>}
@@ -640,9 +640,9 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
                   </button>
                   {unchangedOpen && (
                     <ul className="mt-1 flex flex-col gap-1">
-                      {unchanged.map((it) => <li key={it.id}><b>{it.name}</b> <span className="text-text-muted">{it.unchangedReason}</span></li>)}
+                      {unchanged.map((it) => <li key={it.id}><b><bdi>{it.name}</bdi></b> <span className="text-text-muted">{it.unchangedReason}</span></li>)}
                       {data?.items.filter((it) => dismissedRequests.has(it.id)).map((it) => (
-                        <li key={it.id}><b>{it.name}</b> <span className="text-text-muted">dismissed</span>{' '}
+                        <li key={it.id}><b><bdi>{it.name}</bdi></b> <span className="text-text-muted">dismissed</span>{' '}
                           <button type="button" className="underline" onClick={() => setDismissedRequests((s) => { const n = new Set(s); n.delete(it.id); return n; })}>Restore</button></li>
                       ))}
                     </ul>

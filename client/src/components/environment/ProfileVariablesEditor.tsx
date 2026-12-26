@@ -66,7 +66,7 @@ function VariableTable({
               </td>
               <td className="p-0 border-l border-border max-lg:border-l-0 max-lg:col-start-2 max-lg:row-start-1">
                 <VariableNameInput
-                  className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus"
+                  dir="auto" className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus"
                   value={v.key}
                   placeholder="New variable"
                   aria-label="Variable name"
@@ -92,7 +92,7 @@ function VariableTable({
               <td className="p-0 border-l border-border max-lg:border-l-0 max-lg:col-start-2 max-lg:col-span-3 max-lg:row-start-2 max-lg:flex max-lg:items-center">
                 <span className="lg:hidden shrink-0 w-14 pl-2 text-xs text-text-muted" aria-hidden="true">Value</span>
                 <input
-                  className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus"
+                  dir="auto" className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus"
                   value={v.value || ''}
                   type={v.type === 'secret' && !showSecret[v.id] ? 'password' : 'text'}
                   placeholder="Value"

@@ -127,7 +127,7 @@ export function ShareLinksTable({ links, prefix, onChanged, showCollection, coll
             </span>
             <span className="shrink-0"><Status l={l} /></span>
           </div>
-          {sub(l) && <div className="text-xs text-text-muted truncate">{sub(l)}</div>}
+          {sub(l) && <div className="text-xs text-text-muted truncate" dir="auto">{sub(l)}</div>}
           <div className="text-xs text-text-muted">{l.createdAt ? <span data-testid="share-link-created">Created {when(l.createdAt)} · </span> : null}Expires {when(l.expiresAt)}{l.environmentName ? <span data-testid="share-link-env"> · {l.environmentName}</span> : null} · {vars(l)} · last opened <span title={l.lastAccessedAt ? new Date(l.lastAccessedAt).toLocaleString() : undefined}>{ago(l.lastAccessedAt)}</span>
             {!!l.failedAttempts && <span data-testid="share-link-wrong-codes" title="Each visitor who enters 3 wrong codes waits before trying again; the link keeps working for everyone else."> · {l.failedAttempts} wrong code{l.failedAttempts === 1 ? '' : 's'} tried</span>}</div>
           <LinkActions l={l} prefix={prefix} onChanged={onChanged} collectionName={collectionName} />
