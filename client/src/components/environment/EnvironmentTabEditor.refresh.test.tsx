@@ -231,4 +231,10 @@ describe('EnvironmentTabEditor refresh', () => {
     } finally { ua.mockRestore(); }
     mocks.activeRequest.isDirty = false;
   });
+  it('[UX-H8] two text rows with one name say that only the last one is used', async () => {
+    useEnvironmentStore.setState({ environments: [{ _id: 'env-1', name: 'Dev', isGlobal: false, variables: [variable('dup'), variable('dup'), variable('one')] }] as any });
+    await renderEditor();
+    const notes = Array.from(container.querySelectorAll('[data-testid="env-var-twin"]'), (n) => n.textContent);
+    expect(notes).toEqual(Array(2).fill('Another variable here is also named {{dup}}. Only the last one is used.'));
+  });
 });

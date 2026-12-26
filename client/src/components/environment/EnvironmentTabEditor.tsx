@@ -650,6 +650,12 @@ export function EnvironmentTabEditor() {
                     </button>}
                   </td>
                 </tr>
+                {!!v.key && localVars.filter((x) => x.key === v.key).length > 1 && (
+                  <tr className="border-b border-border max-lg:block">
+                    <td className="max-lg:hidden"></td>
+                    <td colSpan={5} data-testid="env-var-twin" className="max-lg:block px-2 py-1.5 text-xs text-warning">{`Another variable here is also named {{${v.key}}}. Only the last one is used.`}</td>
+                  </tr>
+                )}
                 {longBytes > 0 && (
                   <tr className="border-b border-border max-lg:block">
                     <td className="max-lg:hidden"></td>
