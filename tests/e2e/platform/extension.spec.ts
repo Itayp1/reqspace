@@ -474,3 +474,16 @@ test('[FILE-VARS] a full disk in the extension is "Not sent", with what to do, n
     srv.close();
   }
 });
+
+// UX-N6: the Get app dialog explains itself, uses one name for the extension and closes with "Close".
+test('[UX-N6] Get app names the extension once and offers the desktop download for this system', async ({ page }) => {
+  const { registerUser } = await import('../helpers');
+  await registerUser(page, 'getappn6');
+  await page.getByTestId('get-app-btn').click();
+  const dialog = page.getByRole('dialog', { name: 'Get the reqSpace extension or app' });
+  await expect(dialog.getByTestId('gx-lead')).toContainText('The reqSpace extension, or the desktop app, sends the request for you.');
+  await expect(dialog).not.toContainText('CORS');
+  await expect(dialog.getByTestId('gx-desktop')).toBeVisible();
+  await dialog.getByTestId('gx-dismiss').click();
+  await expect(dialog).toBeHidden();
+});

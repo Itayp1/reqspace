@@ -569,7 +569,7 @@ async function failWithCors(page: import('@playwright/test').Page, tag: string, 
   await seedRequest(page, tag, `http://127.0.0.1:${(srv.address() as any).port}/x`);
   await beforeSend?.();
   await page.getByTestId('request-send-btn').click();
-  await expect(page.getByRole('dialog', { name: /Install reqSpace Extension/ })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: /Get the reqSpace extension or app/ })).toBeVisible();
   await page.keyboard.press('Escape');
   return srv;
 }
@@ -586,7 +586,7 @@ test.describe('Extension install prompt', () => {
       await expect(prompt).toHaveCount(0);
     });
     await expect(prompt).toBeVisible({ timeout: 10000 });
-    await expect(prompt).toContainText('Extension not active');
+    await expect(prompt).toContainText('The browser blocked a request.');
 
     // "How to install" opens the download instructions.
     await prompt.getByRole('button', { name: 'How to install' }).click();
@@ -596,10 +596,10 @@ test.describe('Extension install prompt', () => {
     // UX-N7: a second blocked Send shows the error in the response, not the dialog again.
     await page.getByTestId('request-send-btn').click();
     await expect(page.getByTestId('response-status')).toContainText('Could not send');
-    await expect(page.getByRole('dialog', { name: /Install reqSpace Extension/ })).toHaveCount(0);
+    await expect(page.getByRole('dialog', { name: /Get the reqSpace extension or app/ })).toHaveCount(0);
     srv.close();
 
-    await prompt.getByLabel('Dismiss').click();
+    await prompt.getByRole('button', { name: "Don't show again" }).click();
     await expect(prompt).toBeHidden();
 
     // The dismissal is remembered across reloads, so it isn't nagging.

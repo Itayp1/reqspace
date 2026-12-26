@@ -180,7 +180,7 @@ test.describe('variable hover tooltip', () => {
     await expect(page.getByTestId('request-url-input')).toHaveValue(/\{\{host\}\}/);
 
     // The extension banner slides in late and shifts the layout; wait for it so positions are stable.
-    await page.getByText('Extension not active').waitFor({ timeout: 5000 }).catch(() => {});
+    await page.getByText('The browser blocked a request.').waitFor({ timeout: 5000 }).catch(() => {});
     const tip = page.getByTestId('variable-hover');
     const hover = async (name: string) => {
       const box = (await page.locator(`[data-var="${name}"]`).first().boundingBox())!;
@@ -233,7 +233,7 @@ test.describe('variable hover tooltip', () => {
     await mockServer(page);
     await scene(page, { url: '{{Urlpop}}/x', headers: [{ key: 'X-U', value: '{{Urlpop}}', enabled: true }] },
       [envVar('Urlpop', 'https://{{gateway}}/endpoint'), envVar('gateway', '{{gwhost}}'), envVar('gwhost', 'gw.test')]);
-    await page.getByText('Extension not active').waitFor({ timeout: 5000 }).catch(() => {});
+    await page.getByText('The browser blocked a request.').waitFor({ timeout: 5000 }).catch(() => {});
     await hoverToken(page, 'Urlpop', page.getByTestId('request-url-input').locator('..'));
     await expect(page.getByTestId('variable-hover-value')).toHaveText('https://{{gateway}}/endpoint');
     await expect(page.getByTestId('variable-hover-resolved')).toHaveText('https://gw.test/endpoint');
@@ -252,7 +252,7 @@ test.describe('variable hover tooltip', () => {
     await mockServer(page);
     await scene(page, { url: '{{longv}}' }, [envVar('longv', 'https://a-very-long-host-name.example.test/' + 'segment/'.repeat(20))]);
     await page.setViewportSize({ width: 375, height: 800 });
-    await page.getByText('Extension not active').waitFor({ timeout: 5000 }).catch(() => {});
+    await page.getByText('The browser blocked a request.').waitFor({ timeout: 5000 }).catch(() => {});
     await hoverToken(page, 'longv');
     await expect(page.getByTestId('variable-hover-value')).toContainText('a-very-long-host-name');
     await expectTooltipOnTop(page);
@@ -266,7 +266,7 @@ test.describe('variable hover tooltip', () => {
     await mockServer(page);
     await scene(page, { url: 'https://mock.test/{{ca}}/{{nm}}/{{plain}}' },
       [envVar('ca', '{{cb}}'), envVar('cb', '{{ca}}'), envVar('nm', 'https://{{gateway}}/endpoint'), envVar('plain', 'abc')]);
-    await page.getByText('Extension not active').waitFor({ timeout: 5000 }).catch(() => {});
+    await page.getByText('The browser blocked a request.').waitFor({ timeout: 5000 }).catch(() => {});
 
     await hoverToken(page, 'ca');
     await expect(page.getByTestId('variable-hover-warning')).toHaveText(/cycle: ca → cb → ca, left unresolved/i);
@@ -296,7 +296,7 @@ test.describe('variable hover tooltip', () => {
     await expandNode(page, 'Col');
     await page.getByTestId('node-Req').click();
     await pickOption(page, 'env-select', 'EnvA');
-    await page.getByText('Extension not active').waitFor({ timeout: 5000 }).catch(() => {});
+    await page.getByText('The browser blocked a request.').waitFor({ timeout: 5000 }).catch(() => {});
     await hoverToken(page, 'colv');
     await expect(page.getByTestId('variable-hover-value')).toHaveText('from-env');
     await expect(page.getByTestId('variable-hover-source')).toContainText('Source: Environment EnvA');
@@ -686,7 +686,7 @@ test.describe('Variable resolution on send', () => {
     await pickOption(page, 'env-select', 'EnvA');
     // Globals and profile variables load after the page. Sending before they arrive opens Missing Variables, so wait
     // until the URL's {{Urlpop}} resolves through all three scopes (the hover shows the fully resolved value).
-    await page.getByText('Extension not active').waitFor({ timeout: 5000 }).catch(() => {});
+    await page.getByText('The browser blocked a request.').waitFor({ timeout: 5000 }).catch(() => {});
     const box = (await page.locator('[data-var="Urlpop"]').first().boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await expect(page.getByTestId('variable-hover-resolved')).toHaveText('https://mock.test/endpoint');

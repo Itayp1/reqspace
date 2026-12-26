@@ -26,6 +26,7 @@ vi.mock('../../store/toastStore', () => ({
 
 import { ShareLinkModal } from './ShareLinkModal';
 import { TreeNew } from './TreeNew';
+import { ExtensionDownloadModal } from '../common/ExtensionDownloadModal';
 import ImportModal from './ImportModal';
 import { CollectionRunnerModal } from './CollectionRunnerModal';
 import { isUnsavedTab } from '../../utils/collectionAccess';
@@ -1317,5 +1318,44 @@ describe('Import', () => {
     expect(useExtensionStore.getState().showDownloadModal).toBe(true);
     useExtensionStore.getState().setShowDownloadModal(false);
     spy.mockRestore();
+  });
+});
+
+describe('Get app', () => {
+  let div: HTMLDivElement;
+  let root: Root;
+  const q = (testId: string) => document.querySelector(`[data-testid="${testId}"]`) as HTMLElement | null;
+  const open = async (ua: string) => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(ua);
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: false } as Response);
+    useExtensionStore.getState().setShowDownloadModal(true, true);
+    div = document.body.appendChild(document.createElement('div'));
+    root = createRoot(div);
+    await act(async () => root.render(<ExtensionDownloadModal />));
+  };
+  afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; useExtensionStore.getState().setShowDownloadModal(false); vi.restoreAllMocks(); });
+
+  it('[UX-N6] Chrome on a Mac gets the extension, then the Mac download first', async () => {
+    await open('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141 Safari/537.36');
+    expect(q('gx-lead')?.textContent).toBe('Browsers stop web pages from calling most other servers. The reqSpace extension, or the desktop app, sends the request for you.');
+    expect(q('gx-extension')).not.toBeNull();
+    expect(q('gx-desktop-mac')?.getAttribute('href')).toMatch(/reqSpace-Mac-arm64\.dmg$/);
+    expect(q('gx-desktop-win')).toBeNull();
+    await act(async () => { q('gx-other-toggle')!.click(); });
+    expect(q('gx-desktop-win')?.getAttribute('href')).toMatch(/reqSpace-Setup\.exe$/);
+    expect(q('gx-desktop-port')?.getAttribute('href')).toMatch(/reqSpace-Portable\.exe$/);
+    expect(q('gx-dismiss')?.textContent).toBe('Close');
+  });
+
+  it('[UX-N6] Firefox gets the desktop app only; a phone gets a note', async () => {
+    await open('Mozilla/5.0 (Windows NT 10.0; rv:143.0) Gecko/20100101 Firefox/143.0');
+    expect(q('gx-browser-note')?.textContent).toBe('The extension works in Chrome and Edge. In this browser, use the desktop app.');
+    expect(q('gx-extension')).toBeNull();
+    expect(q('gx-desktop-win')).not.toBeNull();
+    act(() => root.unmount()); document.body.innerHTML = '';
+    await open('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148 Safari/604.1');
+    expect(q('gx-phone-note')).not.toBeNull();
+    expect(q('gx-desktop')).toBeNull();
+    expect(q('gx-skill')).not.toBeNull();
   });
 });
