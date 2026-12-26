@@ -1,4 +1,4 @@
-import { takeReturnTo } from '../utils/returnTo';
+import { invitePending, takeReturnTo } from '../utils/returnTo';
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import api from '../api/axios';
@@ -97,6 +97,7 @@ export default function LoginPage() {
     }
   };
 
+  const invite = invitePending();
   const providers = enabledOAuthProviders(config);
   const setupMode = !!config?.needsSetup;
   const oauthOnly = !!config?.adminLoginDisabled && !setupMode && providers.length > 0;
@@ -149,7 +150,9 @@ export default function LoginPage() {
     <AuthShell testid="login-page" top={<SecretsSetup />} titleTestId="login-title" title={setupMode ? 'Create the admin account' : selfHost ? `Sign in to ${selfHost}` : 'Welcome to reqSpace'}>
         <section aria-labelledby="blk-signin" data-testid="block-signin" className={authCard}>
           {!setupMode && <h2 id="blk-signin" className={blockTitle}>Sign in to your account</h2>}
-          {!setupMode && <p className={blockLine}>{selfHost ? `Use your account on this server. Your work is stored on ${selfHost}.` : 'Your work is saved in your account, on all your devices, and you can share it with your team.'}</p>}
+          {!setupMode && (invite
+            ? <p role="status" data-testid="login-invite-note" className="text-sm mt-1 mb-3">Sign in to accept your invite. You'll go back to it right after.</p>
+            : <p className={blockLine}>{selfHost ? `Use your account on this server. Your work is stored on ${selfHost}.` : 'Your work is saved in your account, on all your devices, and you can share it with your team.'}</p>)}
           <LocalWorkNote kind="login" />
           {config?.adminLoginDisabled && !setupMode && (
             <p role="status" className="text-xs text-text-muted text-center mb-4">
@@ -248,7 +251,7 @@ export default function LoginPage() {
               Don't have an account? <Link to="/register" data-testid="login-register" className={link}>Register</Link>
             </div>
           )}
-          {config && !setupMode && !config.emailRegistration && (
+          {!setupMode && !invite && !config.emailRegistration && (
             <div data-testid="login-no-signup-hint" className="mt-4 text-center text-sm text-text-muted">
               Need an account? Ask your workspace admin for an invite link.
             </div>
