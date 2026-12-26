@@ -125,6 +125,8 @@ interface CollectionRunnerModalProps {
   onClose: () => void;
 }
 
+const SELECT_BUTTON = 'px-3 py-1 pointer-coarse:py-2 rounded border border-border text-text hover:bg-surface disabled:opacity-50';
+
 export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   collectionId,
   collectionName,
@@ -548,7 +550,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
           <div className="min-w-0">
             <h2 className="flex min-w-0 text-sm font-semibold text-text" title={collectionName}><span className="whitespace-pre">Run “</span><span dir="auto" className="min-w-0 truncate text-left">{collectionName}</span>”</h2>
-            <p className="text-xs text-text-muted mt-0.5">{loadState !== 'ok' ? null : <>{collectionRequests.length} {collectionRequests.length === 1 ? 'request' : 'requests'} in collection{excludedIds.size > 0 ? ` (${runnable.length} selected)` : ''}</>}</p>
+            <p className="text-xs text-text-muted mt-0.5">{loadState !== 'ok' ? null : <>{collectionRequests.length} {collectionRequests.length === 1 ? 'request' : 'requests'} in collection</>}</p>
           </div>
           <button onClick={requestClose} aria-label="Close" className="p-1 pointer-coarse:p-2.5 text-text-muted hover:text-text rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"><X size={16} aria-hidden="true" /></button>
         </div>
@@ -771,6 +773,17 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         )}
 
         <RunnerBlockedNote results={results} isRunning={isRunning} onOpenList={() => { onClose(); openScriptHosts(); }} />
+
+        {/* Choosing which requests run (UX-K3). */}
+        {collectionRequests.length > 0 && !isRunning && (results.length === 0 ? (
+          <div role="group" aria-label="Choose requests" className="flex items-center gap-2 px-3 py-1.5 border-b border-border text-xs">
+            <button type="button" data-testid="collection-runner-select-all" disabled={excludedIds.size === 0} onClick={() => setExcludedIds(new Set())} className={SELECT_BUTTON}>Select all</button>
+            <button type="button" data-testid="collection-runner-select-none" disabled={runnable.length === 0} onClick={() => setExcludedIds(new Set(collectionRequests.map(r => r._id)))} className={SELECT_BUTTON}>Select none</button>
+            <span role="status" data-testid="collection-runner-selected" className="ml-auto text-text-muted">{runnable.length} of {collectionRequests.length} selected</span>
+          </div>
+        ) : (
+          <p data-testid="collection-runner-locked" className="px-3 py-1.5 text-xs text-text-muted border-b border-border">To change which requests run, clear the results.</p>
+        ))}
 
         {/* Requests List */}
         <div className="flex-1 overflow-y-auto divide-y divide-border">

@@ -1209,4 +1209,15 @@ describe('Collection Runner', () => {
     await click(q('collection-runner-retry'));
     expect(document.querySelectorAll('[data-testid="collection-runner-row"]')).toHaveLength(2);
   });
+
+  it('[UX-K3] selects all or none, and says how many', async () => {
+    serve();
+    await open('run-k3');
+    expect(q('collection-runner-selected')?.textContent).toBe('2 of 2 selected');
+    await click(q('collection-runner-select-none'));
+    expect(q('collection-runner-selected')?.textContent).toBe('0 of 2 selected');
+    expect((q('collection-runner-run-btn') as HTMLButtonElement).disabled).toBe(true);
+    await click(q('collection-runner-select-all'));
+    expect(q('collection-runner-selected')?.textContent).toBe('2 of 2 selected');
+  });
 });
