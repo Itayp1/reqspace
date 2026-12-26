@@ -481,7 +481,7 @@ export function UrlBar() {
           status: 0,
           statusText: 'Canceled',
           headers: {},
-          body: 'Request was canceled by user.',
+          body: 'You canceled the request.',
           responseTime: Date.now() - startTime,
           size: 0,
         });
@@ -571,7 +571,7 @@ export function UrlBar() {
         onCancel: () => setConfirmConfig((c: any) => ({ ...c, isOpen: false })),
       });
     } else {
-      useToastStore.getState().addToast('error', `Save failed: ${err?.response?.data?.message || err?.message || 'unknown error'}`);
+      useToastStore.getState().addToast('error', err?.response?.data?.message || err?.message ? `Not saved: ${err?.response?.data?.message || err.message}` : 'Not saved. Try again.');
     }
   };
 

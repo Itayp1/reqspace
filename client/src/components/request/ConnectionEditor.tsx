@@ -504,7 +504,7 @@ export const ConnectionEditor: React.FC = () => {
       useToastStore.getState().addToast('success', 'Connection saved');
       return true;
     } catch (err: any) {
-      useToastStore.getState().addToast('error', `Save failed: ${err?.response?.data?.message || err?.message || 'unknown error'}`);
+      useToastStore.getState().addToast('error', err?.response?.data?.message || err?.message ? `Not saved: ${err?.response?.data?.message || err.message}` : 'Not saved. Try again.');
       return false;
     }
   };

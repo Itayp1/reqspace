@@ -571,7 +571,7 @@ test('SENDING-ELAPSED: a slow send shows the seconds it has waited, a slow note 
   await expect(page.getByRole('status').filter({ hasText: 'Sending…' })).not.toContainText('min');
   await page.getByTestId('response-sending-cancel').click();
   await expect(page.getByTestId('response-status')).toContainText('Canceled');
-  await expect(page.getByText('Request was canceled by user.')).toBeVisible();
+  await expect(page.getByText('You canceled the request.')).toBeVisible();
 });
 
 test('SENDING-WHERE: while sending, the URL bar Cancel turns, the tab shows a spinner and the pane names the timeout', async ({ page }) => {

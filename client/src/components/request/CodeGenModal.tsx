@@ -100,6 +100,8 @@ export const CodeGenModal: React.FC<CodeGenModalProps> = ({ onClose }) => {
           </select>
         </div>
 
+        <p data-testid="snippet-note" className="px-4 py-2 text-xs text-text-muted border-b border-border">Includes the current values of your variables.</p>
+
         {/* Code Block */}
         <div className="flex-1 overflow-y-auto relative">
           <pre data-testid="snippet-code" className="p-4 text-xs text-text bg-surface font-mono whitespace-pre-wrap break-words leading-relaxed">
