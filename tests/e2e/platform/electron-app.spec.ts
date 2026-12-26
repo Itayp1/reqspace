@@ -566,6 +566,8 @@ test.describe('Electron desktop app', () => {
     try {
       const page = await app.firstWindow();
       await expect(page.getByTestId('self-connected')).toContainText(new URL(other.url).host);
+      // UX-C3: nothing is down, so the way back online is the first block.
+      await expect(page.getByTestId('use-online')).toHaveText('Use reqSpace online');
       await page.getByTestId('self-change').click();
       await expect(page.getByTestId('self-url')).toHaveValue(other.url);
       expect(readConfig()).toEqual({ pick: 'self', selfUrl: other.url });

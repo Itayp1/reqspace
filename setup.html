@@ -85,6 +85,13 @@ input[aria-invalid=true]{border-color:var(--err-text)}
     <button type="button" class="btn ghost full" id="down-online" data-testid="down-online" style="margin-top:6px" hidden>Use reqSpace online</button>
   </section>
 
+  <!-- Shown when nothing is wrong with the server: the way back online. -->
+  <section class="blk main" id="blk-online" aria-labelledby="blk-online-h" data-testid="block-online" hidden>
+    <div class="blk-h" id="blk-online-h">Sign in to your account</div>
+    <p class="p">Your work is saved in your account, on all your devices, and you can share it with your team.</p>
+    <button type="button" class="btn pri full" id="use-online" data-testid="use-online">Use reqSpace online</button>
+  </section>
+
   <div class="sec" data-testid="login-other-heading">Other ways to use reqSpace</div>
 
   <section class="blk off" aria-labelledby="blk-off" data-testid="block-offline">
@@ -133,6 +140,11 @@ const spin=t=>'<span class="spinner" aria-hidden="true"></span>'+t;
 const downUrl=q.get('url');
 const downText=again=>(again?"Still can't reach ":"Can't reach ")+(q.get('host')||'reqSpace online')+". Check your internet connection and try again, or continue offline.";
 if(q.get('down')==='1'){$('blk-hosted').hidden=false;$('hosted-text').textContent=downText(false)}
+else $('blk-online').hidden=false;
+$('use-online').addEventListener('click',async()=>{
+  const btn=$('use-online');btn.innerHTML=spin('Connecting…');btn.disabled=true;
+  api.choose({mode:'remote',url:await api.hostedUrl()});
+});
 if(q.get('other')==='1')$('down-online').hidden=false;
 $('down-online').addEventListener('click',async()=>api.choose({mode:'remote',url:await api.hostedUrl()}));
 $('db-dir').textContent=q.get('dir')||'';$('db-dir').title=q.get('dir')||'';
