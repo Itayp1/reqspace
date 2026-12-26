@@ -480,4 +480,11 @@ describe('R6 runner and export fixes', () => {
     expect(doc.querySelector('body > p')!.textContent).toContain('Environment: Staging · Data file: users.csv · Iterations: 3');
     expect(JSON.parse(toJson(report))).toMatchObject({ environment: 'Staging', dataFile: 'users.csv', iterations: 3 });
   });
+
+  it('[UX-K5] the report writes its time for a person', () => {
+    const report = { collection: 'Col', exportedAt: '2026-12-14T00:00:00.000Z', iterations: 1, results: [] } as RunReport;
+    const line = new DOMParser().parseFromString(toHtml(report), 'text/html').querySelector('body > p')!.textContent!;
+    expect(line).not.toContain('2026-12-14T00:00:00.000Z');
+    expect(line).toContain(new Date(report.exportedAt).toLocaleString());
+  });
 });

@@ -641,6 +641,10 @@ test.describe('Collection Runner', () => {
 
     const stopBtn = page.getByTestId('collection-runner-stop-btn');
     await expect(stopBtn).toBeVisible();
+    // UX-K5: the run says where it is, and its inputs are locked.
+    await expect(page.getByTestId('collection-runner-progress')).toHaveText(/Running \d of 5…/);
+    await expect(page.getByTestId('collection-runner-delay')).toBeDisabled();
+    await expect(page.getByTestId('collection-runner-iterations')).toBeDisabled();
     await stopBtn.click();
 
     await page.waitForTimeout(2000);

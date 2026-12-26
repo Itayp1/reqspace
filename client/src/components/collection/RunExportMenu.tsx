@@ -1,3 +1,4 @@
+import { ChevronDown } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import { useEscape } from '../../hooks/useEscape';
 import type { ReportKind } from '../../utils/runReport';
@@ -57,7 +58,7 @@ export const RunExportMenu: React.FC<{ onPick: (kind: ReportKind) => void }> = (
         onClick={() => setOpen((o) => !o)}
         className="px-4 py-1.5 text-xs rounded border border-border text-text-muted hover:bg-surface"
       >
-        Export results ▾
+        Export results <ChevronDown size={12} className="inline" aria-hidden="true" />
       </button>
       {open && <Menu onClose={() => setOpen(false)} onPick={(kind) => { setOpen(false); onPick(kind); }} />}
     </div>

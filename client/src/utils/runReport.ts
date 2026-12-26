@@ -293,7 +293,7 @@ ul{margin:.3rem 0 0;padding-left:1.2rem}
 </head>
 <body>
 <h1>Run report: <bdi>${esc(report.collection)}</bdi></h1>
-<p>${esc(report.exportedAt)}${report.environment ? ` · Environment: ${esc(report.environment)}` : ''}${report.dataFile ? ` · Data file: ${esc(report.dataFile)}` : ''} · Iterations: ${esc(report.iterations)} · Total time: ${total} ms</p>
+<p>${esc(new Date(report.exportedAt).toLocaleString())}${report.environment ? ` · Environment: ${esc(report.environment)}` : ''}${report.dataFile ? ` · Data file: ${esc(report.dataFile)}` : ''} · Iterations: ${esc(report.iterations)} · Total time: ${total} ms</p>
 <p class="chips"><span class="bad">${count('Failed')} failed</span><span class="ok">${count('Passed')} passed</span><span>${count('Not run')} not run</span></p>
 <table>
 <thead><tr><th>Request</th><th>Status</th><th>Time</th><th>Result</th></tr></thead>

@@ -9,7 +9,9 @@ import { askScriptHost, takeBlockedHosts, useScriptHostStore } from '../../store
 import { RunnerBlockedNote, openScriptHosts } from '../script/ScriptHostNotes';
 import { scriptHostChangeBlocked } from '../../utils/scriptHost';
 import { useEscape } from '../../hooks/useEscape';
-import { X, Play, CheckCircle, XCircle, Loader2, RotateCcw, ChevronDown, ChevronRight } from 'lucide-react';
+import { X, Play, CheckCircle, XCircle, Loader2, RotateCcw, ChevronDown, ChevronRight, Square } from 'lucide-react';
+import { resolveText, varMap, scopeValues } from '../../utils/varScopes';
+import { scopeLists } from '../../utils/variables';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { attachedEnvironments } from '../../utils/collectionEnvironments';
 import { variableLookup, resolveAllVariables } from '../../utils/variables';
@@ -322,6 +324,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     if (results.length) savedRuns.set(runKey, { results, stopped, rerunRows, last: lastRunRef.current });
     else savedRuns.delete(runKey);
   }, [isRunning, results, stopped, rerunRows, runKey]);
+  const [noExtension, setNoExtension] = useState(false); // the run could not send at all
   const [openRow, setOpenRow] = useState<number | null>(null); // the result row whose details are open
 
   interface RunCtx { collection: any; folders: Folder[]; localVariables: Map<string, string>; abortController: AbortController }
@@ -332,6 +335,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     stopRequestedRef.current = false;
     setAskStop(false);
     setIsRunning(true);
+    setNoExtension(false);
     const collection = useCollectionStore.getState().collections.find(c => c._id === collectionId);
     let folders: Folder[] = [];
     try {
@@ -444,6 +448,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       if ((err as any).code === EXTENSION_NOT_INSTALLED_ERROR) {
         // Stop the runner and prompt the user to install the extension
         setShowDownloadModal(true);
+        setNoExtension(true);
         return { halt: true };
       }
       recordRunnerHistory(
@@ -479,7 +484,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       for (const r of runList) {
         allRuns.push({
           requestId: r._id,
-          name: iterations > 1 ? `${r.name} (Iter ${iter + 1})` : r.name,
+          name: iterations > 1 ? `${r.name} (iteration ${iter + 1})` : r.name,
           method: r.method || 'GET',
           url: r.url,
           iteration: iter + 1,
@@ -550,6 +555,13 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   const failedCount = results.filter(r => r.passed === false).length;
   const totalTime = results.reduce((acc, r) => acc + (r.time || 0), 0);
 
+  // A row's address as it will be sent, with the run's environment; secrets stay as {{name}} (UX-K5).
+  const shownUrl = (url?: string) => {
+    const scopes = scopeLists(collectionId);
+    const plain = (list?: any[]) => list?.filter(v => v.type !== 'secret');
+    return resolveText(url || '', varMap(scopeValues({ global: plain(scopes.global), environment: plain(environments.find(e => e._id === runEnvId)?.variables), collection: plain(scopes.collection), profile: plain(scopes.profile) })), { onWarn: () => {} });
+  };
+
   return (
     <>
     <ModalOverlay outsideAlways data-testid="collection-runner-modal" role="dialog" aria-modal="true" aria-label={`Run ${folder?.name ?? collectionName}`} onClick={requestClose}>
@@ -601,6 +613,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               aria-label="Delay between requests in milliseconds"
               value={delayText}
               data-testid="collection-runner-delay"
+              disabled={isRunning}
               aria-invalid={!delayValid}
               onChange={e => setDelayText(e.target.value)}
               className={`h-7 bg-background border rounded px-2 text-text w-20 focus-visible:outline-none focus-visible:border-focus text-right ${delayValid ? 'border-border' : 'border-danger'}`}
@@ -622,6 +635,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               aria-label="Iterations"
               value={iterationsText}
               data-testid="collection-runner-iterations"
+              disabled={isRunning}
               aria-invalid={!iterationsValid}
               onChange={e => { setIterationsText(e.target.value); setIterationsSetNote(''); }}
               className={`h-7 bg-background border rounded px-2 text-text w-20 focus-visible:outline-none focus-visible:border-focus text-right ${iterationsValid ? 'border-border' : 'border-danger'}`}
@@ -659,6 +673,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               className="sr-only"
               accept=".json,.csv"
               data-testid="collection-runner-data-file"
+              disabled={isRunning}
               aria-label="Data file (JSON or CSV)"
               onChange={(e) => {
                 const file = e.target.files?.[0];
@@ -717,7 +732,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               onClick={stopRun}
               className="h-7 flex items-center gap-1.5 px-4 rounded bg-danger-strong hover:bg-danger-strong-hover text-white font-medium transition-colors"
             >
-              <Loader2 size={13} className="animate-spin" />
+              <Square size={11} className="fill-current" aria-hidden="true" />
               Stop
             </button>
           ) : (
@@ -749,7 +764,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               <div className={`text-base font-semibold ${failedCount > 0 ? 'text-danger' : 'text-text'}`}>{failedCount}</div>
             </div>
             <div className="bg-surface p-2 rounded">
-              <div className="text-text-muted">Total Time</div>
+              <div className="text-text-muted">Total time</div>
               <div className="text-base font-semibold text-text">{totalTime} ms</div>
             </div>
           </div>
@@ -767,7 +782,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
 
         {!isRunning && (stopped || rerunRows) && results.length > 0 && (
           <p data-testid="collection-runner-summary" className="px-3 py-1.5 text-xs text-text border-b border-border">
-            {stopped && `Stopped after ${completedCount} of ${results.length} · ${results.length - completedCount} not run`}
+            {stopped && (noExtension ? 'Stopped: the browser extension is needed to send these requests.' : `Stopped after ${completedCount} of ${results.length} · ${results.length - completedCount} not run`)}
             {stopped && rerunRows && ' · '}
             {rerunRows && (() => {
               const ran = rerunRows.filter(i => results[i]?.status !== undefined);
@@ -784,6 +799,10 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         )}
 
         <RunnerBlockedNote results={results} isRunning={isRunning} onOpenList={() => { onClose(); openScriptHosts(); }} />
+
+        {isRunning && results.length > 0 && (
+          <p role="status" data-testid="collection-runner-progress" className="px-3 py-1.5 text-xs text-text-muted border-b border-border">Running {currentRow + 1} of {results.length}…</p>
+        )}
 
         {/* Choosing which requests run (UX-K3). */}
         {collectionRequests.length > 0 && !isRunning && (results.length === 0 ? (
@@ -846,7 +865,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                       {row.method || 'GET'}
                     </span>
                     <span dir="auto" className="text-text truncate text-left font-medium">{row.name}</span>
-                    <span className="text-text-muted truncate text-2xs hidden sm:inline">{row.url}</span>
+                    <span className="text-text-muted truncate text-2xs hidden sm:inline">{shownUrl(row.url)}</span>
                   </div>
 
                   <div className="flex items-center gap-3 shrink-0 ml-2">

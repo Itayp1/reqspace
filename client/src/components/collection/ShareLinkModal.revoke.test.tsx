@@ -1233,4 +1233,14 @@ describe('Collection Runner', () => {
     await click(q('collection-runner-cli-btn'));
     expect(q('runner-cli-folder-note')?.textContent).toBe('The command runs the whole collection, not only this folder.');
   });
+
+  it('[UX-K5] a row shows its address with the variables filled in, never a secret', async () => {
+    useEnvironmentStore.setState({ globalEnvironment: { _id: 'g', variables: [{ key: 'base', currentValue: 'http://api.test', enabled: true }, { key: 'key', currentValue: 's3cret', type: 'secret', enabled: true }] } as any, environments: [], activeEnvironmentId: null, userProfileVariables: [] });
+    mocks.get.mockImplementation(async (url: string) => ({ data: url.endsWith('/folders') ? [] : [{ _id: 'a', name: 'A', method: 'GET', url: '{{base}}/a?k={{key}}', order: 0 }] }));
+    await open('run-k5');
+    const row = q('collection-runner-row')!.textContent!;
+    expect(row).toContain('http://api.test/a?k={{key}}');
+    expect(row).not.toContain('s3cret');
+    useEnvironmentStore.setState({ globalEnvironment: null as any });
+  });
 });
