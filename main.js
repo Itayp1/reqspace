@@ -259,7 +259,10 @@ async function startLocalServer(onReady) {
   const isDev = !app.isPackaged;
 
   if (isDev) {
-    // In dev mode the server is started externally; just use it
+    // In dev mode the server is started externally; just use it.
+    // Test hook (tests/e2e/electron-target.ts): --e2e-local-port=N points at a stub on a free port, since the e2e API may hold 3005.
+    const testPort = Number((process.argv.find((a) => a.startsWith('--e2e-local-port=')) || '').split('=')[1]);
+    if (testPort) localPort = testPort;
     onReady(`http://localhost:${localPort}`);
     return;
   }
