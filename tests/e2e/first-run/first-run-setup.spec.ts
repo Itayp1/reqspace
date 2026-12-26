@@ -27,9 +27,9 @@ async function firstRunScreen(page: import('@playwright/test').Page) {
 test.describe('first-run setup screen', () => {
   test.use({ allowFpErrors: [/status code 40[0139]/] });
 
-  test('does not offer the Register link', async ({ page }) => {
+  test('does not offer the Create account link', async ({ page }) => {
     await firstRunScreen(page);
-    await expect(page.getByRole('link', { name: 'Register' })).toHaveCount(0);
+    await expect(page.getByTestId('login-register')).toHaveCount(0);
   });
 
   test('a failed setup shows its error once (inline only, no toast)', async ({ page }) => {

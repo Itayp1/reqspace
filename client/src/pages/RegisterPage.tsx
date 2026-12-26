@@ -5,7 +5,8 @@ import { useAuthConfig } from '../utils/useAuthConfig';
 import { ConfigWait } from '../components/common/ConfigWait';
 import { AuthShell, authCard } from '../components/common/AuthShell';
 import { apiErrorMessage } from '../utils/apiError';
-import OAuthButtons from '../components/common/OAuthButtons';
+import OAuthButtons, { enabledOAuthProviders } from '../components/common/OAuthButtons';
+import { OAUTH_LABELS } from '../utils/oauth';
 import { LocalWorkNote, ContinueWithoutAccount } from '../components/common/LocalMove';
 
 export default function RegisterPage() {
@@ -39,12 +40,41 @@ export default function RegisterPage() {
     }
   };
 
+  const providers = enabledOAuthProviders(config);
+  const names = providers.map((p) => (p === 'custom' && config.customOAuth.name) || OAUTH_LABELS[p]).join(' or ');
+  const link = 'text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded';
+  const primary = 'w-full bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover transition disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2';
+  const secondary = 'w-full p-2 rounded border border-border bg-background text-text hover:bg-hover transition disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-focus';
+  const foot = (
+    <>
+      <div className="mt-4 text-center text-sm text-text-muted">
+        Already have an account? <Link to="/login" data-testid="register-signin" className={link}>Sign in</Link>
+      </div>
+      <ContinueWithoutAccount enabled={!!config?.guestMode} />
+    </>
+  );
+
+  if (config && !config.emailRegistration && !providers.length) {
+    return (
+      <AuthShell title="You need an invite">
+        <div data-testid="register-closed" className={authCard}>
+          <p className="text-sm text-text-muted mb-4">New accounts on this server are made by invite only. Ask your workspace admin for an invite link.</p>
+          <Link to="/login" data-testid="register-signin" className={`${primary} block text-center`}>Sign in</Link>
+          <ContinueWithoutAccount enabled={!!config.guestMode} />
+        </div>
+      </AuthShell>
+    );
+  }
+
   if (config && !config.emailRegistration) {
     return (
-      <AuthShell title="Registration disabled">
-        <div className={`${authCard} text-center`}>
-          <p className="text-text-muted mb-6">Accounts are created by sign-in with a provider or by an emailed link, and neither is set up here. Please contact the administrator.</p>
-          <Link to="/login" className="inline-block py-2 text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded">Back to login</Link>
+      <AuthShell title="Create your account">
+        <div data-testid="register-provider" className={authCard}>
+          <LocalWorkNote kind="register" />
+          <p className="text-sm text-text-muted mb-3">Your account is created the first time you sign in with {names}. You don't need a password.</p>
+          {error && <div data-testid="register-error" role="alert" className="bg-danger-subtle text-danger border border-danger p-2 rounded mb-4 text-sm">{error}</div>}
+          <OAuthButtons config={config} onError={setError} />
+          {foot}
         </div>
       </AuthShell>
     );
@@ -70,26 +100,28 @@ export default function RegisterPage() {
           ) : (
             <>
               {error && <div data-testid="register-error" role="alert" className="bg-danger-subtle text-danger border border-danger p-2 rounded mb-4 text-sm">{error}</div>}
+              {providers.length > 0 && (
+                <>
+                  <OAuthButtons config={config} onError={setError} />
+                  <div className="flex items-center gap-2 text-xs text-text-muted my-3" aria-hidden="true"><span className="flex-1 h-px bg-border" />or<span className="flex-1 h-px bg-border" /></div>
+                </>
+              )}
               <div className="mb-6">
                 <label htmlFor="register-email" className="block text-sm font-medium mb-1">Email</label>
                 <input
-                  id="register-email" name="email" type="email" autoComplete="email" autoFocus spellCheck={false}
+                  id="register-email" name="email" type="email" autoComplete="email" autoFocus={!providers.length} spellCheck={false}
                   data-testid="register-email" value={email} onChange={(e) => setEmail(e.target.value)}
                   className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus"
                   placeholder="you@example.com" required
                 />
                 <p className="text-xs text-text-muted mt-1">We email you a link. There you choose your name and password.</p>
               </div>
-              <button data-testid="register-submit" type="submit" disabled={submitting} className="w-full bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover transition mb-4 disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2">
+              <button data-testid="register-submit" type="submit" disabled={submitting} className={providers.length ? secondary : primary}>
                 {submitting ? 'Sending…' : 'Email me a sign-up link'}
               </button>
-              <OAuthButtons config={config} onError={setError} />
             </>
           )}
-          <div className="mt-4 text-center text-sm text-text-muted">
-            Already have an account? <Link to="/login" className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded">Log in</Link>
-          </div>
-          <ContinueWithoutAccount enabled={!!config?.guestMode} />
+          {foot}
         </form>
       </AuthShell>
     );

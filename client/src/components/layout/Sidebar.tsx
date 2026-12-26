@@ -17,9 +17,9 @@ import { JoinWithLinkModal } from '../workspace/JoinWithLinkModal';
 import { useToastStore } from '../../store/toastStore';
 import { Tabs } from '../ui/Tabs';
 import { Button, IconButton } from '../ui/Button';
-import { unlessGuest } from '../common/GuestLock';
+import { unlessGuest, NEED_INVITE } from '../common/GuestLock';
 import { ModalOverlay } from '../common/ModalOverlay';
-import { useIsGuest } from '../../utils/guestMode';
+import { useIsGuest, useRegistrationOpen } from '../../utils/guestMode';
 import { signOutDestination, openMove } from '../../utils/localMove';
 import { useLocalWork } from '../common/LocalMove';
 import { workspaceRoleLabel } from '../../utils/collectionAccess';
@@ -27,6 +27,7 @@ import { workspaceRoleLabel } from '../../utils/collectionAccess';
 export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   const { activeWorkspace, workspaces, setActiveWorkspace, user } = useAuthStore();
   const isGuest = useIsGuest();
+  const canRegister = useRegistrationOpen();
   // A guest sees Invite (it asks them to sign in); a member who is not an owner sees who is in the workspace.
   const canInvite = isGuest || !activeWorkspace || activeWorkspace.myRole === 'owner' || !!user?.isSuperAdmin;
   const localWork = useLocalWork();
@@ -304,11 +305,12 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
               {browser === 'private' && <li>This is a private window: it's deleted when you close the window.</li>}
               <li>Anyone who uses this browser profile can open it, including passwords and tokens in your requests.</li>
               <li>To keep it safe, save it to an account, or export a backup from Settings.</li>
+              {!canRegister && <li>{NEED_INVITE}</li>}
             </ul>
             <div className="mt-5 flex justify-end gap-2">
               <Button variant="ghost" autoFocus data-testid="learn-close" onClick={() => setShowWhereSaved(false)}>Close</Button>
               <Button variant="secondary" data-testid="learn-export" onClick={exportEverything}>Export backup</Button>
-              <Button data-testid="learn-save" onClick={() => window.location.assign('/register')}>Save to account</Button>
+              <Button data-testid="learn-save" onClick={() => window.location.assign(canRegister ? '/register' : '/login')}>{canRegister ? 'Save to account' : 'Sign in'}</Button>
             </div>
           </div>
         </ModalOverlay>

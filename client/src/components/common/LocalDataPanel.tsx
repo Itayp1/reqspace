@@ -8,7 +8,8 @@ import { countLocal, describeCounts } from '../../localBackend/backup';
 import { askPersist, refreshStorageInfo, useLocalStorageInfo, usedRatio } from '../../localBackend/storage';
 import { exportEverything, importBackupFile, deleteEverything } from '../../utils/localBackup';
 import { useToastStore } from '../../store/toastStore';
-import { useIsGuest } from '../../utils/guestMode';
+import { useIsGuest, useRegistrationOpen } from '../../utils/guestMode';
+import { NEED_INVITE } from './GuestLock';
 import { openMove } from '../../utils/localMove';
 
 const MB = 1024 * 1024;
@@ -19,6 +20,7 @@ const browserName = (b: string) => (b === 'safari' ? 'Safari' : 'your browser');
 export function LocalDataPanel() {
   const info = useLocalStorageInfo();
   const isGuest = useIsGuest();
+  const canRegister = useRegistrationOpen();
   const [saved, setSaved] = useState<string | null | undefined>(undefined);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const file = useRef<HTMLInputElement>(null);
@@ -98,9 +100,9 @@ export function LocalDataPanel() {
           <div className={row}>
             <div>
               <b className="text-sm">{isGuest ? 'Save to an account' : 'Move to a workspace'}</b>
-              <span className={desc}>{isGuest ? "Create an account and your work moves there. Then it's on every device where you sign in." : "Add it to one of your workspaces. Then it's on every device where you sign in."}</span>
+              <span className={desc}>{isGuest ? (canRegister ? "Create an account and your work moves there. Then it's on every device where you sign in." : NEED_INVITE) : "Add it to one of your workspaces. Then it's on every device where you sign in."}</span>
             </div>
-            <Button size="sm" data-testid="local-move" onClick={() => (isGuest ? window.location.assign('/register') : openMove('later'))}>{isGuest ? 'Save to account' : 'Move…'}</Button>
+            <Button size="sm" data-testid="local-move" onClick={() => (isGuest ? window.location.assign(canRegister ? '/register' : '/login') : openMove('later'))}>{isGuest ? (canRegister ? 'Save to account' : 'Sign in') : 'Move…'}</Button>
           </div>
         </div>
       </section>

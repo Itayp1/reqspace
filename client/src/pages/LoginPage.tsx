@@ -248,7 +248,7 @@ export default function LoginPage() {
 
           {!setupMode && config?.emailRegistration && (
             <div className="mt-4 text-center text-sm text-text-muted">
-              Don't have an account? <Link to="/register" data-testid="login-register" className={link}>Register</Link>
+              Don't have an account? <Link to="/register" data-testid="login-register" className={link}>Create account</Link>
             </div>
           )}
           {!setupMode && !invite && !config.emailRegistration && (

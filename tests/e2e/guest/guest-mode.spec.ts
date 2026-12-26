@@ -8,13 +8,13 @@ import * as path from 'path';
 // /api calls that may still reach the server in guest mode.
 const NETWORK_OK = /\/api\/(health|errors|auth\/(config|me|login|logout|setup|state|register|google|github|microsoft|custom))(\/|\?|$)/;
 
-async function guestServer(context: BrowserContext, guestMode = true) {
+async function guestServer(context: BrowserContext, guestMode = true, extra: Record<string, unknown> = {}) {
   await context.route('**/api/auth/config', async (route) => {
     // The page may navigate while this runs: the response is read at once, and a route that is gone is not a test failure.
     try {
       const res = await route.fetch();
       const config = await res.json();
-      await route.fulfill({ response: res, json: { ...config, guestMode } });
+      await route.fulfill({ response: res, json: { ...config, guestMode, ...extra } });
     } catch { /* the page moved on */ }
   });
 }
@@ -136,7 +136,7 @@ test.describe('guest mode', () => {
   });
 
   test('[SKILL-GET-APP] Get app shows the agent skill with a sign-in hint instead of a download for a guest', async ({ page, context }) => {
-    await guestServer(context);
+    await guestServer(context, true, { emailRegistration: true });
     await page.goto('/');
     await page.getByTestId('get-app-btn').click();
     const skill = page.getByTestId('gx-skill');
@@ -144,6 +144,20 @@ test.describe('guest mode', () => {
     await expect(skill.getByTestId('gx-skill-download')).toHaveCount(0);
     await expect(skill.getByTestId('gx-skill-signin')).toHaveText('Sign in');
     await expect(skill.getByTestId('gx-skill-register')).toHaveText('Create account');
+  });
+
+  // UX-B4: with no way to register, nothing offers "Create account" and the register page says it is by invite.
+  test('with registration closed a guest is offered Sign in and told about invite links', async ({ page, context }) => {
+    const closed = { emailRegistration: false, googleOAuth: { enabled: false }, githubOAuth: { enabled: false }, microsoftOAuth: { enabled: false }, customOAuth: { enabled: false } };
+    await guestServer(context, true, closed);
+    await page.goto('/');
+    await page.getByTestId('get-app-btn').click();
+    await expect(page.getByTestId('gx-skill-signin')).toBeVisible();
+    await expect(page.getByTestId('gx-skill-register')).toHaveCount(0);
+    await expect(page.getByTestId('gx-skill')).toContainText('Need an account? Ask your workspace admin for an invite link.');
+    await page.goto('/register');
+    await expect(page.getByTestId('register-closed')).toContainText('New accounts on this server are made by invite only.');
+    await expect(page.getByTestId('auth-continue-guest')).toBeVisible();
   });
 
   test('a locked feature opens the "Sign in to use this" dialog', async ({ page, context }) => {
