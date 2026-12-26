@@ -26,6 +26,7 @@ vi.mock('../../store/toastStore', () => ({
 
 import { ShareLinkModal } from './ShareLinkModal';
 import { TreeNew } from './TreeNew';
+import ImportModal from './ImportModal';
 import { CollectionRunnerModal } from './CollectionRunnerModal';
 import { isUnsavedTab } from '../../utils/collectionAccess';
 import { useAuthStore } from '../../store/authStore';
@@ -1242,5 +1243,79 @@ describe('Collection Runner', () => {
     expect(row).toContain('http://api.test/a?k={{key}}');
     expect(row).not.toContain('s3cret');
     useEnvironmentStore.setState({ globalEnvironment: null as any });
+  });
+});
+
+describe('Import', () => {
+  let div: HTMLDivElement;
+  let root: Root;
+  const q = (testId: string) => document.querySelector(`[data-testid="${testId}"]`) as HTMLElement | null;
+  const click = (testId: string) => act(async () => { q(testId)!.click(); });
+  const open = async (props: Record<string, unknown>, onClose = vi.fn()) => {
+    useAuthStore.setState({ activeWorkspace: { _id: 'w-imp', name: 'W', myRole: 'owner' } as any, user: { id: 'u' } as any });
+    useCollectionStore.setState({ collections: [], loadWorkspace: vi.fn(async () => {}) as any, createCollection: vi.fn(async () => ({ _id: 'new', name: 'Payments' })) as any });
+    div = document.body.appendChild(document.createElement('div'));
+    root = createRoot(div);
+    await act(async () => root.render(<MemoryRouter><ImportModal onClose={onClose} {...props} /></MemoryRouter>));
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    return onClose;
+  };
+  afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; mocks.post.mockReset(); });
+  const file = (name: string, doc: unknown) => new File([JSON.stringify(doc)], name);
+
+  it('[UX-J4] a failed file does not stop the others, and only the failed one is sent again', async () => {
+    mocks.post.mockImplementation(async (_u: string, b: any) => {
+      if (b.collection.name === 'Bad') throw { response: { data: { message: 'Not a collection.' } } };
+      return { data: { requests: 1, folders: 0 } };
+    });
+    const onClose = await open({ initialFiles: [file('bad.json', { name: 'Bad', requests: [] }), file('good.json', { name: 'Good', requests: [] })] });
+    await click('import-submit');
+    expect(q('import-status-0')?.textContent).toBe('Not imported');
+    expect(q('import-file-error-0')?.textContent).toBe('Not a collection.');
+    expect(q('import-status-1')?.textContent).toBe('Imported');
+    expect(q('import-summary')?.textContent).toContain('1 of 2 files imported.');
+    expect(onClose).not.toHaveBeenCalled();
+    mocks.post.mockClear();
+    mocks.post.mockResolvedValue({ data: { requests: 1, folders: 0 } });
+    expect(q('import-submit')?.textContent).toBe('Try again');
+    await click('import-submit');
+    expect(mocks.post.mock.calls.map((c) => c[1].collection.name)).toEqual(['Bad']);
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('[UX-J5] an OpenAPI import says how far it is, and what was left after an error', async () => {
+    let release!: () => void;
+    let n = 0;
+    mocks.post.mockImplementation((url: string) => {
+      if (!url.endsWith('/requests')) return Promise.resolve({ data: {} });
+      if (++n === 1) return new Promise((res) => { release = () => res({ data: {} }); });
+      return Promise.reject({ response: { data: { message: 'down' } } });
+    });
+    const spec = { openapi: '3.0.0', info: { title: 'Payments' }, paths: { '/a': { get: {} }, '/b': { get: {} } } };
+    const onClose = await open({ initialFiles: [file('p.json', spec)] });
+    await click('import-submit');
+    expect(q('import-progress')?.textContent).toBe('Importing… 1 of 2');
+    expect((q('import-close') as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { release(); });
+    expect(q('import-file-error-0')?.textContent).toBe('Stopped after 1 of 2 requests. “Payments” was created with what was imported.');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('[UX-J6] a WSDL import has a name field, and a blocked URL names the extension and the desktop app', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
+    await open({ initialTab: 'wsdl' });
+    expect(q('import-wsdl-name')).not.toBeNull();
+    const input = q('import-wsdl-input') as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'http://blocked.test/s?wsdl');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('import-submit');
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(q('import-error')?.textContent).toContain('or use the reqSpace extension or the desktop app.');
+    await click('import-get-app');
+    expect(useExtensionStore.getState().showDownloadModal).toBe(true);
+    useExtensionStore.getState().setShowDownloadModal(false);
+    spy.mockRestore();
   });
 });

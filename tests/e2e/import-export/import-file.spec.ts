@@ -2774,3 +2774,17 @@ test.describe('[FILE-VARS] environment export and import with files', () => {
     } finally { await admin.dispose(); }
   });
 });
+
+// UX-J4: one bad file does not stop the others, and pressing Import again sends only the bad one.
+test('[UX-J4] each file of a multi-file import has its own status', async ({ page }) => {
+  await registerUser(page, 'multiimport');
+  const col = (name: string) => ({ name: `${name}.json`, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ info: { name, schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' }, item: [] })) });
+  await page.getByTestId('import-btn').click();
+  await page.getByTestId('import-file-input').setInputFiles([col('First'), { name: 'broken.json', mimeType: 'application/json', buffer: Buffer.from('{"nothing":true}') }, col('Last')]);
+  await page.getByTestId('import-submit').click();
+  await expect(page.getByTestId('import-status-0')).toHaveText('Imported');
+  await expect(page.getByTestId('import-status-1')).toHaveText('Not imported');
+  await expect(page.getByTestId('import-status-2')).toHaveText('Imported');
+  await expect(page.getByTestId('import-summary')).toContainText('2 of 3 files imported.');
+  await expect(page.getByTestId('import-submit')).toHaveText('Try again');
+});
