@@ -45,6 +45,9 @@ interface ListboxProps {
   'aria-labelledby'?: string;
 }
 
+/** Shown wherever the Viewer role is given. */
+export const VIEWER_SECRETS_NOTE = 'Viewers can see passwords and tokens saved in requests. Keep secrets in secret variables.';
+
 export const ROLE_OPTIONS: ListboxOption[] = [
   { value: 'viewer', label: 'Viewer', description: 'Send requests and comment' },
   { value: 'limited', label: 'Limited', description: 'Sees only the collections shared with them' },

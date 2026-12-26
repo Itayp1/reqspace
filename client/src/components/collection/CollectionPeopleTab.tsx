@@ -3,6 +3,7 @@ import api from '../../api/axios';
 import { useToastStore } from '../../store/toastStore';
 import { useAuthStore } from '../../store/authStore';
 import { ConfirmModal } from '../common/ConfirmModal';
+import { VIEWER_SECRETS_NOTE } from '../ui/Listbox';
 import { useCollectionStore } from '../../store/collectionStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { attachedEnvironments, openCollectionEnvironments, usedNamesOfCollection } from '../../utils/collectionEnvironments';
@@ -164,6 +165,7 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
             </select>
             <button type="button" data-testid="share-add-btn" disabled={busy} onClick={() => void add()} className="px-4 py-2 pointer-coarse:min-h-11 rounded bg-primary-strong text-white text-sm font-medium disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40">Add</button>
           </div>
+          <p data-testid="share-viewer-note" className="text-xs text-text-muted mt-1">{VIEWER_SECRETS_NOTE}</p>
           {addError && <p id="share-add-error" data-testid="share-add-error" role="alert" className="text-xs text-danger mt-1">{addError}</p>}
         </div>
       )}

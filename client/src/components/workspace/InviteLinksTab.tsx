@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Listbox, ROLE_OPTIONS } from '../ui/Listbox';
+import { Listbox, ROLE_OPTIONS, VIEWER_SECRETS_NOTE } from '../ui/Listbox';
 import { Button } from '../ui/Button';
 import api from '../../api/axios';
 import { apiErrorMessage } from '../../utils/apiError';
@@ -110,6 +110,7 @@ export function InviteLinksTab({ workspaceId, confirm }: {
           {creating ? 'Creating…' : 'Create Link'}
         </Button>
       </form>
+      <p data-testid="invite-link-viewer-note" className="text-xs text-text-muted mt-2">{VIEWER_SECRETS_NOTE}</p>
 
       {url && (
         <div data-testid="invite-link-result" role="status" className="mt-4 p-3 rounded border border-primary/40 bg-primary/5">

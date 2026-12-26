@@ -1,7 +1,7 @@
 import { LockPanel } from '../common/GuestLock';
 import { DialogPanel } from '../ui/Dialog';
 import { Button } from '../ui/Button';
-import { Listbox, ROLE_OPTIONS } from '../ui/Listbox';
+import { Listbox, ROLE_OPTIONS, VIEWER_SECRETS_NOTE } from '../ui/Listbox';
 import { Badge } from '../ui/Badge';
 import { Tabs } from '../ui/Tabs';
 import { useState, useEffect, useRef } from 'react';
@@ -358,7 +358,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
           {activeTab === 'members' && (
             <div>
               <p data-testid="members-access-note" className="text-xs text-text-muted bg-info-subtle border border-info/30 rounded-md p-2 mb-4">
-                Viewers, editors and owners see <span className="font-medium text-text">every collection open to everyone in this workspace</span>. To share only one collection, use Share on the collection; a Limited member sees only the collections shared with them.
+                Viewers, editors and owners see <span className="font-medium text-text">every collection open to everyone in this workspace</span>. To share only one collection, use Share on the collection; a Limited member sees only the collections shared with them. {VIEWER_SECRETS_NOTE}
               </p>
               {isOwner && (
                 <section aria-labelledby="invite-people-title" className="mb-5">

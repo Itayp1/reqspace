@@ -57,6 +57,8 @@ test.describe('RBAC Roles', () => {
     // User A invites User B as Viewer
     await pageA.getByTestId('workspace-settings-btn').click();
     await pageA.getByTestId('workspace-members-tab').click();
+    // [SEC-M3] Where the Viewer role is given.
+    await expect(pageA.getByTestId('members-access-note')).toContainText('Viewers can see passwords and tokens saved in requests. Keep secrets in secret variables.');
     await pageA.getByTestId('user-autocomplete-input').fill(userBEmail);
     await pickOption(pageA, 'workspace-invite-role', { value: 'viewer' });
     await pageA.getByTestId('workspace-invite-btn').click();
@@ -526,6 +528,7 @@ test.describe('[COLLECTION-ACCESS] per-collection access', () => {
     await expect(page.getByTestId('share-tab-people')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('share-general')).toHaveCount(0);
     await expect(page.getByTestId('share-general-listed')).toHaveCount(0);
+    await expect(page.getByTestId('share-viewer-note')).toHaveText('Viewers can see passwords and tokens saved in requests. Keep secrets in secret variables.'); // [SEC-M3]
     // An editor already edits everything: typing their name says so and adds nothing.
     await page.getByTestId('share-add-input').fill(avi.email);
     await page.getByTestId('share-add-btn').click();
