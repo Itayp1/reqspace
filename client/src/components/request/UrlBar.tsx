@@ -59,7 +59,7 @@ import { findMissingVariables, type MissingVariable } from '../../utils/missingV
 import { MissingVariablesModal } from '../collection/MissingVariablesModal';
 import { isExtensionInstalled, getExtensionTransportWarnings } from '../../transport/extension';
 import { useExtensionStore } from '../../store/extensionStore';
-import { canEditCollection, useCanEditCollection, saveDeniedText } from '../../utils/collectionAccess';
+import { canEditCollection, useCanEditCollection, saveDeniedText, isUnsavedTab } from '../../utils/collectionAccess';
 
 function ViewerForkModal({ onClose, onCopy, text }: { onClose: () => void, onCopy: () => void, text: string }) {
   useEscape(onClose);
@@ -747,7 +747,7 @@ export function UrlBar() {
   };
 
   const viewOnly = !!activeRequest._id && !canEditActive && !activeRequest.lostAccess;
-  const isUnsaved = !viewOnly && (!activeRequest.collectionId || isDirty);
+  const isUnsaved = !activeRequest.collectionId || isUnsavedTab(activeRequest);
   const crumbs: { id: string; name: string; kind: 'collection' | 'folder' }[] = [];
   if (activeRequest.collectionId) {
     const col = crumbCollections.find(c => c._id === activeRequest.collectionId);

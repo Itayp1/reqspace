@@ -1112,20 +1112,47 @@ describe('cookie manager', () => {
   });
 });
 
-// UX-G5: a viewer changes what they like; nothing is saved and nothing claims it is unsaved.
+// UX-G5: a viewer changes what they like; nothing is saved. Only changes MADE as a known viewer may be dropped.
 describe('view-only request', () => {
-  const tab = { tabId: 'vo', _id: 'r1', collectionId: 'col-vo', tabType: 'request', name: 'R', method: 'GET', url: 'http://x.test', params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' }, isDirty: true } as any;
-  const asRole = (myRole: string) => {
-    useAuthStore.setState({ activeWorkspace: { _id: 'w', name: 'W', myRole } as any, user: { id: 'u' } as any });
-    useCollectionStore.setState({ collections: [] });
+  const clean = { tabId: 'vo', _id: 'r1', collectionId: 'col-vo', tabType: 'request', name: 'R', method: 'GET', url: 'http://x.test', params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' }, isDirty: false } as any;
+  const as = (ws: string, myRole: string, collectionRole?: string) => {
+    useAuthStore.setState({ activeWorkspace: { _id: ws, name: ws, myRole } as any, user: { id: 'u' } as any });
+    useCollectionStore.setState({ collections: collectionRole ? [{ _id: 'col-vo', name: 'C', myRole: collectionRole }] as any : [] });
   };
-  it('is not "unsaved", and a reload takes the stored version again', () => {
-    asRole('viewer');
+  const open = () => useRequestStore.setState({ tabs: [{ ...clean }], activeTabId: 'vo', activeRequest: { ...clean } });
+  const type = () => { useRequestStore.getState().updateActiveRequest({ url: 'http://x.test/mine' }); return useRequestStore.getState().tabs[0]; };
+  const stored = (tab: any) => (useRequestStore.persist.getOptions().partialize!({ tabs: [tab], activeTabId: 'vo' } as any) as any).tabs[0];
+
+  it('drops what a known viewer typed, and says nothing is unsaved', () => {
+    as('w-v', 'viewer', 'viewer'); open();
+    const tab = type();
     expect(isUnsavedTab(tab)).toBe(false);
-    const stored = useRequestStore.persist.getOptions().partialize!({ tabs: [tab], activeTabId: 'vo' } as any) as any;
-    expect(stored.tabs[0].dropLocalEdits).toBe(true);
-    asRole('editor');
+    expect(stored(tab)).toMatchObject({ dropLocalEdits: true, isDirty: false });
+    // Given edit rights, the work counts again.
+    useCollectionStore.setState({ collections: [{ _id: 'col-vo', name: 'C', myRole: 'editor' }] as any });
+    const now = useRequestStore.getState().tabs[0];
+    expect(isUnsavedTab(now)).toBe(true);
+    expect(stored(now).dropLocalEdits).toBeUndefined();
+  });
+  it("[F-r a] keeps an editor's work when they switch to a workspace where they only view", () => {
+    as('w-a', 'editor', 'editor'); open();
+    const tab = type();
+    as('w-b', 'viewer');
+    expect(stored(tab).dropLocalEdits).toBeUndefined();
+    expect(stored(tab).url).toBe('http://x.test/mine');
+  });
+  it('[F-r b] keeps work typed before the collections are loaded', () => {
+    as('w-c', 'viewer'); open();
+    const tab = type();
+    expect(stored(tab).dropLocalEdits).toBeUndefined();
     expect(isUnsavedTab(tab)).toBe(true);
-    expect((useRequestStore.persist.getOptions().partialize!({ tabs: [tab], activeTabId: 'vo' } as any) as any).tabs[0].dropLocalEdits).toBeUndefined();
+  });
+  it('[F-r c] keeps the work of an editor who is changed to viewer, and still warns', () => {
+    as('w-d', 'editor', 'editor'); open();
+    type();
+    useCollectionStore.setState({ collections: [{ _id: 'col-vo', name: 'C', myRole: 'viewer' }] as any });
+    const tab = useRequestStore.getState().tabs[0];
+    expect(stored(tab).dropLocalEdits).toBeUndefined();
+    expect(isUnsavedTab(tab)).toBe(true);
   });
 });
