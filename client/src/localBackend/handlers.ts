@@ -502,7 +502,8 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
     let body: string = b.responseBody;
     let bodyTruncated = false;
     if (new TextEncoder().encode(body).length > HISTORY_BODY_BYTES) { body = body.substring(0, HISTORY_BODY_BYTES) + '... [truncated]'; bodyTruncated = true; }
-    const requestSnapshot = sanitizeRequestSnapshot(b.requestSnapshot, HISTORY_BODY_BYTES);
+    const { rawBody: _serverOnly, ...sent } = b.requestSnapshot; // the server's masking uses it; History here does not
+    const requestSnapshot = sanitizeRequestSnapshot(sent, HISTORY_BODY_BYTES);
     const now = clock();
     await store.tx(async () => {
       await store.put('history', withId({

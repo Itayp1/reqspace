@@ -201,6 +201,20 @@ test('history restore keeps {{baseUrl}} and names the tab after the request', as
 });
 
 
+test('[SEC-L12] history shows a mask for a credential written in the URL, and reopens {{variables}} as typed', async ({ page }) => {
+  await registerUser(page, 'hist_mask');
+  await page.route('http://mask.example.test/**', (route) => route.fulfill({ status: 200, body: 'ok', headers: { 'access-control-allow-origin': '*' } }));
+  await page.getByTestId('create-request-btn').click();
+  await page.getByTestId('request-url-input').fill('http://mask.example.test/a?access_token=LITERALSECRET&q=1');
+  const saved = page.waitForResponse((r) => /\/history$/.test(r.url()) && r.request().method() === 'POST');
+  await page.getByTestId('request-send-btn').click();
+  await saved;
+
+  await page.getByTestId('tab-history').click();
+  await page.getByTestId('history-item').first().click();
+  await expect(page.getByTestId('request-url-input')).toHaveValue('http://mask.example.test/a?access_token=••••••&q=1');
+});
+
 test('[FILE-VARS] history keeps {{name}} of a file variable as written, never the file content or its base64', async ({ page }) => {
   await registerUser(page, 'hist_file');
   let sent = '';

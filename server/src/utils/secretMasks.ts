@@ -77,6 +77,36 @@ export function maskRequest<T extends Record<string, any>>(r: T, mask = SNAPSHOT
   return out;
 }
 
+const FORM_BODY_RE = /^[\w.%+~-]+=[^&\s<>]*(&[\w.%+~-]+=[^&\s<>]*)*$/;
+
+/** A History body as it was sent: text, a form line, or form-data rows. */
+function maskSentBody(body: any): any {
+  if (typeof body === 'string') return FORM_BODY_RE.test(body) ? maskQuery(`?${body}`, SNAPSHOT_MASK).slice(1) : maskSecretText(body);
+  if (body?._isFormData) return { ...body, items: maskNamed(body.items, SECRET_FIELD, SNAPSHOT_MASK) };
+  return body;
+}
+
+/**
+ * The credentials in a History entry's URL, params and body, by maskRequest's rules (headers are sealed at rest
+ * instead). `rawBody` is the body as typed: it is stored in place of a sent body that held a credential, so a
+ * {{variable}} there still works on re-send. It is never stored on its own.
+ */
+export function maskHistorySnapshot<T extends Record<string, any>>(snapshot: T): T {
+  const { rawBody, ...out } = snapshot as any;
+  for (const k of ['url', 'rawUrl']) {
+    if (typeof out[k] !== 'string') continue;
+    // A user:password@ of {{variables}} stays; written out, it shows as masked.
+    out[k] = maskQuery(out[k].replace(/^([a-z][\w+.-]*:\/\/)([^/?#@]*)@/i, (m: string, scheme: string, info: string) =>
+      (info.split(':').every((p) => !p || isVar(p)) ? m : `${scheme}${SNAPSHOT_MASK}@`)), SNAPSHOT_MASK);
+  }
+  if (out.params) out.params = maskNamed(out.params, SECRET_FIELD, SNAPSHOT_MASK);
+  if (out.body !== undefined) {
+    const masked = maskSentBody(out.body);
+    out.body = rawBody !== undefined && JSON.stringify(masked) !== JSON.stringify(out.body) ? maskSentBody(rawBody) : masked;
+  }
+  return out as T;
+}
+
 export function maskResponseHeaders(h: Record<string, string | string[]>): Record<string, string | string[]> {
   const out: Record<string, string | string[]> = {};
   for (const [k, v] of Object.entries(h ?? {})) out[k] = SECRET_HEADER.test(k) ? (Array.isArray(v) ? v.map(() => SNAPSHOT_MASK) : SNAPSHOT_MASK) : v;
