@@ -1,10 +1,11 @@
 import { validate } from '../middleware/validate';
 import * as schemas from '../schemas/admin.schemas';
 import { Router, Response } from 'express';
-import { authenticate, AuthRequest, requireSuperAdmin, createPersonalWorkspace } from '../middleware/auth';
+import { authenticate, AuthRequest, requireSuperAdmin, createPersonalWorkspace, reauthenticate } from '../middleware/auth';
 import { invalidateCache, disconnectUserSockets, closeUserTransports, emitToUser, emitToWorkspace, emitWorkspaceDeleted } from '../socketUtils';
+import { rateLimit } from '../middleware/rateLimit';
 import { UserRepository } from '../repositories/UserRepository';
-import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
+import { SystemConfigRepository, getServerSettings } from '../repositories/SystemConfigRepository';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
 import { logAudit, AuditLogRepository } from '../repositories/AuditLogRepository';
 import { SqlUser, SqlWorkspace, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlGlobalEnvironment, SqlApiSchema, SqlRequestSnapshot } from '../db/sql-models';
@@ -527,9 +528,16 @@ const transferPassword = (req: AuthRequest): string | null => {
   return pw.length >= 8 ? pw : null;
 };
 
-router.post('/system/export', validate(schemas.systemExportSchema), async (req: AuthRequest, res: Response) => {
+// A stolen session must not be able to walk off with every secret on the server, or replace all of it.
+const reauthLimiter = rateLimit({ name: 'admin-reauth', windowMs: 15 * 60 * 1000, max: () => getServerSettings().rateLimit.loginMax, message: 'Too many attempts — please try again later.', keyBy: (req) => String((req as AuthRequest).user!._id) });
+const REAUTH = { password: 'Enter your account password', signIn: 'Sign out and sign in again, then do this within 10 minutes' };
+/** An import that replaces or overwrites what is here; adding only what is missing is not. */
+const destructive = (req: AuthRequest) => req.query.mode !== 'merge' || req.query.onConflict === 'overwrite';
+
+router.post('/system/export', validate(schemas.systemExportSchema), reauthLimiter, async (req: AuthRequest, res: Response) => {
   const { password, includeHistory } = req.body ?? {};
   if (typeof password !== 'string' || password.length < 8) return res.status(400).json({ message: 'Choose a password of at least 8 characters.' });
+  if (!(await reauthenticate(req, res, req.body.currentPassword, REAUTH))) return;
   try {
     await assertExportable();
   } catch (e) { return transferErr(res, e); }
@@ -604,11 +612,15 @@ router.post('/system/import/preview', longUpload, validate(schemas.systemImportS
   } catch (e) { return transferErr(res, e); } finally { if (path) await rm(path, { force: true }); }
 });
 
-router.post('/system/import', longUpload, validate(schemas.systemImportSchema), async (req: AuthRequest, res: Response) => {
+router.post('/system/import', longUpload, validate(schemas.systemImportSchema),
+  (req: AuthRequest, res: Response, next: () => void) => (destructive(req) ? reauthLimiter(req, res, next) : next()),
+  async (req: AuthRequest, res: Response) => {
   const pw = transferPassword(req);
   if (!pw) return res.status(400).json({ message: 'A file and its password are required.' });
   const mode = req.query.mode === 'merge' ? 'merge' : 'replace';
   const onConflict = req.query.onConflict === 'keep' || req.query.onConflict === 'overwrite' ? req.query.onConflict : undefined;
+  const accountPassword = Buffer.from(String(req.headers['x-account-password'] ?? ''), 'base64').toString('utf8');
+  if (destructive(req) && !(await reauthenticate(req, res, accountPassword, REAUTH))) return;
   const uploadId = typeof req.query.uploadId === 'string' ? req.query.uploadId : null;
   let path: string | undefined;
   try {

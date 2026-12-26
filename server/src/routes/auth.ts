@@ -7,7 +7,7 @@ import { BCRYPT_ROUNDS } from '../utils/bcryptRounds';
 import crypto from 'crypto';
 import { UserRepository } from '../repositories/UserRepository';
 import { SystemConfigRepository, getServerSettings, GUEST_MODE_DEFAULT, publicUrlOf } from '../repositories/SystemConfigRepository';
-import { authenticate, AuthRequest, signToken, setCookieToken, clearAuthCookie, createPersonalWorkspace, isOfflineMode, cookieSecure } from '../middleware/auth';
+import { authenticate, AuthRequest, signToken, setCookieToken, clearAuthCookie, createPersonalWorkspace, isOfflineMode, cookieSecure, reauthenticate } from '../middleware/auth';
 import { AccessTokenRepository, MAX_ACTIVE_TOKENS_PER_USER, neverExpires } from '../repositories/AccessTokenRepository';
 import { zipFiles } from '../utils/zipDir';
 import { agentSkillTemplate } from '../utils/agentSkill';
@@ -423,7 +423,6 @@ function cookieSessionOnly(req: AuthRequest, res: Response, next: () => void) {
   next();
 }
 const tokenCreateQueue = new Map<string, Promise<void>>();
-const REAUTH_WINDOW_SEC = 10 * 60;
 // expiresAt null = never expires (stored as a far-future date)
 const tokenView = (t: any) => ({ id: t.id, name: t.name, createdAt: t.createdAt, expiresAt: neverExpires(t.expiresAt) ? null : t.expiresAt, lastUsedAt: t.lastUsedAt });
 
@@ -434,17 +433,7 @@ const tokenView = (t: any) => ({ id: t.id, name: t.name, createdAt: t.createdAt,
 async function tokenReauth(req: AuthRequest, res: Response, pwMessage = 'Enter your current password to create a token'): Promise<boolean> {
   const user = req.user!;
   if (user.isSuperAdmin) { res.status(403).json({ message: 'Access tokens cannot be used by super admins', code: 'TOKEN_SUPERADMIN_FORBIDDEN' }); return false; }
-  if (user.passwordHash) {
-    const pw = req.body.currentPassword;
-    if (typeof pw !== 'string' || !pw || !(await bcrypt.compare(pw, user.passwordHash))) {
-      res.status(403).json({ message: pwMessage, code: 'REAUTH_REQUIRED' });
-      return false;
-    }
-  } else if (Math.floor(Date.now() / 1000) - (req.authTime ?? 0) > REAUTH_WINDOW_SEC) {
-    res.status(403).json({ message: 'Sign out and sign in again, then create the token within 10 minutes', code: 'REAUTH_REQUIRED' });
-    return false;
-  }
-  return true;
+  return reauthenticate(req, res, req.body.currentPassword, { password: pwMessage, signIn: 'Sign out and sign in again, then create the token within 10 minutes' });
 }
 
 /**

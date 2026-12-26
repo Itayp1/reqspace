@@ -523,7 +523,7 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
 
     test('a superadmin backup upload is still read and previewed', async () => {
       const admin = await apiAsAdmin();
-      const exp = await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1' } });
+      const exp = await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1', currentPassword: 'admin123456' } });
       expect(exp.status()).toBe(200);
       const file = await exp.body();
       const prev = await admin.post('/api/admin/system/import/preview?mode=merge', {
@@ -640,7 +640,7 @@ test.describe('Full system backup (admin)', () => {
   test.use({ allowFpErrors: [/system\/export responded 401/] });
   test('an encrypted export can be checked and merged back; a wrong password is refused', async () => {
     const admin = await apiAsAdmin();
-    const exp = await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1' } });
+    const exp = await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1', currentPassword: 'admin123456' } });
     expect(exp.status()).toBe(200);
     expect(exp.headers()['content-disposition']).toContain('.rqsx');
     const file = await exp.body();
@@ -662,7 +662,7 @@ test.describe('Full system backup (admin)', () => {
 
   test('a backup whose authentication tag was shortened is refused', async () => {
     const admin = await apiAsAdmin();
-    const exp = await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1' } });
+    const exp = await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1', currentPassword: 'admin123456' } });
     expect(exp.status()).toBe(200);
     // The tag is the last 16 bytes of the file: leave 4 of them.
     const shortened = (await exp.body()).subarray(0, -12);
@@ -675,7 +675,7 @@ test.describe('Full system backup (admin)', () => {
 
   test('[STREAM-BACKUP] the previewed file is imported by its upload id without being sent again', async () => {
     const admin = await apiAsAdmin();
-    const file = await (await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1' } })).body();
+    const file = await (await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1', currentPassword: 'admin123456' } })).body();
     const headers = { 'content-type': 'application/octet-stream', 'x-transfer-password': pw('backup-pass-1') };
     const prev = await admin.post('/api/admin/system/import/preview?mode=merge', { data: file, headers });
     expect(prev.status()).toBe(200);
@@ -699,12 +699,12 @@ test.describe('Full system backup (admin)', () => {
     const email = `bk-admin-${Date.now()}@example.com`;
     const created = await admin.post('/api/admin/users', { data: { name: 'Backup Admin', email, password: 'backup-old-pw-1', isSuperAdmin: true } });
     expect(created.ok(), await created.text()).toBeTruthy();
-    const exp = await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1' } });
+    const exp = await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1', currentPassword: 'admin123456' } });
     const file = await exp.body();
     const mine = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.251.1.1' } });
     expect((await mine.post('/api/auth/login', { data: { email, password: 'backup-old-pw-1' } })).ok()).toBeTruthy();
     expect((await mine.post('/api/auth/change-password', { data: { currentPassword: 'backup-old-pw-1', newPassword: 'target-pw-22' } })).ok()).toBeTruthy();
-    const send = (query: string) => admin.post(`/api/admin/system/import?mode=merge${query}`, { data: file, headers: { 'content-type': 'application/octet-stream', 'x-transfer-password': pw('backup-pass-1') } });
+    const send = (query: string) => admin.post(`/api/admin/system/import?mode=merge${query}`, { data: file, headers: { 'content-type': 'application/octet-stream', 'x-transfer-password': pw('backup-pass-1'), 'x-account-password': pw('admin123456') } });
     const login = async (password: string) => (await (await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.251.2.2' } })).post('/api/auth/login', { data: { email, password } })).status();
     return { admin, email, file, send, login, old: mine, mine }; // `mine` holds the session that must die on overwrite
   }
@@ -743,6 +743,9 @@ test.describe('Full system backup (admin)', () => {
     await page.getByTestId('system-import-on-conflict-keep').check();
     await expect(page.getByTestId('system-import-btn')).toBeEnabled();
     await page.getByTestId('system-import-on-conflict-overwrite').check();
+    // [UX-O9] overwriting asks for the admin's own password first.
+    await expect(page.getByTestId('system-import-btn')).toBeDisabled();
+    await page.getByTestId('system-import-account-password').fill('admin123456');
     await page.getByTestId('system-import-btn').click();
     await expect(page.getByRole('alertdialog')).toContainText('Overwrite');
     await page.getByTestId('confirm-cancel-btn').click();
@@ -756,6 +759,32 @@ test.describe('Full system backup (admin)', () => {
     expect(response.status()).toBe(200);
     expect(response.url()).toContain('uploadId=');
     expect(response.request().postDataBuffer()?.length ?? 0).toBe(0);
+  });
+
+  test('[UX-O9] the export password is typed twice, and Replace everything needs REPLACE typed', async ({ page }) => {
+    const { file } = await backupWithChangedAdmin();
+    await loginAdminUi(page);
+    await page.getByTestId('admin-dashboard-link').click();
+    await page.getByTestId('admin-tab-backup').click();
+    await page.getByTestId('system-export-password').fill('backup-pass-1');
+    await page.getByTestId('system-export-password-confirm').fill('backup-pass-2');
+    await page.getByTestId('system-export-account-password').fill('admin123456');
+    await expect(page.getByText('The passwords do not match.')).toBeVisible();
+    await expect(page.getByTestId('system-export-btn')).toBeDisabled();
+    await page.getByTestId('system-export-password-confirm').fill('backup-pass-1');
+    await expect(page.getByTestId('system-export-btn')).toBeEnabled();
+
+    await page.getByTestId('system-import-file').setInputFiles({ name: 'b.rqsx', mimeType: 'application/octet-stream', buffer: file });
+    await page.getByTestId('system-import-password').fill('backup-pass-1');
+    await page.getByTestId('system-import-replace').check();
+    await page.getByTestId('system-import-preview-btn').click();
+    await page.getByTestId('system-import-account-password').fill('admin123456');
+    await expect(page.getByTestId('system-import-btn')).toHaveText('Replace everything');
+    await page.getByTestId('system-import-btn').click();
+    await expect(page.getByTestId('confirm-btn')).toBeDisabled();
+    await page.getByTestId('confirm-type-input').fill('REPLACE');
+    await expect(page.getByTestId('confirm-btn')).toBeEnabled();
+    await page.getByTestId('confirm-cancel-btn').click(); // never run it here: it would replace the suite's data
   });
 });
 });

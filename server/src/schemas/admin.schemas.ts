@@ -142,6 +142,7 @@ export const testSmtpSchema = z.object({
 
 export const systemExportSchema = z.object({
   password: z.string().min(8).max(256),
+  currentPassword: z.string().max(1024).optional(),
   includeHistory: z.boolean().optional(),
 });
 export const workspaceExportSchema = z.object({ password: z.string().min(8).max(256) });

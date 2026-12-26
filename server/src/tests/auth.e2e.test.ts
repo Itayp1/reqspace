@@ -14,6 +14,7 @@ import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { AccessTokenRepository } from '../repositories/AccessTokenRepository';
 import { getJwtSecret } from '../utils/secrets';
 import { sendMail } from '../utils/mailer';
+import { signToken } from '../middleware/auth';
 
 // Mail never leaves the machine: the password-reset suite below reads what would have been sent.
 jest.mock('../utils/mailer', () => ({ ...jest.requireActual('../utils/mailer'), sendMail: jest.fn().mockResolvedValue(undefined) }));
@@ -209,6 +210,27 @@ describe('Password reset by email (in-process, sendMail mocked)', () => {
     const login = () => request(server).post('/api/auth/login').send({ email: user.email, password: 'old-password-1' }).expect(200);
     expect((await login()).body.firstSignIn).toBe(true);
     expect((await login()).body.firstSignIn).toBe(false);
+  });
+
+  it('[UX-O9] the system backup and a destructive import ask the admin to prove it is them', async () => {
+    const admin = await newUser({ isSuperAdmin: true });
+    const sso = await newUser({ isSuperAdmin: true, passwordHash: '', authType: 'sso' });
+    const cookie = (u: any, authTime?: number) => `token=${signToken(String(u.id), 1, 0, authTime)}`;
+    const exportAs = (c: string, extra: object = {}) => request(server).post('/api/admin/system/export').set('Cookie', c).send({ password: 'backup-pass-1', ...extra });
+    const refused = await exportAs(cookie(admin)).expect(403);
+    expect(refused.body.code).toBe('REAUTH_REQUIRED');
+    await exportAs(cookie(admin), { currentPassword: 'wrong-password' }).expect(403);
+    await exportAs(cookie(admin), { currentPassword: 'old-password-1' }).expect(200);
+    // No password to give (SSO): a sign-in within the last 10 minutes.
+    await exportAs(cookie(sso, Math.floor(Date.now() / 1000) - 3600)).expect(403);
+    await exportAs(cookie(sso)).expect(200);
+    for (const query of ['mode=replace', 'mode=merge&onConflict=overwrite']) {
+      const r = await request(server).post(`/api/admin/system/import?${query}&uploadId=none`).set('Cookie', cookie(admin)).set('x-transfer-password', Buffer.from('backup-pass-1').toString('base64')).expect(403);
+      expect(r.body.code).toBe('REAUTH_REQUIRED');
+      // With the password the request gets as far as looking for the file.
+      await request(server).post(`/api/admin/system/import?${query}&uploadId=none`).set('Cookie', cookie(admin)).set('x-transfer-password', Buffer.from('backup-pass-1').toString('base64'))
+        .set('x-account-password', Buffer.from('old-password-1').toString('base64')).expect(410);
+    }
   });
 
   it('config reports passwordReset when SMTP and the Public URL are set', async () => {
