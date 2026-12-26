@@ -252,7 +252,7 @@ test('[I2.2] Cookies tab lists Set-Cookie cookies, matches the jar, and drops co
   const sid = panel.locator('tbody tr', { hasText: 'sid' });
   await expect(sid).toContainText('abc123');
   await expect(sid).toContainText('mock.test');
-  await expect(sid).toContainText('✓'); // HttpOnly / Secure flags parsed
+  await expect(sid).toContainText('Yes'); // HttpOnly / Secure flags parsed
   await expect(panel.locator('tbody tr', { hasText: 'theme' })).toContainText('dark');
   // A leading-dot Domain must not produce a duplicate row next to the jar's copy (sync with the jar).
   await expect(panel.locator('tbody tr', { hasText: 'sid' })).toHaveCount(1);

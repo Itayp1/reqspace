@@ -704,7 +704,10 @@ test.describe('binary and PDF responses', () => {
     await expect(status(page)).toContainText('200');
     const dl = page.waitForEvent('download');
     await page.getByTitle('Download response').click();
-    await dl;
+    expect((await dl).suggestedFilename()).toMatch(/^response_\d+\.zip$/); // [UX-I7]
+    await page.getByTestId('response-tab-headers').click();
+    await page.getByLabel('Search headers').fill('nope');
+    await expect(page.getByText('No headers match “nope”.')).toBeVisible();
   });
 });
 

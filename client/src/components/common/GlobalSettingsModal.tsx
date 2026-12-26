@@ -416,7 +416,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
               <div className="flex items-center justify-between gap-6">
                 <div>
                   <label htmlFor="validateResponses" className="text-sm font-medium block">Validate responses against the WSDL</label>
-                  <p className="text-xs text-text-muted">After every send of a request imported from a WSDL, check the response. To override it for one request, use “Validate responses” in its Body tab.</p>
+                  <p className="text-xs text-text-muted">After every send of a request imported from a WSDL, check the response. To override it for one request, use “Validate every response” in its Body tab.</p>
                 </div>
                 <input
                   type="checkbox" role="switch" className="ui-switch"

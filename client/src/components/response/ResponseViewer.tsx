@@ -22,6 +22,7 @@ import { formatXml, soapFaultSummary } from '../../validation/soap';
 import { useValidationStore, responseChipOf } from '../../validation/store';
 import { responseEditor } from '../../validation/editorBridge';
 import { runResponseValidation } from '../../validation/run';
+import { responseExtension } from '../../utils/requestPayload';
 import { ValidationPanel, ValidateResponsesSelect } from '../request/ValidationPanel';
 import { useSampleStore, sampleAsResponse } from '../../store/sampleStore';
 import { SnapshotDialog } from './SnapshotDialog';
@@ -284,7 +285,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `response_${Date.now()}`;
+    a.download = `response_${Date.now()}${responseExtension(contentType)}`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -495,7 +496,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
             id: tab,
             testId: `response-tab-${tab}`,
             hidden: tab === 'visualizer' && !activeResponse.visualizerData,
-            label: <span className="capitalize">{tab.replace('_', ' ')}{tab === 'headers' && headers && ` (${Object.values(headers).reduce((n: number, v: any) => n + (Array.isArray(v) ? v.length : 1), 0)})`}{tab === 'test_results' && testResults && ` (${testResults.length})`}</span>,
+            label: <span>{(tab[0].toUpperCase() + tab.slice(1)).replace('_', ' ')}{tab === 'headers' && headers && Object.keys(headers).length > 0 && ` (${Object.values(headers).reduce((n: number, v: any) => n + (Array.isArray(v) ? v.length : 1), 0)})`}{tab === 'test_results' && !!testResults?.length && ` (${testResults.length})`}</span>,
           }))} />
 
         {/* The live response's status and actions belong to the other tabs, not to the saved ones. */}
@@ -753,7 +754,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
             ) : isPdf ? (
               <div className="w-full h-full">
                 <object data={`data:application/pdf;base64,${activeResponse?.body}`} type="application/pdf" className="w-full h-full">
-                  <p>PDF cannot be displayed. <a href="#" onClick={(e) => { e.preventDefault(); handleDownload(); }}>Download</a> instead.</p>
+                  <p>PDF cannot be displayed. <button type="button" className="underline" onClick={handleDownload}>Download</button> instead.</p>
                 </object>
               </div>
             ) : isNotSavedToHistory ? (
@@ -834,7 +835,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                   ))}
                   {(!headers || Object.keys(headers).length === 0) && (
                     <tr>
-                      <td colSpan={2} className="px-4 py-6 text-center text-text-muted">No headers found</td>
+                      <td colSpan={2} className="px-4 py-6 text-center text-text-muted">{headerFilter ? `No headers match “${headerFilter}”.` : 'No headers'}</td>
                     </tr>
                   )}
                 </tbody>
@@ -881,8 +882,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                         <td className="px-3 py-1.5 border-r border-border/60 text-text-muted">{c.domain}</td>
                         <td className="px-3 py-1.5 border-r border-border/60 text-text-muted">{c.path}</td>
                         <td className="px-3 py-1.5 border-r border-border/60 text-text-muted">{c.expires || 'Session'}</td>
-                        <td className="px-3 py-1.5 border-r border-border/60 text-center text-text-muted">{c.httpOnly ? '✓' : '—'}</td>
-                        <td className="px-3 py-1.5 text-center text-text-muted">{c.secure ? '✓' : '—'}</td>
+                        <td className="px-3 py-1.5 border-r border-border/60 text-center text-text-muted">{c.httpOnly ? 'Yes' : 'No'}</td>
+                        <td className="px-3 py-1.5 text-center text-text-muted">{c.secure ? 'Yes' : 'No'}</td>
                       </tr>
                     ))
                   )}

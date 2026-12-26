@@ -149,3 +149,12 @@ export function toRequestPayload(req: RequestLike) {
   if (typeof req.description === 'string') payload.description = req.description;
   return payload;
 }
+
+/** The file extension for a response of this Content-Type, '' when it is not a known one (UX-I7). */
+export function responseExtension(contentType: string): string {
+  const type = (contentType || '').split(';')[0].trim().toLowerCase();
+  if (type.endsWith('+json') || type.endsWith('/json')) return '.json';
+  if (type === 'image/svg+xml') return '.svg';
+  if (type.endsWith('+xml') || type.endsWith('/xml')) return '.xml';
+  return ({ 'text/html': '.html', 'text/plain': '.txt', 'text/csv': '.csv', 'application/pdf': '.pdf', 'application/zip': '.zip', 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp' } as Record<string, string>)[type] ?? '';
+}
