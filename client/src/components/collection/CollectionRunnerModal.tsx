@@ -162,12 +162,15 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   // sidebar, so it can't be relied on to have every request in the
   // collection (especially ones nested in folders never opened).
   const [collectionRequests, setCollectionRequests] = useState<ApiRequest[]>([]);
-  useEffect(() => {
+  const [loadState, setLoadState] = useState<'loading' | 'error' | 'ok'>('loading');
+  const loadRequests = () => {
+    setLoadState('loading');
     // In the order of the sidebar (EXPLORE-R2-RUN-ORDER), not a flat sort on the per-folder order.
     Promise.all([api.get(`/collections/${collectionId}/requests`), api.get(`/collections/${collectionId}/folders`).catch(() => ({ data: [] }))])
-      .then(([r, f]) => setCollectionRequests(inTreeOrder(r.data, Array.isArray(f.data) ? f.data : [])))
-      .catch(() => {});
-  }, [collectionId]);
+      .then(([r, f]) => { setCollectionRequests(inTreeOrder(r.data, Array.isArray(f.data) ? f.data : [])); setLoadState('ok'); })
+      .catch(() => setLoadState('error'));
+  };
+  useEffect(loadRequests, [collectionId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [isRunning, setIsRunning] = useState(false);
   // Closing mid-run would hide requests that are still being sent: ask first, also before a reload.
@@ -545,7 +548,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
           <div className="min-w-0">
             <h2 className="flex min-w-0 text-sm font-semibold text-text" title={collectionName}><span className="whitespace-pre">Run “</span><span dir="auto" className="min-w-0 truncate text-left">{collectionName}</span>”</h2>
-            <p className="text-xs text-text-muted mt-0.5">{collectionRequests.length} {collectionRequests.length === 1 ? 'request' : 'requests'} in collection{excludedIds.size > 0 ? ` (${runnable.length} selected)` : ''}</p>
+            <p className="text-xs text-text-muted mt-0.5">{loadState !== 'ok' ? null : <>{collectionRequests.length} {collectionRequests.length === 1 ? 'request' : 'requests'} in collection{excludedIds.size > 0 ? ` (${runnable.length} selected)` : ''}</>}</p>
           </div>
           <button onClick={requestClose} aria-label="Close" className="p-1 pointer-coarse:p-2.5 text-text-muted hover:text-text rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"><X size={16} aria-hidden="true" /></button>
         </div>
@@ -771,7 +774,14 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
 
         {/* Requests List */}
         <div className="flex-1 overflow-y-auto divide-y divide-border">
-          {collectionRequests.length === 0 ? (
+          {loadState === 'loading' && results.length === 0 ? (
+            <div role="status" className="p-8 text-center text-text-muted text-xs">Loading requests…</div>
+          ) : loadState === 'error' && results.length === 0 ? (
+            <div role="alert" className="p-8 text-center text-xs">
+              <p className="text-danger mb-2">Could not load the requests.</p>
+              <button type="button" data-testid="collection-runner-retry" onClick={loadRequests} className="px-4 py-1.5 rounded border border-border text-text hover:bg-surface">Retry</button>
+            </div>
+          ) : collectionRequests.length === 0 ? (
             <div className="p-8 text-center text-text-muted text-xs">No requests in this collection to run.</div>
           ) : (
             (results.length > 0

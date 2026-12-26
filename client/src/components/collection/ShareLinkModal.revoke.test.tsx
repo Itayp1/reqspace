@@ -26,6 +26,7 @@ vi.mock('../../store/toastStore', () => ({
 
 import { ShareLinkModal } from './ShareLinkModal';
 import { TreeNew } from './TreeNew';
+import { CollectionRunnerModal } from './CollectionRunnerModal';
 import { isUnsavedTab } from '../../utils/collectionAccess';
 import { useAuthStore } from '../../store/authStore';
 import { CookieManagerModal } from '../common/CookieManagerModal';
@@ -1175,5 +1176,37 @@ describe('tree: New request / New folder (UX-E3)', () => {
     expect((await show('owner', [{ _id: 'c1', name: 'Orders' }])).names).toEqual(['New request in Orders', 'New folder in Orders', 'New items go into Orders. Change']);
     expect((await show('editor', [])).text).toContain('a new collection "My requests"');
     expect((await show('viewer', [{ _id: 'c1', name: 'Orders', myRole: 'viewer' }])).text).toBe('');
+  });
+});
+
+describe('Collection Runner', () => {
+  let div: HTMLDivElement;
+  let root: Root;
+  const open = async (id: string, props: Record<string, unknown> = {}) => {
+    useAuthStore.setState({ activeWorkspace: { _id: 'w-run', name: 'W', myRole: 'owner' } as any, user: { id: 'u' } as any });
+    useCollectionStore.setState({ collections: [{ _id: id, name: 'Orders' }] as any });
+    div = document.body.appendChild(document.createElement('div'));
+    root = createRoot(div);
+    await act(async () => root.render(<CollectionRunnerModal collectionId={id} collectionName="Orders" onClose={() => {}} {...props} />));
+  };
+  const click = (el: Element | null) => act(async () => { (el as HTMLElement).click(); });
+  const q = (testId: string) => document.querySelector(`[data-testid="${testId}"]`);
+  const requests = [{ _id: 'a', name: 'A', method: 'GET', url: 'http://x.test/a', order: 0 }, { _id: 'b', name: 'B', method: 'GET', url: 'http://x.test/b', folderId: 'f1', order: 1 }];
+  const serve = () => mocks.get.mockImplementation(async (url: string) => ({ data: url.endsWith('/folders') ? [{ _id: 'f1', collectionId: 'c', name: 'Checkout' }] : requests }));
+  afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; mocks.get.mockReset(); });
+
+  it('[UX-K2] says it is loading, then that loading failed, and Retry loads', async () => {
+    mocks.get.mockImplementation(() => new Promise(() => {}));
+    await open('run-k2');
+    expect(document.body.textContent).toContain('Loading requests…');
+    expect(document.body.textContent).not.toContain('No requests');
+    act(() => root.unmount());
+    mocks.get.mockImplementation(() => Promise.reject(new Error('down')));
+    root = createRoot(div);
+    await act(async () => root.render(<CollectionRunnerModal collectionId="run-k2" collectionName="Orders" onClose={() => {}} />));
+    expect(document.body.textContent).toContain('Could not load the requests.');
+    serve();
+    await click(q('collection-runner-retry'));
+    expect(document.querySelectorAll('[data-testid="collection-runner-row"]')).toHaveLength(2);
   });
 });
