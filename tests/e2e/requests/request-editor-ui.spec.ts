@@ -93,6 +93,23 @@ test.describe('request editor UX', () => {
     await expect(name).toBeFocused();
   });
 
+  test('[UX-F1] the open-tabs list and the tab menu work from the keyboard', async ({ page }) => {
+    await page.getByTestId('new-tab-btn').click();
+    const tabs = page.getByRole('tab', { name: /New Request/ });
+    await tabs.last().focus();
+    await page.keyboard.press('Shift+F10');
+    await expect(page.getByRole('menu', { name: 'Tab actions' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(tabs.last()).toBeFocused();
+    await page.getByTestId('open-tabs-btn').click();
+    const filter = page.getByTestId('open-tabs-filter');
+    await page.keyboard.press('ArrowDown');
+    const second = page.getByTestId('open-tabs-row').nth(1).getByRole('option');
+    await expect(filter).toHaveAttribute('aria-activedescendant', (await second.getAttribute('id'))!);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('open-tabs-btn')).toBeFocused();
+  });
+
   test('code generation language picker shows the C# snippet', async ({ page }) => {
     await page.getByTestId('gen-code').click();
     await page.getByTestId('snippet-lang').selectOption('csharp');

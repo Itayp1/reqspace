@@ -286,7 +286,10 @@ export const RequestTabBar: React.FC = () => {
     el.focus();
     el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };
-  const openMenuFor = (tabId: string, x: number, y: number) => setContextMenu({ x, y, tabId });
+  const openMenuFor = (tabId: string, x: number, y: number) => {
+    tabFocusEl(tabId)?.focus({ preventScroll: true }); // Escape gives the focus back to this tab
+    setContextMenu({ x, y, tabId });
+  };
   const handleTabKeyDown = (e: React.KeyboardEvent, tab: ActiveRequest, index: number) => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.key === 'ArrowRight') { e.preventDefault(); focusTabAt(index + 1); }
@@ -355,7 +358,7 @@ export const RequestTabBar: React.FC = () => {
             const dropPos = drop && draggedTabId && draggedTabId !== tab.tabId
               ? (drop.index === index ? 'before' : drop.index === tabs.length && index === lastIndex ? 'after' : undefined)
               : undefined;
-            const title = `${tab.name}${tab.isDirty ? ' · unsaved changes' : ''}\nDrag to reorder · ${formatShortcut(keyLeft)} / ${formatShortcut(keyRight)}`;
+            const title = `${tab.name}${tab.isDirty ? ' · Unsaved' : ''}\nDrag to reorder · ${formatShortcut(keyLeft)} / ${formatShortcut(keyRight)}`;
 
             return (
               <div
@@ -497,6 +500,16 @@ function OpenTabsList({ limit, onClose, closeOne }: { limit: number; onClose: ()
   const ref = useRef<HTMLDivElement>(null);
   const shown = tabs.filter((t) => t.name.toLowerCase().includes(q.trim().toLowerCase()));
   const pick = (id: string) => { onClose(); useRequestStore.getState().selectTab(id); };
+  // Up/Down move through the list while the focus stays in the filter.
+  const [at, setAt] = useState(0);
+  const current = shown[Math.min(at, shown.length - 1)];
+  const optionId = (id: string) => `open-tab-option-${id}`;
+  const move = (dir: 1 | -1) => {
+    if (!current) return;
+    const next = (shown.indexOf(current) + dir + shown.length) % shown.length;
+    setAt(next);
+    document.getElementById(optionId(shown[next].tabId!))?.scrollIntoView?.({ block: 'nearest' });
+  };
 
   useEffect(() => {
     const down = (e: MouseEvent) => {
@@ -504,7 +517,11 @@ function OpenTabsList({ limit, onClose, closeOne }: { limit: number; onClose: ()
       if (ref.current?.contains(t) || t.closest?.('[data-testid="open-tabs-btn"]') || t.closest?.('[data-modal-overlay]')) return;
       onClose();
     };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      document.querySelector<HTMLElement>('[data-testid="open-tabs-btn"]')?.focus();
+      onClose();
+    };
     document.addEventListener('mousedown', down);
     document.addEventListener('keydown', esc);
     return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', esc); };
@@ -527,25 +544,34 @@ function OpenTabsList({ limit, onClose, closeOne }: { limit: number; onClose: ()
           aria-label="Filter open tabs"
           placeholder={`Filter ${tabs.length} open tabs`}
           value={q}
-          onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && shown[0]?.tabId) { e.preventDefault(); pick(shown[0].tabId); } }}
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="open-tabs-listbox"
+          aria-activedescendant={current ? optionId(current.tabId!) : undefined}
+          onChange={(e) => { setQ(e.target.value); setAt(0); }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1); }
+            else if (e.key === 'Enter' && current?.tabId) { e.preventDefault(); pick(current.tabId); }
+          }}
           className="h-[30px] w-full px-2 rounded-md border border-border bg-background text-sm outline-none focus:border-focus"
         />
         <span className="text-2xs text-text-muted">{tabs.length} of {limit} tabs open · limit in Settings › General</span>
       </div>
-      <ul role="listbox" aria-label="Open tabs" className="overflow-auto py-1">
+      <ul id="open-tabs-listbox" role="listbox" aria-label="Open tabs" className="overflow-auto py-1">
         {shown.map((t) => (
           <li
             key={t.tabId}
-            role="option"
-            aria-selected={t.tabId === activeTabId}
+            role="presentation"
             data-testid="open-tabs-row"
             onClick={() => pick(t.tabId!)}
-            className={`flex items-center gap-2 px-2.5 py-1 cursor-pointer hover:bg-hover ${t.tabId === activeTabId ? 'font-semibold' : ''}`}
+            className={`flex items-center gap-2 px-2.5 py-1 cursor-pointer hover:bg-hover ${t.tabId === activeTabId ? 'font-semibold' : ''} ${t === current ? 'bg-hover' : ''}`}
           >
+            {/* The option holds only text: the close button sits beside it. */}
+            <div role="option" id={optionId(t.tabId!)} aria-selected={t.tabId === activeTabId} className="flex flex-1 min-w-0 items-center gap-2">
             <span className={`text-2xs font-bold w-10 shrink-0 ${tabKindColor(t)}`}>{tabKindLabel(t)}</span>
             <span dir="auto" className="flex-1 min-w-0 truncate text-left">{t.name}</span>
             {t.isDirty && <span className="shrink-0 inline-flex items-center rounded-md px-1.5 h-[18px] text-2xs font-medium bg-warning-subtle text-warning">Unsaved</span>}
+            </div>
             <button
               type="button"
               data-testid="open-tabs-close"
