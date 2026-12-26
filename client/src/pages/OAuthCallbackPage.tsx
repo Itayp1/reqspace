@@ -4,6 +4,7 @@ import api from '../api/axios';
 import { useAuthStore } from '../store/authStore';
 import { OAUTH_LABELS, type OAuthProvider } from '../utils/oauth';
 import { markSignedIn } from '../utils/localMove';
+import { takeReturnTo } from '../utils/returnTo';
 import { sessionCookieStored, SESSION_COOKIE_BLOCKED_MESSAGE } from '../utils/sessionCookie';
 
 export default function OAuthCallbackPage() {
@@ -47,7 +48,7 @@ export default function OAuthCallbackPage() {
         }
         markSignedIn('signin');
         setUser(res.data.user);
-        navigate('/');
+        navigate(takeReturnTo()); // back to the invite link that sent them to sign in
         window.location.reload(); // To fetch workspaces (same as password login)
       })
       .catch(err => {

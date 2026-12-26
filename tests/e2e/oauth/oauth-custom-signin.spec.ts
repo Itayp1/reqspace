@@ -147,6 +147,14 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
     expect((await stale.json()).code).toBe('REAUTH_REQUIRED');
   });
 
+  test('[UX-B2] signing in from an invite link comes back to that link', async ({ page }) => {
+    idp.userinfo = { email: `oidc_inv_${Date.now()}@example.com`, name: 'Invited', email_verified: true };
+    const path = '/invite/' + 'z'.repeat(43);
+    await page.goto(path);
+    await page.getByTestId('oauth-custom').click();
+    await expect(page).toHaveURL(new RegExp(`${path}$`), { timeout: 20000 });
+  });
+
   test('a returning user is signed into the same account', async ({ page }) => {
     const email = `oidcagain${Date.now()}@example.com`;
     idp.userinfo = { email, name: 'Again', email_verified: true };
