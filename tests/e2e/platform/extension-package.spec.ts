@@ -236,6 +236,7 @@ test.describe('extension install prompt', () => {
     srv.close();
     const prompt = page.getByTestId('extension-install-prompt');
     await expect(prompt).toBeVisible({ timeout: 10000 });
+    await page.keyboard.press('Escape');
     await prompt.getByRole('button', { name: 'How to install' }).click();
     await expect(page.getByTestId('ext-store-btn')).toHaveAttribute('href', STORE_URL);
     await expect(page.getByTestId('ext-store-btn')).toHaveAttribute('target', '_blank');

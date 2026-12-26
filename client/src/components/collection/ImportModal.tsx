@@ -655,7 +655,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
           {error && (
             <div data-testid="import-error" role="alert" className="bg-danger-subtle border border-danger/40 text-danger p-2.5 rounded text-xs mb-3">
               {error}
-              {wsdlUnreachable && <Button data-testid="import-get-app" variant="secondary" size="sm" className="mt-2 block" onClick={() => useExtensionStore.getState().setShowDownloadModal(true)}>Get app</Button>}
+              {wsdlUnreachable && <div className="mt-2"><Button data-testid="import-get-app" variant="secondary" size="sm" onClick={() => useExtensionStore.getState().setShowDownloadModal(true)}>Get app</Button></div>}
             </div>
           )}
 
