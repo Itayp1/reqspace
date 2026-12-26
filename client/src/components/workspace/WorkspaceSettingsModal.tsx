@@ -15,6 +15,7 @@ import { useAuthStore } from '../../store/authStore';
 import api from '../../api/axios';
 import { UserAutocomplete } from '../common/UserAutocomplete';
 import { useToastStore } from '../../store/toastStore';
+import { leftHere } from '../../store/inviteStore';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { DuplicateWorkspaceModal } from './DuplicateWorkspaceModal';
 import { useSaveShortcut } from '../../hooks/useSaveShortcut';
@@ -227,11 +228,13 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
   };
 
   const executeRemoveMember = async (userId: string) => {
+    if (userId === user?.id) leftHere.add(activeWorkspace!._id);
     try {
       await api.delete(`/workspaces/${activeWorkspace?._id}/members/${userId}`);
       // Leaving: the server pushes workspace:access_revoked, which switches workspace.
       if (userId !== user?.id) await refreshMembers();
     } catch (e: any) {
+      leftHere.delete(activeWorkspace!._id);
       const message = e.response?.data?.message || 'Failed to remove member';
       setError(message);
       useToastStore.getState().addToast('error', message);

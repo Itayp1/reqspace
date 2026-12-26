@@ -331,6 +331,8 @@ test.describe('realtime access changes', () => {
     await mpage.getByTestId('workspace-select').click();
     await expect(mpage.getByTestId(`workspace-option-${wsId}`)).toHaveCount(0);
     await mpage.keyboard.press('Escape');
+    // [UX-M3] the notice names the workspace and where they are now, and stays.
+    await expect(mpage.getByTestId('toast-info').filter({ hasText: /You were removed from “N112 \d+”\. You are now in .+\./ })).toBeVisible();
     await mctx.close();
   });
 

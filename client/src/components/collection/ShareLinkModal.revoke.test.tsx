@@ -770,6 +770,20 @@ describe('toast timing and roles', () => {
     vi.useRealTimers();
   });
 
+  it('[UX-M3] a sticky notice stays until it is closed', async () => {
+    const real = await vi.importActual<typeof import('../../store/toastStore')>('../../store/toastStore');
+    vi.useFakeTimers();
+    real.useToastStore.setState({ toasts: [] });
+    real.useToastStore.getState().addToast('info', 'removed', undefined, undefined, undefined, true);
+    real.useToastStore.getState().holdToast(real.useToastStore.getState().toasts[0].id);
+    real.useToastStore.getState().releaseToast(real.useToastStore.getState().toasts[0].id);
+    vi.advanceTimersByTime(60_000);
+    expect(real.useToastStore.getState().toasts.map((t) => t.message)).toEqual(['removed']);
+    real.useToastStore.getState().removeToast(real.useToastStore.getState().toasts[0].id);
+    expect(real.useToastStore.getState().toasts).toEqual([]);
+    vi.useRealTimers();
+  });
+
   it('UX-E7: an action is told when its toast goes, and two of them are never merged', async () => {
     const real = await vi.importActual<typeof import('../../store/toastStore')>('../../store/toastStore');
     const { addToast, removeToast } = real.useToastStore.getState();

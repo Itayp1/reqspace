@@ -16,6 +16,8 @@ export interface Invite {
 
 /** Workspaces this tab is joining itself (invite link, accepted invite): the live "workspace:added" update adds no second notice. */
 export const joinedHere = new Set<string>();
+/** Workspaces this tab's user is leaving on their own: the live notice must not say they were removed. */
+export const leftHere = new Set<string>();
 
 // The one page before the app shows only right after the very first sign-in (the server says so), until "Decide later".
 const FIRST = 'reqspace-invite-page';
@@ -138,5 +140,6 @@ export const useInviteStore = create<InviteState>((set, get) => {
 onUserScopeChange(() => {
   seq++;
   joinedHere.clear();
+  leftHere.clear();
   useInviteStore.setState({ invites: [], loaded: false, busy: null, hidden: [], dialogOpen: false });
 });

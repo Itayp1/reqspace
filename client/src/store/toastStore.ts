@@ -11,11 +11,13 @@ export interface Toast {
   title?: string;
   /** A new toast of the same group replaces this one (e.g. the tree's Copied / Pasted / Moved). */
   group?: string;
+  /** Stays until the user closes it (news about their own access). */
+  sticky?: boolean;
 }
 
 interface ToastState {
   toasts: Toast[];
-  addToast: (type: ToastType, message: string, action?: Toast['action'], title?: string, group?: string) => void;
+  addToast: (type: ToastType, message: string, action?: Toast['action'], title?: string, group?: string, sticky?: boolean) => void;
   removeToast: (id: string) => void;
   /** The pointer or the focus is on the toast: its clock stops. */
   holdToast: (id: string) => void;
@@ -37,17 +39,17 @@ export const useToastStore = create<ToastState>((set, get) => {
   const start = (id: string) => {
     clearTimeout(timers.get(id));
     const t = get().toasts.find((x) => x.id === id);
-    if (t) timers.set(id, setTimeout(() => removeToast(id), t.type === 'error' || t.action ? 10_000 : 5000));
+    if (t && !t.sticky) timers.set(id, setTimeout(() => removeToast(id), t.type === 'error' || t.action ? 10_000 : 5000));
   };
   return {
     toasts: [],
-    addToast: (type, message, action, title, group) => {
+    addToast: (type, message, action, title, group, sticky) => {
       if (group) get().toasts.filter((t) => t.group === group && !(t.type === type && t.message === message)).forEach((t) => removeToast(t.id));
       // Identical toast already showing: refresh its timer instead of stacking a duplicate.
       // Each Undo and each pending action is about its own thing, so those are never merged.
       const dup = action?.dismissed || action?.label === 'Undo' ? undefined : get().toasts.find((t) => t.type === type && t.message === message && t.title === title);
       const id = dup ? dup.id : crypto.randomUUID();
-      if (!dup) set((state) => ({ toasts: [...state.toasts, { id, type, message, action, title, group }] }));
+      if (!dup) set((state) => ({ toasts: [...state.toasts, { id, type, message, action, title, group, sticky }] }));
       start(id);
     },
     removeToast,
