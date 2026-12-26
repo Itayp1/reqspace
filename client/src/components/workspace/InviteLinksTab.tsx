@@ -126,7 +126,7 @@ export function InviteLinksTab({ workspaceId, confirm }: {
       )}
 
       <h3 className="text-sm font-semibold mt-6 mb-2">Active links</h3>
-      {loadError && <p role="alert" className="text-xs text-delete mb-2">Could not load invite links. Close and reopen settings to retry.</p>}
+      {loadError && <p role="alert" className="text-xs text-delete mb-2">Could not load the invite links.<button type="button" data-testid="invite-links-retry" onClick={() => void load()} className="underline ml-2 pointer-coarse:min-h-11 rounded text-text focus-visible:ring-2 focus-visible:ring-focus">Try again</button></p>}
       {links.length === 0 && !loadError ? (
         <p data-testid="invite-links-empty" className="text-sm text-text-muted text-center py-6">No active links. Create one above to invite people without knowing their email.</p>
       ) : links.length > 0 && narrow ? (

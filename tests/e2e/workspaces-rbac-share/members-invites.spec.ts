@@ -857,6 +857,16 @@ test.describe('invite links UI', () => {
     await ctx3.close();
   });
 
+  test('[UX-L7] invite links and public links that failed to load can be retried', async ({ page }) => {
+    await registerUser(page, 'ui_lnk_retry');
+    await page.route('**/invite-links', (route) => route.abort('failed'));
+    await openSettingsTab(page, 'workspace-links-tab');
+    await expect(page.getByText('Could not load the invite links.')).toBeVisible();
+    await page.unroute('**/invite-links');
+    await page.getByTestId('invite-links-retry').click();
+    await expect(page.getByTestId('invite-links-empty')).toBeVisible();
+  });
+
   test('[UI-S4] role, uses and valid-for controls share one look; at 390px active links are cards with no clipping', async ({ page }) => {
     await registerUser(page, 'ui_lnk_s4');
     await openSettingsTab(page, 'workspace-links-tab');
