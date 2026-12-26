@@ -156,7 +156,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
   const monacoTheme = useMonacoTheme();
   
   const [activeTab, setActiveTab] = useState<TabType>('body');
-  const [bodyMode, setBodyMode] = useState<BodyMode>('pretty');
+  const [chosenMode, setBodyMode] = useState<BodyMode>('pretty');
   const [format, setFormat] = useState<FormatType>('Auto');
   const [jsonFilter, setJsonFilter] = useState('');
   // Its own value: a JSON path is never run on XML, and the other way around.
@@ -260,6 +260,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
   const isXml = contentType.includes('xml') || (body && !activeResponse?.isBase64 && body.trim().startsWith('<') && !isHtml);
   const isImage = contentType.includes('image/');
   const isPdf = contentType.includes('application/pdf');
+  const previewable = !!(isHtml || isImage || isPdf);
+  const bodyMode: BodyMode = chosenMode === 'preview' && !previewable ? 'pretty' : chosenMode;
 
   const handleDownload = () => {
     if (!activeResponse) return;
@@ -318,6 +320,18 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
   const xmlNotWellFormed = !!xmlQuery && !!body && !xmlDocument;
   const xmlNoMatchHint = xmlResult?.kind === 'ok' && xmlResult.matches === 0 && Object.keys(xmlDocument!.namespaces).length > 0;
 
+  const jsonResult = useMemo(() => {
+    if (!jsonFilter.trim() || !body || isLargeResponse || !isJson || (format !== 'Auto' && format !== 'JSON')) return null;
+    let parsed: unknown;
+    try { parsed = JSON.parse(body); } catch { return null; }
+    try {
+      const matches = queryJsonPath(parsed, jsonFilter);
+      return matches.length ? { matches } : { message: `No match for path "${jsonFilter}"`, bad: false };
+    } catch (e: any) {
+      return { message: `Invalid JSON path "${jsonFilter}": ${e.message}`, bad: true };
+    }
+  }, [body, isJson, jsonFilter, format, isLargeResponse]);
+
   const displayBody = useMemo(() => {
     if (!body) return '';
     if (bodyMode === 'raw') return body;
@@ -327,16 +341,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
     if (isJson && (format === 'Auto' || format === 'JSON')) {
       try {
         let parsed = JSON.parse(body);
-        if (jsonFilter.trim()) {
-          let matches: unknown[];
-          try {
-            matches = queryJsonPath(parsed, jsonFilter);
-          } catch (e: any) {
-            return `// Invalid JSON path "${jsonFilter}": ${e.message}`;
-          }
-          if (matches.length === 0) return `// No match for path "${jsonFilter}"`;
-          return JSON.stringify(isMultiPath(jsonFilter) ? matches : matches[0], null, 2);
-        }
+        // A bad path or no match keeps the whole response on screen; the message row says so.
+        if (jsonResult?.matches) return JSON.stringify(isMultiPath(jsonFilter) ? jsonResult.matches : jsonResult.matches[0], null, 2);
         return JSON.stringify(parsed, null, 2);
       } catch {
         return body;
@@ -354,7 +360,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
     }
 
     return body;
-  }, [body, bodyMode, isJson, isXml, jsonFilter, xmlResult, format, isLargeResponse]);
+  }, [body, bodyMode, isJson, isXml, jsonFilter, jsonResult, xmlResult, format, isLargeResponse]);
 
   const canValidate = !!link && !!activeResponse && !networkError && !oversized && !isLargeResponse;
   const validate = (source: 'button' | 'shortcut' | 'silent' = 'button') => {
@@ -581,7 +587,9 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                 key={mode}
                 aria-pressed={bodyMode === mode}
                 onClick={() => setBodyMode(mode)}
-                className={`px-2 py-1 pointer-coarse:px-3 pointer-coarse:py-2 max-sm:px-3 max-sm:py-2 rounded transition capitalize ${
+                disabled={mode === 'preview' && !previewable}
+                title={mode === 'preview' && !previewable ? 'Preview works for HTML, images and PDF.' : undefined}
+                className={`px-2 py-1 pointer-coarse:px-3 pointer-coarse:py-2 max-sm:px-3 max-sm:py-2 rounded transition capitalize disabled:opacity-40 disabled:pointer-events-auto disabled:cursor-not-allowed ${
                   bodyMode === mode
                     ? 'bg-border text-text font-medium'
                     : 'text-text-muted hover:bg-surface hover:text-text'
@@ -642,13 +650,13 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                 <Search className="w-3 h-3 text-text-muted mr-1" aria-hidden="true" />
                 <input
                   type="text"
-                  placeholder="Filter JSON..."
+                  placeholder="Filter JSON, e.g. data.items[0].name"
                   aria-label="Filter JSON by path"
                   autoComplete="off"
                   spellCheck={false}
                   value={jsonFilter}
                   onChange={(e) => setJsonFilter(e.target.value)}
-                  className="bg-transparent outline-none w-28 text-text font-mono"
+                  className="bg-transparent outline-none w-60 max-w-full min-w-0 text-text font-mono"
                 />
               </div>
             )}
@@ -664,6 +672,9 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
               </>
             )}
           </div>
+          {bodyMode !== 'raw' && jsonResult?.message && (
+            <p data-testid="json-filter-message" aria-live="polite" className={`basis-full ${jsonResult.bad ? 'text-danger' : 'text-text-muted'}`}>{jsonResult.message}</p>
+          )}
           {(xmlResult?.kind === 'invalid' || xmlNotWellFormed || xmlNoMatchHint) && (
             <p data-testid="xpath-message" aria-live="polite" className={`basis-full ${xmlNoMatchHint ? 'text-text-muted' : 'text-danger'}`}>
               {xmlNotWellFormed ? 'This response is not well-formed XML, so it cannot be filtered.'
