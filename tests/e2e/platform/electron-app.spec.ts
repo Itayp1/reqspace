@@ -466,6 +466,22 @@ test.describe('Electron desktop app', () => {
     } finally { await app.close(); }
   });
 
+  test('[UX-C1] a saved server that cannot be reached is named, with Try again and other ways out', async () => {
+    const down = await closedPort();
+    fs.writeFileSync(configFile(), JSON.stringify({ mode: 'remote', url: down }));
+    const app = await launchWithHosted(CLIENT_ORIGIN);
+    try {
+      const page = await app.firstWindow();
+      const host = new URL(down).host;
+      await expect(page.getByTestId('hosted-error')).toHaveText(`Can't reach ${host}. Check your internet connection and try again, or continue offline.`);
+      await expect(page.getByTestId('down-online')).toBeVisible();
+      await expect(page.getByTestId('block-offline')).toBeVisible();
+      await page.getByTestId('hosted-retry').click();
+      await expect(page.getByTestId('hosted-error')).toContainText(`Still can't reach ${host}.`);
+      expect(readConfig()).toEqual({ mode: 'remote', url: down });
+    } finally { await app.close(); }
+  });
+
   test('[GUEST-4] Continue offline (on the hosted login page) saves the local, offline config', async () => {
     fs.rmSync(configFile());
     const app = await launchWithHosted(CLIENT_ORIGIN);

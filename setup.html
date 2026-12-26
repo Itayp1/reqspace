@@ -79,9 +79,10 @@ input[aria-invalid=true]{border-color:var(--err-text)}
   <section class="blk main" id="blk-hosted" data-testid="block-hosted" hidden>
     <div class="error-box show" role="alert" data-testid="hosted-error" style="margin-bottom:12px">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/></svg>
-      <span>Can't reach reqSpace online. Check your internet connection and try again, or continue offline.</span>
+      <span id="hosted-text">Can't reach reqSpace online. Check your internet connection and try again, or continue offline.</span>
     </div>
     <button type="button" class="btn pri full" id="retry-btn" data-testid="hosted-retry">Try again</button>
+    <button type="button" class="btn ghost full" id="down-online" data-testid="down-online" style="margin-top:6px" hidden>Use reqSpace online</button>
   </section>
 
   <div class="sec" data-testid="login-other-heading">Other ways to use reqSpace</div>
@@ -127,17 +128,22 @@ const $=id=>document.getElementById(id);
 const q=new URLSearchParams(location.search);
 const pick=q.get('pick'), selfUrl=q.get('self');
 const spin=t=>'<span class="spinner" aria-hidden="true"></span>'+t;
-// The hosted server could not be reached: say so and offer Try again. (A switch from the File menu has nothing to retry.)
-if(q.get('down')==='1')$('blk-hosted').hidden=false;
+// The server (reqSpace online, or the saved one in `url`) could not be reached: say so and offer Try again.
+// A switch from the File menu has nothing to retry.
+const downUrl=q.get('url');
+const downText=again=>(again?"Still can't reach ":"Can't reach ")+(q.get('host')||'reqSpace online')+". Check your internet connection and try again, or continue offline.";
+if(q.get('down')==='1'){$('blk-hosted').hidden=false;$('hosted-text').textContent=downText(false)}
+if(q.get('other')==='1')$('down-online').hidden=false;
+$('down-online').addEventListener('click',async()=>api.choose({mode:'remote',url:await api.hostedUrl()}));
 $('db-dir').textContent=q.get('dir')||'';$('db-dir').title=q.get('dir')||'';
 api.defaultDbDir().then(d=>{if(!q.get('dir')){$('db-dir').textContent=d;$('db-dir').title=d}});
 
-// Try again: ask the hosted server, then open its login page (the window may navigate to the hosted origin).
+// Try again: ask the server, then open it (the window may navigate to its origin).
 $('retry-btn').addEventListener('click',async()=>{
   const btn=$('retry-btn');btn.innerHTML=spin('Trying…');btn.disabled=true;
-  const [res,url]=await Promise.all([api.checkServer('hosted'),api.hostedUrl()]);
-  if(res.error){btn.textContent='Try again';btn.disabled=false;return}
-  location.href=url.replace(/\/+$/,'')+'/login';
+  const res=await api.checkServer(downUrl?'self':'hosted',downUrl);
+  if(res.error){btn.textContent='Try again';btn.disabled=false;$('hosted-text').textContent=downText(true);return}
+  location.href=downUrl||res.url.replace(/\/+$/,'')+'/login';
 });
 
 // Offline: a short confirm with the database folder, then start. A switch to offline opens it at once.

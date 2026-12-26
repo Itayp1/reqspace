@@ -11,6 +11,7 @@ import http from 'node:http';
 import { BrowserTransport, getBrowserTransportWarnings } from './browser';
 // @ts-expect-error CommonJS module shared with the Electron main process
 import httpRequest from '../../../electron/httpRequest.js';
+import startScreen from '../../../electron/startScreen.js';
 
 const { hostnameMatches, findClientCertificate, bypassProxy } = httpRequest;
 
@@ -546,5 +547,14 @@ describe('script allowed hosts: a redirect to a host outside the list is refused
       await expect(sendRequest({ url: `http://${first}/`, allowedHosts: [first, `127.0.0.1:${tport}`] })).resolves.toMatchObject({ status: 200 });
       await expect(sendRequest({ url: `http://${first}/` })).resolves.toMatchObject({ status: 200 });
     } finally { hop.close(); target.close(); }
+  });
+});
+
+// UX-C1: a saved server that does not load is named on the start screen, with another way out for a self-hosted one.
+describe('desktop start screen', () => {
+  const online = 'https://online.example.test';
+  it('names the unreachable server', () => {
+    expect(startScreen.unreachableQuery(online, online + '/', '/db')).toEqual({ dir: '/db', down: '1', url: online, host: 'online.example.test' });
+    expect(startScreen.unreachableQuery('http://reqspace:3005', online, '/db')).toMatchObject({ host: 'reqspace:3005', other: '1' });
   });
 });

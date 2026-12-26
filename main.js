@@ -4,6 +4,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const { fileURLToPath } = require('url');
+const { unreachableQuery } = require('./electron/startScreen');
 
 let mainWindow;
 // Port of the embedded server: the one it used last time when free, else 3005, 3006, ... (see freePort).
@@ -653,8 +654,13 @@ function launchApp(config) {
     // Test hook (tests/e2e/electron-target.ts): UI specs open their own page, so the window starts blank. Loading the
     // app here raced the spec's first navigation and sometimes hung it for 30 s, and cost a full app load per test.
     if (process.argv.includes('--e2e-no-autoload')) { mainWindow.loadURL('about:blank'); return; }
-    // Remote server
-    mainWindow.loadURL(config.url);
+    // Remote server. One that does not answer leaves an empty window, so say so and offer a way out.
+    mainWindow.loadURL(config.url).catch((e) => {
+      // -3 = navigation superseded by another one (not a failure).
+      if ((e && e.errno === -3) || !mainWindow || mainWindow.isDestroyed()) return;
+      const query = unreachableQuery(config.url, HOSTED_URL, resolveDbDir(config));
+      mainWindow.loadFile(path.join(__dirname, 'setup.html'), { query }).catch(() => {});
+    });
   }
 }
 
