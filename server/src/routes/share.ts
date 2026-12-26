@@ -107,12 +107,27 @@ function blankSecretJson(node: any, fill: Fill = BLANK, parent = 'value'): any {
   return node;
 }
 
+// A body that is not only JSON can still spell out a credential (XML, SOAP headers, plain text, a form line).
+const FORM_LINE_RE = /^[\w.%+~-]+=[^&\s<>]*(&[\w.%+~-]+=[^&\s<>]*)*$/;
+function safeText(text: string, fill: Fill = BLANK): string {
+  if (FORM_LINE_RE.test(text)) return sanitizeSharedUrl('?' + text, fill).slice(1);
+  return maskSecretText(text, fill('value'));
+}
+
+function safeVariables(text: string, fill: Fill): string {
+  try {
+    const parsed = JSON.parse(text);
+    const clean = blankSecretJson(parsed, fill);
+    return JSON.stringify(clean) === JSON.stringify(parsed) ? text : JSON.stringify(clean, null, 2);
+  } catch { return safeText(text, fill); }
+}
+
 function safeBody(body: any, fill: Fill = BLANK) {
   if (!body || typeof body !== 'object' || !body.mode || body.mode === 'none' || body.mode === 'binary') return { mode: 'none' };
   const out: Record<string, unknown> = { mode: body.mode };
   if (typeof body.raw === 'string') {
     let raw = body.raw;
-    try { raw = JSON.stringify(blankSecretJson(JSON.parse(raw), fill), null, 2); } catch { /* not JSON: shared as written */ }
+    try { raw = JSON.stringify(blankSecretJson(JSON.parse(raw), fill), null, 2); } catch { raw = safeText(raw, fill); }
     out.raw = raw;
   }
   if (body.rawLanguage) out.rawLanguage = body.rawLanguage;
@@ -124,7 +139,7 @@ function safeBody(body: any, fill: Fill = BLANK) {
       ? [{ key: i.key, enabled: true, type: 'file', ...(typeof i.var === 'string' ? { var: i.var } : {}), ...(typeof i.size === 'number' ? { size: i.size } : {}) }]
       : safeItems([i], SENSITIVE_QUERY_RE, fill)));
   }
-  if (body.graphql && typeof body.graphql === 'object') out.graphql = { query: String(body.graphql.query ?? ''), variables: String(body.graphql.variables ?? '') };
+  if (body.graphql && typeof body.graphql === 'object') out.graphql = { query: String(body.graphql.query ?? ''), variables: safeVariables(String(body.graphql.variables ?? ''), fill) };
   return out;
 }
 

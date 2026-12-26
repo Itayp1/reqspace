@@ -28,14 +28,14 @@ export const unmask = <T>(v: T): T | '' => ((v as unknown) === SNAPSHOT_MASK || 
 export const isVar = (v: unknown) => /^\s*(?:(?:bearer|basic|token|apikey|digest)\s+)?\{\{[^}]+\}\}\s*$/i.test(String(v));
 
 const SECRET_NAME = '(?:password|passwd|pwd|secret|client_?secret|token|access_?token|refresh_?token|id_?token|api_?key|binarysecuritytoken|signature)';
-const XML_SECRET = new RegExp(`(<(?:[\\w.-]+:)?${SECRET_NAME}(?:\\s[^<>]*)?>)([^<]+)(</)`, 'gi');
+const XML_SECRET = new RegExp(`(<(?:[\\w.-]+:)?${SECRET_NAME}(?:\\s[^<>]*)?>)((?:<!\\[CDATA\\[[\\s\\S]*?\\]\\]>|[^<])+)(</)`, 'gi');
 const JSON_SECRET = new RegExp(`("${SECRET_NAME}"\\s*:\\s*")((?:[^"\\\\]|\\\\.)+)(")`, 'gi');
 // Query and form fields whose value is a credential by its name.
 const SECRET_FIELD = /^(api[-_]?key|access[-_]?token|refresh[-_]?token|id[-_]?token|token|secret|client[-_]?secret|password|passwd|pwd|signature|sig)$/i;
 
 /** Credentials written out in a body: the text of <wsse:Password>, <token> ... and JSON "password" / "access_token" ... values. */
 export function maskSecretText(text: string, mask = SNAPSHOT_MASK): string {
-  return String(text ?? '').replace(XML_SECRET, (m, open, v, close) => (isVar(v) ? m : `${open}${mask}${close}`))
+  return String(text ?? '').replace(XML_SECRET, (m, open, v, close) => (isVar(v.replace(/^\s*<!\[CDATA\[([\s\S]*)\]\]>\s*$/, '$1')) ? m : `${open}${mask}${close}`))
     .replace(JSON_SECRET, (m, open, v, close) => (isVar(v) ? m : `${open}${mask}${close}`))
     // EXPLORE-R3-ECHOLEAK: an echo service writes the request's credential headers into its body.
     .replace(JSON_CREDENTIAL_HEADER, (m, open, v, close) => (isVar(v) ? m : `${open}${mask}${close}`))

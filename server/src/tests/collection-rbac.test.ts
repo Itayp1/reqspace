@@ -273,6 +273,20 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
     expect(seen).toContain('h.test');
   });
 
+  it('SEC-M2 a public link shows no credential written in an XML, GraphQL or text body; {{variables}} stay', async () => {
+    const col = await SqlCollection.create({ workspaceId: workspace.id, name: 'Bodies', createdBy: editorUser.id, roles: '[]' });
+    const add = (name: string, body: unknown) => request(server).post(`/api/collections/${col.id}/requests`).set('Cookie', `token=${token}`).send({ name, method: 'POST', url: 'http://x.test', body }).expect(201);
+    await add('soap', { mode: 'raw', rawLanguage: 'xml', raw: '<soap:Header><wsse:Password Type="t">XMLSECRET</wsse:Password><password><![CDATA[CDATASECRET]]></password><wsse:Password>{{pw}}</wsse:Password><token><![CDATA[{{tok}}]]></token></soap:Header>' });
+    await add('gql', { mode: 'graphql', graphql: { query: 'query { me }', variables: '{"userPassword":"GQLSECRET","id":"{{id}}"}' } });
+    await add('gqlbad', { mode: 'graphql', graphql: { query: 'query { me }', variables: '{"password":"GQLTEXTSECRET","n":{{n}}}' } });
+    await add('text', { mode: 'raw', rawLanguage: 'text', raw: 'Authorization: "Bearer TEXTSECRET"' });
+    await add('form', { mode: 'raw', rawLanguage: 'text', raw: 'grant_type=password&password=FORMSECRET&user={{u}}' });
+    const link = await request(server).post(`/api/share/collection/${col.id}`).set('Cookie', `token=${token}`).send({ expiresInDays: 1, accessCode: { enabled: false } });
+    const seen = JSON.stringify((await request(server).get(`/api/share/${link.body.shortId}`)).body);
+    for (const s of ['FORMSECRET', 'XMLSECRET', 'CDATASECRET', 'GQLSECRET', 'GQLTEXTSECRET', 'TEXTSECRET']) expect(seen).not.toContain(s);
+    for (const s of ['{{pw}}', '{{tok}}', '{{id}}', '{{n}}', '{{u}}', 'grant_type=password']) expect(seen).toContain(s);
+  });
+
   describe('WSDL-EXPORT a collection file carries its WSDL', () => {
     const wsdl = `<?xml version="1.0"?>
 <wsdl:definitions name="PingSvc" targetNamespace="urn:ping" xmlns:tns="urn:ping" xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema">
