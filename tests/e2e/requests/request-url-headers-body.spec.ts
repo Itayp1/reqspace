@@ -486,7 +486,7 @@ test.describe('URL, headers and body of a sent request', () => {
 
       await btn(page).click();
       await expect.poll(() => editorText(page)).toBe(converted);
-      await page.getByTestId('toast-success').filter({ hasText: 'Converted to JSON' }).getByRole('button', { name: 'Undo' }).click();
+      await page.getByTestId('toast-success').filter({ hasText: 'Converted to JSON' }).last().getByRole('button', { name: 'Undo' }).click();
       await expect.poll(() => editorText(page)).toBe(original);
       await expect(btn(page)).toBeVisible();
     });

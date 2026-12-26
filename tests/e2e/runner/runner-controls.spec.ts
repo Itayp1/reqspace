@@ -232,7 +232,7 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       const rows = page.getByTestId('collection-runner-row');
       await expect(rows).toHaveCount(3);
       await expect(rows.nth(2)).toContainText('200');
-      await expect(rows.nth(2)).toContainText('Iter 3');
+      await expect(rows.nth(2)).toContainText('iteration 3');
     });
 
     test('[J2.2] CSV data file with quoted commas and CRLF is parsed correctly', async ({ page }) => {

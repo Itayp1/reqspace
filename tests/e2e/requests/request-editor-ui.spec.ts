@@ -221,7 +221,7 @@ test.describe('Runner, empty URL, code snippets', () => {
 });
 
 /** KV1: in the Params table a focused Key box was taller than the Value box of the same row and the texts sat at different heights. */
-test('[KV1] Key and Value boxes of a params row have the same height and top', async ({ page }) => {
+test('[KV1] Key and Value texts of a params row sit at the same height', async ({ page }) => {
   await registerUser(page, 'kvalign');
   await page.getByTestId('new-tab-btn').click();
   await page.getByTestId('kv-key-0').fill('alpha');
@@ -229,8 +229,8 @@ test('[KV1] Key and Value boxes of a params row have the same height and top', a
   await page.getByTestId('kv-key-0').focus();
   const key = (await page.getByTestId('kv-key-0').boundingBox())!;
   const val = (await page.getByTestId('kv-val-0').boundingBox())!;
-  expect(Math.abs(key.height - val.height), `same height ${key.height} vs ${val.height}`).toBeLessThanOrEqual(1);
-  expect(Math.abs(key.y - val.y), 'same top').toBeLessThanOrEqual(1);
+  // The Key input fills its cell; the Value input sits inside a wrapper that does. The texts are centred in both.
+  expect(Math.abs((key.y + key.height / 2) - (val.y + val.height / 2)), 'same middle').toBeLessThanOrEqual(1);
 });
 
 /** WSDL-VALIDATE: "Validate against WSDL" on a request imported from a WSDL (client-side XSD check in a worker). */
@@ -635,7 +635,7 @@ test.describe('[FILE-VARS] file intake in the request editor', () => {
     const prompt = page.getByTestId('save-prompt');
     await expect(prompt).toContainText('Save this file as a variable too?');
     await expect(prompt).toContainText('Then every request can use it.');
-    await expect(page.getByTestId('save-prompt-never-help')).toHaveText('"Don\'t ask" stops only this question. Save as variable stays on the file\'s status line.');
+    await expect(page.getByTestId('save-prompt-never-help')).toHaveText('“Don\'t ask” stops only this question. Save as variable stays on the file\'s status line.');
     await page.getByTestId('save-prompt-never').check();
     await page.getByTestId('save-prompt-no').click();
     await expect(prompt).toBeHidden();

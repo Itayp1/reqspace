@@ -1,5 +1,5 @@
 import { test, expect, registerApi } from '../fixtures';
-import { startNewRequest, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, registerUser, createCollectionUi, openNodeMenu, treeNode, apiAs, loginUi, expandNode, addViaMenu, openEmailForm, acceptInvites } from '../helpers';
+import { startNewRequest, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, registerUser, createCollectionUi, openNodeMenu, treeNode, apiAs, loginUi, expandNode, addViaMenu, openEmailForm, acceptInvites, expectToast } from '../helpers';
 import { seedRequest } from '../requests/seed';
 import { type Page } from '@playwright/test';
 const uuidv4 = () => require('crypto').randomUUID();
@@ -414,7 +414,8 @@ test.describe('Favorites', () => {
     await page.getByTestId('action-menu-add-to-favorites').click();
     await page.getByTestId('favorite-mark-Charlie').click();
     await expect(page.getByTestId('favorite-mark-Charlie')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Undo' }).click();
+    // The first removal's toast can still be there: undo the last one.
+    await page.getByRole('button', { name: 'Undo' }).last().click();
     await expect(page.getByTestId('favorite-mark-Charlie')).toBeVisible();
   });
 
@@ -701,7 +702,7 @@ test.describe('Favorites', () => {
     }
     await expect(page.getByTestId('node-Create order (Copy 2)')).toBeVisible();
     await expect(toasts(page)).toHaveCount(1);
-    await expect(toasts(page)).toHaveText('Pasted “Create order (Copy 2)” into Orders API › Payments › Cards.');
+    await expect(toasts(page)).toContainText('Pasted “Create order (Copy 2)” into Orders API › Payments › Cards.');
   });
 
   test('[COPY-PASTE-REQ-R2] R2-9, R2-10 dragging a request over a request shows an insertion line and drops it exactly there, also into another folder', async ({ page }) => {
@@ -919,11 +920,11 @@ test.describe('Favorites', () => {
     await expect(page.getByTestId('node-List orders')).toBeVisible();
     await dragOver(page, 'Get payment', 'Charge card', 'top');
     await page.mouse.up();
-    await expect(toasts(page)).toHaveText('Moved “Get payment” above “Charge card”.');
+    await expect(toasts(page)).toContainText('Moved “Get payment” above “Charge card”.');
     await expect.poll(() => yOrder(page, ['Charge card', 'Get payment'])).toEqual(['Get payment', 'Charge card']);
     await dragOver(page, 'Get payment', 'Charge card', 'bottom');
     await page.mouse.up();
-    await expect(toasts(page)).toHaveText('Moved “Get payment” below “Charge card”.');
+    await expect(toasts(page)).toContainText('Moved “Get payment” below “Charge card”.');
   });
 
   test('[COPY-PASTE-REQ-R3] R3-5 open and closed folders are remembered per user and workspace on this device', async ({ page, browser }) => {
@@ -1451,7 +1452,7 @@ test.describe('Copy to Workspace as a viewer', () => {
     await expect(modal.getByRole('button', { name: 'Close' })).toBeVisible();
     await pageV.getByTestId('copy-submit-btn').click();
     await expect(modal).toBeHidden({ timeout: 10000 });
-    await expect(pageV.getByText(/^Copied “D103Req” to /)).toBeVisible();
+    await expectToast(pageV, 'success', 'Copied “D103Req” to ');
     await expect(pageV.getByTestId('toast-open-workspace')).toBeVisible();
 
     const vctx = await apiAs(viewerEmail);

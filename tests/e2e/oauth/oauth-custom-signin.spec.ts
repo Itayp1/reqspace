@@ -198,7 +198,7 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
     await page.getByTestId('oauth-custom').click();
 
     await expect(page.getByRole('heading', { name: "Sign-in didn't finish" })).toBeVisible({ timeout: 15000 });
-    await expect(page.getByRole('alert')).toHaveText(/^(You cancelled the .+ sign-in\.|.+ sign-in failed\. Try again\.)$/); // [UX-B11]
+    await expect(page.locator('p[role="alert"]')).toHaveText(/^(You cancelled the .+ sign-in\.|.+ sign-in failed\. Try again\.)$/); // [UX-B11]
     await expect(page.getByText('Details')).toBeVisible();
     expect((await page.request.get('/api/auth/me')).status()).toBe(401);
     expect(idp.tokenRequests).toHaveLength(0);

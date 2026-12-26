@@ -210,7 +210,8 @@ test.describe('Admin settings that change the saved config', () => {
     }
     expect(saveRes.status()).toBe(200);
 
-    // Reload and verify
+    // Reload and verify, once the page knows it is saved: until then it asks before leaving.
+    await expect(page.getByTestId('admin-save-config')).toHaveCount(0);
     await page.reload();
     await page.click('[data-testid="admin-tab-settings"]');
     await expect(page.getByTestId('admin-settings-title')).toBeVisible();

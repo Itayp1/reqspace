@@ -490,13 +490,14 @@ test('collection menu is grouped with separators and names Edit Settings', async
 });
 
 test.describe('Collection menu and sort', () => {
-  test('the collection menu drops New request, Sort A-Z and Fork to Workspace; a folder menu drops New request and Sort', async ({ page }) => {
+  test('the collection menu offers New request, not Sort A-Z or Fork to Workspace; so does a folder menu', async ({ page }) => {
     await registerUser(page, 'colmenu');
     await createCollectionUi(page, 'Menu Col');
     await openNodeMenu(page, 'Menu Col');
     await expect(page.getByTestId('action-menu-duplicate')).toBeVisible();
     await expect(page.getByTestId('action-menu-copy-to-workspace')).toBeVisible();
-    for (const gone of ['new-request', 'sort-a-z', 'fork-to-workspace', 'duplicate-/-fork']) {
+    await expect(page.getByTestId('action-menu-new-request')).toBeVisible();
+    for (const gone of ['sort-a-z', 'fork-to-workspace', 'duplicate-/-fork']) {
       await expect(page.getByTestId(`action-menu-${gone}`)).toHaveCount(0);
     }
     await page.keyboard.press('Escape');
@@ -504,7 +505,7 @@ test.describe('Collection menu and sort', () => {
     await addViaMenu(page, 'Menu Col', 'new-folder', 'Menu Folder');
     await openNodeMenu(page, 'Menu Folder');
     await expect(page.getByTestId('action-menu-new-folder')).toBeVisible();
-    await expect(page.getByTestId('action-menu-new-request')).toHaveCount(0);
+    await expect(page.getByTestId('action-menu-new-request')).toBeVisible();
     await expect(page.getByTestId('action-menu-sort-a-z')).toHaveCount(0);
   });
 
@@ -1204,5 +1205,5 @@ test('[UX-E9] tree details: collection icon, filtering, folder delete count', as
   await page.getByLabel('Clear filter').click();
   await openNodeMenu(page, 'Outer');
   await page.getByRole('menuitem', { name: 'Delete' }).click();
-  await expect(page.getByRole('dialog')).toContainText('with 1 folder?');
+  await expect(page.getByRole('alertdialog')).toContainText('with 1 folder?');
 });

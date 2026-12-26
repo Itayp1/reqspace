@@ -57,6 +57,8 @@ test.describe('Authentication', () => {
       // Logout
       await page.click('[data-testid="logout-btn"]');
       await expect(page).toHaveURL(/.*\/login/);
+      // Signing out reloads the page: read what stayed once the sign-in page is up.
+      await expect(page.getByTestId('login-email').or(page.getByTestId('login-with-email')).first()).toBeVisible();
       const left = await page.evaluate(() => ({
         jars: Object.keys(localStorage).filter((k) => k.startsWith('reqspace_cookies_v1:')).map((k) => localStorage.getItem(k)),
         token: localStorage.getItem('reqspace.share.abc.token'),
@@ -425,7 +427,7 @@ test.describe('signed-out forms', () => {
     await page.getByTestId('login-work-offline').click();
     await expect(page.getByTestId('offline-start')).toBeFocused();
     // UX-C6: the path reads left to right inside the box that cuts its start.
-    await expect(page.getByTestId('offline-folder').locator('bdi[dir="ltr"]')).toHaveText('/home/dana/reqspace');
+    await expect(page.getByTestId('offline-folder').locator('bdi[dir="ltr"]')).toHaveText(process.env.REQSPACE_TARGET === 'electron' ? /\/reqspace$/ : '/home/dana/reqspace'); // the real app names its own folder
     await page.getByTestId('offline-cancel').click();
     await expect(page.getByTestId('login-work-offline')).toBeFocused();
     await page.getByTestId('self-change').click();

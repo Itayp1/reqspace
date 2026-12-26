@@ -36,7 +36,10 @@ test.describe('Profile variables across workspaces', () => {
     await editor.getByRole('button', { name: 'Add Variable' }).click();
     await editor.getByPlaceholder('New variable').last().fill(key);
     await editor.getByPlaceholder('Value').last().fill(value);
+    // Wait for the save to land: leaving the page mid-request would abort it.
+    const saved = page.waitForResponse((r) => r.url().includes('/user-profile-variables') && r.request().method() === 'PUT');
     await editor.getByRole('button', { name: 'Save' }).click();
+    await saved;
   }
 
   /** Sends GET https://<host>/ping where host comes from `{{varName}}` and returns the URL actually requested. */

@@ -212,10 +212,10 @@ test('[I2.4] JSON Path filter supports recursive ($..id) and wildcard ($.a.b[*])
   // UX-I4: a bad path is said beside the filter; the body stays.
   await filter.fill('$[');
   await expect(page.getByTestId('json-filter-message')).toContainText('Invalid JSON path');
-  await expect(viewer).toContainText('NOPE_VALUE');
+  await expect(viewer).toContainText('ALPHA');
   await filter.fill('$.nothing');
   await expect(page.getByTestId('json-filter-message')).toHaveText('No match for path “$.nothing”');
-  await expect(viewer).toContainText('NOPE_VALUE');
+  await expect(viewer).toContainText('ALPHA');
 
   await filter.fill('$..id');
   await expect(viewer).toContainText('ID_DEEP');

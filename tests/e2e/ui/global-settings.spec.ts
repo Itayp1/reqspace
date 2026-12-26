@@ -812,7 +812,7 @@ test.describe("[WHATS-NEW] What's new", () => {
     await expect(card(page)).toBeVisible();
     await page.getByTestId('more-actions').click();
     await expect(card(page)).toHaveCount(0); // a menu is open: the card waits
-    await expect(page.getByTestId('menu-whats-new')).toHaveText("What's new");
+    await expect(page.getByTestId('menu-whats-new')).toHaveText("What's new…");
     await page.getByTestId('menu-whats-new').click();
     const dialog = page.getByTestId('whats-new-dialog');
     await expect(dialog.getByTestId('whats-new-badge').first()).toHaveText('New');

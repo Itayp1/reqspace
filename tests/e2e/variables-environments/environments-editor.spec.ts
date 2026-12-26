@@ -787,7 +787,7 @@ test.describe('ENV-PERSIST-ALL: Persist all current values', () => {
     await registerUser(page, 'persistmany');
     await seedEnv(page, ['v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7'].map(k => ev(k, 'i', 'c', k === 'v1' || k === 'v7' ? { isSecret: true, type: 'secret' } : {})));
     await page.getByTestId('env-persist-all-btn').click();
-    await expect(page.locator('#confirm-modal-description')).toContainText('for 7 variables (v1, v2, v3, v4, v5, +2 more; including 2 secrets)? ');
+    await expect(page.locator('#confirm-modal-description')).toContainText('7 variables (v1, v2, v3, v4, v5, +2 more) replaces the Initial value, including 2 secrets (v1, v7).');
     await page.getByTestId('confirm-cancel-btn').click();
   });
 

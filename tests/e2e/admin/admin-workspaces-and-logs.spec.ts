@@ -80,6 +80,7 @@ test('the Workspaces tab renders and Manage permissions adds, re-roles and remov
   await page.getByTestId('admin-perm-user-input').fill(EMAIL);
   await pickOption(page, 'admin-perm-invite-role', { value: 'editor' });
   await page.getByTestId('admin-perm-add-btn').click();
+  await expect(page.getByTestId('admin-perm-pending')).toContainText(EMAIL);
   // The invite is pending until the invitee's next request; then reopen the modal to see the membership.
   const check = await apiAs(EMAIL);
   await acceptInvites(check);
@@ -192,7 +193,7 @@ test('ADMIN-PEOPLE-SEARCH: Manage permissions type-ahead picks a person, marks m
   // A valid address nobody has registered: no match, but an invite by email is offered.
   const unknown = `nobody_${ts}@example.com`;
   await input.fill(unknown);
-  await expect(page.getByText(`No user matches '${unknown}'.`)).toBeVisible();
+  await expect(page.getByText(`No user matches “${unknown}”.`)).toBeVisible();
   await page.getByTestId('admin-perm-invite-email-option').click();
   await expect(page.getByTestId('admin-perm-selected-user')).toContainText(unknown);
   await page.getByTestId('admin-perm-add-btn').click();
@@ -502,5 +503,5 @@ test('[UX-O11] the log filter offers actions by name and the tabs have readable 
   await expect(page.getByTestId('admin-tab-logs')).toHaveText('Audit log');
   await page.getByTestId('audit-filter-action').selectOption({ label: 'Auth login' });
   await page.getByTestId('audit-filter-apply').click();
-  await expect(page.getByRole('cell', { name: 'auth.login', exact: true }).first()).toBeVisible();
+  await expect(page.getByTestId('audit-log-row').first().getByText('auth.login', { exact: true })).toBeVisible();
 });

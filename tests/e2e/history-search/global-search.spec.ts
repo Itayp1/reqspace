@@ -254,6 +254,7 @@ test('[UX-E6] a search result opened from /admin shows the request', async ({ pa
   const made = await page.request.post(`/api/workspaces/${ws._id}/collections`, { data: { name }, headers: { origin: new URL(page.url()).origin } });
   expect(made.ok(), await made.text()).toBeTruthy();
   await page.goto('/admin');
+  await expect(page.getByTestId('admin-tab-settings')).toBeVisible(); // the shortcut works once the page is up
   await page.keyboard.press('Control+k');
   const dialog = page.getByRole('dialog', { name: 'Global search' });
   await dialog.getByRole('combobox').fill(name);

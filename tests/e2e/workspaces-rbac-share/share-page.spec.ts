@@ -419,7 +419,7 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await page.goto(`/share/${link.shortId}`);
     const meta = page.getByTestId('share-meta');
     await expect(meta).toContainText('Shared by');
-    await expect(meta).toContainText('Your edits stay in this tab');
+    await expect(page.getByTestId('share-scope-line')).toContainText('Your changes stay in this tab');
     await expect(meta).toContainText('link expires');
     await expect(meta).not.toContainText(/\d:\d\d:\d\d/); // no seconds
     await expect(page.getByTestId('share-note')).toHaveText('Signup flow for the Acme QA team');

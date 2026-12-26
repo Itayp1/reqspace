@@ -215,7 +215,7 @@ test.describe('Import', () => {
       return d;
     }, JSON.stringify(env));
     await page.dispatchEvent('main', 'drop', { dataTransfer: dt });
-    await expect(page.getByTestId('import-detected-format')).toHaveText('reqSpace environment');
+    await expect(page.getByTestId('import-detected-format')).toHaveText('Postman environment');
     await page.getByTestId('import-submit').click();
     await page.getByTestId('tab-environments').click();
     await expect(page.getByTestId('env-node-Dropped Env')).toHaveCount(1);

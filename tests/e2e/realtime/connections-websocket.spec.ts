@@ -158,7 +158,7 @@ test.describe('Connection Tabs', () => {
 
   test('WebSocket: auth / SSL options are desktop-only in the browser', async ({ page }) => {
     await page.getByTestId('new-connection-btn').click();
-    await expect(page.getByTestId('connection-ws-desktop-note')).toContainText('Electron');
+    await expect(page.getByTestId('connection-ws-desktop-note')).toContainText('desktop app');
     await expect(page.getByTestId('connection-ws-auth-type')).toBeDisabled();
   });
 
@@ -263,7 +263,7 @@ test.describe('Connection Tabs', () => {
     await page.getByTestId('connection-protocol-select').selectOption('KAFKA');
     await page.getByTestId('connection-url-input').fill('localhost:9092');
 
-    await expect(page.getByTestId('connection-kafka-desktop-banner')).toContainText('Electron');
+    await expect(page.getByTestId('connection-kafka-desktop-banner')).toContainText('desktop app');
     await page.getByTestId('connection-kafka-topic').fill('orders');
     await page.getByTestId('connection-kafka-sasl').check();
     await page.getByTestId('connection-kafka-ssl').check();

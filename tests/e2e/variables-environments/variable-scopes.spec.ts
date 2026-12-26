@@ -97,7 +97,9 @@ test.describe('Variable Scopes', () => {
     await editor.getByRole('button', { name: 'Add Variable' }).click();
     await editor.getByPlaceholder('New variable').last().fill('profilehost');
     await editor.getByPlaceholder('Value').last().fill('profile-host.example.com');
+    const saved = page.waitForResponse((r) => r.url().includes('/user-profile-variables') && r.request().method() === 'PUT');
     await editor.getByRole('button', { name: 'Save' }).click();
+    await saved;
 
     await page.reload();
     await page.getByTestId('tab-environments').click();

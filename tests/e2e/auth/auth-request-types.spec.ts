@@ -252,7 +252,10 @@ test.describe('Auth types', () => {
     await page.getByTestId('auth-type-select').selectOption('basic');
     await page.getByTestId('auth-basic-username').fill('folderuser');
     await page.getByTestId('auth-basic-password').fill('folderpass');
+    // Wait for the save to land: reloading mid-request would abort it.
+    const saved = page.waitForResponse(r => r.request().method() !== 'GET' && r.url().includes('/folders/'));
     await page.getByTestId('group-edit-save-btn').click();
+    await saved;
 
     await reloadAndOpen(page, 'Inherit Req');
     await expect(page.getByTestId('auth-type-select')).toHaveValue('inherit');

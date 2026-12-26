@@ -1,6 +1,6 @@
 import { test, expect, API_URL, registerApi, type Page } from '../fixtures';
 import { request as pwRequest } from '@playwright/test';
-import { selectWorkspace, expectWorkspaceListed, registerUser, apiAs, treeNode, activeWorkspaceId, openNewWorkspace, pickOption, createCollectionUi, addViaMenu, startNewRequest, loginUi, expandNode, openNodeMenu, openEmailForm, acceptInvites } from '../helpers';
+import { selectWorkspace, expectWorkspaceListed, registerUser, apiAs, treeNode, activeWorkspaceId, openNewWorkspace, pickOption, createCollectionUi, addViaMenu, startNewRequest, loginUi, expandNode, openNodeMenu, openEmailForm, acceptInvites, expectToast } from '../helpers';
 import { io } from 'socket.io-client';
 import { createHash } from 'crypto';
 import { mockServer, scene, envVar } from '../scene';
@@ -1086,9 +1086,9 @@ for (const what of ['folder', 'collection'] as const) {
     // The request outside the folder stays; one in a deleted collection goes with it.
     await expect(page.getByRole('tab', { name: /Req26/ })).toHaveCount(what === 'folder' ? 1 : 0);
     // EXPLORE-R3-CLOSED-TOAST: the clean tabs say why they closed, in one toast for the whole delete.
-    await expect(page.getByText(what === 'folder'
+    await expectToast(page, 'info', what === 'folder'
       ? '“CleanOne” was closed: it was deleted.'
-      : /^2 tabs were closed because their requests were deleted: .*CleanOne/)).toBeVisible();
+      : /2 tabs were closed because their requests were deleted: .*CleanOne/);
   });
 }
 

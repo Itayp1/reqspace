@@ -293,9 +293,9 @@ test.describe('Modal and menu keyboard handling (source checks)', () => {
   const ROOT = path.join(__dirname, '..', '..', '..');
   const src = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
-  test('[V3.4] ContextMenu closes on Escape, outside click and scroll, and clamps to the viewport', async () => {
-    const s = src('client/src/components/common/ContextMenu.tsx');
-    expect(s).toMatch(/key === 'Escape'/);
+  test('[V3.4] Menu closes on Escape, outside click and scroll, and clamps to the viewport', async () => {
+    const s = src('client/src/components/common/Menu.tsx');
+    expect(s).toMatch(/'Escape'/);
     expect(s).toMatch(/mousedown|click/);
     expect(s).toMatch(/scroll/);
     expect(s).toMatch(/innerWidth|innerHeight/);
@@ -303,7 +303,7 @@ test.describe('Modal and menu keyboard handling (source checks)', () => {
 
   test('[V3.5] Confirm modal and inline name field: Enter confirms, Escape cancels, double submit is blocked', async () => {
     const c = src('client/src/components/common/ConfirmModal.tsx');
-    expect(c).toMatch(/key === 'Escape'/);
+    expect(c).toMatch(/useEscape\(onCancel\)/);
     expect(c).toMatch(/key === 'Enter'/);
     expect(c).toMatch(/double/i);
     const p = src('client/src/components/common/InlineNameInput.tsx');
@@ -343,8 +343,7 @@ test('UI-P0-1: mobile drawer closes when a modal opens and main stays usable', a
 test('[UX-A1] dialogs take focus, keep Tab inside, and give focus back', async ({ page }) => {
   await registerUser(page, 'a1trap');
   await page.getByTestId('create-request-btn').click();
-  await page.getByTestId('url-more-btn').click();
-  await page.getByTestId('url-more-codegen').click();
+  await page.getByTestId('gen-code').click();
   const dialog = page.getByTestId('codegen-dialog');
   await expect(dialog).toBeVisible();
   const inside = () => dialog.evaluate((el) => el.contains(document.activeElement));
@@ -1042,6 +1041,9 @@ test.describe('Tab reorder and limit', () => {
     await page.getByPlaceholder('Search collections, folders, requests, or URLs…').fill('Not open');
     await page.getByRole('option', { name: /Not open/ }).first().click();
     await gate();
+    // Scrolling the strip closes a menu, so scroll to the tab first.
+    await barTabs(page).first().scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
     await barTabs(page).first().click({ button: 'right' });
     await page.getByTestId('tab-menu-duplicate').click();
     await gate();
