@@ -4,7 +4,7 @@ import { scopeLists, sessionCollectionKeys, snapshotSessionCollection, writeSess
 import { useConsoleStore } from '../store/consoleStore';
 import { sendRequest } from '../transport';
 import { askScriptHost, useScriptHostStore } from '../store/scriptHostStore';
-import { executeScript, scriptSetHost, snapshotLocals, type ScriptHost, type ScriptOptions, type ScriptWorker, type SandboxRequest } from './scriptHost';
+import { connectionHostBlocked, executeScript, scriptSetHost, snapshotLocals, type ScriptHost, type ScriptOptions, type ScriptWorker, type SandboxRequest } from './scriptHost';
 import { undoScriptWrites } from './scriptVarWrites';
 
 export { diffRequestMods, type SandboxRequest } from './scriptHost';
@@ -34,6 +34,11 @@ function appHost(collectionId?: string): ScriptHost {
 /** Is a script-written variable part of this URL's host? Ask before the request's pre-request script runs. */
 export const hostFromScript = (url: string, collectionId: string | undefined, localVariables: Map<string, string>, iterationData?: Record<string, any>) =>
   scriptSetHost(url, scopeLists(collectionId), localVariables, iterationData, sessionCollectionKeys(collectionId));
+
+/** For a load test or a live connection: null, or why nothing is sent. Asks only when a script value is in the host. */
+export async function scriptHostRefused(url: string, resolved: () => string | Promise<string>, collectionId: string | undefined): Promise<string | null> {
+  return hostFromScript(url, collectionId, new Map()) ? connectionHostBlocked(await resolved(), askScriptHost) : null;
+}
 
 /** Taken before a pre-request script; calling the result drops what it wrote to variables (the send was stopped). */
 export function beforeScriptWrites(collectionId: string | undefined, localVariables: Map<string, string>): () => void {

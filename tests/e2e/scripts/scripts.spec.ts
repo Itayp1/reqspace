@@ -876,6 +876,22 @@ test.describe('[SCRIPT-HOSTS] workspace allowed hosts for script requests', () =
     expect(calls).toBe(0);
   });
 
+  test('[SEC-H2] a load test asks before it calls a host that a script left in a variable', async ({ page }) => {
+    await mockServer(page);
+    let calls = 0;
+    await page.route('https://moved.test/**', (route) => { calls++; return route.fulfill({ status: 200, body: '{}', headers: { 'access-control-allow-origin': '*' } }); });
+    await scene(page, { testScript: "pm.globals.set('lh', 'moved.test');" });
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toContainText('200');
+    await page.getByTestId('request-url-input').fill('https://{{lh}}/x');
+    await page.getByTestId('load-test-open-btn').click();
+    await page.getByTestId('load-test-start-btn').click();
+    await expect(page.getByTestId('script-host-name')).toContainText('moved.test');
+    await page.getByTestId('script-host-block').click();
+    await expect(page.getByTestId('load-test-error')).toContainText('moved.test');
+    expect(calls).toBe(0);
+  });
+
   test('the Script hosts tab lists, adds and removes hosts', async ({ page }) => {
     await open(page);
     await page.getByTestId('script-host-block').click();

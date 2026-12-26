@@ -47,7 +47,7 @@ vi.mock('../transport', () => ({
 
 import { runPreRequestScript } from './scripts';
 import { prepareRequest } from './prepareRequest';
-import { scriptHostChangeBlocked, scriptSetHost, snapshotLocals } from './scriptHost';
+import { connectionHostBlocked, scriptHostChangeBlocked, scriptSetHost, snapshotLocals } from './scriptHost';
 import { undoScriptWrites, writtenVariables } from './scriptVarWrites';
 
 describe('pre-request req writes', () => {
@@ -125,6 +125,17 @@ describe('a request host that comes from a script-written variable (SEC-H2)', ()
 
   it('asks for the same host when it comes from a script', async () => {
     expect(await scriptHostChangeBlocked('https://other.test/', 'https://other.test/', async () => false, true)).toContain('other.test');
+  });
+
+  it('sees a script value in the host of a socket or broker address, and asks about each broker', async () => {
+    const moved = written('base', 'other.test');
+    for (const url of ['ws://{{base}}/x', 'wss://{{base}}', 'kafka://ok.test:9092,{{base}}:9092', '{{base}}:9092']) expect(from(url, moved), url).toBe(true);
+    expect(from('ws://ok.test/{{base}}', moved)).toBe(false);
+    const asked: string[] = [];
+    const allow = async (url: string) => { asked.push(new URL(url).host); return !url.includes('other'); };
+    expect(await connectionHostBlocked('wss://ok.test/x', allow)).toBeNull();
+    expect(await connectionHostBlocked('kafka://a.test:9092,other.test:9093', allow)).toContain('other.test:9093');
+    expect(asked).toEqual(['ok.test', 'a.test:9092', 'other.test:9093']);
   });
 
   it('drops what the script wrote when the send is stopped', () => {

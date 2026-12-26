@@ -39,7 +39,8 @@ export function scriptSetHost(url: string, lists: ScopeLists, localVariables: Ma
     else if (c === '\u0002') depth--;
     else { plain += c; for (let i = 0; i < c.length; i++) fromScript.push(depth > 0); }
   }
-  const [, scheme = '', authority] = /^(\s*https?:)?([/\\]*[^/?#\\]*)/i.exec(plain)!;
+  // http:x is a URL with a host; any other scheme counts only with its slashes, else "h:9092" would lose its host.
+  const [, scheme = '', authority] = /^(\s*(?:https?:|[a-z][\w+.-]*:(?=[/\\]{2})))?([/\\]*[^/?#\\]*)/i.exec(plain)!;
   return fromScript.slice(scheme.length, scheme.length + authority.length).some(Boolean);
 }
 
@@ -59,6 +60,20 @@ export async function scriptHostChangeBlocked(ownUrl: string, sentUrl: string, a
   const host = hostOfUrl(url);
   if (!host || (!fromScript && host === hostOfUrl(targetUrl(ownUrl)))) return null;
   return (await allowed(url)) ? null : `Nothing was sent: a script set the request's host to ${host}, which is not in this workspace's Script allowed hosts.`;
+}
+
+/**
+ * The same check for a connection with no pre-request script (live connections, load test) whose host holds a
+ * script value. `address` is the resolved URL, or a comma-separated Kafka broker list.
+ */
+export async function connectionHostBlocked(address: string, allowed: (url: string) => Promise<boolean>): Promise<string | null> {
+  const [, scheme = '', rest] = /^\s*(?:([a-z][\w+.-]*):\/\/)?([\s\S]*)$/i.exec(address)!;
+  const http = /^(https|wss)$/i.test(scheme) ? 'https://' : 'http://';
+  for (const part of /^(https?|wss?)$/i.test(scheme) ? [rest] : rest.split(',')) {
+    const why = await scriptHostChangeBlocked('', http + part.trim(), allowed, true);
+    if (why) return why;
+  }
+  return null;
 }
 
 /** What pm.request is built from. bodyDef/auth are the stored definitions (urlencoded, form-data, bearer...). */
