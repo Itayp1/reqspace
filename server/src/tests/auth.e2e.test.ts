@@ -193,6 +193,17 @@ describe('Password reset by email (in-process, sendMail mocked)', () => {
     for (const suffix of ['', '-wal', '-shm']) fs.rmSync(dbPath + suffix, { force: true });
   });
 
+  it('[SEC-L2] 20 wrong tries block a new device; resetting the password lets the owner in again', async () => {
+    const user = await newUser();
+    const login = (password: string) => request(server).post('/api/auth/login').send({ email: user.email, password });
+    await SystemConfigRepository.updateConfig({ server: { rateLimit: { loginMax: 1000 } } });
+    for (let i = 0; i < 20; i++) await login('wrong-password').expect(401);
+    await login('old-password-1').expect(429);
+    const token = await tokenFor(user.email);
+    await request(server).post('/api/auth/password/reset').send({ token, password: 'new-password-1' }).expect(200);
+    await login('new-password-1').expect(200);
+  });
+
   it('config reports passwordReset when SMTP and the Public URL are set', async () => {
     expect((await request(server).get('/api/auth/config')).body.passwordReset).toBe(true);
   });

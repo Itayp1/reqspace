@@ -116,3 +116,56 @@ export function rateLimit(options: { /** The limiter's own counter in Redis; uni
     next();
   };
 }
+
+// ── Abuse counters (failed logins, reset mails, share codes) ────────────────
+// Kept where the limiters keep theirs: Redis when it is up, so every instance shares them and they survive a
+// restart; else (not configured, or down) in this process. An error never blocks anyone.
+const memory = new Map<string, Bucket>();
+const live = (key: string): Bucket | undefined => {
+  const b = memory.get(key);
+  if (b && b.resetAt <= Date.now()) { memory.delete(key); return undefined; }
+  return b;
+};
+function remember(key: string, b: Bucket) {
+  if (memory.size > 10_000) for (const [k, v] of memory) if (v.resetAt <= Date.now()) memory.delete(k);
+  if (memory.size > 100_000) memory.delete(memory.keys().next().value as string);
+  memory.set(key, b);
+}
+async function inStore<T>(redis: (client: any) => Promise<T>, local: () => T): Promise<T> {
+  const store = redisStore();
+  if (store) {
+    try { return await redis(store.client); } catch (e) { markDown(store, e); }
+  }
+  return local();
+}
+
+export const counters = {
+  /** Adds one; the count expires `windowMs` after it started. */
+  incr: (key: string, windowMs: number): Promise<number> => inStore(async (c) => {
+    const n = await c.incr(`count:${key}`);
+    if (n === 1) await c.pexpire(`count:${key}`, windowMs);
+    return n;
+  }, () => {
+    const b = live(key);
+    if (b) return ++b.count;
+    remember(key, { count: 1, resetAt: Date.now() + windowMs });
+    return 1;
+  }),
+  /** Takes back one incr. */
+  decr: (key: string): Promise<void> => inStore(async (c) => {
+    if ((await c.decr(`count:${key}`)) <= 0) await c.del(`count:${key}`);
+  }, () => {
+    const b = live(key);
+    if (b && --b.count <= 0) memory.delete(key);
+  }),
+  get: (key: string): Promise<number> => inStore(async (c) => Number(await c.get(`count:${key}`)) || 0, () => live(key)?.count ?? 0),
+  /** Milliseconds until the key expires; 0 = not there. */
+  ttl: (key: string): Promise<number> => inStore(async (c) => Math.max(0, await c.pttl(`count:${key}`)), () => Math.max(0, (live(key)?.resetAt ?? 0) - Date.now())),
+  /** Sets the key for `ms` unless it is there already; true when this call set it. */
+  take: (key: string, ms: number): Promise<boolean> => inStore(async (c) => (await c.set(`count:${key}`, 1, 'PX', ms, 'NX')) === 'OK', () => {
+    if (live(key)) return false;
+    remember(key, { count: 1, resetAt: Date.now() + ms });
+    return true;
+  }),
+  del: (...keys: string[]): Promise<void> => inStore(async (c) => { await c.del(...keys.map((k) => `count:${k}`)); }, () => { keys.forEach((k) => memory.delete(k)); }),
+};
