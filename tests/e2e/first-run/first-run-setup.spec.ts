@@ -44,3 +44,16 @@ test.describe('first-run setup screen', () => {
     await expect(page.getByTestId('toast-error')).toHaveCount(0);
   });
 });
+
+// UX-B8: a server that is still starting is not a database error.
+test.describe('server still starting', () => {
+  test.use({ allowFpErrors: [/status code 503/] });
+  test('shows "Starting…" and opens the page by itself', async ({ page }) => {
+    let starting = true;
+    await page.route('**/api/health', (route) => (starting ? route.fulfill({ status: 503, json: { status: 'starting' } }) : route.fallback()));
+    await page.goto('/login');
+    await expect(page.getByTestId('server-starting')).toContainText('The server is starting. This page opens by itself when it is ready.');
+    starting = false;
+    await expect(page.getByTestId('login-page')).toBeVisible();
+  });
+});
