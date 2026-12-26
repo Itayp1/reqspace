@@ -11,10 +11,9 @@ import ImportModal from '../collection/ImportModal';
 import RecycleBinModal from '../workspace/RecycleBinModal';
 import EnvironmentSidebar from '../environment/EnvironmentSidebar';
 import api, { beginSignOut } from '../../api/axios';
-import { InlineNameInput } from '../common/InlineNameInput';
+import { InlineCreateRow } from '../common/InlineNameInput';
 import { WorkspacePicker } from '../common/WorkspacePicker';
 import { JoinWithLinkModal } from '../workspace/JoinWithLinkModal';
-import { useToastStore } from '../../store/toastStore';
 import { Tabs } from '../ui/Tabs';
 import { Button, IconButton } from '../ui/Button';
 import { unlessGuest, NEED_INVITE } from '../common/GuestLock';
@@ -139,15 +138,10 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   };
 
   const handleCreateWorkspace = async (name: string) => {
-    try {
-      const res = await api.post('/workspaces', { name });
-      const newWs = { ...res.data, myRole: 'owner' };
-      useAuthStore.getState().setWorkspaces([...useAuthStore.getState().workspaces, newWs]);
-      setActiveWorkspace(newWs);
-    } catch (err) {
-      console.error('Failed to create workspace', err);
-      useToastStore.getState().addToast('error', 'Failed to create workspace');
-    }
+    const res = await api.post('/workspaces', { name });
+    const newWs = { ...res.data, myRole: 'owner' };
+    useAuthStore.getState().setWorkspaces([...useAuthStore.getState().workspaces, newWs]);
+    setActiveWorkspace(newWs);
   };
 
   return (
@@ -223,14 +217,8 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         />
       )}
       {creatingWs && (
-        <div className="px-2 py-1.5 border-b border-border flex items-center">
-          <InlineNameInput
-            testId="prompt-input"
-            label="Workspace name"
-            placeholder="Workspace name"
-            onCancel={() => setCreatingWs(false)}
-            onSave={(name) => { setCreatingWs(false); void handleCreateWorkspace(name); }}
-          />
+        <div className="px-2 py-1.5 border-b border-border">
+          <InlineCreateRow icon={null} label="Workspace name" onCreate={handleCreateWorkspace} onDone={() => setCreatingWs(false)} />
         </div>
       )}
 

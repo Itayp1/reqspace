@@ -25,6 +25,7 @@ vi.mock('../../store/toastStore', () => ({
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
+import { InlineCreateRow } from '../common/InlineNameInput';
 import { ValidateResponsesSelect } from '../request/ValidationPanel';
 import { useRequestStore } from '../../store/requestStore';
 import { describeNetworkError } from '../request/UrlBar';
@@ -970,6 +971,34 @@ describe('validate responses control', () => {
     expect('validateResponse' in useRequestStore.getState().activeRequest!.settings!).toBe(false);
     act(() => { select.value = 'false'; select.dispatchEvent(new Event('change', { bubbles: true })); });
     expect(useRequestStore.getState().activeRequest!.settings!.validateResponse).toBe(false);
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+// UX-E2: a failed create keeps the typed name and says why.
+describe('inline create row', () => {
+  it('stays with the name when the create fails, and closes when it works', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    const create = vi.fn().mockRejectedValueOnce({ response: { data: { message: 'Name is too long' } } }).mockResolvedValue({});
+    const done = vi.fn();
+    act(() => root.render(<InlineCreateRow icon={null} label="Folder name" onCreate={create} onDone={done} />));
+    const input = box.querySelector('input')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Mine');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const enter = () => act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    await enter();
+    expect(done).not.toHaveBeenCalled();
+    expect(input.value).toBe('Mine');
+    expect(box.querySelector('[role="alert"]')?.textContent).toBe('Could not create it. Name is too long');
+    await enter();
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(done).toHaveBeenCalledTimes(1);
     act(() => root.unmount());
     box.remove();
   });

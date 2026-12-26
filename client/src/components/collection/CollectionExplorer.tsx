@@ -12,7 +12,7 @@ import { useAuthStore } from '../../store/authStore';
 import { useSettingsStore, useFavoriteIds, toggleFavorite } from '../../store/settingsStore';
 import type { CollectionSort } from '../../store/settingsStore';
 import { useToastStore } from '../../store/toastStore';
-import { InlineNameInput } from '../common/InlineNameInput';
+import { InlineNameInput, InlineCreateRow } from '../common/InlineNameInput';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { unlessGuest, lockIcon } from '../common/GuestLock';
 import { useIsGuest, isGuestUser } from '../../utils/guestMode';
@@ -113,37 +113,6 @@ export const ActionMenu = ({
 // ג”€ג”€ Inline Rename Input ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€
 
 const InlineRename = InlineNameInput;
-
-// Row shown in the tree while a new item is being named (replaces the old name modal).
-// The input keeps the old modal's testid so specs keep filling `prompt-input`.
-const InlineCreateRow = ({
-  icon,
-  label,
-  onCreate,
-  onDone,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  onCreate: (name: string) => unknown;
-  onDone: () => void;
-}) => (
-  <div className="flex items-center px-2 py-1.5 rounded bg-border">
-    <span className="mr-2 shrink-0 text-text-muted inline-flex">{icon}</span>
-    <InlineNameInput
-      testId="prompt-input"
-      label={label}
-      placeholder={label}
-      onCancel={onDone}
-      onSave={(name) => {
-        onDone();
-        Promise.resolve(onCreate(name)).catch((err) => {
-          console.error(err);
-          useToastStore.getState().addToast('error', err?.response?.data?.message || 'Action failed');
-        });
-      }}
-    />
-  </div>
-);
 
 // ג”€ג”€ Method Color ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€
 
