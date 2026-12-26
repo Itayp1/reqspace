@@ -17,7 +17,7 @@ import { useConflictBanner, savedByLabel, serverFields, savesInFlight } from '..
 import { confirmDiscardEdits } from '../../utils/dialog';
 import { useCollectionStore, useLoadedTree, type Folder } from '../../store/collectionStore';
 import { useFindReplace, useCanBulkEdit } from '../collection/FindReplaceDialog';
-import { revealState } from '../collection/CollectionExplorer';
+import { revealState, removeFavorite } from '../collection/CollectionExplorer';
 import { useConsoleStore } from '../../store/consoleStore';
 import { useCookieStore } from '../../store/cookieStore';
 import { useSettingsStore, useFavoriteIds, toggleFavorite } from '../../store/settingsStore';
@@ -844,7 +844,7 @@ export function UrlBar() {
         {canFavorite && (
           <button type="button" data-testid="request-favorite-btn" aria-pressed={isFavorite}
             title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
-            onClick={() => toggleFavorite('request', favWsId, activeRequest._id!)}
+            onClick={() => (isFavorite ? removeFavorite('request', favWsId, activeRequest._id!, activeRequest.name) : toggleFavorite('request', favWsId, activeRequest._id!))}
             className={`ml-auto shrink-0 inline-flex items-center gap-1 px-2 h-7 pointer-coarse:h-8 rounded text-xs hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus ${isFavorite ? 'text-text' : 'text-text-muted hover:text-text'}`}>
             <Star size={14} aria-hidden="true" className={isFavorite ? 'fill-current text-warning' : ''} />
             Favorite
