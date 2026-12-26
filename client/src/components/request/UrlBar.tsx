@@ -198,6 +198,7 @@ export function UrlBar() {
   const [isCodeGenOpen, setIsCodeGenOpen] = useState(false);
   const [isCookieModalOpen, setIsCookieModalOpen] = useState(false);
   const [isRenamingTitle, setIsRenamingTitle] = useState(false);
+  const titleRef = useRef<HTMLButtonElement>(null);
   const [titleDraft, setTitleDraft] = useState('');
   const [isViewerForkModalOpen, setIsViewerForkModalOpen] = useState(false);
 
@@ -774,26 +775,33 @@ export function UrlBar() {
         {isRenamingTitle ? (
           <input
             autoFocus
+            aria-label="Request name"
             className="text-sm font-medium text-text bg-surface border border-primary rounded px-2 py-0.5 outline-none min-w-0 w-48"
             value={titleDraft}
             onChange={(e) => setTitleDraft(e.target.value)}
             onBlur={handleTitleSave}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') handleTitleSave();
-              if (e.key === 'Escape') setIsRenamingTitle(false);
+              if (e.key !== 'Enter' && e.key !== 'Escape') return;
+              e.preventDefault();
+              if (e.key === 'Enter') handleTitleSave(); else setIsRenamingTitle(false);
+              setTimeout(() => titleRef.current?.focus(), 0);
             }}
           />
         ) : (
-          <span
+          <button
+            type="button"
+            ref={titleRef}
             aria-current="page"
             dir="auto"
-            className="text-sm font-medium text-text cursor-pointer hover:text-text select-none max-w-xs truncate text-left"
+            className="text-sm font-medium text-text cursor-pointer hover:text-text select-none max-w-xs truncate text-left rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
             onDoubleClick={handleTitleDoubleClick}
-            title="Double-click to rename"
+            onClick={(e) => { if (e.detail === 0) handleTitleDoubleClick(); }} /* Enter / Space; a mouse needs two clicks */
+            onKeyDown={(e) => { if (e.key === 'F2') { e.preventDefault(); handleTitleDoubleClick(); } }}
+            title="Rename: double-click, Enter or F2"
           >
             {activeRequest.name}
             {isUnsaved && <span className="text-warning ml-0.5">●</span>}
-          </span>
+          </button>
         )}
         {isUnsaved && !isRenamingTitle && (
           <span data-testid="unsaved-label" className="text-xs text-warning shrink-0 max-sm:hidden">Unsaved</span>

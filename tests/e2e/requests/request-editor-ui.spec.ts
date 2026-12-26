@@ -78,6 +78,21 @@ test.describe('request editor UX', () => {
     }
   });
 
+  test('[UX-G6] the request name is renamed from the keyboard with Enter or F2', async ({ page }) => {
+    const name = page.locator('[aria-current="page"]');
+    await name.focus();
+    await page.keyboard.press('Enter');
+    const input = page.getByRole('textbox', { name: 'Request name' });
+    await input.fill('By keyboard');
+    await input.press('Enter');
+    await expect(name).toContainText('By keyboard');
+    await expect(name).toBeFocused();
+    await page.keyboard.press('F2');
+    await expect(input).toHaveValue('By keyboard');
+    await input.press('Escape');
+    await expect(name).toBeFocused();
+  });
+
   test('code generation language picker shows the C# snippet', async ({ page }) => {
     await page.getByTestId('gen-code').click();
     await page.getByTestId('snippet-lang').selectOption('csharp');
