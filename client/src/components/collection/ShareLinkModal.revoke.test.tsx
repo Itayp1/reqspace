@@ -25,6 +25,7 @@ vi.mock('../../store/toastStore', () => ({
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
+import { VariableInput } from '../common/VariableInput';
 import GlobalSearchModal from '../common/GlobalSearchModal';
 import { MemoryRouter } from 'react-router-dom';
 import { InlineCreateRow } from '../common/InlineNameInput';
@@ -1021,6 +1022,36 @@ describe('global search', () => {
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
     expect(document.querySelector('[role="option"]')!.getAttribute('aria-selected')).toBe('true');
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+// UX-H3: the {{ suggestions are a list a screen reader can follow.
+describe('variable suggestions', () => {
+  it('are a listbox of options under the heading Variables', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    const Host = () => { const [v, setV] = useState(''); return <VariableInput value={v} onChange={setV} />; };
+    act(() => root.render(<Host />));
+    const input = box.querySelector('input')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '{{');
+      input.selectionStart = input.selectionEnd = 2;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const list = box.querySelector('[role="listbox"]')!;
+    expect(list.getAttribute('aria-label')).toBe('Variable suggestions');
+    expect(list.textContent).toContain('Variables');
+    expect(list.textContent).not.toContain('Environment Variables');
+    const options = list.querySelectorAll('[role="option"]');
+    expect(options.length).toBeGreaterThan(0);
+    expect(input.getAttribute('aria-controls')).toBe(list.id);
+    expect(input.getAttribute('aria-expanded')).toBe('true');
+    expect(input.getAttribute('aria-activedescendant')).toBe(options[0].id);
+    expect(options[0].getAttribute('aria-selected')).toBe('true');
     act(() => root.unmount());
     box.remove();
   });
