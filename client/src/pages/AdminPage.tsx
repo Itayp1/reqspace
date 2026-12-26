@@ -300,21 +300,27 @@ export default function AdminPage() {
     if (hostError) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-testid="admin-${hostError}-redirect-host"]`)?.focus());
   }, [hostError]);
 
+  // Whether the extra history entry below is the current one.
+  const onHistoryCopy = useRef(false);
+  const pushHistoryCopy = () => { window.history.pushState(window.history.state, ''); onHistoryCopy.current = true; };
+  /** Stay after all: a Back that asked has used up the copy, so the next one needs a new one. */
+  const stay = () => { setLeaving(null); if (dirty && !onHistoryCopy.current) pushHistoryCopy(); };
+
   // Reload and tab close use the browser's own question. Back stays in the page, so a copy of this history entry is
   // pushed while there are changes: the first Back lands on the original (same page) and asks.
   useEffect(() => {
     if (!dirty) return;
     const unload = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
-    let onCopy = true;
-    window.history.pushState(window.history.state, '');
-    const back = () => { onCopy = false; setLeaving(() => () => window.history.back()); };
+    pushHistoryCopy();
+    const back = () => { onHistoryCopy.current = false; setLeaving(() => () => window.history.back()); };
     window.addEventListener('beforeunload', unload);
     window.addEventListener('popstate', back);
     return () => {
       window.removeEventListener('beforeunload', unload);
       window.removeEventListener('popstate', back);
       // Saved or discarded here: drop the copy, so one Back still leaves.
-      if (onCopy && window.location.pathname === '/admin') window.history.back();
+      if (onHistoryCopy.current && window.location.pathname === '/admin') window.history.back();
+      onHistoryCopy.current = false;
     };
   }, [dirty]);
 
@@ -1182,9 +1188,9 @@ export default function AdminPage() {
           cancelTestId="leave-stay"
           confirmLabel="Discard changes"
           confirmTestId="leave-discard"
-          saveAction={{ label: 'Save settings', onClick: async () => { const go = leaving; setLeaving(null); if (await saveConfig()) go(); } }}
+          saveAction={{ label: 'Save settings', onClick: async () => { const go = leaving; setLeaving(null); if (await saveConfig()) go(); else stay(); } }}
           onConfirm={() => { const go = leaving; setLeaving(null); discardConfig(); go(); }}
-          onCancel={() => setLeaving(null)}
+          onCancel={stay}
         />
       )}
       

@@ -1004,9 +1004,12 @@ test.describe('[UX-O4] unsaved settings', () => {
     await expect(page.getByTestId('admin-leave-dialog')).toContainText('Save your changes?');
     await page.getByTestId('leave-stay').click();
     await expect(box).toBeChecked({ checked: !before });
-    await page.goBack();
-    await expect(page.getByTestId('admin-leave-dialog')).toBeVisible();
-    await page.getByTestId('leave-stay').click();
+    // Back asks every time, not only the first.
+    for (let i = 0; i < 2; i++) {
+      await page.goBack();
+      await expect(page.getByTestId('admin-leave-dialog')).toBeVisible();
+      await page.getByTestId('leave-stay').click();
+    }
     await page.getByTestId('admin-discard').click();
     await expect(box).toBeChecked({ checked: before });
     await expect(page.getByTestId('admin-save-bar')).toHaveCount(0);
