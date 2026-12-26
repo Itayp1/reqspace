@@ -1,4 +1,4 @@
-const DEFAULT_ALLOWLIST = ['http://localhost:5173', 'http://localhost:3005', 'http://127.0.0.1:5173', 'http://127.0.0.1:3005'];
+const DEFAULT_ALLOWLIST = [];
 // True only when both are plain x.y.z versions and `a` is higher (same rule as the app's update banner).
 function isNewerVersion(a, b) {
   const parse = (v) => (/^\d+(\.\d+)*$/.test(v) ? v.split('.').map(Number) : null);

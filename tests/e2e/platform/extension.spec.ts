@@ -145,6 +145,15 @@ test('the popup loads without errors, lists the allowed origins and adds one', a
   expect(errors).toEqual([]);
 });
 
+test('[SEC-L9] a new install allows no site', async ({ context, extensionId }) => {
+  const popup = await context.newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  // The fixture allowed the app's own origin; without any stored list the list is empty.
+  await popup.evaluate(() => (globalThis as any).chrome.storage.local.remove('originAllowlist'));
+  await popup.reload();
+  await expect(popup.locator('#allowedOrigins')).toHaveText('No sites allowed yet.');
+});
+
 test('the popup status says whether the current tab is a connected reqSpace page', async ({ context, extensionId, page, baseURL }) => {
   const popup = await context.newPage();
   await popup.goto(`chrome-extension://${extensionId}/popup.html`);

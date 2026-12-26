@@ -377,6 +377,14 @@ describe('extension: request settings (EXT-SETTINGS)', () => {
     return (payload: object) => handle({ method: 'GET', url: 'http://t/x', headers: {}, ...payload }, 'http://app');
   }
 
+  it('[SEC-L9] a new install trusts no site: the user adds each one', async () => {
+    const { readFileSync } = await import('node:fs');
+    for (const f of ['background.js', 'content.js', 'popup.js', 'options.js']) {
+      const src = readFileSync(new URL(`../../../extension/${f}`, import.meta.url), 'utf-8');
+      expect(src, f).toContain('const DEFAULT_ALLOWLIST = [];');
+    }
+  });
+
   it('gives up after the timeout, and says so', async () => {
     const send = await worker((_u, init) => new Promise((_r, reject) => init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))));
     expect(await send({ timeout: 20 })).toEqual({ error: 'Request timed out after 20 ms', canceled: false });
