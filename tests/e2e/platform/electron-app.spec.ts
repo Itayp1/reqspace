@@ -498,6 +498,22 @@ test.describe('Electron desktop app', () => {
     } finally { await app.close(); }
   });
 
+  test('[UX-C5] the could-not-start screen gives the cause, the raw text under Details and the ways out', async () => {
+    const app = await launchDesktopApp(userData);
+    try {
+      const page = await app.firstWindow();
+      await page.waitForLoadState('domcontentloaded');
+      // An unpackaged app has no local server of its own to fail, so the page is opened the way main.js opens it.
+      await app.evaluate(({ BrowserWindow }, file) => BrowserWindow.getAllWindows()[0].loadFile(file, { query: { fail: 'stopped', raw: 'The server stopped with code 1. <img src=x>' } }),
+        MAIN_JS.replace(/main\.js$/, 'setup.html'));
+      await expect(page.getByTestId('start-error')).toContainText('stopped before it was ready. Your saved work is not affected.');
+      await expect(page.getByTestId('block-offline')).toBeHidden();
+      await page.getByTestId('start-details-toggle').click();
+      await expect(page.getByTestId('start-details')).toHaveText('The server stopped with code 1. <img src=x>');
+      for (const id of ['start-retry', 'start-online', 'start-copy', 'start-report']) await expect(page.getByTestId(id)).toBeVisible();
+    } finally { await app.close(); }
+  });
+
   test('[GUEST-4] Continue offline (on the hosted login page) saves the local, offline config', async () => {
     fs.rmSync(configFile());
     const app = await launchWithHosted(CLIENT_ORIGIN);

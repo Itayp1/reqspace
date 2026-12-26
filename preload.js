@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('reqspaceSetup', {
   hostedUrl: () => ipcRenderer.invoke('reqspace:hosted-url'),
   pickDbFolder: () => ipcRenderer.invoke('reqspace:pick-db-folder'),
   defaultDbDir: () => ipcRenderer.invoke('reqspace:default-db-dir'),
+  retryStart: () => ipcRenderer.send('reqspace:retry-start'),
 });
 
 // Desktop HTTP transport (see electron/httpRequest.js). The renderer only gets

@@ -568,6 +568,10 @@ describe('desktop start screen', () => {
     expect(html).toContain('Starting reqSpace…');
     expect(html).not.toMatch(/(src|href)=["']https?:/);
   });
+  it('gives the plain cause of a failed start and keeps the raw text', () => {
+    expect(startScreen.startFailedQuery('No free port was found for the local server (tried 3005).').fail).toBe('port');
+    expect(startScreen.startFailedQuery('The server stopped with code 1.')).toEqual({ fail: 'stopped', raw: 'The server stopped with code 1.' });
+  });
   it('names the unreachable server', () => {
     expect(startScreen.unreachableQuery(online, online + '/', '/db')).toEqual({ dir: '/db', down: '1', url: online, host: 'online.example.test' });
     expect(startScreen.unreachableQuery('http://reqspace:3005', online, '/db')).toMatchObject({ host: 'reqspace:3005', other: '1' });

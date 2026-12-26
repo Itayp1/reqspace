@@ -22,4 +22,7 @@ function connectionInfo(cfg, hostedUrl, dbDir) {
   return { connection, where: connection === 'offline' ? dbDir : host((cfg && cfg.url) || hostedUrl) };
 }
 
-module.exports = { unreachableQuery, connectionOf, connectionInfo };
+/** The local server did not start: the plain cause the page shows first, and the raw text for Details and Copy. */
+const startFailedQuery = (detail) => ({ fail: /^No free port/.test(detail) ? 'port' : 'stopped', raw: String(detail) });
+
+module.exports = { unreachableQuery, connectionOf, connectionInfo, startFailedQuery };

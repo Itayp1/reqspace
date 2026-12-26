@@ -4,7 +4,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const { fileURLToPath } = require('url');
-const { unreachableQuery, connectionOf, connectionInfo } = require('./electron/startScreen');
+const { unreachableQuery, connectionOf, connectionInfo, startFailedQuery } = require('./electron/startScreen');
 
 let mainWindow;
 // Port of the embedded server: the one it used last time when free, else 3005, 3006, ... (see freePort).
@@ -241,13 +241,10 @@ async function freePort(candidates) {
   return 0;
 }
 
+// The start screen says it (setup.html is the one local page that may talk to this process).
 function showStartupError(detail) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-  const html = '<body style="font-family:Segoe UI,sans-serif;background:#0f172a;color:#e2e8f0;padding:2rem">' +
-    '<h2>reqSpace could not start its local server</h2><pre style="white-space:pre-wrap;color:#fca5a5">' + esc(detail) + '</pre>' +
-    '<p>Close the app and open it again. If it keeps failing, send this text to support.</p></body>';
-  mainWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
+  mainWindow.loadFile(path.join(__dirname, 'setup.html'), { query: startFailedQuery(detail) }).catch(() => {});
 }
 
 async function startLocalServer(onReady) {
@@ -280,7 +277,7 @@ async function startLocalServer(onReady) {
   // so no .env on a normal server can ever switch sign-in off.
   const offlineArgs = (readConfig() || {}).offline ? ['--offline'] : [];
   let errTail = '';
-  serverProcess = spawn(process.execPath, [serverEntry, ...offlineArgs], {
+  const child = serverProcess = spawn(process.execPath, [serverEntry, ...offlineArgs], {
     windowsHide: true,
     env: {
       ...process.env,
@@ -327,7 +324,8 @@ async function startLocalServer(onReady) {
     errTail = (errTail + d.toString()).slice(-2000);
   });
   serverProcess.on('error', (e) => fail('Could not launch the server: ' + e.message));
-  serverProcess.on('exit', (code) => { serverProcess = null; fail('The server stopped with code ' + code + '.'); });
+  // A retry may already have started the next one by the time this one's exit arrives.
+  serverProcess.on('exit', (code) => { if (serverProcess === child) serverProcess = null; fail('The server stopped with code ' + code + '.'); });
 
   // The message can be missed (buffering); the health endpoint cannot.
   const poll = setInterval(() => {
@@ -556,6 +554,12 @@ function switchConnection(to) {
   if (cfg.mode && !confirmSwitch(to, cfg)) return;
   restartAtStartScreen(to);
 }
+// "Try again" on the could-not-start screen.
+ipcMain.on('reqspace:retry-start', () => {
+  if (serverProcess) { serverProcess.kill(); serverProcess = null; }
+  const cfg = readConfig();
+  if (cfg && cfg.mode) launchApp(cfg);
+});
 ipcMain.on('reqspace:change-connection', () => restartAtStartScreen(currentConnection(readConfig()) || 'hosted'));
 
 // Straight to offline (no setup question); the database folder choice is kept.
