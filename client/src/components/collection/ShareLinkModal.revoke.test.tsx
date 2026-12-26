@@ -53,7 +53,14 @@ import { Listbox } from '../ui/Listbox';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useCollectionStore } from '../../store/collectionStore';
+import { forRole } from './CollectionExplorer';
 import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
+
+it('[F-v] a viewer keeps the collection and folder settings in the menu, as View settings', () => {
+  const items = [{ label: 'New request' }, { label: 'Settings…', menuTestId: 'action-menu-edit-settings' }, { label: 'Export…' }];
+  expect(forRole(false, items).map((o) => o.label)).toEqual(['View settings…', 'Export…']);
+  expect(forRole(true, items).map((o) => o.label)).toEqual(['New request', 'Settings…', 'Export…']);
+});
 
 describe('[UX-M2] [UX-M5] [UX-M6] Workspace settings', () => {
   let root: Root;
