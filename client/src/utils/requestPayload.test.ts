@@ -452,6 +452,13 @@ describe('WSDL validate: pure helpers', () => {
     expect(xmlWellFormedProblem('{{body}}')).toBeNull(); // not XML at all: nothing to say
   });
 
+  it('[UX-J10] "Not checked" says why', () => {
+    const t = (patch: any) => ({ bodyAtRun: good, open: false, running: false, status: 'ready' as const, ...patch });
+    expect(chipOf(t({ status: 'loadfail' }))?.text).toBe('Not checked · could not load');
+    expect(chipOf(t({ status: 'encoded' }))?.text).toBe('Not checked · SOAP encoding');
+    expect(chipOf(t({ result: { notChecked: true, issues: [{ code: 'not-in-wsdl' }] } }), good)?.text).toBe('Not checked · not in WSDL');
+  });
+
   it('scans elements with line, column, resolved namespace and nesting', () => {
     const els = scanElements('<a xmlns="urn:d" xmlns:p="urn:p">\n  <p:b x="1"/><!-- <c> -->\n  <![CDATA[<z>]]><d>t</d></a>');
     expect(els.map((e) => [e.local, e.ns, e.line, e.depth])).toEqual([['a', 'urn:d', 1, 0], ['b', 'urn:p', 2, 1], ['d', 'urn:d', 3, 1]]);

@@ -1316,6 +1316,31 @@ describe('Import', () => {
     expect(mocks.addToast).toHaveBeenCalledWith('success', 'Imported 2 request(s)');
   });
 
+  it('[UX-J10] a queued file can be removed, a Postman environment is named so, and cURL and Raw HTTP keep their own text', async () => {
+    await open({ initialFiles: [file('e.json', { _postman_variable_scope: 'environment', name: 'E', values: [] }), file('c.json', { name: 'C', requests: [] })] });
+    expect(q('import-detected-format')?.textContent).toBe('Postman environment');
+    await act(async () => { (document.querySelector('[aria-label="Remove e.json"]') as HTMLButtonElement).click(); });
+    expect(document.querySelectorAll('[data-testid^="import-name-"]')).toHaveLength(1);
+    expect(q('import-detected-format')?.textContent).toBe('Postman / reqSpace collection');
+    await click('import-tab-curl');
+    const box = q('import-curl-input') as HTMLTextAreaElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'curl https://a.test');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('import-tab-raw');
+    expect((q('import-raw-input') as HTMLTextAreaElement).value).toBe('');
+  });
+
+  it('[UX-J10] a failed import is said once, in the dialog', async () => {
+    mocks.post.mockRejectedValue({ response: { data: { message: 'Not a collection.' } } });
+    mocks.addToast.mockClear();
+    await open({ initialFiles: [file('c.json', { name: 'C', requests: [] })] });
+    await click('import-submit');
+    expect(q('import-error')?.textContent).toBe('Not a collection.');
+    expect(mocks.addToast).not.toHaveBeenCalled();
+  });
+
   it('[UX-J6] a WSDL import has a name field, and a blocked URL names the extension and the desktop app', async () => {
     const spy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
     await open({ initialTab: 'wsdl' });

@@ -194,7 +194,7 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
           <button type="button" data-testid="soap-op-close" aria-label="Close" onClick={close} className="p-1 rounded hover:bg-hover"><X size={16} aria-hidden="true" /></button>
         </div>
         <div className="flex gap-2 px-4 py-2 border-b border-border">
-          <div className="flex-1 flex items-center gap-1.5 border border-border rounded px-2 focus-within:border-focus bg-background">
+          <div className="flex-1 flex items-center gap-1.5 border border-border rounded px-2 focus-within:border-focus focus-within:ring-2 focus-within:ring-focus bg-background">
             <Search size={14} className="text-text-muted" aria-hidden="true" />
             <input ref={searchRef} type="search" data-testid="soap-op-search" aria-label="Search operations" placeholder="Search operations, elements, SOAPAction…"
               value={q} disabled={missing || !!loadError} onChange={(e) => setQ(e.target.value)}
@@ -298,8 +298,8 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
           )}
         </div>
         <div className="flex items-center gap-2 px-4 py-3 border-t border-border">
-          <span data-testid="soap-op-selected" className="flex-1 text-xs text-text-muted" aria-live="polite">{sel.length ? `${sel.length} selected${hiddenSel ? ` (${hiddenSel} hidden by the search)` : ''}` : 'Select one or more operations'}</span>
-          <button type="button" data-testid="soap-op-cancel" onClick={close} className="px-3 py-1.5 rounded border border-border hover:bg-hover text-sm">Cancel</button>
+          <span data-testid="soap-op-selected" className="flex-1 text-xs text-text-muted" aria-live="polite">{sel.length ? `${sel.length} selected${hiddenSel ? ` (${hiddenSel} hidden by the search)` : ''}` : 'Select one or more operations, or double-click one to create it'}</span>
+          <button type="button" data-testid="soap-op-cancel" onClick={close} disabled={busy} className="disabled:opacity-50 px-3 py-1.5 rounded border border-border hover:bg-hover text-sm">Cancel</button>
           <button type="button" data-testid="soap-op-create" disabled={!sel.length || busy} onClick={() => void createRequests()}
             className="px-3 py-1.5 rounded bg-primary-strong text-white text-sm font-medium disabled:opacity-50">
             {busy ? 'Creating…' : sel.length > 1 ? `Create ${sel.length} requests` : 'Create request'}

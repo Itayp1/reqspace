@@ -35,16 +35,18 @@ export const useValidationStore = create<State>((set) => ({
   drop: (tabId) => set((s) => { const { [tabId]: _gone, ...rest } = s.byTab; return { byTab: rest }; }),
 }));
 
+const notCheckedText = (r: { issues: { code?: string }[] }) => (r.issues[0]?.code === 'not-in-wsdl' ? 'Not checked · not in WSDL' : 'Not checked');
+
 /** `currentBody`: the body as it is now; a result for other text no longer says anything about it (R4-SOAP-SEND-XML). */
 export const chipOf = (t: TabValidation | undefined, currentBody?: string): { tone: 'success' | 'danger' | 'warning' | 'info' | 'neutral'; text: string } | null => {
   if (!t || t.running && t.status === 'loading') return null;
   if (t.result && !t.running && currentBody !== undefined && currentBody !== t.bodyAtRun) return { tone: 'neutral', text: 'Not checked · edited' };
-  if (t.status === 'loadfail') return { tone: 'danger', text: 'Not checked' };
+  if (t.status === 'loadfail') return { tone: 'danger', text: 'Not checked · could not load' };
   if (t.status === 'nolink') return { tone: 'neutral', text: 'No schema' };
-  if (t.status === 'encoded') return { tone: 'info', text: 'Not checked' };
+  if (t.status === 'encoded') return { tone: 'info', text: 'Not checked · SOAP encoding' };
   const r = t.result;
   if (!r) return null;
-  if (r.notChecked) return { tone: 'neutral', text: 'Not checked' };
+  if (r.notChecked) return { tone: 'neutral', text: notCheckedText(r) };
   const e = r.issues.filter((i) => i.severity === 'error').length;
   const w = r.issues.filter((i) => i.severity === 'warning').length;
   if (e) return { tone: 'danger', text: `${e} error${e === 1 ? '' : 's'}` };
@@ -56,15 +58,15 @@ export const chipOf = (t: TabValidation | undefined, currentBody?: string): { to
 export const responseChipOf = (t: TabValidation | undefined): { tone: 'success' | 'danger' | 'warning' | 'info' | 'neutral'; text: string } | null => {
   if (!t) return null;
   if (t.running) return { tone: 'neutral', text: 'Validating…' };
-  if (t.status === 'loadfail') return { tone: 'danger', text: 'Not checked' };
+  if (t.status === 'loadfail') return { tone: 'danger', text: 'Not checked · could not load' };
   if (t.status === 'nolink') return { tone: 'neutral', text: 'No schema' };
   const r = t.result;
   if (!r) return null;
-  if (r.notChecked) return { tone: 'neutral', text: 'Not checked' };
+  if (r.notChecked) return { tone: 'neutral', text: notCheckedText(r) };
   const e = r.issues.filter((i) => i.severity === 'error').length;
   const w = r.issues.filter((i) => i.severity === 'warning').length;
   if (e) return { tone: 'danger', text: `${e} error${e === 1 ? '' : 's'}` };
-  if (t.status === 'encoded') return { tone: 'info', text: 'Not checked' };
+  if (t.status === 'encoded') return { tone: 'info', text: 'Not checked · SOAP encoding' };
   if (w) return { tone: 'warning', text: `${r.fault ? 'Fault' : 'Valid'} · ${w} warning${w === 1 ? '' : 's'}` };
   // A declared fault matched: success; a generic fault (no detail / none declared) is valid, but not good news.
   if (r.fault) return { tone: r.fault.name ? 'success' : 'info', text: 'Valid fault' };

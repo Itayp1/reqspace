@@ -174,7 +174,8 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
   const { activeWorkspace } = useAuthStore();
   const isGuest = useIsGuest();
   const [activeTab, setActiveTab] = useState<'file' | 'openapi' | 'curl' | 'raw' | 'wsdl'>(initialTab ?? 'file');
-  const [rawData, setRawData] = useState(initialCurl ?? '');
+  const [curlText, setCurlText] = useState(initialCurl ?? '');
+  const [rawText, setRawText] = useState('');
   const [openApiRaw, setOpenApiRaw] = useState('');
   const [wsdlUrl, setWsdlUrl] = useState('');
   const [loading, setLoading] = useState(false);
@@ -488,7 +489,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
     useToastStore.getState().addToast('success', `Imported “${title}”: ${counts(total, foldersMap.size)}`);
   };
 
-  const curlError = activeTab === 'curl' ? curlProblem(rawData) : '';
+  const curlError = activeTab === 'curl' ? curlProblem(curlText) : '';
 
   const handleImport = async () => {
     if (!activeWorkspace) return;
@@ -541,18 +542,18 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
         await importOpenApiSpec(parsed);
       } else if (activeTab === 'curl') {
         // shortcut: only rejects clearly invalid input (no leading "curl" or no URL-like token); the server parser stays lenient.
-        if (!/^curl\s/i.test(rawData.trim()) || !/https?:\/\/|localhost|\w\.\w/i.test(rawData)) {
+        if (!/^curl\s/i.test(curlText.trim()) || !/https?:\/\/|localhost|\w\.\w/i.test(curlText)) {
           setError('Not a valid cURL command. It must start with "curl" and include a URL.');
           setLoading(false);
           return;
         }
-        const res = await api.post(`/requests/import/curl`, { workspaceId: activeWorkspace._id, curl: rawData });
+        const res = await api.post(`/requests/import/curl`, { workspaceId: activeWorkspace._id, curl: curlText });
         useRequestStore.getState().setActiveRequest({
           ...res.data,
           _id: res.data._id || Date.now().toString(),
         }, { createdNote: 'Imported cURL - not opened (tab limit). Close a tab and import it again.' });
       } else if (activeTab === 'raw') {
-        const res = await api.post(`/requests/import/raw-http`, { workspaceId: activeWorkspace._id, raw: rawData });
+        const res = await api.post(`/requests/import/raw-http`, { workspaceId: activeWorkspace._id, raw: rawText });
         useRequestStore.getState().setActiveRequest({
           ...res.data,
           _id: res.data._id || Date.now().toString(),
@@ -619,7 +620,6 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
       }
       if (err instanceof PartialImport && activeTab === 'openapi') setOpenApiStopped(true);
       setError(message);
-      if (activeTab !== 'wsdl') useToastStore.getState().addToast('error', message); // the WSDL tab shows it in the box above the form
     } finally {
       lockedRef.current = false;
       setLoading(false);
@@ -678,7 +678,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                   <>
                     <div className="font-medium text-success text-sm mb-1 break-all">✓ {fileName}</div>
                     <div className="text-xs text-text-muted">
-                      Format: <span data-testid="import-detected-format" className="text-primary-strong dark:text-primary font-semibold">{importFormat === 'openapi' ? 'OpenAPI / Swagger' : fileParsed?._postman_variable_scope === 'globals' ? 'Postman globals' : importFormat === 'environment' ? 'reqSpace environment' : 'Postman / reqSpace collection'}</span>
+                      Format: <span data-testid="import-detected-format" className="text-primary-strong dark:text-primary font-semibold">{importFormat === 'openapi' ? 'OpenAPI / Swagger' : fileParsed?._postman_variable_scope === 'globals' ? 'Postman globals' : importFormat === 'environment' ? (fileParsed?._postman_variable_scope === 'environment' ? 'Postman environment' : 'reqSpace environment') : 'Postman / reqSpace collection'}</span>
                       {fileQueue.length > 1 ? ` (+${fileQueue.length - 1} more)` : ''}
                     </div>
                     <div className="text-xs text-text-muted mt-1">Click to choose different files</div>
@@ -706,6 +706,12 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                         disabled={f.status === 'done' || f.status === 'part' || locked}
                         className={`flex-1 min-w-0 ${inputClass} p-2 disabled:opacity-60`}
                       />
+                      {fileQueue.length > 1 && !f.status && (
+                        <button type="button" aria-label={`Remove ${f.name}`} title="Remove" onClick={() => setFileQueue((q) => q.filter((_, j) => j !== i))}
+                          className="shrink-0 p-1 pointer-coarse:p-2 rounded text-text-muted hover:text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">
+                          <X size={14} aria-hidden="true" />
+                        </button>
+                      )}
                       {f.status && <span role="status" data-testid={`import-status-${i}`} className={`shrink-0 ${f.status === 'done' ? 'text-success' : f.status === 'error' || f.status === 'part' ? 'text-danger' : 'text-text-muted'}`}>{FILE_STATUS[f.status]}</span>}
                       {f.message && (fileQueue.length > 1 || f.status === 'part') && <p role="alert" data-testid={`import-file-error-${i}`} className="basis-full text-danger break-words">{f.message}</p>}
                     </div>
@@ -746,8 +752,8 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                 data-testid="import-curl-input"
                 spellCheck={false}
                 className={`flex-1 resize-none ${inputClass}`}
-                value={rawData}
-                onChange={(e) => setRawData(e.target.value)}
+                value={curlText}
+                onChange={(e) => setCurlText(e.target.value)}
                 placeholder='curl -X GET "https://api.example.com/users" -H "Authorization: Bearer token"'
               />
               {curlError && <p data-testid="import-curl-error" className="text-xs text-danger mt-1.5">{curlError}</p>}
@@ -761,8 +767,8 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                 data-testid="import-raw-input"
                 spellCheck={false}
                 className={`flex-1 resize-none ${inputClass}`}
-                value={rawData}
-                onChange={(e) => setRawData(e.target.value)}
+                value={rawText}
+                onChange={(e) => setRawText(e.target.value)}
                 placeholder={`POST /api/users HTTP/1.1\nHost: example.com\nContent-Type: application/json\n\n{\n  "name": "Test"\n}`}
               />
             </div>
@@ -966,7 +972,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                 title={wsdlBlocked || undefined}
                 disabled={
                   loading || !!wsdlBlocked || !!curlError || (activeTab === 'wsdl' && isGuest) || (activeTab === 'file' && fileQueue.some(f => !f.title.trim())) ||
-                  (activeTab === 'file' ? fileQueue.length === 0 : activeTab === 'openapi' ? !openApiRaw.trim() : (activeTab === 'curl' || activeTab === 'raw') ? !rawData.trim() : !wsdlUrl.trim() && !wsdlText.trim())
+                  (activeTab === 'file' ? fileQueue.length === 0 : activeTab === 'openapi' ? !openApiRaw.trim() : activeTab === 'curl' ? !curlText.trim() : activeTab === 'raw' ? !rawText.trim() : !wsdlUrl.trim() && !wsdlText.trim())
                 }
                 size="sm"
               >

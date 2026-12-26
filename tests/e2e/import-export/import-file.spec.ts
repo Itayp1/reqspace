@@ -2487,7 +2487,7 @@ ${body}
       await page.getByTestId('req-tab-body').click();
       await expect(page.getByTestId('body-schema-not-in-wsdl')).toBeVisible();
       await page.getByTestId('body-validate-btn').click();
-      await expect(page.getByTestId('body-validation-chip')).toHaveText('Not checked');
+      await expect(page.getByTestId('body-validation-chip')).toHaveText('Not checked · not in WSDL');
       await expect(page.getByText('Not checked · operation not in WSDL')).toBeVisible();
     });
   });
