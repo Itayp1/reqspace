@@ -55,6 +55,30 @@ test.describe('Electron desktop app', () => {
     await app.close();
   });
 
+  test('[UX-F-a] a page that guards against leaving gets a native Stay / Leave question', async () => {
+    const app = await launchDesktopApp(userData);
+    const page = await app.firstWindow();
+    await page.waitForLoadState('domcontentloaded');
+    await app.evaluate(({ dialog }) => {
+      const g = global as unknown as { __asked: string[]; __answer: number };
+      g.__asked = [];
+      g.__answer = 0;
+      dialog.showMessageBoxSync = ((...args: any[]) => { g.__asked.push(args[args.length - 1].message); return g.__answer; }) as any;
+    });
+    const asked = () => app.evaluate(() => (global as unknown as { __asked: string[] }).__asked);
+    await page.mouse.click(5, 5); // a beforeunload guard counts only after the user touched the page
+    await page.evaluate(() => { (window as any).__mark = 1; window.addEventListener('beforeunload', (e) => e.preventDefault()); });
+
+    await page.evaluate(() => { setTimeout(() => location.reload(), 0); });
+    await expect.poll(asked).toEqual(['Leave reqSpace?']);
+    expect(await page.evaluate(() => (window as any).__mark), 'Stay keeps the page').toBe(1);
+
+    await app.evaluate(() => { (global as unknown as { __answer: number }).__answer = 1; });
+    await page.evaluate(() => { setTimeout(() => location.reload(), 0); });
+    await expect.poll(() => page.evaluate(() => (window as any).__mark).catch(() => 1), { message: 'Leave reloads' }).toBeUndefined();
+    await app.close();
+  });
+
   test('[T5.4] the window cannot be navigated to a foreign site', async () => {
     const app = await launchDesktopApp(userData);
     const page = await app.firstWindow();
