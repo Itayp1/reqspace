@@ -415,6 +415,24 @@ test.describe('signed-out forms', () => {
     }
   });
 
+  // UX-B9: in the desktop app's blocks, focus follows the next step and comes back.
+  test('the offline confirm and Change on the desktop sign-in page move focus and can be cancelled', async ({ page }) => {
+    await page.addInitScript(() => {
+      (window as any).electron = { workOffline: () => {} };
+      (window as any).reqspaceSetup = { hostedUrl: async () => 'https://online.example.test', defaultDbDir: async () => '/home/dana/reqspace', pickDbFolder: async () => null, checkServer: async () => ({ error: 'no' }), choose: () => {} };
+    });
+    await page.goto('/login');
+    await page.getByTestId('login-work-offline').click();
+    await expect(page.getByTestId('offline-start')).toBeFocused();
+    await page.getByTestId('offline-cancel').click();
+    await expect(page.getByTestId('login-work-offline')).toBeFocused();
+    await page.getByTestId('self-change').click();
+    await expect(page.getByTestId('self-url')).toBeFocused();
+    await page.getByTestId('self-cancel').click();
+    await expect(page.getByTestId('self-connected')).toBeVisible();
+    await expect(page.getByTestId('self-change')).toBeFocused();
+  });
+
   test('login error banner has a dark variant', async ({ page }) => {
     await page.goto('/login');
     await page.getByTestId('login-submit').click();

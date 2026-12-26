@@ -27,6 +27,9 @@ export default function LoginPage() {
   const nameRef = useRef<HTMLInputElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
+  // Desktop: focus goes where the next step is, and back to where it came from (UX-B9).
+  const offlineBtnRef = useRef<HTMLButtonElement>(null);
+  const changeBtnRef = useRef<HTMLButtonElement>(null);
   const flagInvalid = (fields: Array<'name' | 'email' | 'password'>) => {
     setInvalid(fields);
     const first = { name: nameRef, email: emailRef, password: passwordRef }[fields[0]]?.current;
@@ -273,12 +276,12 @@ export default function LoginPage() {
                 </div>
                 <span className="text-text-muted">You can switch to an account later from the File menu.</span>
                 <div className="flex justify-end gap-2 mt-3">
-                  <button type="button" data-testid="offline-cancel" onClick={() => setOfflineOpen(false)} className="px-3 py-1.5 rounded border border-border hover:bg-hover">Cancel</button>
-                  <button type="button" data-testid="offline-start" onClick={() => setup.choose({ mode: 'local', dbDir: folder || undefined, offline: true })} className="px-3 py-1.5 rounded bg-primary-strong text-white hover:bg-primary-strong-hover">Start offline</button>
+                  <button type="button" data-testid="offline-cancel" onClick={() => { setOfflineOpen(false); setTimeout(() => offlineBtnRef.current?.focus()); }} className="px-3 py-1.5 rounded border border-border hover:bg-hover">Cancel</button>
+                  <button type="button" data-testid="offline-start" autoFocus onClick={() => setup.choose({ mode: 'local', dbDir: folder || undefined, offline: true })} className="px-3 py-1.5 rounded bg-primary-strong text-white hover:bg-primary-strong-hover">Start offline</button>
                 </div>
               </div>
             ) : (
-              <button type="button" data-testid="login-work-offline" onClick={desktop ? () => setOfflineOpen(true) : startGuest} className={outlineBtn}>Continue offline</button>
+              <button type="button" data-testid="login-work-offline" ref={offlineBtnRef} onClick={desktop ? () => setOfflineOpen(true) : startGuest} className={outlineBtn}>Continue offline</button>
             )}
           </section>
         )}
@@ -291,7 +294,7 @@ export default function LoginPage() {
               <>
                 <p data-testid="self-connected" className="text-sm text-success mb-2">Connected to <span className="font-mono">{selfHost}</span></p>
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" data-testid="self-change" onClick={() => setSelfEditing(true)} className="px-3 py-1.5 text-sm rounded border border-border hover:bg-hover">Change</button>
+                  <button type="button" data-testid="self-change" ref={changeBtnRef} onClick={() => setSelfEditing(true)} className="px-3 py-1.5 text-sm rounded border border-border hover:bg-hover">Change</button>
                   <button type="button" data-testid="self-online" onClick={useOnline} className="px-3 py-1.5 text-sm rounded hover:bg-hover">Disconnect, use reqSpace online</button>
                 </div>
               </>
@@ -300,13 +303,14 @@ export default function LoginPage() {
                 {selfError && <div id="self-error" data-testid="self-error" role="alert" className="bg-danger-subtle text-danger border border-danger p-2 rounded mb-3 text-sm">{selfError}</div>}
                 <label htmlFor="self-url" className="block text-sm font-medium mb-1">Server address</label>
                 <div className="flex gap-2">
-                  <input id="self-url" data-testid="self-url" type="url" spellCheck={false} autoComplete="url" placeholder="https://reqspace.example.com" value={selfUrl} disabled={selfBusy}
+                  <input id="self-url" data-testid="self-url" autoFocus={selfEditing} type="url" spellCheck={false} autoComplete="url" placeholder="https://reqspace.example.com" value={selfUrl} disabled={selfBusy}
                     aria-invalid={selfError ? true : undefined} aria-describedby={selfError ? 'self-error' : undefined}
                     onChange={(e) => setSelfUrl(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void connectSelf(); } }}
                     className={`${input} flex-1 min-w-0`} />
                   <button type="button" data-testid="self-connect" onClick={connectSelf} disabled={selfBusy} className="px-3 rounded border border-border hover:bg-hover disabled:opacity-60">{selfBusy ? 'Connecting…' : 'Connect'}</button>
                 </div>
                 <p className="text-xs text-text-muted mt-1.5">You can leave out https://. You sign in on the next step.</p>
+                {selfHost && <button type="button" data-testid="self-cancel" onClick={() => { setSelfEditing(false); setSelfError(''); setTimeout(() => changeBtnRef.current?.focus()); }} className="mt-2 px-3 py-1.5 text-sm rounded border border-border hover:bg-hover">Cancel</button>}
               </>
             )}
           </section>

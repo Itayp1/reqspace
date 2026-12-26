@@ -116,6 +116,7 @@ input[aria-invalid=true]{border-color:var(--err-text)}
         <button type="button" class="btn" id="connect-btn" data-testid="self-connect">Connect</button>
       </div>
       <p class="help" id="url-help">You can leave out https://. You sign in on the next step.</p>
+      <button type="button" class="btn sm" id="self-cancel" data-testid="self-cancel" style="margin-top:8px" hidden>Cancel</button>
     </div>
   </section>
 </main>
@@ -140,7 +141,7 @@ $('retry-btn').addEventListener('click',async()=>{
 });
 
 // Offline: a short confirm with the database folder, then start. A switch to offline opens it at once.
-const openOffline=on=>{$('offline-confirm').hidden=!on;$('offline-open').hidden=on};
+const openOffline=on=>{$('offline-confirm').hidden=!on;$('offline-open').hidden=on;$(on?'offline-start':'offline-open').focus()};
 $('offline-open').addEventListener('click',()=>openOffline(true));
 $('offline-cancel').addEventListener('click',()=>openOffline(false));
 $('browse-btn').addEventListener('click',async()=>{const d=await api.pickDbFolder();if(d){$('db-dir').textContent=d;$('db-dir').title=d}});
@@ -168,7 +169,9 @@ if(pick==='self'&&selfUrl){
   let host=selfUrl;try{host=new URL(selfUrl).host}catch{}
   $('self-host').textContent=host;$('server-url').value=selfUrl;
   $('self-connected-box').hidden=false;$('self-form').hidden=true;
-  $('self-change').addEventListener('click',()=>{$('self-connected-box').hidden=true;$('self-form').hidden=false;$('server-url').focus()});
+  const change=on=>{$('self-connected-box').hidden=on;$('self-form').hidden=!on;$('self-cancel').hidden=!on;hideError();$(on?'server-url':'self-change').focus()};
+  $('self-change').addEventListener('click',()=>change(true));
+  $('self-cancel').addEventListener('click',()=>change(false));
   $('self-online').addEventListener('click',async()=>api.choose({mode:'remote',url:await api.hostedUrl()}));
 }
 </script>
