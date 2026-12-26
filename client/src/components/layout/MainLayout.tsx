@@ -13,6 +13,18 @@ import { useConsoleStore } from '../../store/consoleStore';
 import { useRequestStore } from '../../store/requestStore';
 import { Terminal, ChevronsRight } from 'lucide-react';
 import { isTopLayerOpen } from '../../utils/escapeLayer';
+import { connectionLabel, useConnectionStore } from '../../store/connectionStore';
+import { useIsGuest } from '../../utils/guestMode';
+
+function ConnectionStatus() {
+  const guest = useIsGuest();
+  const { offline, socketDown } = useConnectionStore();
+  return (
+    <span data-testid="connection-status" className={!guest && (offline || socketDown) ? 'text-warning font-semibold' : 'text-text-muted'}>
+      {connectionLabel({ guest, offline, socketDown })}
+    </span>
+  );
+}
 
 export default function MainLayout() {
   const { isOpen, toggleIsOpen, logs } = useConsoleStore();
@@ -158,9 +170,7 @@ export default function MainLayout() {
               );
             })()}
           </button>
-          <div className="flex items-center gap-3 text-text-muted" aria-label="Connection status">
-            <span>Online</span>
-          </div>
+          <ConnectionStatus />
         </div>
       </main>
     </div>

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { connectionLabel } from '../../store/connectionStore';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
@@ -870,5 +871,15 @@ describe('[R6-SECRET-NAMES] SECRET_NAME_RE', () => {
     const { SECRET_NAME_RE } = await import('./ShareLinkModal');
     for (const k of ['dbPass', 'pwd', 'bearer', 'sessionCookie', 'clientCredentials', 'apiKey', 'password']) expect(SECRET_NAME_RE.test(k), k).toBe(true);
     for (const k of ['baseUrl', 'host', 'region']) expect(SECRET_NAME_RE.test(k), k).toBe(false);
+  });
+});
+
+// UX-D1: the status bar says what is true about saving.
+describe('connection status', () => {
+  it('names offline, reconnecting, guest and online', () => {
+    expect(connectionLabel({ guest: false, offline: false, socketDown: false })).toBe('Online');
+    expect(connectionLabel({ guest: false, offline: true, socketDown: true })).toBe('Offline: changes are not saved');
+    expect(connectionLabel({ guest: false, offline: false, socketDown: true })).toBe('Reconnecting…');
+    expect(connectionLabel({ guest: true, offline: true, socketDown: false })).toBe('Saved in this browser');
   });
 });

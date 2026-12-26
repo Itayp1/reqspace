@@ -1300,3 +1300,13 @@ test('[UX-D8] the sidebar is resized with the arrows, and a confirm dialog fits 
   expect(box.y).toBeGreaterThanOrEqual(0);
   expect(box.y + box.height).toBeLessThanOrEqual(260);
 });
+
+// UX-D1: the status bar follows the network.
+test('[UX-D1] the status bar says when the browser is offline', async ({ page, context }) => {
+  await registerUser(page, 'statusbar');
+  await expect(page.getByTestId('connection-status')).toHaveText('Online');
+  await context.setOffline(true);
+  await expect(page.getByTestId('connection-status')).toHaveText('Offline: changes are not saved');
+  await context.setOffline(false);
+  await expect(page.getByTestId('connection-status')).toHaveText('Online');
+});

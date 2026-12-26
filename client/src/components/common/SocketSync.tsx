@@ -2,6 +2,7 @@
 import { useEffect, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useAuthStore } from '../../store/authStore';
+import { useConnectionStore } from '../../store/connectionStore';
 import { useCollectionStore, isWorkspaceLoading, loseCollectionAccess } from '../../store/collectionStore';
 import { useRequestStore } from '../../store/requestStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
@@ -71,7 +72,11 @@ export function SocketSync() {
     });
 
     let connectedBefore = false;
+    const down = (socketDown: boolean) => useConnectionStore.setState({ socketDown });
+    socket.on('disconnect', () => down(true));
+    socket.on('connect_error', () => down(true));
     socket.on('connect', () => {
+      down(false);
       socket.emit('join:workspace', workspaceId);
       // On reconnect after sleep, fetch full tree to be safe. On the first connect the explorer's own load is
       // usually still on the wire; asking again would only download the same tree twice.
@@ -346,6 +351,7 @@ export function SocketSync() {
     return () => {
       clearTimeout(connectTimer);
       socket.disconnect();
+      useConnectionStore.setState({ socketDown: false }); // leaving a workspace is not a lost connection
     };
   }, [workspaceId, isAuthenticated]);
 
