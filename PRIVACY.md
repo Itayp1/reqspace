@@ -1,6 +1,6 @@
 # Reqspace Transport: Privacy Policy
 
-Effective date: 2026-12-06
+Effective date: 2026-12-26
 
 Reqspace Transport is a browser extension that sends HTTP requests on behalf of the Reqspace web app (https://github.com/Itayp1/reqspace). This policy explains what the extension handles.
 
@@ -14,7 +14,7 @@ When you press Send in an allowed Reqspace site, the extension receives the requ
 
 ## Data stored on your device
 Stored in the browser's extension storage on your device:
-- The list of Reqspace sites you allowed (`chrome.storage.local`). It starts with these local development addresses: http://localhost:5173, http://localhost:3005, http://127.0.0.1:5173 and http://127.0.0.1:3005.
+- The list of Reqspace sites you allowed (`chrome.storage.local`). It starts empty (since version 1.5.3; earlier versions started with four local development addresses).
 - A count of requests sent in the current browser session, shown in the popup (`chrome.storage.session`; cleared when the browser closes).
 
 You can remove sites in the extension popup or options page. Removing the extension deletes this data.

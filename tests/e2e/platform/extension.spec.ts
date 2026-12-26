@@ -152,6 +152,7 @@ test('[SEC-L9] a new install allows no site', async ({ context, extensionId }) =
   await popup.evaluate(() => (globalThis as any).chrome.storage.local.remove('originAllowlist'));
   await popup.reload();
   await expect(popup.locator('#allowedOrigins')).toHaveText('No sites allowed yet.');
+  await expect(popup.getByRole('link', { name: 'Documentation' })).toHaveAttribute('href', 'https://reqspace-docs.aidigitalservices.org/browser-extension');
 });
 
 test('the popup status says whether the current tab is a connected reqSpace page', async ({ context, extensionId, page, baseURL }) => {
