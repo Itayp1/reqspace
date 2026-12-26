@@ -1,6 +1,6 @@
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useEscape } from '../../hooks/useEscape';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useRef } from 'react';
 import { ModalOverlay } from './ModalOverlay';
 import { useCollectionStore, useLoadedTree } from '../../store/collectionStore';
 import { useRequestStore } from '../../store/requestStore';
@@ -107,11 +107,6 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
     } else handleReveal(item);
   };
 
-  useEffect(() => {
-    // The first result is ready for Enter.
-    setActiveIndex(0);
-  }, [query]);
-
   useEscape(onClose);
 
   // Keyboard navigation for result list
@@ -178,7 +173,7 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
             aria-autocomplete="list"
             aria-label="Search collections, folders, requests, or URLs"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => { setQuery(e.target.value); setActiveIndex(0); }}
             onKeyDown={handleKeyDown}
             placeholder="Search collections, folders, requests, or URLs…"
             className="w-full pl-10 pr-12 py-3 bg-surface text-text border-none rounded-md focus:ring-2 focus:ring-focus text-lg outline-none"
