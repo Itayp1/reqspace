@@ -360,7 +360,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
           )}
         </div>
 
-        {activeTab === 'wsdl' || activeTab === 'environments' ? (
+        {canEdit && (activeTab === 'wsdl' || activeTab === 'environments') ? (
           // UX P3: what this tab changes (URL, refresh) applies at once: nothing to save here.
           <div className="px-5 py-3 border-t border-border flex items-center justify-end gap-2 shrink-0">
             <span className="mr-auto text-xs text-text-muted">Changes on this tab apply at once.</span>
