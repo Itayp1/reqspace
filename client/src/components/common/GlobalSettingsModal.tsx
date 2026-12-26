@@ -17,8 +17,9 @@ import { useRequestStore } from '../../store/requestStore';
 import { isExtensionInstalled } from '../../transport';
 import { DEFAULT_SHORTCUTS, NOT_SET, SHORTCUT_LABELS, validateShortcut, shortcutFromEvent, setShortcutRecording, formatShortcut } from '../../utils/shortcuts';
 import type { ShortcutName } from '../../utils/shortcuts';
-import { useState, useEffect } from 'react';
-import { AccessTokensTab } from './AccessTokensTab';
+import { useState, useEffect, useRef } from 'react';
+import { ConfirmModal } from './ConfirmModal';
+import { SAVE_TOKEN_FIRST, AccessTokensTab } from './AccessTokensTab';
 import api from '../../api/axios';
 import { useAuthStore } from '../../store/authStore';
 import { useToastStore } from '../../store/toastStore';
@@ -151,10 +152,11 @@ function ClientCertificatesManager() {
   const [key, setKey] = useState('');
   const [passphrase, setPassphrase] = useState('');
   const [error, setError] = useState('');
+  const [toDelete, setToDelete] = useState<any>(null);
 
   const handleAdd = async () => {
     if (!hostname || !cert || !key) {
-      setError('Hostname, Cert, and Key are required');
+      setError('Host, certificate and key are required.');
       return;
     }
     setError('');
@@ -199,11 +201,21 @@ function ClientCertificatesManager() {
             <div data-testid="cert-hostname" className="font-mono text-sm text-info">{c.hostname}</div>
             <div className="text-xs text-text-muted mt-1">Added: {new Date(c.createdAt).toLocaleDateString()}</div>
           </div>
-          <button data-testid="cert-delete-btn" onClick={() => handleDelete(c._id)} className="p-2 text-danger hover:bg-danger-subtle rounded" title="Delete Certificate">
+          <button data-testid="cert-delete-btn" onClick={() => setToDelete(c)} aria-label={`Delete certificate for ${c.hostname}`} className="p-2 text-danger hover:bg-danger-subtle rounded" title="Delete certificate">
             <Trash2 size={16} />
           </button>
         </div>
       ))}
+
+      {toDelete && (
+        <ConfirmModal
+          title="Delete certificate"
+          message={<>Delete the certificate for <bdi className="font-semibold text-text">{toDelete.hostname}</bdi>? Requests to this host will be sent without it.</>}
+          confirmLabel="Delete"
+          onConfirm={() => { setToDelete(null); void handleDelete(toDelete._id); }}
+          onCancel={() => setToDelete(null)}
+        />
+      )}
 
       {certs.length === 0 && !isAdding && (
         <div className="text-xs text-text-muted italic">No client certificates configured.</div>
@@ -211,26 +223,26 @@ function ClientCertificatesManager() {
 
       {isAdding ? (
         <div className="bg-background border border-border p-4 rounded space-y-3">
-          {error && <div className="text-danger text-xs">{error}</div>}
+          {error && <div role="alert" className="text-danger text-xs">{error}</div>}
           <div>
-            <label className="block text-xs mb-1">Hostname (Supports Wildcards e.g. *.example.com)</label>
-            <input autoComplete="off" type="text" data-testid="cert-hostname-input" value={hostname} onChange={e => setHostname(e.target.value)} placeholder="api.company.local" className="w-full bg-surface border border-border p-1.5 rounded text-sm font-mono" />
+            <label htmlFor="cert-hostname" className="block text-xs mb-1">Hostname (Supports Wildcards e.g. *.example.com)</label>
+            <input id="cert-hostname" autoComplete="off" type="text" data-testid="cert-hostname-input" value={hostname} onChange={e => setHostname(e.target.value)} placeholder="api.company.local" className="w-full bg-surface border border-border p-1.5 rounded text-sm font-mono" />
           </div>
           <div className="flex gap-2">
             <div className="flex-1">
-              <div className="text-xs mb-1">Certificate (.pem / .crt)</div>
+              <label htmlFor="cert-pem" className="block text-xs mb-1">Certificate (.pem / .crt)</label>
                 <FilePicker id="cert-cert-file" testId="cert-cert-file" accept=".pem,.crt" label="Upload certificate file" onChange={e => handleFileUpload(e, setCert)} />
-              <textarea data-testid="cert-cert-input" value={cert} onChange={e => setCert(e.target.value)} placeholder="-----BEGIN CERTIFICATE-----..." className="w-full h-20 bg-surface border border-border p-1.5 rounded text-2xs font-mono resize-none" />
+              <textarea id="cert-pem" data-testid="cert-cert-input" value={cert} onChange={e => setCert(e.target.value)} placeholder="-----BEGIN CERTIFICATE-----..." className="w-full h-20 bg-surface border border-border p-1.5 rounded text-2xs font-mono resize-none" />
             </div>
             <div className="flex-1">
-              <div className="text-xs mb-1">Private key (.key)</div>
+              <label htmlFor="cert-key" className="block text-xs mb-1">Private key (.key)</label>
                 <FilePicker id="cert-key-file" testId="cert-key-file" accept=".pem,.key" label="Upload private key file" onChange={e => handleFileUpload(e, setKey)} />
-              <textarea data-testid="cert-key-input" value={key} onChange={e => setKey(e.target.value)} placeholder="-----BEGIN PRIVATE KEY-----..." className="w-full h-20 bg-surface border border-border p-1.5 rounded text-2xs font-mono resize-none" />
+              <textarea id="cert-key" data-testid="cert-key-input" value={key} onChange={e => setKey(e.target.value)} placeholder="-----BEGIN PRIVATE KEY-----..." className="w-full h-20 bg-surface border border-border p-1.5 rounded text-2xs font-mono resize-none" />
             </div>
           </div>
           <div>
-            <label className="block text-xs mb-1">Passphrase (Optional)</label>
-            <input autoComplete="new-password" type="password" data-testid="cert-passphrase-input" value={passphrase} onChange={e => setPassphrase(e.target.value)} className="w-full bg-surface border border-border p-1.5 rounded text-sm" />
+            <label htmlFor="cert-passphrase" className="block text-xs mb-1">Passphrase (Optional)</label>
+            <input id="cert-passphrase" autoComplete="new-password" type="password" data-testid="cert-passphrase-input" value={passphrase} onChange={e => setPassphrase(e.target.value)} className="w-full bg-surface border border-border p-1.5 rounded text-sm" />
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <button onClick={() => setIsAdding(false)} className="px-3 py-1 text-xs hover:bg-hover rounded">Cancel</button>
@@ -252,7 +264,16 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
   // While a new access token value is on screen it can't be closed away: it is shown only once.
   const [tokenShown, setTokenShown] = useState(false);
   useEscape(() => { if (!tokenShown) onClose(); });
-  const { settings, updateSettings } = useSettingsStore();
+  const { settings, updateSettings, savedAt } = useSettingsStore();
+  const [justSaved, setJustSaved] = useState(false);
+  // Only saves made while the dialog is open.
+  const openedAt = useRef(savedAt);
+  useEffect(() => {
+    if (savedAt === openedAt.current) return;
+    setJustSaved(true);
+    const timer = setTimeout(() => setJustSaved(false), 2000);
+    return () => clearTimeout(timer);
+  }, [savedAt]);
   // Super admins can't use access tokens (server rejects them), so they get no tab.
   const canUseTokens = !useAuthStore(state => state.user?.isSuperAdmin);
   const isGuest = useIsGuest();
@@ -272,7 +293,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
       <DialogPanel className="max-w-[560px] h-[min(640px,90dvh)]">
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
           <h2 className="text-lg font-bold">Global Settings</h2>
-          <button data-testid="global-settings-close-btn" onClick={onClose} disabled={tokenShown} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"><X className="w-5 h-5" aria-hidden="true" /></button>
+          <button data-testid="global-settings-close-btn" onClick={onClose} disabled={tokenShown} title={tokenShown ? SAVE_TOKEN_FIRST : undefined} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
 
         <Tabs ariaLabel="Settings sections" value={tab} onChange={(id) => setTab(id as SettingsTab)} className="px-4"
@@ -298,7 +319,10 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
 
         {tab === 'general' && (
         <div role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general" className="flex-1 overflow-y-auto p-6 space-y-6">
-          <p className="text-xs text-text-muted -mt-2">Changes are saved automatically.</p>
+          <div className="sticky -top-6 z-10 -mt-2 py-1 bg-background flex items-center justify-between gap-2 text-xs">
+            <p className="text-text-muted">Changes are saved automatically.</p>
+            <span role="status" data-testid="settings-saved" className="text-success">{justSaved ? 'Saved' : ''}</span>
+          </div>
           
           <div>
             <h3 className="font-semibold mb-3">Request configuration</h3>
@@ -392,7 +416,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
               <div className="flex items-center justify-between gap-6">
                 <div>
                   <label htmlFor="validateResponses" className="text-sm font-medium block">Validate responses against the WSDL</label>
-                  <p className="text-xs text-text-muted">After every send of a request imported from a WSDL, check the response. To override it for one request, use “Validate responses” in its Body tab.</p>
+                  <p className="text-xs text-text-muted">After every send of a request imported from a WSDL, check the response. To override it for one request, use “Validate every response” in its Body tab.</p>
                 </div>
                 <input
                   type="checkbox" role="switch" className="ui-switch"
@@ -490,8 +514,8 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
           </div>
 
           <div>
-            <h3 className="font-semibold mb-3">Local proxy configuration</h3>
-            <p className="text-xs text-text-muted mb-2">Apply these settings only to this browser session.</p>
+            <h3 className="font-semibold mb-1">Proxy</h3>
+            <p data-testid="proxy-where" className="text-xs text-text-muted mb-2">{isGuest ? 'Saved in this browser only.' : 'Saved in your account and used on your other devices too. Other people are not affected.'}</p>
             <div className="space-y-3 bg-surface p-4 rounded border border-border">
               <div>
                 <label htmlFor="proxyMode" className="block text-xs font-medium mb-1">Proxy</label>
@@ -511,8 +535,9 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
               {proxyMode !== 'none' && (
                 <>
                   {proxyMode === 'custom' && (<div>
-                    <label className="block text-xs font-medium mb-1">Proxy URL (e.g. http://127.0.0.1:8080)</label>
+                    <label htmlFor="proxyUrl" className="block text-xs font-medium mb-1">Proxy URL (e.g. http://127.0.0.1:8080)</label>
                     <input
+                      id="proxyUrl"
                       data-testid="proxy-url-input"
                       type="text"
                       value={settings.proxyUrl}
@@ -551,8 +576,9 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium mb-1">No proxy (comma-separated hosts that bypass the proxy)</label>
+                    <label htmlFor="noProxy" className="block text-xs font-medium mb-1">No proxy (comma-separated hosts that bypass the proxy)</label>
                     <input
+                      id="noProxy"
                       data-testid="proxy-noproxy-input"
                       type="text"
                       value={settings.noProxy || ''}
@@ -582,10 +608,11 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
                   </div>
 
                   {settings.proxyAuthEnabled && (
-                    <div className="grid grid-cols-2 gap-2 mt-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
                       <div>
-                        <label className="block text-xs font-medium mb-1">Username</label>
+                        <label htmlFor="proxyUsername" className="block text-xs font-medium mb-1">Username</label>
                         <input
+                          id="proxyUsername"
                           data-testid="proxy-username-input"
                           type="text"
                           value={settings.proxyUsername || ''}
@@ -594,8 +621,9 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium mb-1">Password</label>
+                        <label htmlFor="proxyPassword" className="block text-xs font-medium mb-1">Password</label>
                         <input
+                          id="proxyPassword"
                           data-testid="proxy-password-input"
                           type="password"
                           value={settings.proxyPassword || ''}

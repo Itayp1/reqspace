@@ -18,6 +18,7 @@ const durationOf = (t: TokenRow) => {
   return EXPIRY.some(([v]) => v === d) ? d : '30';
 };
 const ENV_FILE = 'reqspace.env';
+export const SAVE_TOKEN_FIRST = 'Save the token first, then choose “I saved it”.';
 interface Created { name: string; token: string; baseUrl?: string }
 const NEVER_WARNING = 'A token that never expires works until you revoke it or change your password. Prefer a short expiry.';
 
@@ -97,11 +98,15 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
     }
   };
 
+  const [skill, setSkill] = useState<'idle' | 'busy' | 'done'>('idle');
   const downloadSkill = async () => {
+    setSkill('busy');
     try {
       const res = await api.get('/auth/agent-skill.zip', { responseType: 'blob' });
       saveFile(res.data, 'reqspace-skill.zip');
+      setSkill('done');
     } catch {
+      setSkill('idle');
       useToastStore.getState().addToast('error', 'Could not download the skill');
     }
   };
@@ -115,6 +120,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
     setToRevoke(null);
     try {
       await api.delete(`/auth/access-tokens/${t.id}`);
+      useToastStore.getState().addToast('success', `Token “${t.name}” revoked`);
       await load();
     } catch (err: any) {
       useToastStore.getState().addToast('error', err.response?.data?.message || 'Failed to revoke token');
@@ -136,8 +142,8 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
           When you create a token, download its <code dir="ltr">{ENV_FILE}</code> and put it in that <code dir="ltr">reqspace</code> folder.{' '}
           <code dir="ltr">{ENV_FILE}</code> holds your token: keep it private and out of git.
         </p>
-        <button type="button" data-testid="token-skill-download-btn" onClick={downloadSkill} className="flex items-center gap-1.5 px-3 py-1.5 text-xs border border-border rounded hover:bg-hover shrink-0">
-          <Download size={14} aria-hidden="true" /> Download skill
+        <button type="button" data-testid="token-skill-download-btn" onClick={downloadSkill} disabled={skill === 'busy'} aria-busy={skill === 'busy'} className="disabled:opacity-60 flex items-center gap-1.5 px-3 py-1.5 text-xs border border-border rounded hover:bg-hover shrink-0">
+          <Download size={14} aria-hidden="true" /> <span role="status">{skill === 'busy' ? 'Downloading…' : skill === 'done' ? 'Downloaded' : 'Download skill'}</span>
         </button>
       </div>
 
@@ -150,6 +156,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
               className="flex-1 min-w-0 p-1.5 border border-border rounded bg-background text-xs font-mono" />
             <button type="button" data-testid="token-copy-btn" onClick={copy} aria-label="Copy token" className="p-2 border border-border rounded hover:bg-hover"><Copy size={16} aria-hidden="true" /></button>
           </div>
+          <p data-testid="token-save-first" className="text-xs font-medium">{SAVE_TOKEN_FIRST}</p>
           <p className="text-xs text-text-muted">
             Or download it as <code dir="ltr">{ENV_FILE}</code> and move it into the skill's <code dir="ltr">reqspace</code> folder, next to <code dir="ltr">SKILL.md</code>.
             Keep it out of version control. If it is lost, regenerate the token.
@@ -194,7 +201,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
         )}
         {tokens && !loadError && tokens.length === 0 && <p className="text-xs text-text-muted italic" data-testid="tokens-empty">No active access tokens.</p>}
         {tokens && tokens.length > 0 && (
-          <table className="w-full text-xs" data-testid="tokens-table">
+          <div className="overflow-x-auto"><table className="w-full min-w-[30rem] text-xs" data-testid="tokens-table">
             <thead>
               <tr className="text-left text-text-muted"><th className="py-1 pr-2">Name</th><th className="pr-2">Created</th><th className="pr-2">Expires</th><th className="pr-2">Last used</th><th><span className="sr-only">Actions</span></th></tr>
             </thead>
@@ -212,7 +219,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
       </div>
 

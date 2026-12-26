@@ -1,3 +1,4 @@
+import { responseExtension } from './requestPayload';
 import { sha256Js } from './sha256';
 import { act, createElement, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -1653,4 +1654,9 @@ describe('SOAP-INSERT-FILE: Insert file with no caret goes inside the Body, neve
     expect(put('<a>\n  <b/>\n</a>')).toBe('<a>\n  <b/>\n{{temp.frag}}</a>');
     expect(put('hello ')).toBe('hello {{temp.frag}}');
   });
+});
+
+it('[UX-I7] a downloaded response gets the extension of its Content-Type', () => {
+  expect(['application/json; charset=utf-8', 'application/soap+xml', 'text/html', 'application/pdf', 'image/svg+xml', 'application/x-unknown', ''].map(responseExtension))
+    .toEqual(['.json', '.xml', '.html', '.pdf', '.svg', '', '']);
 });

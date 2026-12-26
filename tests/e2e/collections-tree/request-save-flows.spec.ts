@@ -314,7 +314,7 @@ test.describe('Tree operations', () => {
       ? route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ message: 'Simulated rejection' }) })
       : route.continue());
     await page.getByTestId('request-save-btn').click();
-    await expectToast(page, 'error', 'Save failed: Simulated rejection');
+    await expectToast(page, 'error', 'Not saved: Simulated rejection');
     await expect(page.getByTestId('dirty-indicator')).toHaveCount(1);
     await expect(page.getByTestId('request-save-btn')).toHaveText('Save');
 
@@ -338,7 +338,7 @@ test.describe('Tree operations', () => {
       ? route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ message: 'Simulated rejection' }) })
       : route.continue());
     await page.getByTestId('request-save-btn').click();
-    await expectToast(page, 'error', 'Save failed: Simulated rejection');
+    await expectToast(page, 'error', 'Not saved: Simulated rejection');
     await page.unroute('**/api/requests/*');
     await url.click();
     await page.keyboard.press('End');
@@ -364,4 +364,19 @@ test.describe('Tree operations', () => {
     await expect(page.getByTestId('dirty-indicator')).toHaveCount(1);
   });
 });
+});
+
+test('[UX-G14] the Save dialog names its fields; the code dialog says variable values are in the snippet', async ({ page }) => {
+  await registerUser(page, 'g14');
+  await createCollectionUi(page, 'A very long collection name that the save dialog has to cut short');
+  await page.getByTestId('new-tab-btn').click();
+  await page.getByTestId('request-url-input').fill('https://example.test/x');
+  await page.getByTestId('request-save-btn').click();
+  await expect(page.getByTitle('A very long collection name that the save dialog has to cut short').last()).toBeVisible();
+  await page.getByTestId('save-req-new-collection').click();
+  await expect(page.getByRole('textbox', { name: 'Collection name' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await page.getByTestId('gen-code').click();
+  await expect(page.getByTestId('snippet-note')).toHaveText('Includes the current values of your variables.');
 });

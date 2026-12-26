@@ -483,7 +483,7 @@ export function UrlBar() {
           status: 0,
           statusText: 'Canceled',
           headers: {},
-          body: 'Request was canceled by user.',
+          body: 'You canceled the request.',
           responseTime: Date.now() - startTime,
           size: 0,
         });
@@ -574,7 +574,7 @@ export function UrlBar() {
         onCancel: () => setConfirmConfig((c: any) => ({ ...c, isOpen: false })),
       });
     } else {
-      useToastStore.getState().addToast('error', `Save failed: ${err?.response?.data?.message || err?.message || 'unknown error'}`);
+      useToastStore.getState().addToast('error', err?.response?.data?.message || err?.message ? `Not saved: ${err?.response?.data?.message || err.message}` : 'Not saved. Try again.');
     }
   };
 
@@ -823,7 +823,7 @@ export function UrlBar() {
             title={viewOnly ? undefined : 'Rename: double-click, Enter or F2'}
           >
             {activeRequest.name}
-            {isUnsaved && <span className="text-warning ml-0.5">●</span>}
+            {isUnsaved && <span role="img" aria-label="Unsaved" className="text-warning ml-0.5">●</span>}
           </button>
         )}
         {isUnsaved && !isRenamingTitle && (
@@ -858,11 +858,11 @@ export function UrlBar() {
       {/* URL Bar */}
       {/* The URL keeps at least 20rem; when the buttons do not fit beside it they wrap to one compact row below. */}
       <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-background border-b border-border">
-        <div data-testid="url-bar" className={`flex bg-surface rounded-md border border-border flex-[1_1_20rem] min-w-0 overflow-hidden transition-colors focus-within:border-focus ${addressBorder(address.problem)}`}>
+        <div data-testid="url-bar" className={`flex bg-background rounded-md border border-border-field flex-[1_1_20rem] min-w-0 overflow-hidden transition-colors focus-within:border-focus ${addressBorder(address.problem)}`}>
           <select
             data-testid="method-select"
             aria-label="HTTP method"
-            className="bg-surface px-3 py-2 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus border-r border-border text-text cursor-pointer hover:bg-hover"
+            className="bg-background px-3 py-2 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus border-r border-border-field text-text cursor-pointer hover:bg-hover"
             value={activeRequest.method}
             onChange={(e) => updateActiveRequest({ method: e.target.value })}
           >
@@ -890,11 +890,6 @@ export function UrlBar() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 ml-auto min-w-0 max-w-full">
-        {/* Cookie Manager Button */}
-        <IconButton onClick={() => setIsCookieModalOpen(true)} title="Manage Cookies" aria-label="Manage Cookies" className="text-text-muted max-sm:hidden">
-          <Cookie size={16} />
-        </IconButton>
-
         <FindReplaceButton />
 
         {/* Code Gen Button */}

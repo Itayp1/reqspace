@@ -331,6 +331,8 @@ test.describe('realtime access changes', () => {
     await mpage.getByTestId('workspace-select').click();
     await expect(mpage.getByTestId(`workspace-option-${wsId}`)).toHaveCount(0);
     await mpage.keyboard.press('Escape');
+    // [UX-M3] the notice names the workspace and where they are now, and stays.
+    await expect(mpage.getByTestId('toast-info').filter({ hasText: /You were removed from “N112 \d+”\. You are now in .+\./ })).toBeVisible();
     await mctx.close();
   });
 
@@ -372,7 +374,7 @@ test.describe('realtime access changes', () => {
     // To Limited: the tree reloads with nothing shared yet.
     await expect(treeNode(mpage, 'Live Col')).toHaveCount(0, { timeout: 8000 });
     await expect(mpage.getByTestId('tree-empty')).toContainText('Collections shared with you show up here. Ask a workspace owner to share one.');
-    await expect(mpage.getByTestId('me-role')).toHaveText('Limited member');
+    await expect(mpage.getByTestId('me-role')).toHaveText('Limited');
     await expect(mpage.getByTestId('workspace-share-btn')).toHaveCount(0);
     const col = await colId(owner, wsId, 'Partner Col');
     expect((await owner.post(`/api/collections/${col}/requests`, { data: { name: 'Ping', method: 'GET', url: 'https://x.test/p' } })).ok()).toBeTruthy();

@@ -8,6 +8,7 @@ import { requestNewEnvironment } from '../../utils/newEnvironment';
 import { matchesShortcut, parseShortcut, isMacPlatform, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { useEnvironmentStore, type Environment, type EnvironmentVariable } from '../../store/environmentStore';
 import { useExtensionStore } from '../../store/extensionStore';
+import { useInviteStore } from '../../store/inviteStore';
 import { useToastStore } from '../../store/toastStore';
 import { useAuthStore } from '../../store/authStore';
 import { useIsGuest, useRegistrationOpen } from '../../utils/guestMode';
@@ -67,6 +68,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
   const onAdmin = useLocation().pathname.startsWith('/admin'); // workspace tools mean nothing on the admin page
   const { activeWorkspace } = useAuthStore();
   const isGuest = useIsGuest();
+  const hasInvites = useInviteStore((s) => s.invites.length > 0);
   const canRegister = useRegistrationOpen();
   // Viewers can't create environments in a shared workspace (the server answers 403).
   const canWriteEnvs = useAuthStore(s => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
@@ -228,13 +230,15 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
         <button
           onClick={onMenu}
           data-testid="sidebar-open"
-          className="hidden md:max-[999px]:flex mr-auto p-1.5 hover:bg-border rounded text-text-muted hover:text-text shrink-0 items-center justify-center min-w-10 min-h-10"
+          className="relative hidden md:max-[999px]:flex mr-auto p-1.5 hover:bg-border rounded text-text-muted hover:text-text shrink-0 items-center justify-center min-w-10 min-h-10"
           aria-label="Show sidebar"
           title="Show sidebar"
           aria-expanded={menuOpen}
           aria-controls="sidebar-nav"
         >
           <Menu className="w-5 h-5" aria-hidden="true" />
+          {/* The workspace switcher is inside the drawer this button opens, so the button carries its dot. */}
+          {hasInvites && <span data-testid="menu-invites-dot" className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-primary-strong" />}
         </button>
 
         {isGuest && (

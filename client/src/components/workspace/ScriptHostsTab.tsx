@@ -47,7 +47,7 @@ export function ScriptHostsTab({ workspaceId, canManage, canAdd }: { workspaceId
   return (
     <section data-testid="script-hosts-section" aria-labelledby="sh-title" className="space-y-3">
       <div>
-        <h3 id="sh-title" className="font-semibold text-base">Script allowed hosts</h3>
+        <h3 id="sh-title" className="font-semibold text-base">Script hosts</h3>
         <p className="text-sm text-text-muted">Scripts can only call hosts on this list. For any other host they ask first.</p>
       </div>
       {canAdd ? (
@@ -63,7 +63,8 @@ export function ScriptHostsTab({ workspaceId, canManage, canAdd }: { workspaceId
       ) : (
         <p data-testid="script-hosts-readonly" className="text-xs text-text-muted bg-info-subtle border border-info/30 rounded-md p-2">{canManage ? 'Only owners can add hosts to this list. You can remove them.' : 'Only owners can add hosts to this list.'}</p>
       )}
-      <ul data-testid="script-hosts-table" aria-label="Script allowed hosts" className="divide-y divide-border border border-border rounded">
+      {hosts.some((h) => isPrivateHost(h.host)) && <p data-testid="script-hosts-private-note" className="text-xs text-text-muted">Private: an address on your own computer or network. A script allowed to call it can reach services there.</p>}
+      <ul data-testid="script-hosts-table" aria-label="Script hosts" className="divide-y divide-border border border-border rounded">
         {hosts.length === 0 && <li data-testid="script-hosts-empty" className="p-3 text-sm text-text-muted">No hosts yet. Scripts will ask before calling any host.</li>}
         {hosts.map((h) => {
           const [label, tone, tip] = SRC[h.source] ?? SRC.manual;

@@ -167,11 +167,11 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
     // check, so it applies even to superadmins.
     const sourceWorkspace = await WorkspaceRepository.findById(sourceCol.workspaceId);
     if (sourceWorkspace?.isPersonal) {
-      return res.status(400).json({ message: 'Cannot fork a collection that is already in a personal workspace' });
+      return res.status(400).json({ message: 'A collection in a personal workspace cannot be saved as a synced copy' });
     }
     const targetWorkspace = await WorkspaceRepository.findById(targetWorkspaceId);
     if (!targetWorkspace || !targetWorkspace.isPersonal || targetWorkspace.ownerId !== userId) {
-      return res.status(400).json({ message: 'You can only fork into your own personal workspace' });
+      return res.status(400).json({ message: 'A synced copy can only be saved into your own personal workspace' });
     }
 
     // Verify access to target workspace
@@ -194,7 +194,7 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
     // think the fork owner had "modified" variables they never even copied.
     const forkedColData = {
       workspaceId: targetWorkspaceId,
-      name: name || `${sourceCol.name} (Fork)`,
+      name: name || `${sourceCol.name} (copy)`,
       description: sourceCol.description || '',
       // Can view forks what their export gives: secret values blank (R4-FORK-SECRETS).
       variables: shouldCopyVariables ? (viewOfCollection(sourceCol, sourceRole).variables || []) : [],
@@ -310,7 +310,7 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
         // Its file variables come along (a viewer may download them anyway).
         const made = await EnvironmentRepository.create({
           workspaceId: targetWorkspaceId,
-          name: `${sourceEnv.name} (Fork)`,
+          name: `${sourceEnv.name} (copy)`,
           // Same masking as GET /environments: a viewer or a limited member of the source workspace gets secret values blanked.
           variables: maskSecretVariables(sourceEnv.variables, wsRole),
           createdBy: userId,
@@ -328,7 +328,7 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
   } catch (err) {
     console.error('[fork] error:', err);
     noteRouteError(res, err);
-    return res.status(500).json({ message: 'Fork failed' });
+    return res.status(500).json({ message: 'Could not save the copy' });
   }
 });
 
@@ -767,7 +767,7 @@ router.get('/collections/:id/fork-status', async (req: AuthRequest, res: Respons
 router.delete('/collections/:id/fork', async (req: AuthRequest, res: Response) => {
   const collectionId = req.params.id;
   const forkRow = await SqlCollectionFork.findOne({ where: { forkedCollectionId: collectionId } });
-  if (!forkRow) return res.status(404).json({ message: 'This collection is not a fork' });
+  if (!forkRow) return res.status(404).json({ message: 'This collection is not a synced copy' });
 
   if (!req.user!.isSuperAdmin) {
     const col = await CollectionRepository.findById(collectionId);
@@ -781,7 +781,7 @@ router.delete('/collections/:id/fork', async (req: AuthRequest, res: Response) =
   }
 
   await detachForks([forkRow], 'manual', String(req.user!._id));
-  return res.json({ message: 'Fork detached' });
+  return res.json({ message: 'Synced updates stopped' });
 });
 
 // Called when a collection is deleted (either side of a fork relationship) so

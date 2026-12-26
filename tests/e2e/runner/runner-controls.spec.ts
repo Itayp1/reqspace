@@ -76,7 +76,7 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       const modal = page.getByTestId('collection-runner-modal');
       await expect(modal).toContainText('Failed1');
       const reason = modal.getByTestId('runner-fail-reason');
-      await expect(reason).toContainText("is not in this workspace's Script allowed hosts");
+      await expect(reason).toContainText("is not in this workspace's Script hosts list");
       await expect(reason).toHaveAttribute('title', /Add the host in Workspace settings > Script hosts/);
     });
 

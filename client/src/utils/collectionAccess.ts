@@ -43,8 +43,8 @@ export function useCanEditCollection(collectionId?: string | null): boolean {
   return EDIT.includes(role);
 }
 
-/** The sidebar footer and member lines: `Workspace owner|editor|viewer` or `Limited member`. */
-export const workspaceRoleLabel = (role?: string | null) => (role === 'limited' ? 'Limited member' : `Workspace ${role ?? ''}`);
+/** A role by its one name: Viewer, Limited, Editor, Owner (the collection People tab has its own, longer labels). */
+export const roleLabel = (role?: string | null) => (role ? role.charAt(0).toUpperCase() + role.slice(1) : '');
 
 /**
  * R4-DENY-TEXT: why Save is refused. The workspace text only for a workspace viewer; anyone else is held back by the

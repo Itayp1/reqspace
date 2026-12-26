@@ -1,3 +1,4 @@
+import { copyText } from '../../utils/clipboard';
 import { useEffect, useState } from 'react';
 import { Copy, Lock } from 'lucide-react';
 import api from '../../api/axios';
@@ -69,10 +70,10 @@ function LinkActions({ l, prefix, onChanged, collectionName }: { l: ShareLinkInf
       </>}
       {!l.locked && l.hasCode && l.canRevoke && <button type="button" data-testid={`${prefix}-new-code`} aria-label={`New code for link ${name}`} onClick={() => reset('new-code')} className={btn}>New code</button>}
       {l.canRevoke && <button type="button" data-testid={`${prefix}-revoke`} aria-label={`Revoke link ${name}`} onClick={() => setConfirming(true)} className={btn + ' hover:text-delete'}>Revoke</button>}
-      {newCode && <span role="status" data-testid={`${prefix}-new-code-value`} className="basis-full w-0 min-w-full whitespace-normal text-xs">New code: <span className="font-mono font-semibold">{newCode}</span> (shown once). The old code no longer works.</span>}
+      {newCode && <span role="status" data-testid={`${prefix}-new-code-value`} className="basis-full w-0 min-w-full whitespace-normal text-xs">New code: <span className="font-mono font-semibold">{newCode}</span> (shown once). The old code no longer works. <button type="button" data-testid={`${prefix}-copy-code`} onClick={async () => { if (await copyText(newCode)) toast('success', 'Code copied'); }} className="underline rounded pointer-coarse:min-h-11 focus-visible:ring-2 focus-visible:ring-focus">Copy code</button></span>}
       {unlocked && <span role="status" data-testid={`${prefix}-unlocked-note`} className="basis-full w-0 min-w-full whitespace-normal text-xs">Unlocked. The current code works again; 3 tries.</span>}
       {confirming && (
-        <ConfirmModal title={`Revoke “${l.label || l.collectionName || collectionName || 'this link'}”?`} message={<>{l.label ? <>The link “<bdi className="font-semibold text-text">{l.label}</bdi>” for </> : 'The link for '}“<bdi className="font-semibold text-text">{l.collectionName || collectionName || 'this collection'}</bdi>” (expires {when(l.expiresAt)}, ending …{l.shortId.slice(-6)}) stops working at once for everyone who has it. Values stored with it are deleted. Forks people already made are not affected. This can't be undone.</>} confirmLabel="Revoke link" onConfirm={revoke} onCancel={() => setConfirming(false)} />
+        <ConfirmModal title={`Revoke “${l.label || l.collectionName || collectionName || 'this link'}”?`} message={<>{l.label ? <>The link “<bdi className="font-semibold text-text">{l.label}</bdi>” for </> : 'The link for '}“<bdi className="font-semibold text-text">{l.collectionName || collectionName || 'this collection'}</bdi>” (expires {when(l.expiresAt)}, ending …{l.shortId.slice(-6)}) stops working at once for everyone who has it. Values stored with it are deleted. Copies people already saved are not affected. This can't be undone.</>} confirmLabel="Revoke link" onConfirm={revoke} onCancel={() => setConfirming(false)} />
       )}
     </div>
   );
@@ -145,7 +146,8 @@ export function MySharedLinksTab() {
   return (
     <div>
       <p className="text-sm text-text-muted mb-3">Public links you created, in all workspaces. Values stored with a link are never shown here.</p>
-      {loadError && <p role="alert" className="text-xs text-delete mb-2">Could not load your shared links. Close and reopen settings to retry.</p>}
+      {loadError && <p role="alert" className="text-xs text-delete mb-2">Could not load your public links.<button type="button" data-testid="my-share-links-retry" onClick={() => void load()} className="underline ml-2 pointer-coarse:min-h-11 rounded text-text focus-visible:ring-2 focus-visible:ring-focus">Try again</button></p>}
+      {!links && !loadError && <p className="text-sm text-text-muted text-center py-6">Loading…</p>}
       {links && links.length === 0 && !loadError && <p data-testid="my-share-links-empty" className="text-sm text-text-muted text-center py-6">You have no active public links.</p>}
       {links && links.length > 0 && <ShareLinksTable links={[...links].sort((a, b) => Number(!!b.locked) - Number(!!a.locked))} prefix="my-share-link" onChanged={load} showCollection />}
     </div>

@@ -66,7 +66,7 @@ export function SnapshotDialog({ onClose, onSaved, request, response, sampleElem
         <form onSubmit={submit}>
           <div className="flex items-center justify-between px-4 py-3 border-b border-border">
             <h2 id="snapshot-dialog-title" className="font-semibold flex items-center gap-2">
-              <Bookmark size={16} aria-hidden="true" />{edit ? 'Rename saved response' : 'Save this response'}
+              <Bookmark size={16} aria-hidden="true" />{edit ? 'Edit saved response' : 'Save this response'}
             </h2>
             <button type="button" onClick={onClose} aria-label="Close" className="p-1 rounded hover:bg-hover"><X size={16} aria-hidden="true" /></button>
           </div>

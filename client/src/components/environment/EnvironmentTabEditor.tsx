@@ -437,7 +437,7 @@ export function EnvironmentTabEditor() {
         variables: localVars.filter((v) => !isPlaceholder(v)).map((v) => (v.file ? { ...v, file: { name: v.file.name, contentType: v.file.contentType, mode: v.file.mode } } : v)),
       });
       const { useToastStore } = await import('../../store/toastStore');
-      useToastStore.getState().addToast('success', 'Environment copied to workspace successfully!');
+      useToastStore.getState().addToast('success', `Copied ${env.name} to ${workspaces.find((w) => w._id === targetWorkspaceId)?.name ?? 'the workspace'}`);
       setTargetWorkspaceId('');
     } catch (e) {
       console.error(e);
@@ -445,6 +445,9 @@ export function EnvironmentTabEditor() {
       useToastStore.getState().addToast('error', 'Failed to copy environment');
     }
   };
+
+  // Somewhere else, where this user can write.
+  const copyTargets = workspaces.filter((w) => w._id !== activeWorkspace?._id && !['viewer', 'limited'].includes(w.myRole || ''));
 
   useSaveShortcut(() => { if (canWrite) handleSave(); });
   useSaveAndClose(tabId, handleSave);
@@ -471,14 +474,14 @@ export function EnvironmentTabEditor() {
         </div>
       )}
       <div className="flex flex-wrap justify-between items-center gap-x-4 gap-y-2 mb-4">
-        <input
+        {isGlobal ? <h2 className="min-w-0 flex-1 basis-40 text-lg font-bold">Global</h2> : <input
           type="text"
           value={name}
           onChange={e => { setName(e.target.value); markDirty(localVars, e.target.value); }}
           className="min-w-0 flex-1 basis-40 text-lg font-bold bg-transparent border-b border-transparent focus:border-focus focus-visible:outline-none"
           aria-label="Environment name"
-          readOnly={isGlobal || !canWrite}
-        />
+          readOnly={!canWrite}
+        />}
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           {/* UX P3: a viewer's values look like inputs; say they are read-only. */}
           {!canWrite && <span data-testid="env-view-only" title="Your role in this workspace is viewer" className="text-xs text-text-muted px-1.5 py-0.5 rounded border border-border">View only</span>}
@@ -511,17 +514,17 @@ export function EnvironmentTabEditor() {
             Export
           </button>
           {/* The active environment is picked in the top bar only; a second select here duplicated it (UX-051). */}
-          {!isGlobal && workspaces.length > 1 && (
+          {!isGlobal && copyTargets.length > 0 && (
             <div className="flex items-center gap-2 sm:border-l sm:border-border sm:pl-3">
               <select
                 data-testid="env-copy-target"
                 value={targetWorkspaceId}
                 onChange={e => setTargetWorkspaceId(e.target.value)}
                 aria-label="Copy environment to workspace"
-                className="w-44 px-2 py-1.5 border border-border rounded bg-surface text-sm truncate"
+                className="w-56 max-w-full px-2 py-1.5 border border-border rounded bg-surface text-sm truncate"
               >
                 <option value="">Copy to workspace…</option>
-                {workspaces.map(w => <option key={w._id} value={w._id}>{w.name}</option>)}
+                {copyTargets.map(w => <option key={w._id} value={w._id}>{w.name}</option>)}
               </select>
               <button
                 data-testid="env-copy-btn"
@@ -601,7 +604,7 @@ export function EnvironmentTabEditor() {
                       className={`inline-flex items-center justify-center gap-1 px-2 py-0.5 text-xs rounded w-full hover:bg-surface ${v.isSecret ? 'text-warning' : 'text-text-muted'}`}
                       title={v.isSecret ? 'Secret: value is masked. Click to show it as plain text.' : 'Plain text. Click to mask the value as a secret.'}
                     >
-                      {v.isSecret ? <Lock className="w-3 h-3" aria-hidden="true" /> : <Eye className="w-3 h-3" aria-hidden="true" />}
+                      {v.isSecret && <Lock className="w-3 h-3" aria-hidden="true" />}
                       <span>{v.isSecret ? 'Yes' : 'No'}</span>
                     </button>
                   </td>

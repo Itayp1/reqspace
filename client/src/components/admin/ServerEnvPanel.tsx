@@ -146,7 +146,7 @@ export function ServerEnvPanel() {
         {groups.map(([group, rows]) => (
           <div key={group} data-testid={`server-env-group-${group}`} className="mb-4">
             <div className="text-xs font-semibold uppercase text-text-muted mb-1">{group} ({rows.length})</div>
-            <table className="w-full text-sm table-fixed">
+            <div className="overflow-x-auto"><table className="w-full min-w-[34rem] text-sm table-fixed">
               <tbody>
                 {rows.map((r) => {
                   const s = STATUS[r.status];
@@ -172,7 +172,7 @@ export function ServerEnvPanel() {
                   );
                 })}
               </tbody>
-            </table>
+            </table></div>
           </div>
         ))}
       </div>

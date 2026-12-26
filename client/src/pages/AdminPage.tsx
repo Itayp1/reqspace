@@ -3,7 +3,8 @@ import { toastError } from '../utils/apiError';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { UserAutocomplete } from '../components/common/UserAutocomplete';
-import { Listbox, ROLE_OPTIONS } from '../components/ui/Listbox';
+import { Listbox, ROLE_OPTIONS, VIEWER_SECRETS_NOTE } from '../components/ui/Listbox';
+import { WaitingInviteRow, inviteSentToast, type Waiting } from '../components/workspace/WaitingInvite';
 import { Tabs } from '../components/ui/Tabs';
 import { useState, useEffect, useRef } from 'react';
 import { ModalOverlay } from '../components/common/ModalOverlay';
@@ -11,7 +12,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import api from '../api/axios';
 import { apiErrorMessage } from '../utils/apiError';
-import { Shield, ShieldOff, Trash2, Ban, X, ChevronDown, Plus } from 'lucide-react';
+import { Shield, ShieldOff, Trash2, Ban, X, ChevronDown, Plus, TriangleAlert } from 'lucide-react';
 import { AddUserModal } from '../components/admin/AddUserModal';
 import { DeleteUserDialog } from '../components/admin/DeleteUserDialog';
 import { ErrorsPanel } from '../components/admin/ErrorsPanel';
@@ -21,14 +22,25 @@ import { SystemBackupPanel } from '../components/admin/SystemBackupPanel';
 import { WorkspaceTransferPanel } from '../components/admin/WorkspaceTransferPanel';
 import { customConfirm } from '../utils/dialog';
 import { useEscape } from '../hooks/useEscape';
+import { ConfirmModal } from '../components/common/ConfirmModal';
 import { useScrollFade } from '../components/common/useScrollFade';
 import { useToastStore } from '../store/toastStore';
 import { ACTION_TEXT } from '../utils/auditActions';
+import { io } from 'socket.io-client';
 import { OAUTH_LABELS, OAUTH_PROVIDERS, redirectUrlFor } from '../utils/oauth';
 import { matchesShortcut } from '../utils/shortcuts';
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 /** Horizontal scroll box with a right-edge fade while more columns are hidden (UX-207). */
+// The actions the server records, so the log filter needs no memorised codes. A test keeps ACTION_TEXT complete.
+const AUDIT_ACTIONS = Object.keys(ACTION_TEXT).filter((code) => code.includes('.')).sort();
+const actionLabel = (code: string) => { const words = code.replace(/[._-]+/g, ' '); return words[0].toUpperCase() + words.slice(1); };
+const TAB_LABELS: Record<string, string> = { users: 'Users', workspaces: 'Workspaces', logs: 'Audit log', settings: 'Settings', backup: 'Backup', errors: 'Errors', server: 'Server' };
+const sizeLabel = (bytes: number) => {
+  if (bytes < 1024) return `${bytes} B`;
+  const unit = bytes < 1024 ** 2 ? 1 : bytes < 1024 ** 3 ? 2 : 3;
+  return `${(bytes / 1024 ** unit).toFixed(1)} ${['KB', 'MB', 'GB'][unit - 1]}`;
+};
 function ScrollX({ children }: { children: React.ReactNode }) {
   const fade = useScrollFade();
   return <div {...fade} className="overflow-x-auto">{children}</div>;
@@ -47,8 +59,9 @@ function useIsDesktop() {
 }
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus';
 
-function Section({ title, testId, children }: { title: string; testId?: string; children: React.ReactNode }) {
+function Section({ title, testId, reveal, children }: { title: string; testId?: string; /** Set when something inside needs the user: the section opens. */ reveal?: boolean; children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
+  useEffect(() => { if (reveal) setOpen(true); }, [reveal]);
   return (
     <div className="pt-6 border-t border-border first:border-t-0 first:pt-0" data-testid={testId}>
       <button type="button" data-testid="admin-section-toggle" aria-expanded={open} onClick={() => setOpen(o => !o)} className={`flex w-full items-center justify-between py-2 text-lg font-bold text-left ${FOCUS}`}>
@@ -76,6 +89,11 @@ export default function AdminPage() {
   const wsLoaded = useRef(false);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [config, setConfigRaw] = useState<any>(null);
+  // The settings as last loaded or saved: anything else is unsaved, and the Save bar shows.
+  const [savedConfig, setSavedConfig] = useState('null');
+  const [saving, setSaving] = useState(false);
+  const [leaving, setLeaving] = useState<(() => void) | null>(null);
+  const [hostError, setHostError] = useState<string | null>(null);
   const navigate = useNavigate();
   // Undo history of unsaved settings edits (Ctrl+Z); cleared whenever config is reloaded from the server.
   const undoStack = useRef<any[]>([]);
@@ -86,8 +104,10 @@ export default function AdminPage() {
     if (configRef.current) undoStack.current.push(configRef.current);
     setConfigRaw(next);
   };
-  const [activeTab, setActiveTab] = useState<'users' | 'workspaces' | 'logs' | 'settings' | 'errors' | 'server'>('users');
+  const [activeTab, setActiveTab] = useState<'users' | 'workspaces' | 'logs' | 'settings' | 'backup' | 'errors' | 'server'>('users');
   const [loading, setLoading] = useState(false);
+  // The tab whose first page could not be loaded: it says so and offers a retry, never an empty "no data" screen.
+  const [loadError, setLoadError] = useState<'users' | 'workspaces' | 'logs' | 'settings' | null>(null);
   const [newWorkspaceName, setNewWorkspaceName] = useState('');
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string | null>(null);
   const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false);
@@ -109,18 +129,19 @@ export default function AdminPage() {
 
   const USERS_PAGE = 100;
   const fetchUsers = async (search = userSearch, cursor?: string) => {
-    if (!cursor) setLoading(true);
+    if (!cursor) { setLoading(true); setLoadError(null); }
     try {
       const res = await api.get('/admin/users', { params: { search: search || undefined, limit: USERS_PAGE, cursor } });
       setUsers(prev => (cursor ? [...prev, ...(res.data.users || [])] : res.data.users || []));
       setUsersNext(res.data.nextCursor || null);
-    } catch (e) { toastError('Could not load the users', e); }
+    } catch (e) { if (cursor) toastError('Could not load the users', e); else setLoadError('users'); }
     setLoading(false);
   };
   const WS_PAGE = 50;
   const fetchWorkspaces = async (scope: WsScope = wsScope, q: string = wsQ, cursor?: string) => {
     const req = ++wsReq.current;
     if (!wsLoaded.current) setLoading(true); // later refetches keep the search box mounted
+    if (!cursor) setLoadError(null);
     try {
       const res = await api.get('/admin/workspaces', { params: { scope, q: q || undefined, limit: WS_PAGE, cursor } });
       if (req !== wsReq.current) return;
@@ -128,12 +149,16 @@ export default function AdminPage() {
       setWsNext(res.data?.nextCursor || null);
       if (res.data?.counts) setWsCounts(res.data.counts);
       wsLoaded.current = true;
-    } catch (e) { toastError('Could not load the workspaces', e); }
+    } catch (e) {
+      if (cursor) toastError('Could not load the workspaces', e);
+      else if (req === wsReq.current) setLoadError('workspaces');
+    }
     if (req === wsReq.current) setLoading(false);
   };
   const LOGS_PAGE = 50;
   const fetchLogs = async (page = logPage, filters = logFilters) => {
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await api.get('/admin/logs', {
         params: {
@@ -147,12 +172,13 @@ export default function AdminPage() {
       setAuditLogs(res.data.logs || []);
       setLogTotal(res.data.total || 0);
       setLogPage(page);
-    } catch (e) { toastError('Could not load the audit log', e); }
+    } catch { setLoadError('logs'); }
     setLoading(false);
   };
   const fetchConfig = async () => {
     setLoading(true);
-    try { const res = await api.get('/admin/config'); undoStack.current = []; setConfigRaw(res.data || null); } catch (e) { toastError('Could not load the settings', e); }
+    setLoadError(null);
+    try { const res = await api.get('/admin/config'); undoStack.current = []; setConfigRaw(res.data || null); setSavedConfig(JSON.stringify(res.data || null)); setHostError(null); } catch { setLoadError('settings'); }
     setLoading(false);
   };
 
@@ -221,36 +247,78 @@ export default function AdminPage() {
     } catch (e) { console.error(e); }
   };
 
-  const saveConfig = async () => {
+  const dirty = activeTab === 'settings' && !!config && JSON.stringify(config) !== savedConfig;
+  const saveConfig = async (): Promise<boolean> => {
+    if (saving) return false;
+    const sent = JSON.stringify(config);
+    const payload = { ...config };
+    delete payload._id;
+    delete payload.id;
+    delete payload.createdAt;
+    delete payload.updatedAt;
+    const noHost = OAUTH_PROVIDERS.find(id => payload.auth?.[`${id}OAuth`]?.enabled && !String(payload.auth[`${id}OAuth`].redirectHost ?? '').trim());
+    setHostError(noHost ?? null);
+    if (noHost) return false;
+    setSaving(true);
     try {
-      const payload = { ...config };
-      delete payload._id;
-      delete (payload as any).id;
-      delete (payload as any).createdAt;
-      delete (payload as any).updatedAt;
-      const noHost = OAUTH_PROVIDERS.filter(id => payload.auth?.[`${id}OAuth`]?.enabled && !String(payload.auth[`${id}OAuth`].redirectHost ?? '').trim());
-      if (noHost.length) {
-        useToastStore.getState().addToast('error', `Set the OAuth URL hostname for: ${noHost.map(id => OAUTH_LABELS[id]).join(', ')}`);
-        return;
-      }
       await api.put('/admin/config', payload);
-      useToastStore.getState().addToast('success', 'Config saved');
+      setSavedConfig(sent);
+      useToastStore.getState().addToast('success', 'Settings saved');
+      return true;
     } catch (e: any) {
-      useToastStore.getState().addToast('error', apiErrorMessage(e, 'Failed to save config'));
-      fetchConfig(); // drop the unsaved checkbox state the server refused
-    }
+      // What was typed stays: the admin fixes it or discards it.
+      useToastStore.getState().addToast('error', apiErrorMessage(e, 'Check your connection and try again. Your changes are still here.'), undefined, 'Could not save the settings');
+      return false;
+    } finally { setSaving(false); }
   };
+  const discardConfig = () => {
+    undoStack.current = [];
+    setConfigRaw(JSON.parse(savedConfig));
+    setUndoTick(n => n + 1);
+    setHostError(null);
+  };
+  /** Another tab, Close, Back: with unsaved settings, ask first. */
+  const leave = (go: () => void) => (dirty ? setLeaving(() => go) : go());
+
+  // The refused field: its section opens (child effect), then it takes the focus.
+  useEffect(() => {
+    if (hostError) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-testid="admin-${hostError}-redirect-host"]`)?.focus());
+  }, [hostError]);
+
+  // Whether the extra history entry below is the current one.
+  const onHistoryCopy = useRef(false);
+  const pushHistoryCopy = () => { window.history.pushState(window.history.state, ''); onHistoryCopy.current = true; };
+  /** Stay after all: a Back that asked has used up the copy, so the next one needs a new one. */
+  const stay = () => { setLeaving(null); if (dirty && !onHistoryCopy.current) pushHistoryCopy(); };
+
+  // Reload and tab close use the browser's own question. Back stays in the page, so a copy of this history entry is
+  // pushed while there are changes: the first Back lands on the original (same page) and asks.
+  useEffect(() => {
+    if (!dirty) return;
+    const unload = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    pushHistoryCopy();
+    const back = () => { onHistoryCopy.current = false; setLeaving(() => () => window.history.back()); };
+    window.addEventListener('beforeunload', unload);
+    window.addEventListener('popstate', back);
+    return () => {
+      window.removeEventListener('beforeunload', unload);
+      window.removeEventListener('popstate', back);
+      // Saved or discarded here: drop the copy, so one Back still leaves.
+      if (onHistoryCopy.current && window.location.pathname === '/admin') window.history.back();
+      onHistoryCopy.current = false;
+    };
+  }, [dirty]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (activeTab !== 'settings') return;
       // matchesShortcut also matches by key code, so a non-Latin layout (Hebrew S gives 'ד') works.
-      if (matchesShortcut(e, 'ctrl+s')) { e.preventDefault(); saveConfig(); return; }
+      if (matchesShortcut(e, 'ctrl+s')) { e.preventDefault(); if (dirty) void saveConfig(); return; }
       // In a text field Ctrl+Z is the browser's own text undo.
       const t = e.target as HTMLElement;
       if (matchesShortcut(e, 'ctrl+z') && !(t?.matches?.('textarea, input:not([type=checkbox]):not([type=radio])') || t?.isContentEditable)) {
         const prev = undoStack.current.pop();
-        if (prev) { e.preventDefault(); setConfigRaw(prev); setUndoTick(n => n + 1); }
+        if (prev) { e.preventDefault(); setConfigRaw(prev); setUndoTick(n => n + 1); setHostError(null); }
       }
     };
     window.addEventListener('keydown', onKey);
@@ -269,23 +337,30 @@ export default function AdminPage() {
     <div className="flex-1 flex flex-col min-w-0 min-h-screen bg-surface p-4 sm:p-8">
       <div className="flex items-start justify-between gap-2 mb-6">
         <h1 data-testid="admin-dashboard-title" className="text-xl font-semibold">Super admin dashboard</h1>
-        <button type="button" data-testid="admin-close" onClick={() => navigate('/')} aria-label="Close admin and go back" title="Back to app" className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-text-muted hover:text-text hover:bg-hover ${FOCUS}`}>
+        <button type="button" data-testid="admin-close" onClick={() => leave(() => navigate('/'))} aria-label="Close admin and go back" title="Back to app" className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-text-muted hover:text-text hover:bg-hover ${FOCUS}`}>
           <X size={18} aria-hidden="true" /><span className="text-sm">Close</span>
         </button>
       </div>
 
-      <Tabs ariaLabel="Admin sections" value={activeTab} onChange={(id) => setActiveTab(id as any)} className="mb-6"
-        items={['users', 'workspaces', 'logs', 'settings', 'errors', 'server'].map(tab => ({ id: tab, label: <span className="capitalize">{tab}</span>, testId: `admin-tab-${tab}` }))} />
+      <Tabs ariaLabel="Admin sections" value={activeTab} onChange={(id) => { if (id !== activeTab) leave(() => setActiveTab(id as any)); }} className="mb-6"
+        items={['users', 'workspaces', 'logs', 'settings', 'backup', 'errors', 'server'].map(tab => ({ id: tab, label: TAB_LABELS[tab], testId: `admin-tab-${tab}` }))} />
 
-      <div className="flex-1 min-w-0 bg-background rounded-lg border border-border shadow-sm overflow-hidden flex flex-col">
-        {loading && (
+      <div className="flex-1 min-w-0 bg-background rounded-lg border border-border shadow-sm overflow-clip flex flex-col">
+        {loading && activeTab !== 'users' && (
           <div className="flex-1 flex flex-col items-center justify-center py-20 gap-3 text-text-muted">
             <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-primary"></div>
             <span role="status">Loading…</span>
           </div>
         )}
 
-        {!loading && activeTab === 'users' && (
+        {!loading && loadError === activeTab && (
+          <div role="alert" data-testid="admin-load-error" className="p-8 text-center">
+            <p className="mb-3 text-text-muted">Could not load {loadError}.</p>
+            <Button variant="secondary" data-testid="admin-load-retry" onClick={() => void { users: () => fetchUsers(), workspaces: () => fetchWorkspaces(), logs: () => fetchLogs(), settings: () => fetchConfig() }[loadError]()}>Try again</Button>
+          </div>
+        )}
+
+        {activeTab === 'users' && (
           <div className="flex flex-col h-full">
             <div className="p-4 border-b border-border flex flex-wrap justify-between gap-2 bg-surface">
               <form className="flex gap-2 min-w-0" onSubmit={e => { e.preventDefault(); fetchUsers(userSearch); }}>
@@ -303,6 +378,14 @@ export default function AdminPage() {
                 <Plus className="w-4 h-4" aria-hidden="true" /> Add user
               </Button>
             </div>
+            {/* The search box stays mounted: only the list waits (UX-O6). */}
+            <div className="flex-1 min-w-0" aria-busy={loading} data-testid="admin-users-list">
+            {loading ? (
+              <div className="flex flex-col items-center py-20 gap-3 text-text-muted">
+                <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-primary"></div>
+                <span role="status">Loading…</span>
+              </div>
+            ) : loadError !== 'users' && <>
             {!isDesktop && (
               <ul className="flex-1 divide-y divide-border">
                 {users.map(u => (
@@ -323,9 +406,9 @@ export default function AdminPage() {
                     </div>
                     <div className="flex flex-wrap gap-x-3 gap-y-1 -ml-1">
                       {u.isSuperAdmin ? (u._id === user?.id ? null : /* the server refuses revoking yourself */
-                        <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Remove super admin"><ShieldOff className="w-4 h-4" /><span className="text-xs">Remove super admin</span></button>
+                        <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Remove super admin" aria-label={`Remove super admin from ${u.name}`}><ShieldOff className="w-4 h-4" /><span className="text-xs">Remove super admin</span></button>
                       ) : (
-                        <button data-testid={`user-promote-${u.name}`} onClick={() => handlePromote(u)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Make super admin"><Shield className="w-4 h-4" /><span className="text-xs">Make super admin</span></button>
+                        <button data-testid={`user-promote-${u.name}`} onClick={() => handlePromote(u)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Make super admin" aria-label={`Make ${u.name} a super admin`}><Shield className="w-4 h-4" /><span className="text-xs">Make super admin</span></button>
                       )}
                       {u._id !== user?.id && (<>
                       <button
@@ -333,11 +416,11 @@ export default function AdminPage() {
                         onClick={() => handleSuspend(u._id, u.status !== 'suspended', u.name)}
                         className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-danger hover:bg-hover rounded ${FOCUS}`}
                         title={u.status === 'suspended' ? 'Reactivate' : 'Suspend'}
-                        aria-label={u.status === 'suspended' ? 'Reactivate user' : 'Suspend user'}
+                        aria-label={`${u.status === 'suspended' ? 'Reactivate' : 'Suspend'} ${u.name}`}
                       >
                         <Ban className="w-4 h-4" aria-hidden="true" /><span className="text-xs">{u.status === 'suspended' ? 'Reactivate' : 'Suspend'}</span>
                       </button>
-                      <button data-testid={`user-delete-${u.name}`} onClick={() => setUserToDelete(u)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-danger hover:bg-hover rounded ${FOCUS}`} title="Delete user" aria-label="Delete user">
+                      <button data-testid={`user-delete-${u.name}`} onClick={() => setUserToDelete(u)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-danger hover:bg-hover rounded ${FOCUS}`} title="Delete user" aria-label={`Delete ${u.name}`}>
                         <Trash2 className="w-4 h-4" aria-hidden="true" /><span className="text-xs">Delete</span>
                       </button>
                       </>)}
@@ -372,14 +455,15 @@ export default function AdminPage() {
                     </td>
                     <td className="p-3" data-testid={`user-superadmin-${u.name}`} data-superadmin={u.isSuperAdmin ? 'true' : 'false'}>
                       {u.isSuperAdmin ? <Shield className="w-5 h-5 text-success" aria-hidden="true" /> : <ShieldOff className="w-5 h-5 text-text-muted" aria-hidden="true" />}
+                      <span className="sr-only">{u.isSuperAdmin ? 'Super admin' : 'No'}</span>
                     </td>
                     <td className="p-3 whitespace-nowrap text-text-muted">{u.createdAt ? new Date(u.createdAt).toLocaleDateString() : ''}</td>
                     {/* The flex box sits inside the cell: a flex <td> stops being a table cell and its buttons got clipped (UX-065). */}
                     <td className="p-3"><div className="flex gap-x-3 gap-y-1 whitespace-nowrap">
                       {u.isSuperAdmin ? (u._id === user?.id ? null : /* the server refuses revoking yourself */
-                        <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Remove super admin"><ShieldOff className="w-4 h-4" /><span className="text-xs">Remove super admin</span></button>
+                        <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Remove super admin" aria-label={`Remove super admin from ${u.name}`}><ShieldOff className="w-4 h-4" /><span className="text-xs">Remove super admin</span></button>
                       ) : (
-                        <button data-testid={`user-promote-${u.name}`} onClick={() => handlePromote(u)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Make super admin"><Shield className="w-4 h-4" /><span className="text-xs">Make super admin</span></button>
+                        <button data-testid={`user-promote-${u.name}`} onClick={() => handlePromote(u)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Make super admin" aria-label={`Make ${u.name} a super admin`}><Shield className="w-4 h-4" /><span className="text-xs">Make super admin</span></button>
                       )}
                       {u._id !== user?.id && (<>
                       <button
@@ -387,11 +471,11 @@ export default function AdminPage() {
                         onClick={() => handleSuspend(u._id, u.status !== 'suspended', u.name)}
                         className={`flex items-center gap-1 p-1 text-text-muted hover:text-danger hover:bg-hover rounded ${FOCUS}`}
                         title={u.status === 'suspended' ? 'Reactivate' : 'Suspend'}
-                        aria-label={u.status === 'suspended' ? 'Reactivate user' : 'Suspend user'}
+                        aria-label={`${u.status === 'suspended' ? 'Reactivate' : 'Suspend'} ${u.name}`}
                       >
                         <Ban className="w-4 h-4" aria-hidden="true" /><span className="text-xs">{u.status === 'suspended' ? 'Reactivate' : 'Suspend'}</span>
                       </button>
-                      <button data-testid={`user-delete-${u.name}`} onClick={() => setUserToDelete(u)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-danger hover:bg-hover rounded ${FOCUS}`} title="Delete user" aria-label="Delete user">
+                      <button data-testid={`user-delete-${u.name}`} onClick={() => setUserToDelete(u)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-danger hover:bg-hover rounded ${FOCUS}`} title="Delete user" aria-label={`Delete ${u.name}`}>
                         <Trash2 className="w-4 h-4" aria-hidden="true" /><span className="text-xs">Delete</span>
                       </button>
                       </>)}
@@ -410,10 +494,12 @@ export default function AdminPage() {
                 <Button variant="secondary" data-testid="admin-users-load-more" onClick={() => fetchUsers(userSearch, usersNext)}>Load more</Button>
               </div>
             )}
+            </>}
+            </div>
           </div>
         )}
 
-        {!loading && activeTab === 'workspaces' && (
+        {!loading && loadError !== activeTab && activeTab === 'workspaces' && (
           <div>
             <form
               className="flex flex-wrap gap-2 p-4 border-b border-border"
@@ -472,7 +558,7 @@ export default function AdminPage() {
                     </td>
                     <td className="p-4">{w.owner ? `${(w.owners?.length ? w.owners : [w.owner]).map((o: any) => o.name || o.email).join(', ')}${wsScope === 'personal' ? ' (personal)' : ''}` : '—'}</td>
                     <td className="p-4">{plural(w.members?.length || 0, 'member')}</td>
-                    <td className="p-4 whitespace-nowrap text-text-muted">{plural(w.collectionCount ?? 0, 'collection')} · {plural(w.requestCount ?? 0, 'request')} · {(w.storageBytes ?? 0) < 1024 ? `${w.storageBytes ?? 0} B` : `${((w.storageBytes ?? 0) / 1024).toFixed(1)} KB`}</td>
+                    <td className="p-4 whitespace-nowrap text-text-muted">{plural(w.collectionCount ?? 0, 'collection')} · {plural(w.requestCount ?? 0, 'request')} · {sizeLabel(w.storageBytes ?? 0)}</td>
                     <td className="p-4 text-text-muted">{new Date(w.createdAt).toLocaleDateString()}</td>
                     <td className="p-4">
                       <button
@@ -487,6 +573,7 @@ export default function AdminPage() {
                         onClick={() => {
                           // Opens it in the main app as the current workspace; it is not added to the switcher list.
                           useAuthStore.getState().setActiveWorkspace({ _id: w._id, name: w.name, myRole: 'owner', isPublic: w.isPublic, isPersonal: w.isPersonal });
+                          if (!w.members?.some((m: any) => String(m.userId?._id ?? m.userId) === String(useAuthStore.getState().user?.id))) useToastStore.getState().addToast('info', `Opened “${w.name}” as a super admin. You are not a member; it is not in your workspace list.`);
                           navigate('/');
                         }}
                         className={`ml-4 text-primary-strong dark:text-primary hover:underline text-sm font-semibold whitespace-nowrap ${FOCUS}`}
@@ -514,10 +601,13 @@ export default function AdminPage() {
           </div>
         )}
 
-        {!loading && activeTab === 'logs' && (
+        {!loading && loadError !== activeTab && activeTab === 'logs' && (
           <div>
             <form className="p-4 border-b border-border flex flex-wrap gap-2 bg-surface" onSubmit={e => { e.preventDefault(); fetchLogs(1); }}>
-              <input data-testid="audit-filter-action" className="p-2 border border-border rounded bg-background text-sm" aria-label="Action" placeholder="Action, e.g. auth.login…" value={logFilters.action} onChange={e => setLogFilters({ ...logFilters, action: e.target.value })} />
+              <select data-testid="audit-filter-action" className="p-2 border border-border rounded bg-background text-sm" aria-label="Action" value={logFilters.action} onChange={e => setLogFilters({ ...logFilters, action: e.target.value })}>
+                <option value="">All actions</option>
+                {AUDIT_ACTIONS.map(code => <option key={code} value={code}>{actionLabel(code)}</option>)}
+              </select>
               <label className="flex items-center gap-1 text-xs text-text-muted">From <input data-testid="audit-filter-from" type="date" aria-label="From date" className="p-2 border border-border rounded bg-background text-sm" value={logFilters.from} onChange={e => setLogFilters({ ...logFilters, from: e.target.value })} /></label>
               <label className="flex items-center gap-1 text-xs text-text-muted">To <input data-testid="audit-filter-to" type="date" aria-label="To date" className="p-2 border border-border rounded bg-background text-sm" value={logFilters.to} onChange={e => setLogFilters({ ...logFilters, to: e.target.value })} /></label>
               <Button type="submit" variant="secondary" data-testid="audit-filter-apply">Filter</Button>
@@ -558,7 +648,7 @@ export default function AdminPage() {
             <div className="p-4 flex items-center justify-between text-sm text-text-muted">
               <span>{logTotal} entries · page {logPage} of {Math.max(1, Math.ceil(logTotal / LOGS_PAGE))}</span>
               <span className="flex gap-2">
-                <Button variant="secondary" size="sm" data-testid="audit-prev" disabled={logPage <= 1} onClick={() => fetchLogs(logPage - 1)}>Prev</Button>
+                <Button variant="secondary" size="sm" data-testid="audit-prev" disabled={logPage <= 1} onClick={() => fetchLogs(logPage - 1)}>Previous</Button>
                 <Button variant="secondary" size="sm" data-testid="audit-next" disabled={logPage * LOGS_PAGE >= logTotal} onClick={() => fetchLogs(logPage + 1)}>Next</Button>
               </span>
             </div>
@@ -566,6 +656,16 @@ export default function AdminPage() {
         )}
 
         {activeTab === 'errors' && <ErrorsPanel />}
+        {/* Actions, not settings: nothing here waits for Save. */}
+        {activeTab === 'backup' && (
+          <div className="p-4 sm:p-8 max-w-3xl w-full space-y-10">
+            <section><WorkspaceTransferPanel /></section>
+            <section className="pt-6 border-t border-border" data-testid="admin-system-backup-section">
+              <h2 className="text-lg font-bold mb-4">Full system backup (encrypted export / import)</h2>
+              <SystemBackupPanel />
+            </section>
+          </div>
+        )}
         {activeTab === 'server' && (
           <div className="p-4 sm:p-8 space-y-6">
             <ServerEnvPanel />
@@ -573,9 +673,9 @@ export default function AdminPage() {
           </div>
         )}
 
-        {!loading && activeTab === 'settings' && config && (
+        {!loading && loadError !== activeTab && activeTab === 'settings' && config && (
           <div className="p-4 sm:p-8 max-w-3xl w-full space-y-6">
-            <Section title="User registration & authentication" testId="admin-settings-title">
+            <Section title="User registration & authentication" testId="admin-settings-title" reveal={!!hostError}>
               <div className="space-y-6">
                 
                 {/* Email (SMTP) */}
@@ -593,27 +693,27 @@ export default function AdminPage() {
                   {config.auth?.smtp?.enabled && (
                     <div className="space-y-3 mt-3 ml-6 border-l-2 border-border pl-4">
                       <div>
-                        <label className="block text-xs mb-1 text-text-muted">Host</label>
-                        <input autoComplete="off" data-testid="admin-smtp-host" type="text" value={config.auth.smtp.host || ''} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, host: e.target.value}}})} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="smtp.gmail.com" />
+                        <label htmlFor="admin-smtp-host" className="block text-xs mb-1 text-text-muted">Host</label>
+                        <input id="admin-smtp-host" autoComplete="off" data-testid="admin-smtp-host" type="text" value={config.auth.smtp.host || ''} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, host: e.target.value}}})} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="smtp.gmail.com" />
                       </div>
-                      <div className="grid grid-cols-2 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
-                          <label className="block text-xs mb-1 text-text-muted">Port</label>
-                          <input autoComplete="off" data-testid="admin-smtp-port" type="number" value={config.auth.smtp.port || 587} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, port: Number(e.target.value)}}})} className="w-full p-2 border border-border rounded bg-background text-sm" />
+                          <label htmlFor="admin-smtp-port" className="block text-xs mb-1 text-text-muted">Port</label>
+                          <input id="admin-smtp-port" autoComplete="off" data-testid="admin-smtp-port" type="number" value={config.auth.smtp.port || 587} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, port: Number(e.target.value)}}})} className="w-full p-2 border border-border rounded bg-background text-sm" />
                         </div>
                         <div>
-                          <label className="block text-xs mb-1 text-text-muted">From Address</label>
-                          <input autoComplete="off" data-testid="admin-smtp-from" type="text" value={config.auth.smtp.fromAddress || ''} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, fromAddress: e.target.value}}})} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="noreply@reqspace.com" />
+                          <label htmlFor="admin-smtp-from" className="block text-xs mb-1 text-text-muted">From Address</label>
+                          <input id="admin-smtp-from" autoComplete="off" data-testid="admin-smtp-from" type="text" value={config.auth.smtp.fromAddress || ''} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, fromAddress: e.target.value}}})} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="noreply@reqspace.com" />
                         </div>
                       </div>
-                      <div className="grid grid-cols-2 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
-                          <label className="block text-xs mb-1 text-text-muted">User</label>
-                          <input autoComplete="off" data-testid="admin-smtp-user" type="text" value={config.auth.smtp.user || ''} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, user: e.target.value}}})} className="w-full p-2 border border-border rounded bg-background text-sm" />
+                          <label htmlFor="admin-smtp-user" className="block text-xs mb-1 text-text-muted">User</label>
+                          <input id="admin-smtp-user" autoComplete="off" data-testid="admin-smtp-user" type="text" value={config.auth.smtp.user || ''} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, user: e.target.value}}})} className="w-full p-2 border border-border rounded bg-background text-sm" />
                         </div>
                         <div>
-                          <label className="block text-xs mb-1 text-text-muted">Password</label>
-                          <input autoComplete="new-password" data-testid="admin-smtp-pass" type="password" value={config.auth.smtp.pass || ''} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, pass: e.target.value}}})} className="w-full p-2 border border-border rounded bg-background text-sm" />
+                          <label htmlFor="admin-smtp-pass" className="block text-xs mb-1 text-text-muted">Password</label>
+                          <input id="admin-smtp-pass" autoComplete="new-password" data-testid="admin-smtp-pass" type="password" value={config.auth.smtp.pass || ''} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, pass: e.target.value}}})} className="w-full p-2 border border-border rounded bg-background text-sm" />
                         </div>
                       </div>
                       <button 
@@ -656,7 +756,7 @@ export default function AdminPage() {
                     <input autoComplete="off" id="admin-allowed-domains" data-testid="admin-allowed-domains" type="text"
                       key={(config.auth?.allowedEmailDomains || []).join(',')}
                       defaultValue={(config.auth?.allowedEmailDomains || []).map((d: string) => d.replace(/^@/, '')).join(', ')}
-                      onBlur={e => setConfig({...config, auth: {...config.auth, allowedEmailDomains: e.target.value.split(/[\s,]+/).map(d => d.trim().replace(/^@/, '').toLowerCase()).filter(Boolean).map(d => '@' + d)}})}
+                      onBlur={e => e.target.value !== e.target.defaultValue && setConfig({...config, auth: {...config.auth, allowedEmailDomains: e.target.value.split(/[\s,]+/).map(d => d.trim().replace(/^@/, '').toLowerCase()).filter(Boolean).map(d => '@' + d)}})}
                       className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="example.com, gmail.com (empty = any domain)" />
                   </div>
                 </div>
@@ -735,10 +835,11 @@ export default function AdminPage() {
                       {p.enabled && (
                         <div className="space-y-3 mt-3 ml-6 border-l-2 border-border pl-4">
                           <div>
-                            <label className="block text-xs mb-1 text-text-muted">OAuth URL hostname (hostname only, required)</label>
-                            <input data-testid={`admin-${provider}-redirect-host`} type="text" spellCheck={false} value={p.redirectHost || ''} onChange={e => setP({ redirectHost: e.target.value.trim() })} className="w-full p-2 border border-border rounded bg-background text-sm font-mono" placeholder="app.example.com" />
+                            <label htmlFor={`admin-${provider}-redirect-host`} className="block text-xs mb-1 text-text-muted">OAuth URL hostname (hostname only, required)</label>
+                            <input id={`admin-${provider}-redirect-host`} data-testid={`admin-${provider}-redirect-host`} type="text" spellCheck={false} value={p.redirectHost || ''} onChange={e => { setHostError(null); setP({ redirectHost: e.target.value.trim() }); }} aria-invalid={hostError === provider || undefined} aria-describedby={hostError === provider ? `admin-${provider}-host-missing` : undefined} className="w-full p-2 border border-border rounded bg-background text-sm font-mono" placeholder="app.example.com" />
+                            {hostError === provider && <div id={`admin-${provider}-host-missing`} role="alert" className="text-xs text-danger mt-1">Enter the hostname, for example reqspace.example.com.</div>}
                             {p.redirectHost && /^(https?:\/\/)?[^/]+\/./.test(p.redirectHost) && (
-                              <div data-testid={`admin-${provider}-redirect-host-error`} className="text-xs text-danger mt-1">Enter only the hostname, without a path; the system adds /auth/{provider}/callback itself.</div>
+                              <div role="alert" data-testid={`admin-${provider}-redirect-host-error`} className="text-xs text-danger mt-1">Enter only the hostname, without a path; the system adds /auth/{provider}/callback itself.</div>
                             )}
                             {p.redirectHost && redirectUrlFor(p.redirectHost, provider) && (
                               <div className="flex items-center gap-2 text-xs mt-1" data-testid={`admin-${provider}-redirect-url`}>
@@ -755,7 +856,7 @@ export default function AdminPage() {
                             return (
                               <>
                                 {missing.length > 0 && (
-                                  <div data-testid={`admin-${provider}-missing`} className="text-xs text-danger">
+                                  <div role="status" data-testid={`admin-${provider}-missing`} className="text-xs text-danger">
                                     Not ready: missing {missing.join(', ')}. Until it is set, people cannot sign in with {label}.
                                   </div>
                                 )}
@@ -763,16 +864,16 @@ export default function AdminPage() {
                             );
                           })()}
                           <div>
-                            <label className="block text-xs mb-1 text-text-muted">{provider === 'microsoft' ? 'Application (client) ID' : 'Client ID'}</label>
-                            <input autoComplete="off" data-testid={`admin-${provider}-client-id`} type="text" value={p.clientId || ''} onChange={e => setP({ clientId: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" />
+                            <label htmlFor={`admin-${provider}-client-id`} className="block text-xs mb-1 text-text-muted">{provider === 'microsoft' ? 'Application (client) ID' : 'Client ID'}</label>
+                            <input id={`admin-${provider}-client-id`} autoComplete="off" data-testid={`admin-${provider}-client-id`} type="text" value={p.clientId || ''} onChange={e => setP({ clientId: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" />
                           </div>
                           <div>
-                            <label className="block text-xs mb-1 text-text-muted">Client Secret</label>
-                            <input autoComplete="new-password" data-testid={`admin-${provider}-client-secret`} type="password" value={p.clientSecret || ''} onChange={e => setP({ clientSecret: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" />
+                            <label htmlFor={`admin-${provider}-client-secret`} className="block text-xs mb-1 text-text-muted">Client Secret</label>
+                            <input id={`admin-${provider}-client-secret`} autoComplete="new-password" data-testid={`admin-${provider}-client-secret`} type="password" value={p.clientSecret || ''} onChange={e => setP({ clientSecret: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" />
                           </div>
                           <div>
-                            <label className="block text-xs mb-1 text-text-muted">Proxy URL (optional, for the server's calls to the provider)</label>
-                            <input autoComplete="off" data-testid={`admin-${provider}-proxy-url`} type="text" value={p.proxyUrl || ''} onChange={e => setP({ proxyUrl: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="http://user:pass@proxy.example.com:8080" />
+                            <label htmlFor={`admin-${provider}-proxy-url`} className="block text-xs mb-1 text-text-muted">Proxy URL (optional, for the server's calls to the provider)</label>
+                            <input id={`admin-${provider}-proxy-url`} autoComplete="off" data-testid={`admin-${provider}-proxy-url`} type="text" value={p.proxyUrl || ''} onChange={e => setP({ proxyUrl: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="http://user:pass@proxy.example.com:8080" />
                           </div>
                           {provider === 'custom' && (
                             <>
@@ -784,16 +885,16 @@ export default function AdminPage() {
                                 ['scope', 'Scope', 'openid email profile'],
                               ] as const).map(([field, text, ph]) => (
                                 <div key={field}>
-                                  <label className="block text-xs mb-1 text-text-muted">{text}</label>
-                                  <input autoComplete="off" data-testid={`admin-custom-${field}`} type="text" value={p[field] || ''} onChange={e => setP({ [field]: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder={ph} />
+                                  <label htmlFor={`admin-custom-${field}`} className="block text-xs mb-1 text-text-muted">{text}</label>
+                                  <input id={`admin-custom-${field}`} autoComplete="off" data-testid={`admin-custom-${field}`} type="text" value={p[field] || ''} onChange={e => setP({ [field]: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder={ph} />
                                 </div>
                               ))}
                             </>
                           )}
                           {provider === 'microsoft' && (
                             <div>
-                              <label className="block text-xs mb-1 text-text-muted">Tenant ID (or common / organizations / consumers)</label>
-                              <input autoComplete="off" data-testid="admin-microsoft-tenant-id" type="text" value={p.tenantId || ''} onChange={e => setP({ tenantId: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="common" />
+                              <label htmlFor="admin-microsoft-tenant-id" className="block text-xs mb-1 text-text-muted">Tenant ID (or common / organizations / consumers)</label>
+                              <input id="admin-microsoft-tenant-id" autoComplete="off" data-testid="admin-microsoft-tenant-id" type="text" value={p.tenantId || ''} onChange={e => setP({ tenantId: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="common" />
                               <div className="flex items-start gap-2 mt-3">
                                 <input autoComplete="off" id="admin-microsoft-require-verified" data-testid="admin-microsoft-require-verified" type="checkbox" className="mt-0.5" checked={p.requireVerifiedEmail !== false} onChange={e => setP({ requireVerifiedEmail: e.target.checked })} />
                                 <label htmlFor="admin-microsoft-require-verified" className="text-xs text-text-muted">
@@ -820,8 +921,8 @@ export default function AdminPage() {
                 return (
                   <div className="space-y-4">
                     <div>
-                      <label className="block text-sm font-medium mb-1">Session cookie "Secure" flag</label>
-                      <select
+                      <label htmlFor="admin-server-cookie-secure" className="block text-sm font-medium mb-1">Session cookie "Secure" flag</label>
+                      <select id="admin-server-cookie-secure"
                         data-testid="admin-server-cookie-secure"
                         value={server.cookieSecure || 'auto'}
                         onChange={e => setServer({ cookieSecure: e.target.value })}
@@ -842,10 +943,10 @@ export default function AdminPage() {
                       />
                       <label htmlFor="admin-server-ratelimit-enabled" className="text-sm font-medium">Rate-limit login, registration and public endpoints</label>
                     </div>
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-sm font-medium mb-1">Login attempts per 15 min (per IP)</label>
-                        <input autoComplete="off"
+                        <label htmlFor="admin-server-login-max" className="block text-sm font-medium mb-1">Login attempts per 15 min (per IP)</label>
+                        <input id="admin-server-login-max" autoComplete="off"
                           type="number"
                           min={1}
                           data-testid="admin-server-login-max"
@@ -855,8 +956,8 @@ export default function AdminPage() {
                         />
                       </div>
                       <div>
-                        <label className="block text-sm font-medium mb-1">Registrations per hour (per IP)</label>
-                        <input autoComplete="off"
+                        <label htmlFor="admin-server-register-max" className="block text-sm font-medium mb-1">Registrations per hour (per IP)</label>
+                        <input id="admin-server-register-max" autoComplete="off"
                           type="number"
                           min={1}
                           data-testid="admin-server-register-max"
@@ -866,7 +967,7 @@ export default function AdminPage() {
                         />
                       </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       {([
                         ['mutationMax', 'Writes per minute (per IP)', 300, 'admin-server-mutation-max'],
                         ['readMax', 'Reads per minute (per IP)', 2000, 'admin-server-read-max'],
@@ -874,8 +975,8 @@ export default function AdminPage() {
                         ['errorReportMax', 'Client error reports per minute (per IP)', 30, 'admin-server-error-report-max'],
                       ] as const).map(([field, text, fallback, testId]) => (
                         <div key={field}>
-                          <label className="block text-sm font-medium mb-1">{text}</label>
-                          <input autoComplete="off"
+                          <label htmlFor={testId} className="block text-sm font-medium mb-1">{text}</label>
+                          <input id={testId} autoComplete="off"
                             type="number"
                             min={1}
                             data-testid={testId}
@@ -887,8 +988,8 @@ export default function AdminPage() {
                       ))}
                     </div>
                     <div>
-                      <label className="block text-sm font-medium mb-1">Trust proxy (empty = off, a hop count such as 1, or a comma-separated IP/CIDR list)</label>
-                      <input autoComplete="off"
+                      <label htmlFor="admin-server-trust-proxy" className="block text-sm font-medium mb-1">Trust proxy (empty = off, a hop count such as 1, or a comma-separated IP/CIDR list)</label>
+                      <input id="admin-server-trust-proxy" autoComplete="off"
                         type="text"
                         data-testid="admin-server-trust-proxy"
                         value={server.trustProxy ?? ''}
@@ -903,8 +1004,8 @@ export default function AdminPage() {
                       const setRedis = (patch: any) => setServer({ redis: { ...redis, ...patch } });
                       const field = (key: string, label: string, type = 'text', numeric = false) => (
                         <div key={key}>
-                          <label className="block text-xs mb-1 text-text-muted">{label}</label>
-                          <input autoComplete={type === 'password' ? 'new-password' : 'off'} type={type} data-testid={`admin-redis-${key}`}
+                          <label htmlFor={`admin-redis-${key}`} className="block text-xs mb-1 text-text-muted">{label}</label>
+                          <input id={`admin-redis-${key}`} autoComplete={type === 'password' ? 'new-password' : 'off'} type={type} data-testid={`admin-redis-${key}`}
                             value={redis[key] ?? (numeric ? 0 : '')}
                             onChange={e => setRedis({ [key]: numeric ? +e.target.value : e.target.value })}
                             className="w-full p-2 border border-border rounded bg-background text-sm" />
@@ -919,7 +1020,7 @@ export default function AdminPage() {
                           </div>
                           <p className="text-xs text-text-muted" data-testid="admin-redis-note">Rate limits switch to Redis as soon as you save (back to memory if you disable it or Redis fails). Realtime sync across servers is attached only when the server starts, so it needs a restart to apply. A connection that fails is rejected on save; if Redis is unreachable at startup the server runs without it. REDIS_URL, when set, overrides these settings.</p>
                           {redis.enabled && (
-                            <div className="grid grid-cols-2 gap-2">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                               {field('host', 'Host')}
                               {field('port', 'Port', 'number', true)}
                               {field('username', 'User')}
@@ -978,8 +1079,8 @@ export default function AdminPage() {
                       <label htmlFor="admin-server-capture-auth-failures" className="text-sm font-medium">Record 401/403 responses in the error log</label>
                     </div>
                     <div>
-                      <label className="block text-sm font-medium mb-1">Error log de-duplication window, ms (0 = record every occurrence)</label>
-                      <input autoComplete="off"
+                      <label htmlFor="admin-server-error-dedupe" className="block text-sm font-medium mb-1">Error log de-duplication window, ms (0 = record every occurrence)</label>
+                      <input id="admin-server-error-dedupe" autoComplete="off"
                         type="number"
                         min={0}
                         data-testid="admin-server-error-dedupe"
@@ -999,8 +1100,8 @@ export default function AdminPage() {
             <Section title="History limits">
               <div className="space-y-4">
                 <div>
-                  <label className="block text-sm font-medium mb-1">Max Request Body KB (before truncate)</label>
-                  <input autoComplete="off" 
+                  <label htmlFor="admin-history-max-body-kb" className="block text-sm font-medium mb-1">Max Request Body KB (before truncate)</label>
+                  <input id="admin-history-max-body-kb" data-testid="admin-history-max-body-kb" autoComplete="off" 
                     type="number" 
                     value={config.history?.maxRequestBodyKB || 10} 
                     onChange={e => setConfig({...config, history: {...config.history, maxRequestBodyKB: +e.target.value}})}
@@ -1008,8 +1109,8 @@ export default function AdminPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium mb-1">Max Total History per User MB</label>
-                  <input autoComplete="off" 
+                  <label htmlFor="admin-history-max-user-mb" className="block text-sm font-medium mb-1">Max Total History per User MB</label>
+                  <input id="admin-history-max-user-mb" data-testid="admin-history-max-user-mb" autoComplete="off" 
                     type="number" 
                     value={config.history?.maxTotalPerUserMB || 20} 
                     onChange={e => setConfig({...config, history: {...config.history, maxTotalPerUserMB: +e.target.value}})}
@@ -1017,8 +1118,8 @@ export default function AdminPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium mb-1">Max History per User in a Workspace MB (0 = off, oldest entries are deleted first)</label>
-                  <input autoComplete="off"
+                  <label htmlFor="admin-history-max-workspace-mb" className="block text-sm font-medium mb-1">Max History per User in a Workspace MB (0 = off, oldest entries are deleted first)</label>
+                  <input id="admin-history-max-workspace-mb" autoComplete="off"
                     type="number"
                     min={0}
                     data-testid="admin-history-max-workspace-mb"
@@ -1028,8 +1129,8 @@ export default function AdminPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium mb-1">Max History Records per User (0 = unlimited)</label>
-                  <input autoComplete="off"
+                  <label htmlFor="admin-history-max-records" className="block text-sm font-medium mb-1">Max History Records per User (0 = unlimited)</label>
+                  <input id="admin-history-max-records" autoComplete="off"
                     type="number"
                     min={0}
                     data-testid="admin-history-max-records"
@@ -1039,8 +1140,8 @@ export default function AdminPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium mb-1">History Retention Days (0 = keep forever)</label>
-                  <input autoComplete="off"
+                  <label htmlFor="admin-history-retention-days" className="block text-sm font-medium mb-1">History Retention Days (0 = keep forever)</label>
+                  <input id="admin-history-retention-days" autoComplete="off"
                     type="number"
                     min={0}
                     data-testid="admin-history-retention-days"
@@ -1052,23 +1153,31 @@ export default function AdminPage() {
               </div>
             </Section>
 
-            <Section title="Full system backup (encrypted export / import)" testId="admin-system-backup-section">
-              <SystemBackupPanel />
-            </Section>
-
-            <Section title="Export / import current workspace">
-              <WorkspaceTransferPanel />
-            </Section>
-
-            <div className="pt-6 mt-6 border-t border-border">
-              <Button size="lg" data-testid="admin-save-config" onClick={saveConfig}>
-                Save system config
-              </Button>
-            </div>
           </div>
         )}
 
+        {!loading && dirty && (
+          <div role="region" aria-label="Unsaved changes" data-testid="admin-save-bar" className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 px-4 sm:px-8 py-3 bg-surface-raised border-t border-border">
+            <span role="status" className="mr-auto text-sm font-medium flex items-center gap-2 max-sm:w-full"><TriangleAlert className="w-4 h-4 text-warning" aria-hidden="true" />You have unsaved changes</span>
+            <Button variant="secondary" data-testid="admin-discard" disabled={saving} onClick={() => { discardConfig(); useToastStore.getState().addToast('info', 'Changes discarded'); }}>Discard</Button>
+            <Button data-testid="admin-save-config" disabled={saving} onClick={() => void saveConfig()}>{saving ? 'Saving…' : 'Save settings'}</Button>
+          </div>
+        )}
       </div>
+      {leaving && (
+        <ConfirmModal
+          testId="admin-leave-dialog"
+          title="Save your changes?"
+          message="You changed the settings and did not save them."
+          cancelLabel="Keep editing"
+          cancelTestId="leave-stay"
+          confirmLabel="Discard changes"
+          confirmTestId="leave-discard"
+          saveAction={{ label: 'Save settings', onClick: async () => { const go = leaving; setLeaving(null); if (await saveConfig()) go(); else stay(); } }}
+          onConfirm={() => { const go = leaving; setLeaving(null); discardConfig(); go(); }}
+          onCancel={stay}
+        />
+      )}
       
       {selectedWorkspaceId && (
         <WorkspacePermissionsModal
@@ -1100,13 +1209,12 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
   const [picked, setPicked] = useState<{ name?: string; email: string } | null>(null);
   const [role, setRole] = useState('viewer');
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
   useEscape(onClose);
   const memberRoles: Record<string, string> = {};
   for (const m of workspace?.members || []) if (m.userId?._id) memberRoles[m.userId._id] = m.role;
 
-  const fetchWorkspace = async () => {
-    setLoading(true);
+  const fetchWorkspace = async (quiet = false) => {
+    if (!quiet) setLoading(true);
     try {
       const res = await api.get(`/workspaces/${workspaceId}`);
       setWorkspace(res.data);
@@ -1121,15 +1229,23 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
     fetchWorkspace();
   }, [workspaceId]);
 
+  // Live: this workspace's room says when members or invites change. The app's socket is in the active workspace's room only.
+  useEffect(() => {
+    const socket = io(window.location.origin, { path: '/ws', withCredentials: true, transports: ['websocket'] });
+    socket.on('connect', () => socket.emit('join:workspace', workspaceId));
+    socket.on('workspace:members_changed', (p: { workspaceId: string }) => { if (p.workspaceId === workspaceId) void fetchWorkspace(true); });
+    return () => { socket.disconnect(); };
+  }, [workspaceId]);
+
   const handleInvite = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    setNotice('');
-    const target = (picked?.email ?? email).trim();
+    const target = (picked?.email ?? email).trim().toLowerCase();
     if (!picked && !EMAIL_RE.test(target)) return;
+    const waiting = workspace?.invites?.find((i: Waiting) => i.email === target);
     try {
-      const res = await api.post(`/workspaces/${workspaceId}/members`, { email: target, role });
-      setNotice(res.data?.added ? '' : `Invitation sent to ${target}. It becomes a membership when that user next signs in.`);
+      await api.post(`/workspaces/${workspaceId}/members`, { email: target, role });
+      inviteSentToast(target, role, waiting?.role);
       setEmail('');
       setPicked(null);
       fetchWorkspace();
@@ -1139,12 +1255,12 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
   };
 
   const handleCancelInvite = async (inviteEmail: string) => {
-    setNotice('');
     try {
       await api.delete(`/workspaces/${workspaceId}/invites/${encodeURIComponent(inviteEmail)}`);
+      useToastStore.getState().addToast('success', `Invite for ${inviteEmail} cancelled`);
       fetchWorkspace();
     } catch (e: any) {
-      setError(e.response?.data?.message || 'Failed to cancel invitation');
+      setError(e.response?.data?.message || 'Failed to cancel the invite');
     }
   };
 
@@ -1222,33 +1338,19 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
                     className="w-40"
                   />
                 </div>
-                <Button type="submit" data-testid="admin-perm-add-btn" disabled={!picked && !EMAIL_RE.test(email.trim())}>Add member</Button>
+                <Button type="submit" data-testid="admin-perm-add-btn" disabled={!picked && !EMAIL_RE.test(email.trim())}>Invite</Button>
               </form>
               <p data-testid="admin-perm-role-help" className="-mt-3 text-xs text-text-muted">
-                <strong>Viewer</strong> can read. <strong>Limited</strong> sees only the collections shared with them. <strong>Editor</strong> can also change requests and collections. <strong>Owner</strong> can also manage members and delete the workspace. A workspace always keeps at least one Owner.
+                <strong>Viewer</strong> can read. <strong>Limited</strong> sees only the collections shared with them. <strong>Editor</strong> can also change requests and collections. <strong>Owner</strong> can also manage members and delete the workspace. A workspace always keeps at least one Owner. The person becomes a member only after they accept.
               </p>
+              <p data-testid="admin-perm-viewer-note" className="-mt-5 text-xs text-text-muted">{VIEWER_SECRETS_NOTE}</p>
 
-              {(notice || workspace?.invites?.length > 0) && (
-                <div data-testid="admin-perm-pending" role="status" className="text-sm text-text-muted">
-                  {notice && <p>{notice}</p>}
-                  {workspace?.invites?.length > 0 && (
-                    <div>
-                      <p>Pending invitations</p>
-                      <ul>
-                        {workspace.invites.map((i: any) => (
-                          <li key={i.email} className="flex items-center gap-2">
-                            <span>{i.email} ({i.role})</span>
-                            <button type="button" onClick={() => handleCancelInvite(i.email)} aria-label={`Cancel invitation for ${i.email}`} className={`text-xs underline hover:text-text rounded ${FOCUS}`}>Cancel</button>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </div>
+              {workspace && (
+                <h3 className="-mb-3 text-sm font-semibold">Members ({workspace.members.length}){workspace.invites?.length > 0 && ` · Invited (${workspace.invites.length})`}</h3>
               )}
 
               {workspace && (
-                <div className="border border-border rounded-lg overflow-hidden">
+                <div className="border border-border rounded-lg overflow-x-auto">
                   <table className="w-full text-left text-sm">
                     <thead className="bg-surface border-b border-border">
                       <tr>
@@ -1285,6 +1387,11 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
                     </tbody>
                   </table>
                 </div>
+              )}
+              {workspace?.invites?.length > 0 && (
+                <ul data-testid="admin-perm-pending" className="-mt-3 shrink-0 border border-border rounded-lg divide-y divide-border">
+                  {workspace.invites.map((i: Waiting) => <WaitingInviteRow key={i.email} invite={i} onCancel={() => handleCancelInvite(i.email)} />)}
+                </ul>
               )}
             </>
           )}

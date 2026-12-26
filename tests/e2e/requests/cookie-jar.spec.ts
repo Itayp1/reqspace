@@ -252,14 +252,15 @@ test('[I2.2] Cookies tab lists Set-Cookie cookies, matches the jar, and drops co
   const sid = panel.locator('tbody tr', { hasText: 'sid' });
   await expect(sid).toContainText('abc123');
   await expect(sid).toContainText('mock.test');
-  await expect(sid).toContainText('✓'); // HttpOnly / Secure flags parsed
+  await expect(sid).toContainText('Yes'); // HttpOnly / Secure flags parsed
   await expect(panel.locator('tbody tr', { hasText: 'theme' })).toContainText('dark');
   // A leading-dot Domain must not produce a duplicate row next to the jar's copy (sync with the jar).
   await expect(panel.locator('tbody tr', { hasText: 'sid' })).toHaveCount(1);
   await expect(panel.locator('tbody tr', { hasText: 'theme' })).toHaveCount(1);
 
-  // The same cookies are in the jar (Manage Cookies).
-  await page.getByRole('button', { name: 'Manage Cookies' }).last().click();
+  // The same cookies are in the jar (Manage cookies).
+  await expect(page.getByRole('button', { name: 'Manage cookies' })).toHaveCount(1); // [UX-D6] one way in, the top bar
+  await page.getByRole('button', { name: 'Manage cookies' }).click();
   await page.getByTestId('cookie-domain-mock.test').click();
   await expect(page.getByTestId('cookie-name-input')).toHaveCount(2);
   await page.getByTestId('cookie-close-btn').click();
@@ -271,7 +272,7 @@ test('[I2.2] Cookies tab lists Set-Cookie cookies, matches the jar, and drops co
   await page.getByTestId('response-tab-cookies').click();
   await expect(panel.locator('tbody tr', { hasText: 'sid' })).toHaveCount(1);
   await expect(panel.locator('tbody tr', { hasText: 'theme' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Manage Cookies' }).last().click();
+  await page.getByRole('button', { name: 'Manage cookies' }).click();
   await page.getByTestId('cookie-domain-mock.test').click();
   await expect(page.getByTestId('cookie-name-input')).toHaveCount(1);
 });

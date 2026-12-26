@@ -21,9 +21,9 @@ export function ValidateResponsesSelect() {
     useRequestStore.getState().updateActiveRequest({ settings: next });
   };
   return (
-    <label className="inline-flex items-center gap-1 text-xs text-text-muted font-normal whitespace-nowrap" title="Validate every response of this request against the WSDL">
-      Validate responses
-      <select data-testid="req-setting-validateResponse" aria-label="Validate responses against the WSDL"
+    <label className="inline-flex items-center gap-1 text-xs text-text-muted font-normal whitespace-nowrap" title="Of this request, against the WSDL">
+      Validate every response
+      <select data-testid="req-setting-validateResponse" aria-label="Validate every response against the WSDL"
         value={typeof settings.validateResponse === 'boolean' ? String(settings.validateResponse) : 'default'}
         onChange={(e) => change(e.target.value)}
         className="h-7 max-w-full border border-border rounded px-1 text-xs bg-background text-text focus-visible:ring-2 focus-visible:ring-focus">

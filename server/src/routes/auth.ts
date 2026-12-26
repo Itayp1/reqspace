@@ -7,7 +7,7 @@ import { BCRYPT_ROUNDS } from '../utils/bcryptRounds';
 import crypto from 'crypto';
 import { UserRepository } from '../repositories/UserRepository';
 import { SystemConfigRepository, getServerSettings, GUEST_MODE_DEFAULT, publicUrlOf } from '../repositories/SystemConfigRepository';
-import { authenticate, AuthRequest, signToken, setCookieToken, clearAuthCookie, createPersonalWorkspace, isOfflineMode, cookieSecure } from '../middleware/auth';
+import { authenticate, AuthRequest, signToken, setCookieToken, clearAuthCookie, createPersonalWorkspace, isOfflineMode, cookieSecure, reauthenticate } from '../middleware/auth';
 import { AccessTokenRepository, MAX_ACTIVE_TOKENS_PER_USER, neverExpires } from '../repositories/AccessTokenRepository';
 import { zipFiles } from '../utils/zipDir';
 import { agentSkillTemplate } from '../utils/agentSkill';
@@ -37,6 +37,8 @@ function adminLoginDisabled(config: { auth?: { disableAdminLogin?: boolean } } |
 // was previously reachable with unlimited attempts per IP.
 const loginLimiter = rateLimit({ name: 'login', windowMs: 15 * 60 * 1000, max: () => getServerSettings().rateLimit.loginMax, message: 'Too many login attempts — please try again later.' });
 const registerLimiter = rateLimit({ name: 'register', windowMs: 60 * 60 * 1000, max: () => getServerSettings().rateLimit.registerMax, message: 'Too many accounts created from this address — please try again later.' });
+// Creating or regenerating a token checks the account password: guesses are counted per user, as for admin re-authentication.
+const tokenReauthLimiter = rateLimit({ name: 'token-reauth', windowMs: 15 * 60 * 1000, max: () => getServerSettings().rateLimit.loginMax, message: 'Too many attempts — please try again later.', keyBy: (req) => String((req as AuthRequest).user!._id) });
 const resetLimiter = rateLimit({ name: 'reset', windowMs: 60 * 60 * 1000, max: () => getServerSettings().rateLimit.registerMax, message: 'Too many reset requests — please try again later.' });
 
 // R5.5: per-account throttle on FAILED logins, independent of the client IP, so
@@ -132,9 +134,11 @@ router.post('/register/complete', validate(schemas.completeRegistrationSchema), 
   }
   await createPersonalWorkspace(user);
   await logAudit(user._id as any, 'user.register', { ip: req.ip, details: { email, method: 'email-link' } });
+  await UserRepository.update(user._id as any, { lastLoginAt: new Date() } as any); // signed in by this very request
   setCookieToken(res, signToken(String(user._id), config.auth.jwtTtlDays, 0), config.auth.jwtTtlDays);
   return res.status(201).json({
     message: 'Registered successfully',
+    firstSignIn: true,
     user: { id: user._id, name: user.name, email: user.email, isSuperAdmin: user.isSuperAdmin },
   });
 });
@@ -261,6 +265,7 @@ router.post('/login', validate(schemas.loginSchema), loginLimiter, async (req: R
     return res.status(403).json({ message: "Administrator accounts can't sign in with a password here. Use SSO." });
   }
 
+  const firstSignIn = !user.lastLoginAt;
   await UserRepository.update(user._id as any, { lastLoginAt: new Date() } as any);
   await logAudit(user._id as any, 'auth.login', { ip: req.ip });
 
@@ -271,6 +276,7 @@ router.post('/login', validate(schemas.loginSchema), loginLimiter, async (req: R
   if (device) res.cookie(DEVICE_COOKIE, device, { httpOnly: true, secure: cookieSecure(req), sameSite: 'lax', path: '/api/auth', maxAge: DEVICE_MAX_AGE_MS });
 
   return res.json({
+    firstSignIn,
     user: {
       id: user._id,
       name: user.name,
@@ -419,7 +425,6 @@ function cookieSessionOnly(req: AuthRequest, res: Response, next: () => void) {
   next();
 }
 const tokenCreateQueue = new Map<string, Promise<void>>();
-const REAUTH_WINDOW_SEC = 10 * 60;
 // expiresAt null = never expires (stored as a far-future date)
 const tokenView = (t: any) => ({ id: t.id, name: t.name, createdAt: t.createdAt, expiresAt: neverExpires(t.expiresAt) ? null : t.expiresAt, lastUsedAt: t.lastUsedAt });
 
@@ -430,17 +435,7 @@ const tokenView = (t: any) => ({ id: t.id, name: t.name, createdAt: t.createdAt,
 async function tokenReauth(req: AuthRequest, res: Response, pwMessage = 'Enter your current password to create a token'): Promise<boolean> {
   const user = req.user!;
   if (user.isSuperAdmin) { res.status(403).json({ message: 'Access tokens cannot be used by super admins', code: 'TOKEN_SUPERADMIN_FORBIDDEN' }); return false; }
-  if (user.passwordHash) {
-    const pw = req.body.currentPassword;
-    if (typeof pw !== 'string' || !pw || !(await bcrypt.compare(pw, user.passwordHash))) {
-      res.status(403).json({ message: pwMessage, code: 'REAUTH_REQUIRED' });
-      return false;
-    }
-  } else if (Math.floor(Date.now() / 1000) - (req.authTime ?? 0) > REAUTH_WINDOW_SEC) {
-    res.status(403).json({ message: 'Sign out and sign in again, then create the token within 10 minutes', code: 'REAUTH_REQUIRED' });
-    return false;
-  }
-  return true;
+  return reauthenticate(req, res, req.body.currentPassword, { password: pwMessage, signIn: 'Sign out and sign in again, then create the token within 10 minutes' });
 }
 
 /**
@@ -452,7 +447,7 @@ async function serverBaseUrl(req: Request): Promise<string> {
   return publicUrlOf(await SystemConfigRepository.getConfig()) || `${proto}://${req.get('host')}`;
 }
 
-router.post('/access-tokens', validate(schemas.createAccessTokenSchema), authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
+router.post('/access-tokens', validate(schemas.createAccessTokenSchema), authenticate, cookieSessionOnly, tokenReauthLimiter, async (req: AuthRequest, res: Response) => {
   const user = req.user!;
   if (!(await tokenReauth(req, res))) return;
   // count and create one at a time per user, so parallel requests cannot pass the limit together
@@ -477,7 +472,7 @@ router.get('/access-tokens', authenticate, cookieSessionOnly, async (req: AuthRe
 });
 
 // Regenerate: a new token with the same name; the old one is revoked in the same transaction. The new value is shown once.
-router.post('/access-tokens/:id/rotate', validate(schemas.rotateAccessTokenSchema), authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
+router.post('/access-tokens/:id/rotate', validate(schemas.rotateAccessTokenSchema), authenticate, cookieSessionOnly, tokenReauthLimiter, async (req: AuthRequest, res: Response) => {
   const user = req.user!;
   if (!(await tokenReauth(req, res, 'Enter your current password'))) return;
   const rotated = await AccessTokenRepository.rotate(String(user._id), req.params.id, req.body.expiresInDays);
@@ -605,6 +600,7 @@ const oauthLogin = (provider: OAuthProviderId) => async (req: Request, res: Resp
       return res.status(403).json({ message: 'Account suspended' });
     }
 
+    const firstSignIn = !user.lastLoginAt;
     await UserRepository.update(user._id as any, { lastLoginAt: new Date() } as any);
     await logAudit(user._id as any, 'auth.login', { ip: req.ip, details: { method: provider } });
 
@@ -613,6 +609,7 @@ const oauthLogin = (provider: OAuthProviderId) => async (req: Request, res: Resp
     setCookieToken(res, token, ttlDays);
 
     return res.json({
+      firstSignIn,
       user: {
         id: user._id,
         name: user.name,

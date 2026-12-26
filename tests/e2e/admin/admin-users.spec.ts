@@ -76,8 +76,10 @@ test.describe('Admin management', () => {
     await expect(me).toBeVisible();
     await expect(me.getByRole('button', { name: /Remove super admin/ })).toHaveCount(0);
     // UX-067: Suspend and Delete are not offered on the own row either (the server refuses them anyway).
-    await expect(me.getByRole('button', { name: 'Suspend user' })).toHaveCount(0);
-    await expect(me.getByRole('button', { name: 'Delete user' })).toHaveCount(0);
+    await expect(me.getByRole('button', { name: /^Suspend / })).toHaveCount(0);
+    await expect(me.getByRole('button', { name: /^Delete / })).toHaveCount(0);
+    // [UX-O7] the super admin state is readable, not an icon only
+    await expect(me.locator('[data-superadmin]')).toContainText('Super admin');
     await expect(me.locator('[data-superadmin]')).toHaveAttribute('data-superadmin', 'true');
   });
 
@@ -423,7 +425,10 @@ test.describe('errors panel', () => {
     await row.getByTestId('error-details-btn').click();
     await expect(page.getByTestId('error-occurrence').first()).toContainText('probe.js:1:1');
 
+    // [UX-O10] the button and the question say what really happens
+    await expect(row.getByTestId('error-fixed-btn')).toHaveText('Remove');
     await row.getByTestId('error-fixed-btn').click();
+    await expect(page.getByText('It comes back if it happens again.')).toBeVisible();
     await page.getByTestId('confirm-btn').click();
     await expectToast(page, 'success', 'Error removed');
     await expect(page.getByTestId('error-row').filter({ hasText: marker })).toHaveCount(0);
@@ -563,4 +568,35 @@ test.describe('Admin errors (API, sort and dedupe)', () => {
     });
   });
 });
+});
+
+test.describe('Admin load failures', () => {
+  test.use({ allowFpErrors: [/admin\/users|status code 500/] });
+
+  test('[UX-O3] a failed load says so and offers a retry, not an empty list', async ({ page }) => {
+    await loginAdminUi(page);
+    await page.route('**/api/admin/users**', (r) => r.fulfill({ status: 500, json: { message: 'boom' } }));
+    await page.goto('/admin');
+    await expect(page.getByTestId('admin-load-error')).toContainText('Could not load users.');
+    await page.unroute('**/api/admin/users**');
+    await page.getByTestId('admin-load-retry').click();
+    await expect(page.locator('[data-testid^="user-row-"]').first()).toBeVisible();
+    await expect(page.getByTestId('admin-load-error')).toHaveCount(0);
+  });
+});
+
+test('[UX-O6] searching keeps the search box; only the list waits', async ({ page }) => {
+  await loginAdminUi(page);
+  await page.goto('/admin');
+  const search = page.getByTestId('admin-user-search');
+  await expect(page.locator('[data-testid^="user-row-"]').first()).toBeVisible();
+  let release!: () => void;
+  const held = new Promise<void>((r) => { release = r; });
+  await page.route('**/api/admin/users?**', async (route) => { await held; await route.continue(); });
+  await search.fill('admin');
+  await search.press('Enter');
+  await expect(page.getByTestId('admin-users-list')).toHaveAttribute('aria-busy', 'true');
+  await expect(search).toBeFocused();
+  release();
+  await expect(page.getByTestId('admin-users-list')).toHaveAttribute('aria-busy', 'false');
 });

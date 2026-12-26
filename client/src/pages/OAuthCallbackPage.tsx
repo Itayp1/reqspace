@@ -5,6 +5,7 @@ import { AuthShell, authCard } from '../components/common/AuthShell';
 import { useAuthStore } from '../store/authStore';
 import { OAUTH_LABELS, type OAuthProvider } from '../utils/oauth';
 import { markSignedIn } from '../utils/localMove';
+import { markFirstSignIn } from '../store/inviteStore';
 import { takeReturnTo } from '../utils/returnTo';
 import { sessionCookieStored, SESSION_COOKIE_BLOCKED_MESSAGE } from '../utils/sessionCookie';
 
@@ -15,6 +16,8 @@ export default function OAuthCallbackPage() {
   const navigate = useNavigate();
   const setUser = useAuthStore(state => state.setUser);
   const [error, setError] = useState('');
+  // What the provider or the server said, shown under Details.
+  const [details, setDetails] = useState('');
   // An authorization code is single-use: React StrictMode runs effects twice in dev, and a second
   // exchange would be rejected by the provider (or race the first one into creating the user twice).
   const exchanged = useRef(false);
@@ -28,7 +31,8 @@ export default function OAuthCallbackPage() {
     }
     // The provider reports user-denied / failed consent as ?error=…
     if (searchParams.get('error')) {
-      setError(searchParams.get('error_description') || searchParams.get('error') || 'Authentication failed');
+      setError(searchParams.get('error') === 'access_denied' ? `You cancelled the ${label} sign-in.` : `${label} sign-in failed. Try again.`);
+      setDetails(searchParams.get('error_description') || searchParams.get('error') || '');
       return;
     }
     if (!code || !state) {
@@ -48,6 +52,7 @@ export default function OAuthCallbackPage() {
           return;
         }
         markSignedIn('signin');
+        markFirstSignIn(res.data);
         setUser(res.data.user);
         navigate(takeReturnTo()); // back to the invite link that sent them to sign in
         window.location.reload(); // To fetch workspaces (same as password login)
@@ -55,15 +60,17 @@ export default function OAuthCallbackPage() {
       .catch(err => {
         // A refused sign-in (4xx) is shown below and the API layer records 5xx; only log what has no response.
         if (!err?.response) console.error(err);
-        setError(err.response?.data?.message || 'Authentication failed');
+        setError(`${label} sign-in failed. Try again.`);
+        setDetails(err.response?.data?.message || '');
       });
   }, [searchParams, navigate, setUser, provider, label]);
 
   if (error) {
     return (
-      <AuthShell title="OAuth Error">
+      <AuthShell title="Sign-in didn't finish">
         <div className={`${authCard} text-center`}>
-          <p role="alert" className="text-text-muted mb-6 break-words">{error}</p>
+          <p role="alert" className="text-text-muted mb-4 break-words">{error}</p>
+          {details && <details open className="text-xs text-text-muted mb-4 text-left break-words"><summary className="cursor-pointer">Details</summary><p className="mt-1">{details}</p></details>}
           <Link to="/login" className="inline-block py-2 text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded">Back to login</Link>
         </div>
       </AuthShell>

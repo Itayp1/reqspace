@@ -18,6 +18,7 @@
   --color-background: #ffffff;
   --color-surface: #f9f9f9;
   --color-border: #e6e6e6;
+  --color-border-field: #8a8a8a; /* the address field's edge: 3.4:1 on white (UX-D9) */
   /* Hover/selected row fill: lighter than border so muted, primary-strong and method
      text keep AA (>= 4.5:1) on it (UX-208) */
   --color-hover: #f0f0f0;
@@ -70,6 +71,7 @@ html.dark,
   --color-background: #121417;
   --color-surface: #1e2227;
   --color-border: #2d333b;
+  --color-border-field: #6e7681; /* 4.0:1 on the dark background */
   --color-hover: #262b31;
   --color-text: #e6edf3;
   --color-text-muted: #959ea8; /* 4.7:1 on border fill, 5.9:1 on surface */

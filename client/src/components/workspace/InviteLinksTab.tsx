@@ -3,6 +3,7 @@ import { Listbox, ROLE_OPTIONS, VIEWER_SECRETS_NOTE } from '../ui/Listbox';
 import { Button } from '../ui/Button';
 import api from '../../api/axios';
 import { apiErrorMessage } from '../../utils/apiError';
+import { roleLabel } from '../../utils/collectionAccess';
 import { useToastStore } from '../../store/toastStore';
 
 interface Link { id: string; role: string; singleUse: boolean; expiresAt: string; useCount: number }
@@ -77,7 +78,7 @@ export function InviteLinksTab({ workspaceId, confirm }: {
 
   const revoke = (l: Link) => confirm({
     title: 'Revoke Invite Link',
-    message: 'Anyone who has this link will no longer be able to join. People who already joined stay members.',
+    message: `Revoke the ${roleLabel(l.role)} invite link that expires ${new Intl.RelativeTimeFormat(undefined, { numeric: 'always' }).format(Math.max(1, Math.round((new Date(l.expiresAt).getTime() - Date.now()) / 60000)), 'minute')}? People who have not joined yet can no longer use it.`,
     confirmLabel: 'Revoke',
     onConfirm: async () => {
       try {
@@ -126,7 +127,7 @@ export function InviteLinksTab({ workspaceId, confirm }: {
       )}
 
       <h3 className="text-sm font-semibold mt-6 mb-2">Active links</h3>
-      {loadError && <p role="alert" className="text-xs text-delete mb-2">Could not load invite links. Close and reopen settings to retry.</p>}
+      {loadError && <p role="alert" className="text-xs text-delete mb-2">Could not load the invite links.<button type="button" data-testid="invite-links-retry" onClick={() => void load()} className="underline ml-2 pointer-coarse:min-h-11 rounded text-text focus-visible:ring-2 focus-visible:ring-focus">Try again</button></p>}
       {links.length === 0 && !loadError ? (
         <p data-testid="invite-links-empty" className="text-sm text-text-muted text-center py-6">No active links. Create one above to invite people without knowing their email.</p>
       ) : links.length > 0 && narrow ? (

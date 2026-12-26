@@ -259,7 +259,7 @@ async function sendRequest(payload, opts = {}, _redirects = 0) {
   if (payload.followRedirects !== false && [301, 302, 303, 307, 308].includes(status) && res.headers.location && _redirects < 10) {
     res.resume();
     const next = { ...payload, url: new URL(res.headers.location, url).href };
-    if (payload.allowedHosts && !scriptHostAllowed(payload.allowedHosts, new URL(next.url))) throw new Error(`Blocked: ${new URL(next.url).host} is not in this workspace's Script allowed hosts (the request was redirected there)`);
+    if (payload.allowedHosts && !scriptHostAllowed(payload.allowedHosts, new URL(next.url))) throw new Error(`Blocked: ${new URL(next.url).host} is not in this workspace's Script hosts list (the request was redirected there)`);
     if (status === 303 || ((status === 301 || status === 302) && method === 'POST')) { next.method = 'GET'; next.body = undefined; }
     if (!sameHost(url, new URL(next.url))) {
       // Another host gets none of the first one's credentials; a certificate picked by hostname is looked up again.

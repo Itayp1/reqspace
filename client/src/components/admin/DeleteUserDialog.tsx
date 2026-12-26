@@ -1,3 +1,4 @@
+import { roleLabel } from '../../utils/collectionAccess';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { AlertTriangle } from 'lucide-react';
@@ -219,7 +220,7 @@ export function DeleteUserDialog({ user, onClose, onDeleted }: {
                     </div>
                     <div className={`text-text-muted mt-1 ${WRAP}`}>
                       New owner: <strong className="text-text">{w.newOwner.name}</strong> ({w.newOwner.email})
-                      {w.newOwner.currentRole === 'owner' ? ', already an owner' : `, currently ${w.newOwner.currentRole}`}
+                      {w.newOwner.currentRole === 'owner' ? ', already an owner' : `, currently ${roleLabel(w.newOwner.currentRole)}`}
                       {w.newOwner.status !== 'active' && <span className={DANGER_TEXT}> · this account is {w.newOwner.status}</span>}
                     </div>
                   </li>

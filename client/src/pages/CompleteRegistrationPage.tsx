@@ -6,6 +6,7 @@ import { AuthShell, authCard } from '../components/common/AuthShell';
 import { apiErrorMessage } from '../utils/apiError';
 import { useAuthStore } from '../store/authStore';
 import { markSignedIn } from '../utils/localMove';
+import { markFirstSignIn } from '../store/inviteStore';
 
 // The page the sign-up email links to: the address is already proven, so only a name and a password are asked.
 export default function CompleteRegistrationPage() {
@@ -48,6 +49,7 @@ export default function CompleteRegistrationPage() {
     try {
       const res = await api.post('/auth/register/complete', { token, name, password });
       markSignedIn('signup');
+      markFirstSignIn(res.data);
       setUser(res.data.user);
       navigate(takeReturnTo());
       window.location.reload();
@@ -93,7 +95,7 @@ export default function CompleteRegistrationPage() {
   return (
     <AuthShell title="Choose your name and password">
       <form onSubmit={submit} noValidate className={authCard}>
-        {error && <div data-testid="register-error" role="alert" className="bg-danger-subtle text-danger border border-danger p-2 rounded mb-4 text-sm">{error}</div>}
+        {error && <div id="complete-error" data-testid="register-error" role="alert" className="bg-danger-subtle text-danger border border-danger p-2 rounded mb-4 text-sm">{error}</div>}
         <div className="mb-4">
           <label htmlFor="complete-email" className="block text-sm font-medium mb-1">Email</label>
           <input id="complete-email" data-testid="complete-email" type="email" value={email} readOnly className="w-full p-2 border border-border rounded bg-surface text-text-muted" />
@@ -101,15 +103,16 @@ export default function CompleteRegistrationPage() {
         <div className="mb-4">
           <label htmlFor="complete-name" className="block text-sm font-medium mb-1">Name</label>
           <input id="complete-name" data-testid="complete-name" name="name" autoComplete="name" autoFocus type="text" value={name} onChange={(e) => setName(e.target.value)}
-            className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus" />
+            aria-invalid={(!!error && !name.trim()) || undefined} aria-describedby={error ? 'complete-error' : undefined}
+            className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus aria-[invalid=true]:border-danger" />
         </div>
         <div className="mb-6">
           <div className="flex items-center justify-between mb-1">
             <label htmlFor="complete-password" className="block text-sm font-medium">Password</label>
             <span id="complete-password-hint" className="text-xs text-text-muted">At least 8 characters.</span>
           </div>
-          <input id="complete-password" data-testid="complete-password" name="password" autoComplete="new-password" aria-describedby="complete-password-hint" type="password" value={password} onChange={(e) => setPassword(e.target.value)}
-            className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus" />
+          <input id="complete-password" data-testid="complete-password" name="password" autoComplete="new-password" aria-invalid={(!!error && !password) || undefined} aria-describedby={error ? 'complete-password-hint complete-error' : 'complete-password-hint'} type="password" value={password} onChange={(e) => setPassword(e.target.value)}
+            className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus aria-[invalid=true]:border-danger" />
         </div>
         <button data-testid="complete-submit" type="submit" disabled={submitting} className="w-full bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover transition mb-4 disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2">
           {submitting ? 'Creating account…' : 'Create account'}

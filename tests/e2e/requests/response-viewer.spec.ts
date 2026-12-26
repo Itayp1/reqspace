@@ -571,7 +571,7 @@ test('SENDING-ELAPSED: a slow send shows the seconds it has waited, a slow note 
   await expect(page.getByRole('status').filter({ hasText: 'Sending…' })).not.toContainText('min');
   await page.getByTestId('response-sending-cancel').click();
   await expect(page.getByTestId('response-status')).toContainText('Canceled');
-  await expect(page.getByText('Request was canceled by user.')).toBeVisible();
+  await expect(page.getByText('You canceled the request.')).toBeVisible();
 });
 
 test('SENDING-WHERE: while sending, the URL bar Cancel turns, the tab shows a spinner and the pane names the timeout', async ({ page }) => {
@@ -704,7 +704,10 @@ test.describe('binary and PDF responses', () => {
     await expect(status(page)).toContainText('200');
     const dl = page.waitForEvent('download');
     await page.getByTitle('Download response').click();
-    await dl;
+    expect((await dl).suggestedFilename()).toMatch(/^response_\d+\.zip$/); // [UX-I7]
+    await page.getByTestId('response-tab-headers').click();
+    await page.getByLabel('Search headers').fill('nope');
+    await expect(page.getByText('No headers match “nope”.')).toBeVisible();
   });
 });
 
@@ -930,7 +933,7 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     await expect(page.getByTestId('snapshot-banner')).toContainText(/Saved [A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s?[AP]M/);
     await expect(page.getByTestId('snapshot-description')).toHaveText('USD quote');
     await expect(page.getByTestId('snapshot-description')).toHaveAttribute('aria-expanded', 'false');
-    await expect(page.getByTestId('snapshot-compare')).toBeDisabled();
+    await expect(page.getByTestId('snapshot-compare')).toHaveCount(0); // [UX-I8]
     await page.getByTestId('saved-response-request-toggle').click();
     const headers = page.getByTestId('snapshot-request-headers');
     await expect(headers).toContainText('••••••');
@@ -946,7 +949,7 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     // Rename, then delete (with a confirmation), from the row's ⋮ menu.
     await node.getByTestId('action-menu-btn').click();
     await page.getByTestId('action-menu-rename').click();
-    await expect(dlg).toContainText('Rename saved response');
+    await expect(dlg).toContainText('Edit saved response');
     await page.getByTestId('snapshot-name').fill('Renamed');
     await page.getByTestId('snapshot-save').click();
     await expect(node).toContainText('Renamed');

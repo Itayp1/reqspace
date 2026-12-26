@@ -2318,6 +2318,7 @@ ${body}
       await expect(opts).toContainText('cannot be restored');
       await expect(opts.getByTestId('wsdl-refresh-opt-keep-values')).toBeChecked();
       await expect(opts.getByTestId('wsdl-refresh-opt-backup')).toBeChecked();
+      await expect(opts).toContainText('Save a copy of each request before overwriting it (as a saved response named “Before WSDL refresh”)'); // [UX-J7]
       const line = dlg.getByTestId('wsdl-refresh-summary-line');
       await expect(line).toContainText('2 updated');
       await expect(line).toContainText('1 created');

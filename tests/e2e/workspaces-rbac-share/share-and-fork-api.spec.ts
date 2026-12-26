@@ -525,13 +525,13 @@ test.describe('Share links and forks (API + share page)', () => {
     await page.goto(`/share/${id}`);
     await expect(page.getByTestId('share-copy-help')).toContainText('A one-time copy: it won’t change when');
     await expect(page.getByTestId('share-copy-help')).toContainText('This link always shows the latest version.');
-    await expect(page.getByTestId('share-page-fork')).toHaveText(/Save a snapshot to my workspace/);
+    await expect(page.getByTestId('share-page-fork')).toHaveText(/Save a copy to my workspace/);
     await page.getByTestId('share-page-fork').click();
     await expect(page.getByText('It won’t get later updates from this link.')).toBeVisible();
     await expandNode(page, 'Snapshot Src');
     await page.getByTestId('node-Snap Req').click();
     const bar = page.getByTestId('copy-info');
-    await expect(bar).toContainText(/^Snapshot of .+ link, saved on .+\. It doesn’t get their later updates\./);
+    await expect(bar).toContainText(/^Copy of .+ link, saved on .+\. It doesn’t get later updates\./);
     await expect(page.getByTestId('copy-follow-icon')).toHaveCount(0);
     await page.getByTestId('copy-open-link').click();
     await expect(page).toHaveURL(new RegExp(`/share/${id}$`));
@@ -870,7 +870,7 @@ test.describe('Share links and forks (API + share page)', () => {
       const snaps = await (await forker.ctx.get(`/api/workspaces/${forkerWs}/snapshots`)).json();
       expect(snaps.filter((x: any) => x.requestId === idOf(reqs[0])).map((x: any) => x.name)).toEqual(['Kept Snapshot']);
       const envs = await (await forker.ctx.get(`/api/workspaces/${forkerWs}/environments`)).json();
-      expect(envs.map((e: any) => e.name)).toContain('Kept Env (Fork)');
+      expect(envs.map((e: any) => e.name)).toContain('Kept Env (copy)');
 
       await expect.poll(async () => {
         const acts = await (await forker.ctx.get(`/api/workspaces/${forkerWs}/activity`)).json();
@@ -958,7 +958,7 @@ test.describe('Share links and forks (API + share page)', () => {
     /** Reads the environment copy created by the fork, from the target workspace. */
     async function forkedEnvVariables(ctx: APIRequestContext, wsId: string) {
       const envs = await (await ctx.get(`/api/workspaces/${wsId}/environments`)).json();
-      const copy = envs.find((e: any) => e.name === 'SEC06 env (Fork)');
+      const copy = envs.find((e: any) => e.name === 'SEC06 env (copy)');
       expect(copy, 'environment copy exists in the fork target').toBeTruthy();
       return copy.variables as Array<Record<string, any>>;
     }

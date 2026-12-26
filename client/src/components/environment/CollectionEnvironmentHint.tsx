@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Info, X } from 'lucide-react';
+import { Info } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { useCollectionStore } from '../../store/collectionStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
@@ -61,8 +61,8 @@ export function EnvMismatchHint() {
       </span>
       <button type="button" data-testid="env-mismatch-switch" onClick={() => chooseEnvironment(def._id)}
         className="h-7 px-2.5 rounded border border-border bg-background hover:bg-hover pointer-coarse:min-h-11">Switch to <bdi>{def.name}</bdi></button>
-      <button type="button" data-testid="env-mismatch-dismiss" onClick={dismiss} aria-label="Don't show again for this environment" title="Don't show again for this environment"
-        className="p-1 rounded text-text-muted hover:text-text hover:bg-hover pointer-coarse:min-w-11 pointer-coarse:min-h-11 inline-flex items-center justify-center"><X size={14} aria-hidden="true" /></button>
+      <button type="button" data-testid="env-mismatch-dismiss" onClick={dismiss} title="Don't show again for this environment"
+        className="h-7 px-2 rounded text-text-muted hover:text-text hover:bg-hover pointer-coarse:min-h-11">Don't show again</button>
     </div>
   );
 }

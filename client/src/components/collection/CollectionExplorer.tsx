@@ -119,7 +119,7 @@ const InlineRename = InlineNameInput;
 // Actions that write to the workspace; viewers must not be offered them (the
 // server would answer 403 "Requires editor role").
 const EDITOR_ONLY_ACTIONS = new Set([
-  'New request', 'New folder', 'Rename', 'Settings…', 'Duplicate', 'Copy', 'Move to…', 'Delete',
+  'New request', 'New folder', 'Rename', 'Duplicate', 'Copy', 'Move to…', 'Delete',
   'New SOAP request…', 'Restore request', 'Find and replace…', 'Find and replace: set, add or remove…', 'Duplicate as request', 'Detach from source', 'Refresh WSDL…',
 ]);
 
@@ -162,7 +162,8 @@ const findReplaceItems = (collectionId: string, folderId: string | null) => [
 ];
 
 export const forRole = <T extends { label: string }>(canEdit: boolean, options: T[]) =>
-  canEdit ? options : options.filter(o => !EDITOR_ONLY_ACTIONS.has(o.label) && !(o as { editorOnly?: boolean }).editorOnly);
+  canEdit ? options : options.filter(o => !EDITOR_ONLY_ACTIONS.has(o.label) && !(o as { editorOnly?: boolean }).editorOnly)
+    .map(o => (o.label === 'Settings…' ? { ...o, label: 'View settings…' } : o)); // the dialog opens read-only
 
 /** Shows where a paste or move landed: scrolls the row into view (focusing it if asked) and flashes it once (1.6 s). */
 const flashRow = (id: string, focus: boolean) => {

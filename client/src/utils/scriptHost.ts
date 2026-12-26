@@ -8,7 +8,7 @@ import { isScriptValue, writtenVariables } from './scriptVarWrites';
 import { isLinkLocalUrl, LINK_LOCAL_BLOCKED } from './linkLocal';
 import { hostOfUrl } from './scriptHosts';
 
-export const hostBlockedMessage = (url: string) => `Blocked: ${hostOfUrl(url) ?? url} is not in this workspace's Script allowed hosts`;
+export const hostBlockedMessage = (url: string) => `Blocked: ${hostOfUrl(url) ?? url} is not in this workspace's Script hosts list`;
 
 /** The URL a transport would reach: with no scheme it reads as http, and `//host` names a host, as in a browser. */
 function targetUrl(url: string): string {
@@ -59,7 +59,7 @@ export async function scriptHostChangeBlocked(ownUrl: string, sentUrl: string, a
   const url = targetUrl(sentUrl);
   const host = hostOfUrl(url);
   if (!host || (!fromScript && host === hostOfUrl(targetUrl(ownUrl)))) return null;
-  return (await allowed(url)) ? null : `Nothing was sent: a script set the request's host to ${host}, which is not in this workspace's Script allowed hosts.`;
+  return (await allowed(url)) ? null : `Nothing was sent: a script set the request's host to ${host}, which is not in this workspace's Script hosts list.`;
 }
 
 /**

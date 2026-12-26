@@ -14,6 +14,7 @@ import api, { beginSignOut } from '../../api/axios';
 import { InlineCreateRow } from '../common/InlineNameInput';
 import { WorkspacePicker } from '../common/WorkspacePicker';
 import { JoinWithLinkModal } from '../workspace/JoinWithLinkModal';
+import { useInviteStore } from '../../store/inviteStore';
 import { Tabs } from '../ui/Tabs';
 import { Button, IconButton } from '../ui/Button';
 import { unlessGuest, NEED_INVITE } from '../common/GuestLock';
@@ -21,11 +22,12 @@ import { ModalOverlay } from '../common/ModalOverlay';
 import { useIsGuest, useRegistrationOpen } from '../../utils/guestMode';
 import { signOutDestination, openMove } from '../../utils/localMove';
 import { useLocalWork } from '../common/LocalMove';
-import { workspaceRoleLabel } from '../../utils/collectionAccess';
+import { roleLabel } from '../../utils/collectionAccess';
 
 export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   const { activeWorkspace, workspaces, setActiveWorkspace, user } = useAuthStore();
   const isGuest = useIsGuest();
+  const invites = useInviteStore((s) => s.invites.length);
   const canRegister = useRegistrationOpen();
   // A guest sees Invite (it asks them to sign in); a member who is not an owner sees who is in the workspace.
   const canInvite = isGuest || !activeWorkspace || activeWorkspace.myRole === 'owner' || !!user?.isSuperAdmin;
@@ -156,7 +158,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         <Link to="/" className="shrink-0 hover:opacity-80 transition-opacity" aria-label="reqSpace home" title="reqSpace home">
           <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-8 w-8 rounded-md object-cover border border-border" />
         </Link>
-        <WorkspacePicker items={workspaces} activeId={activeWorkspace?._id || ''} current={activeWorkspace} onSelect={setActiveWorkspace} onJoinWithLink={unlessGuest('join', () => setJoiningByLink(true))} onCreate={unlessGuest('newws', () => setCreatingWs(true))} locked={isGuest} onLocalWork={localWork ? () => openMove('later') : undefined} />
+        <WorkspacePicker items={workspaces} activeId={activeWorkspace?._id || ''} current={activeWorkspace} onSelect={setActiveWorkspace} onJoinWithLink={unlessGuest('join', () => setJoiningByLink(true))} onCreate={unlessGuest('newws', () => setCreatingWs(true))} locked={isGuest} onLocalWork={localWork ? () => openMove('later') : undefined} invites={invites} onInvites={() => useInviteStore.getState().setDialog(true)} />
         {onCollapse && <IconButton
           data-testid="sidebar-collapse"
           size="sm"
@@ -248,12 +250,9 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
 
       {isGuest ? (
         <div data-testid="guest-identity" className="p-4 border-t border-border">
-          <div className="flex items-center justify-between gap-2">
-            <div className="text-sm min-w-0">
-              <div className="font-semibold">Guest</div>
-              <button data-testid="guest-where-saved" onClick={() => setShowWhereSaved(true)} className="text-xs text-text-muted underline hover:text-text">Saved in this browser</button>
-            </div>
-            <Button size="sm" variant="secondary" data-testid="side-signin" onClick={() => window.location.assign('/login')}>Sign in</Button>
+          <div className="text-sm min-w-0">
+            <div className="font-semibold">Guest</div>
+            <button data-testid="guest-where-saved" onClick={() => setShowWhereSaved(true)} className="text-xs text-text-muted underline hover:text-text">Saved in this browser</button>
           </div>
         </div>
       ) : (
@@ -265,7 +264,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
             </div>
             <div className="text-sm">
               <div className="font-semibold">{user?.name}</div>
-              {activeWorkspace?.myRole && <div className="text-xs text-text-muted" data-testid="me-role">{workspaceRoleLabel(activeWorkspace.myRole)}</div>}
+              {activeWorkspace?.myRole && <div className="text-xs text-text-muted" data-testid="me-role">{roleLabel(activeWorkspace.myRole)}</div>}
             </div>
           </div>
           <div className="flex items-center gap-1">

@@ -36,6 +36,9 @@ vi.mock('../db', () => ({
 }));
 
 import { useCollectionStore } from './collectionStore';
+import { useAuthStore } from './authStore';
+import { useToastStore } from './toastStore';
+import { useInviteStore, joinedHere } from './inviteStore';
 
 const tree = (collections: unknown[]) => ({ data: { collections, folders: [], requests: [] } });
 
@@ -443,5 +446,62 @@ describe('UX-F-e: a move the server refused is taken back', () => {
     await expect(useCollectionStore.getState().reorderItems('request', [{ id: 'r2', order: 0 }, { id: 'r1', order: 1 }])).rejects.toThrow('403');
     expect(useCollectionStore.getState().requestsByFolder).toEqual(before.r);
     expect(useCollectionStore.getState().foldersByCollection).toEqual(before.f);
+  });
+});
+
+// SEC-L13: workspace invites wait for an answer.
+describe('invite store', () => {
+  const inv = { id: 'i1', workspaceId: 'w9', workspaceName: 'Acme', role: 'editor', invitedAt: new Date().toISOString(), invitedByName: 'Dana', invitedByEmail: 'dana@acme.test' };
+  const toasts = () => useToastStore.getState().toasts.map((t) => `${t.title ?? ''}|${t.message}`);
+  const signIn = (user: any) => { useAuthStore.setState({ user, workspaces: [] }); useInviteStore.setState({ invites: [inv], busy: null, hidden: [], loaded: false }); };
+  beforeEach(() => { apiGet.mockReset(); apiPost.mockReset(); useToastStore.setState({ toasts: [] }); });
+
+  it('asks nothing for a guest or for the desktop app offline', async () => {
+    signIn({ id: 'g', isGuest: true });
+    await useInviteStore.getState().load();
+    signIn({ id: 'u' });
+    vi.stubGlobal('window', { electron: { desktopInfo: async () => ({ connection: 'offline' }) } });
+    await useInviteStore.getState().load();
+    vi.unstubAllGlobals();
+    expect(apiGet).not.toHaveBeenCalled();
+    expect(useInviteStore.getState().loaded).toBe(true);
+  });
+
+  it('says the invite was cancelled when accept answers INVITE_GONE', async () => {
+    signIn({ id: 'u' });
+    apiPost.mockRejectedValue({ response: { status: 404, data: { code: 'INVITE_GONE' } } });
+    apiGet.mockResolvedValue({ data: [] });
+    expect(await useInviteStore.getState().accept(inv)).toBe(false);
+    expect(useInviteStore.getState().invites).toEqual([]);
+    expect(toasts()).toEqual(['This invite was cancelled|Ask Dana if you still need access to “Acme”.']);
+  });
+
+  it('says you joined when the invite was already accepted in another tab', async () => {
+    signIn({ id: 'u' });
+    apiPost.mockRejectedValue({ response: { status: 404, data: { code: 'INVITE_GONE' } } });
+    apiGet.mockImplementation(async (url: string) => ({ data: url === '/workspaces' ? [{ _id: 'w9', name: 'Acme' }] : [] }));
+    await useInviteStore.getState().accept(inv);
+    expect(toasts()).toEqual(['|You joined “Acme”']);
+  });
+
+  it('keeps the invite when accept cannot reach the server', async () => {
+    signIn({ id: 'u' });
+    apiPost.mockRejectedValue(new Error('network'));
+    await useInviteStore.getState().accept(inv);
+    expect(useInviteStore.getState().invites).toEqual([inv]);
+    expect(useInviteStore.getState().busy).toBeNull();
+    expect(toasts()).toEqual(['Could not accept the invite|Check your connection and try again.']);
+  });
+
+  it('accept adds the workspace without switching to it', async () => {
+    signIn({ id: 'u' });
+    apiPost.mockResolvedValue({ data: {} });
+    apiGet.mockResolvedValue({ data: [{ _id: 'w9', name: 'Acme' }] });
+    const before = useAuthStore.getState().activeWorkspace;
+    expect(await useInviteStore.getState().accept(inv)).toBe(true);
+    expect(apiPost).toHaveBeenCalledWith('/invites/i1/accept');
+    expect(useAuthStore.getState().workspaces).toHaveLength(1);
+    expect(useAuthStore.getState().activeWorkspace).toBe(before);
+    expect(joinedHere.has('w9')).toBe(true);
   });
 });

@@ -72,7 +72,7 @@ export default function EnvironmentSidebar() {
     const attachedTo = collectionsOfEnvironment(id, useCollectionStore.getState().collections).map((x) => x.collection.name);
     if (!confirmed && env && attachedTo.length) { setDeleting({ id, name: env.name, collections: attachedTo }); return; }
     const { customConfirm } = await import('../../utils/dialog');
-    if (!confirmed && !(await customConfirm('Confirm Deletion', `Delete ${env?.name ? `“${env.name}”` : 'this environment'}? It is deleted for good: it does not go to the recycle bin.`, 'Delete'))) return;
+    if (!confirmed && !(await customConfirm(`Delete ${env?.name || 'this environment'}?`, 'It is deleted for good: it does not go to the recycle bin.', 'Delete'))) return;
     try {
       await api.delete(`/environments/${id}`);
       applyEnvironmentDeleted(id);

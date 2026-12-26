@@ -11,7 +11,7 @@ const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:rin
 
 function Row({ id, label, hint, count, warn }: { id: string; label: string; hint: string; count: number; warn?: boolean }) {
   return (
-    <li className="flex items-baseline gap-3 py-1.5 text-sm">
+    <li className="flex flex-wrap items-baseline gap-x-3 py-1.5 text-sm">
       <span data-testid={`secrets-count-${id}`} className={`w-12 text-right font-mono tabular-nums ${warn && count > 0 ? 'text-warning font-semibold' : ''}`}>{count}</span>
       <span className="font-medium">{label}</span>
       <span className="text-text-muted">{hint}</span>

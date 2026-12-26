@@ -1445,8 +1445,14 @@ test.describe('Copy to Workspace as a viewer', () => {
     const modal = pageV.getByTestId('copy-to-workspace-modal');
     await expect(modal).toBeVisible();
     await expect(pageV.getByTestId('copy-target-workspace-select')).not.toHaveValue(wsId);
+    // [UX-L8] a workspace the copy would fail in cannot be picked, and the copy says where it went.
+    await expect(modal.locator(`option[value="${wsId}"]`)).toBeDisabled();
+    await expect(modal.locator(`option[value="${wsId}"]`)).toContainText('(view only)');
+    await expect(modal.getByRole('button', { name: 'Close' })).toBeVisible();
     await pageV.getByTestId('copy-submit-btn').click();
     await expect(modal).toBeHidden({ timeout: 10000 });
+    await expect(pageV.getByText(/^Copied “D103Req” to /)).toBeVisible();
+    await expect(pageV.getByTestId('toast-open-workspace')).toBeVisible();
 
     const vctx = await apiAs(viewerEmail);
     const wss = await (await vctx.get('/api/workspaces')).json();

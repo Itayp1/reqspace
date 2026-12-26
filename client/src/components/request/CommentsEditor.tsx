@@ -32,11 +32,18 @@ export function CommentsEditor() {
     }
   };
 
-  const handleDelete = async (commentId: string) => {
+  const handleDelete = async (commentId: string, text: string) => {
     if (!activeRequest._id || !commentId) return;
     try {
       const res = await api.delete(`/requests/${activeRequest._id}/comments/${commentId}`);
       updateActiveRequest({ comments: res.data.comments });
+      const requestId = activeRequest._id;
+      // Undo posts it again (on the same request, also if another one is open by then).
+      useToastStore.getState().addToast('info', 'Comment deleted', { label: 'Undo', run: () => {
+        void api.post(`/requests/${requestId}/comments`, { text })
+          .then((r) => { if (useRequestStore.getState().activeRequest?._id === requestId) updateActiveRequest({ comments: r.data.comments }); })
+          .catch(() => useToastStore.getState().addToast('error', 'Could not post the comment. Try again.'));
+      } });
     } catch (err) {
       console.error('Failed to delete comment', err);
       useToastStore.getState().addToast('error', 'Could not delete the comment. Try again.');
@@ -49,7 +56,7 @@ export function CommentsEditor() {
         {comments.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-32 text-text-muted">
             <MessageSquare size={32} className="mb-2 opacity-50" />
-            <p className="text-sm">No comments yet. Start the conversation!</p>
+            <p className="text-sm">{activeRequest._id ? 'No comments yet. Start the conversation!' : 'Save the request to add comments.'}</p>
           </div>
         ) : (
           comments.map((comment: any) => {
@@ -73,7 +80,7 @@ export function CommentsEditor() {
               {isMine && (
                 <button 
                   data-testid="comment-delete-btn"
-                  onClick={() => handleDelete(commentId)}
+                  onClick={() => handleDelete(commentId, comment.text)}
                   className="absolute top-2 right-2 p-1 rounded text-text-muted hover:text-delete opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                   title="Delete comment"
                   aria-label="Delete comment"
@@ -98,7 +105,7 @@ export function CommentsEditor() {
             autoComplete="off"
             placeholder="Add a comment…"
             className="flex-1 p-2 bg-surface text-text border border-border rounded-md focus-visible:ring-1 focus-visible:ring-focus text-sm"
-            disabled={isSubmitting}
+            disabled={isSubmitting || !activeRequest._id}
           />
           <button
             type="submit"

@@ -1,3 +1,4 @@
+import { X } from 'lucide-react';
 import { useEscape } from '../../hooks/useEscape';
 import { useState } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
@@ -30,8 +31,9 @@ export function JoinWithLinkModal({ onClose }: { onClose: () => void }) {
   return (
     <ModalOverlay onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
       <form role="dialog" aria-modal="true" aria-labelledby="join-link-title" onSubmit={submit} noValidate
-        className="bg-background rounded-lg shadow-xl w-full max-w-sm p-6 border border-border">
-        <h2 id="join-link-title" className="text-lg font-bold mb-1">Join with Invite Link</h2>
+        className="relative bg-background rounded-lg shadow-xl w-full max-w-sm p-6 border border-border">
+        <h2 id="join-link-title" className="text-base font-semibold mb-1 pr-8">Join with Invite Link</h2>
+        <button type="button" aria-label="Close" title="Close" onClick={onClose} className="absolute right-3 top-3 p-1 pointer-coarse:p-3 rounded text-text-muted hover:text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus"><X size={18} aria-hidden="true" /></button>
         <p className="text-sm text-text-muted mb-4">Paste the link you received, or just the code at the end of it.</p>
         <label htmlFor="join-link-input" className="block text-sm font-medium mb-1">Invite link or code</label>
         <input

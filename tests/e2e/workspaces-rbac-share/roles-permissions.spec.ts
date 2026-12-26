@@ -178,6 +178,34 @@ test.describe('viewer UI after reload', () => {
     await expect(page.getByRole('switch', { name: 'Mask value of baseUrl' })).toBeDisabled();
   });
 
+  test('[UX-J2] a viewer sees a collection\'s settings read-only: no Save, a "View only" mark', async ({ page }) => {
+    await registerUser(page, 'colview');
+    await createCollectionUi(page, 'J2 Col');
+    const wsList = await (await page.request.get('/api/workspaces')).json();
+    const wsId = (wsList.find((w: any) => w.isPersonal) ?? wsList[0])._id;
+    const env = await (await page.request.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'J2 Env', variables: [] } })).json();
+    const tree = await (await page.request.get(`/api/workspaces/${wsId}/tree`)).json();
+    const colId = tree.collections.find((c: any) => c.name === 'J2 Col')._id;
+    expect((await page.request.put(`/api/collections/${colId}/environments`, { data: { environmentIds: [env._id] } })).ok()).toBeTruthy();
+    await page.route(/\/api\/workspaces$/, async (route) => {
+      const res = await route.fetch();
+      const list = await res.json();
+      await route.fulfill({ response: res, json: list.map((w: any) => ({ ...w, myRole: 'viewer' })) });
+    });
+    await fakeCollectionRole(page, 'viewer');
+    await page.reload();
+    await page.getByTestId('tab-environments').click();
+    await page.getByTestId('env-node-J2 Env').click();
+    await page.getByTestId(`env-attached-col-${colId}`).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit collection J2 Col' });
+    await expect(dialog.getByTestId('group-view-only')).toHaveText('View only');
+    await expect(dialog.getByTestId('group-edit-save-btn')).toHaveCount(0);
+    await dialog.getByTestId('group-edit-auth-tab').click();
+    await expect(dialog.getByTestId('group-auth-editor').locator('fieldset')).toBeDisabled();
+    await dialog.getByTestId('group-edit-variables-tab').click();
+    await expect(dialog.getByTestId('group-add-var-btn')).toHaveCount(0);
+  });
+
   // [UI-Q6] a viewer with no request open is not offered "Create a Request".
   test('[UI-Q6] viewer empty state hides the Create a Request button', async ({ page }) => {
     await registerUser(page, 'q6');

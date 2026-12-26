@@ -55,6 +55,7 @@
   }
 
   // ---- request model ---------------------------------------------------------------------------------------
+  var LANG = { json: 'JSON', xml: 'XML', html: 'HTML', javascript: 'JavaScript', text: 'Text' };
   var CT = { json: 'application/json', xml: 'application/xml', html: 'text/html', text: 'text/plain', javascript: 'application/javascript' };
   function enabled(items) { return (items || []).filter(function (i) { return i && i.key && i.enabled !== false; }); }
   function hasHeader(list, name) { return list.some(function (x) { return x[0].toLowerCase() === name; }); }
@@ -231,10 +232,11 @@
     if (hs.length) parts.push(h('h4', { text: 'Headers' }), kvTable(hs.map(function (x) { return [x.key, x.value || '', x.description || '']; }), ['Name', 'Value', 'Description']));
     if (a.type && a.type !== 'none' && a.type !== 'inherit') parts.push(h('h4', { text: 'Authorization' }), h('p', { text: a.type === 'apikey' ? 'API key' + (a.apikey && a.apikey.key ? ' "' + a.apikey.key + '" in ' + (a.apikey.in === 'query' ? 'the query' : 'a header') : '') : a.type.charAt(0).toUpperCase() + a.type.slice(1) + ' auth' }));
     if (p.mode && p.mode !== 'none') {
-      parts.push(h('h4', { text: 'Body (' + (p.mode === 'raw' && p.rawLanguage ? p.rawLanguage : p.mode) + ')' }));
+      // The same names as the preview in the app (DocumentationModal).
+      parts.push(h('h4', { text: 'Body · ' + (p.mode === 'raw' ? LANG[p.rawLanguage || 'json'] || 'raw' : p.mode === 'urlencoded' ? 'x-www-form-urlencoded' : p.mode === 'graphql' ? 'GraphQL' : p.mode) }));
       if (p.mode === 'raw') parts.push(h('pre', { text: pretty(p.raw) }));
       else if (p.mode === 'graphql' && p.graphql) parts.push(h('pre', { text: p.graphql.query }), p.graphql.variables ? h('pre', { text: pretty(p.graphql.variables) }) : null);
-      else parts.push(kvTable(enabled(p.mode === 'urlencoded' ? p.urlencoded : p.formData).map(function (x) { return [x.key, x.value || '']; }), ['Name', 'Value']));
+      else parts.push(kvTable(enabled(p.mode === 'urlencoded' ? p.urlencoded : p.formData).map(function (x) { return [x.key, x.value || '', x.description || '']; }), ['Name', 'Value', 'Description']));
     }
     parts.push(examples(r), tryIt(r));
     return h('details', { class: 'panel', id: id, 'data-testid': 'doc-request-' + r.name },

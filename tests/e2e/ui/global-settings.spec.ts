@@ -135,6 +135,17 @@ test.describe('Global Settings', () => {
     await expect(page.getByTestId('proxy-url-input')).toBeHidden();
   });
 
+  test('[UX-N4] the proxy says where it is kept, and a change says Saved', async ({ page }) => {
+    await page.getByTestId('settings-btn').click();
+    await expect(page.getByRole('heading', { name: 'Proxy', exact: true })).toBeVisible();
+    await expect(page.getByTestId('proxy-where')).toHaveText('Saved in your account and used on your other devices too. Other people are not affected.');
+    await expect(page.getByTestId('settings-saved')).toHaveText('');
+    await page.getByTestId('proxy-mode-select').selectOption('custom');
+    await expect(page.getByTestId('settings-saved')).toHaveText('Saved');
+    await page.getByLabel(/^Proxy URL/).fill('http://127.0.0.1:9999');
+    await expect(page.getByLabel(/^No proxy \(/)).toBeVisible();
+  });
+
   test('a rebound search shortcut replaces Ctrl+K', async ({ page }) => {
     await page.getByTestId('settings-btn').click();
     const searchShortcut = page.getByTestId('shortcut-search-input');
@@ -335,6 +346,9 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     await page.keyboard.press('Escape');
     await expect(dialog).toBeVisible();
     await expect(page.getByTestId('global-settings-close-btn')).toBeDisabled();
+    // [UX-N3] and it says why.
+    await expect(page.getByTestId('token-save-first')).toHaveText('Save the token first, then choose “I saved it”.');
+    await expect(page.getByTestId('global-settings-close-btn')).toHaveAttribute('title', 'Save the token first, then choose “I saved it”.');
     await page.mouse.click(2, 2);
     await expect(dialog).toBeVisible();
     await expect(page.getByTestId('token-value')).toBeVisible();
@@ -352,6 +366,7 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     await page.getByTestId('token-revoke-btn').click();
     await page.getByTestId('confirm-btn').click();
     await expect(page.getByTestId('tokens-empty')).toBeVisible();
+    await expect(page.getByText('Token “my agent” revoked')).toBeVisible(); // [UX-N5]
   });
 
   test('[TOKEN-SKILL] download the skill, create a never-expiring token, download its .env, then regenerate it', async ({ page }) => {
@@ -520,7 +535,10 @@ test.describe('Certificates', () => {
     await expect(page.getByTestId('cert-hostname')).toHaveText('secure.internal.example');
 
     // Deleting removes it for good, not just from the open modal.
-    await page.getByTestId('cert-delete-btn').click();
+    // [UX-N2] it names the host and asks first.
+    await page.getByRole('button', { name: 'Delete certificate for secure.internal.example' }).click();
+    await expect(page.getByText('Delete the certificate for secure.internal.example? Requests to this host will be sent without it.')).toBeVisible();
+    await page.getByTestId('confirm-btn').click();
     await expect(page.getByTestId('cert-row')).toHaveCount(0);
     await page.reload();
     await page.getByTestId('settings-btn').click();
@@ -539,11 +557,11 @@ test.describe('Certificates', () => {
 
     await page.getByTestId('settings-btn').click();
     await page.getByTestId('cert-add-btn').click();
-    await page.getByTestId('cert-hostname-input').fill('missing-the-rest.example');
+    await page.getByLabel(/^Hostname/).fill('missing-the-rest.example');
     await page.getByTestId('cert-save-btn').click();
 
     // Rejected client-side, and the form stays open with the input intact.
-    await expect(page.getByText('Hostname, Cert, and Key are required')).toBeVisible();
+    await expect(page.getByRole('alert').filter({ hasText: 'Host, certificate and key are required.' })).toBeVisible();
     await expect(page.getByTestId('cert-hostname-input')).toHaveValue('missing-the-rest.example');
     await expect(page.getByTestId('cert-row')).toHaveCount(0);
   });

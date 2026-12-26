@@ -59,6 +59,145 @@ import { Listbox } from '../ui/Listbox';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useCollectionStore } from '../../store/collectionStore';
+import { forRole } from './CollectionExplorer';
+import { CommentsEditor } from '../request/CommentsEditor';
+import docsPageJs from '../../utils/docsHtml/page.js?raw';
+import { ResponseViewer } from '../response/ResponseViewer';
+import { DocumentationModal } from './DocumentationModal';
+import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
+
+it('[F-v] a viewer keeps the collection and folder settings in the menu, as View settings', () => {
+  const items = [{ label: 'New request' }, { label: 'Settings…', menuTestId: 'action-menu-edit-settings' }, { label: 'Export…' }];
+  expect(forRole(false, items).map((o) => o.label)).toEqual(['View settings…', 'Export…']);
+  expect(forRole(true, items).map((o) => o.label)).toEqual(['New request', 'Settings…', 'Export…']);
+});
+
+describe('[UX-I7] header search', () => {
+  it('says so when no header matches', async () => {
+    const root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => { root.render(<ResponseViewer snapshot={{ id: 's1', response: { status: 200, statusText: 'OK', headers: { 'content-type': 'text/plain' }, body: 'x', responseTime: 1, size: 1 } }} />); });
+    const tab = document.body.querySelector('[data-testid="response-tab-headers"]') as HTMLElement;
+    await act(async () => { tab.click(); });
+    const input = document.body.querySelector('input[aria-label="Search headers"]') as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'zzz');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(document.body.textContent).toContain('No headers match “zzz”.');
+    act(() => root.unmount()); document.body.innerHTML = '';
+  });
+});
+
+describe('[F-ee] the downloaded documentation file', () => {
+  it('names the body type as the preview does and lists row descriptions as text', () => {
+    const data = { collection: { name: 'C' }, folders: [], variables: [], requests: [
+      { name: 'F', method: 'POST', url: 'u', folder: null, examples: [], body: { mode: 'urlencoded', urlencoded: [{ key: 'k', value: 'v', description: '<img src=x>what k is' }] } },
+      { name: 'R', method: 'POST', url: 'u', folder: null, examples: [], body: { mode: 'raw', raw: '{}', rawLanguage: 'json' } },
+    ] };
+    document.body.innerHTML = '<div id="app"></div><script type="application/json" id="docs-data"></script>';
+    document.getElementById('docs-data')!.textContent = JSON.stringify(data);
+    new Function(docsPageJs)();
+    const headings = [...document.querySelectorAll('h4')].map((h) => h.textContent);
+    expect(headings).toContain('Body · x-www-form-urlencoded');
+    expect(headings).toContain('Body · JSON');
+    expect([...document.querySelectorAll('td')].map((c) => c.textContent)).toContain('<img src=x>what k is');
+    expect(document.querySelector('#app img')).toBeNull();
+    document.body.innerHTML = '';
+  });
+});
+
+describe('[UX-J8] documentation preview', () => {
+  it('says Loading while the collection loads, not that it is empty; the body and its descriptions are shown', async () => {
+    const root = createRoot(document.body.appendChild(document.createElement('div')));
+    useCollectionStore.setState({ collections: [{ _id: 'c9', name: 'Col' }] as any, foldersByCollection: { c9: 'loading' } as any, requestsByFolder: { c9: 'loading' } as any });
+    await act(async () => { root.render(<DocumentationModal collectionId="c9" collectionName="Col" onClose={() => {}} />); });
+    expect(document.body.textContent).toContain('Loading…');
+    expect(document.body.textContent).not.toContain('is empty');
+    await act(async () => { useCollectionStore.setState({ foldersByCollection: { c9: [] } as any, requestsByFolder: { c9: [{ _id: 'r1', name: 'R', method: 'POST', url: 'u', collectionId: 'c9',
+      body: { mode: 'urlencoded', urlencoded: [{ key: 'k', value: 'v', enabled: true, description: 'what k is' }] } }] } as any }); });
+    expect(document.body.textContent).toContain('Body · x-www-form-urlencoded');
+    expect(document.body.textContent).toContain('what k is');
+    act(() => root.unmount()); document.body.innerHTML = '';
+  });
+});
+
+describe('[UX-G15] comments', () => {
+  let root: Root;
+  afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; mocks.delete.mockReset(); mocks.post.mockReset(); mocks.addToast.mockReset(); });
+  const open = async (activeRequest: unknown) => {
+    useAuthStore.setState({ user: { id: 'me', name: 'Me' } as any });
+    useRequestStore.setState({ activeRequest: activeRequest as any });
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => { root.render(<CommentsEditor />); });
+  };
+
+  it('a deleted comment can be put back', async () => {
+    mocks.delete.mockResolvedValue({ data: { comments: [] } });
+    mocks.post.mockResolvedValue({ data: { comments: [] } });
+    await open({ _id: 'r1', comments: [{ id: 'c1', userId: 'me', text: 'keep me', createdAt: '2026-12-01T10:00:00Z' }] });
+    await act(async () => { (document.body.querySelector('[data-testid="comment-delete-btn"]') as HTMLButtonElement).click(); });
+    const [type, message, action] = mocks.addToast.mock.calls.at(-1)!;
+    expect([type, message, action?.label]).toEqual(['info', 'Comment deleted', 'Undo']);
+    await act(async () => { action.run(); });
+    expect(mocks.post).toHaveBeenCalledWith('/requests/r1/comments', { text: 'keep me' });
+  });
+
+  it('an unsaved request says to save it first', async () => {
+    await open({ comments: [] });
+    expect(document.body.textContent).toContain('Save the request to add comments.');
+    expect((document.body.querySelector('[data-testid="comment-input"]') as HTMLInputElement).disabled).toBe(true);
+  });
+});
+
+describe('[UX-M2] [UX-M5] [UX-M6] Workspace settings', () => {
+  let root: Root;
+  const $ = (id: string) => document.body.querySelector(`[data-testid="${id}"]`) as HTMLElement;
+  const click = async (el: Element) => { await act(async () => { (el as HTMLElement).click(); }); };
+  const members = [{ userId: { _id: 'me', name: 'Me', email: 'me@x.test' }, role: 'owner' }, { userId: { _id: 'u2', name: 'Noa', email: 'noa@x.test' }, role: 'viewer' }];
+  const open = async (myRole: string, tab: 'members' | 'general' | 'links', fail = false) => {
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url === '/workspaces/w1') { if (fail) throw new Error('x'); return { data: { name: 'Acme', members, invites: [] } }; }
+      if (url.endsWith('/invite-links')) return { data: [{ id: 'l1', role: 'editor', singleUse: false, expiresAt: new Date(Date.now() + 3600_000).toISOString(), useCount: 0 }] };
+      return { data: [] };
+    });
+    useAuthStore.setState({ activeWorkspace: { _id: 'w1', name: 'Acme', myRole } as any, user: { id: 'me', name: 'Me' } as any });
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => { root.render(<WorkspaceSettingsModal initialTab={tab} onClose={() => {}} />); });
+  };
+  const pick = async (row: number, label: string) => {
+    await click(document.body.querySelectorAll('[data-testid="member-role-select"]')[row]);
+    await click([...document.body.querySelectorAll('[role="option"]')].find((o) => o.textContent!.startsWith(label))!);
+  };
+  afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; mocks.get.mockReset(); mocks.put.mockReset(); mocks.addToast.mockReset(); });
+
+  it('[UX-M2] making an owner, and lowering yourself, ask first; every change is announced', async () => {
+    mocks.put.mockResolvedValue({ data: {} });
+    await open('owner', 'members');
+    await pick(0, 'Editor'); // the only owner has no select of their own
+    expect(mocks.addToast).toHaveBeenCalledWith('success', 'Noa is now an Editor');
+    mocks.put.mockClear();
+    await pick(0, 'Owner');
+    expect(document.body.textContent).toContain('Make Noa an owner of Acme? Owners can remove members and delete the workspace.');
+    expect(mocks.put).not.toHaveBeenCalled();
+    await click($('confirm-btn'));
+    expect(mocks.put).toHaveBeenCalledWith('/workspaces/w1/members/u2', { role: 'owner' });
+  });
+
+  it('[UX-M5] a non-owner is told why the fields are off; a failed load can be retried', async () => {
+    await open('editor', 'general');
+    expect(document.body.textContent).toContain('Only owners can change these settings.');
+    act(() => root.unmount()); document.body.innerHTML = '';
+    await open('owner', 'members', true);
+    expect(document.body.textContent).toContain('Could not load members.');
+    expect($('members-retry')).not.toBeNull();
+  });
+
+  it('[UX-M6] revoking an invite link names the link', async () => {
+    await open('owner', 'links');
+    await click($('invite-link-revoke-btn'));
+    expect(document.body.textContent).toMatch(/Revoke the Editor invite link that expires in .+\? People who have not joined yet can no longer use it\./);
+  });
+});
 
 describe('ShareLinkModal revoke', () => {
   let container: HTMLDivElement;
@@ -107,6 +246,31 @@ describe('ShareLinkModal revoke', () => {
     });
     expect(document.body.querySelector('[data-testid="share-link-existing"]')).toBeTruthy();
     expect(mocks.delete).not.toHaveBeenCalled();
+  });
+
+  it('[UX-L2] [UX-L5] the dialog says what a visitor can do, why Create is off, and calls it a public link', async () => {
+    mocks.get.mockResolvedValue({ data: [] });
+    container = document.body.appendChild(document.createElement('div'));
+    root = createRoot(container);
+    await act(async () => { root.render(<ShareLinkModal collectionId="col-1" collectionName="Shared" initialSection="link" onClose={() => {}} />); });
+    const q = (id: string) => document.body.querySelector(`[data-testid="${id}"]`) as HTMLElement;
+    expect(document.body.textContent).toContain('A page where anyone with the link and its code can view and send these requests. They cannot change your collection.');
+    expect(q('share-link-generate-btn').textContent).toBe('Create link');
+    const type = async (el: HTMLInputElement, v: string) => {
+      await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); });
+    };
+    await type(q('share-link-code-input') as HTMLInputElement, '12');
+    expect(q('share-code-reason').textContent).toBe('Use at least 4 characters.');
+    await type(q('share-link-code-input') as HTMLInputElement, '');
+    await act(async () => { q('dlg-server-add').click(); });
+    expect(q('dlg-server-reason-0').textContent).toBe('Each server needs a name.');
+    await type(q('dlg-server-name-0') as HTMLInputElement, 'Test');
+    await type(q('dlg-server-value-0') as HTMLInputElement, 'nonsense');
+    expect(q('dlg-server-reason-0').textContent).toBe('This is not a valid address.');
+    await type(q('dlg-server-value-0') as HTMLInputElement, 'https://a.test');
+    await act(async () => { q('dlg-server-add').click(); });
+    await type(q('dlg-server-name-1') as HTMLInputElement, 'Test');
+    expect(q('dlg-server-reason-1').textContent).toBe('Two servers have the same name.');
   });
 
   it('[UX-A10] a link that could not be copied is not shown as copied', async () => {
@@ -334,6 +498,35 @@ describe('ShareLinkModal revoke', () => {
       });
     };
 
+    it('[UX-L6] the suggestions work from the keyboard, and a failed load can be retried', async () => {
+      await open(view());
+      const key = async (k: string) => { await act(async () => { $('share-add-input').dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); }); };
+      await type('an'); // Ana
+      expect($('share-add-input').getAttribute('role')).toBe('combobox');
+      await key('ArrowDown');
+      const opt = document.getElementById($('share-add-input').getAttribute('aria-activedescendant')!)!;
+      expect(opt.getAttribute('aria-selected')).toBe('true');
+      expect(opt.textContent).toContain('Ana');
+      await key('Enter');
+      expect($('share-add-input').value).toBe('ana@acme.test');
+      await type('an');
+      await key('Escape');
+      expect($('share-suggestions')).toBeNull();
+      expect($('share-env-manage').textContent).toBe('Open environments (closes this dialog)');
+    });
+
+    it('[UX-L7] the list of people that failed to load has Try again', async () => {
+      let fail = true;
+      mocks.get.mockImplementation(async (url: string) => { if (url.endsWith('/access')) { if (fail) throw new Error('x'); return { data: view() }; } return { data: [] }; });
+      container = document.body.appendChild(document.createElement('div'));
+      root = createRoot(container);
+      await act(async () => { root.render(<ShareLinkModal collectionId="col-1" collectionName="Payments API" onClose={() => {}} />); });
+      expect(document.body.textContent).toContain('Could not load who has access.');
+      fail = false;
+      await act(async () => { $('share-people-retry').click(); });
+      expect($('share-people-panel')).not.toBeNull();
+    });
+
     it('ACCESS-ONLY-RAISE: opens on People with no "Who can open it" choice; grants only raise', async () => {
       await open(view({ people: [
         { userId: 'u3', name: 'Maya', email: 'maya@acme.test', workspaceRole: 'limited', role: 'viewer' },
@@ -372,7 +565,7 @@ describe('ShareLinkModal revoke', () => {
       await act(async () => { $('share-add-btn').click(); });
       expect($('share-add-error').textContent).toBe('Dana is a workspace owner and always has access.');
       await type('lee@vendor.test');
-      expect($('share-sugg-invite').textContent).toContain('They join Acme team as a limited member and see only this collection.');
+      expect($('share-sugg-invite').textContent).toContain('After they accept, they join Acme team as a limited member and see only this collection.');
       mocks.put.mockResolvedValue({ data: view() });
       await act(async () => { $('share-sugg-invite').click(); });
       expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access/people', { email: 'lee@vendor.test', role: 'viewer' });
@@ -465,6 +658,25 @@ describe('ShareLinkModal revoke', () => {
   it('ACCESS-ONLY-RAISE: the activity line for a collection opened by the migration is readable', async () => {
     const { ACTION_TEXT } = await import('../../utils/auditActions');
     expect(ACTION_TEXT['collection.access.opened']).toBe('opened to the whole workspace (collections can no longer be hidden)');
+  });
+
+  it('[UX-A12] a role has one name everywhere, never the raw id', async () => {
+    const { roleLabel } = await import('../../utils/collectionAccess');
+    expect(['viewer', 'limited', 'editor', 'owner'].map((r) => roleLabel(r))).toEqual(['Viewer', 'Limited', 'Editor', 'Owner']);
+  });
+
+  it('every action the server logs has its words (the admin log filter lists them from here)', async () => {
+    const { ACTION_TEXT } = await import('../../utils/auditActions');
+    // Raw text of every server source file, so a new logged action cannot be forgotten.
+    const sources = import.meta.glob('../../../../server/src/{routes,utils,repositories,middleware}/*.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    const logged = new Set<string>();
+    for (const text of Object.values(sources)) {
+      for (const call of text.matchAll(/(?:logAudit|auditChange)\(([^;]*?);/gs)) {
+        for (const m of call[1].matchAll(/'((?:admin|auth|collection|environment|folder|fperror|request|schema|share|snapshot|trash|user|workspace)\.[a-zA-Z_.-]+)'/g)) logged.add(m[1]);
+      }
+    }
+    expect(logged.size).toBeGreaterThan(60);
+    expect([...logged].filter((a) => !ACTION_TEXT[a]).sort()).toEqual([]);
   });
 });
 
@@ -659,6 +871,20 @@ describe('toast timing and roles', () => {
     releaseToast(real.useToastStore.getState().toasts[0].id);
     vi.advanceTimersByTime(5000);
     expect(shown()).toEqual([]);
+    vi.useRealTimers();
+  });
+
+  it('[UX-M3] a sticky notice stays until it is closed', async () => {
+    const real = await vi.importActual<typeof import('../../store/toastStore')>('../../store/toastStore');
+    vi.useFakeTimers();
+    real.useToastStore.setState({ toasts: [] });
+    real.useToastStore.getState().addToast('info', 'removed', undefined, undefined, undefined, true);
+    real.useToastStore.getState().holdToast(real.useToastStore.getState().toasts[0].id);
+    real.useToastStore.getState().releaseToast(real.useToastStore.getState().toasts[0].id);
+    vi.advanceTimersByTime(60_000);
+    expect(real.useToastStore.getState().toasts.map((t) => t.message)).toEqual(['removed']);
+    real.useToastStore.getState().removeToast(real.useToastStore.getState().toasts[0].id);
+    expect(real.useToastStore.getState().toasts).toEqual([]);
     vi.useRealTimers();
   });
 

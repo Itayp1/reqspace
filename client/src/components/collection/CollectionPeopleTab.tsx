@@ -40,12 +40,15 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
   const [addRole, setAddRole] = useState<Access>('viewer');
   const [addError, setAddError] = useState('');
   const [busy, setBusy] = useState(false);
+  // The suggestion list from the keyboard: the highlighted row, and closed with Escape until the text changes.
+  const [active, setActive] = useState(-1);
+  const [closed, setClosed] = useState(false);
   // R4-REMOVE-ROW: "Remove access" for someone who then cannot open it asks first.
   const [removing, setRemoving] = useState<Person | null>(null);
 
   const load = useCallback(async () => {
     try { setView((await api.get(`/collections/${collectionId}/access`)).data); setLoadError(''); }
-    catch { setLoadError('Could not load who has access. Close and reopen Share to try again.'); }
+    catch { setLoadError('Could not load who has access.'); }
   }, [collectionId]);
   useEffect(() => { void load(); }, [load]);
 
@@ -62,7 +65,12 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
   const isNewEmail = EMAIL_RE.test(text.trim()) && !(view?.members ?? []).some((m) => m.email.toLowerCase() === q)
     && !(view?.owners ?? []).some((o) => o.email.toLowerCase() === q) && !listed.has(text.trim());
 
-  if (loadError) return <p role="alert" className="text-sm text-danger py-4">{loadError}</p>;
+  if (loadError) return (
+    <div className="py-4 text-sm">
+      <p role="alert" className="text-danger mb-2">{loadError}</p>
+      <button type="button" data-testid="share-people-retry" onClick={() => { setLoadError(''); void load(); }} className="underline pointer-coarse:min-h-11 rounded focus-visible:ring-2 focus-visible:ring-focus">Try again</button>
+    </div>
+  );
   if (!view) return <p className="text-sm text-text-muted py-4">Loading…</p>;
   const { workspaceName: ws, name: col } = view;
 
@@ -102,9 +110,32 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
       return;
     }
     if (await put({ email: t.toLowerCase(), role: addRole })) {
-      toast('success', `${t.toLowerCase()} will see only “${col}” after they sign in.`, undefined, 'Invitation sent');
+      toast('success', `${t.toLowerCase()} will see only “${col}” after they accept.`, undefined, 'Invitation sent');
       setText('');
       setAddError('');
+    }
+  };
+
+  // The rows the arrows reach: the matching people, then the invitation.
+  const optionCount = suggestions.length + (isNewEmail ? 1 : 0);
+  const listOpen = !closed && optionCount > 0;
+  const pickRow = (n: number) => {
+    const m = suggestions[n];
+    setActive(-1);
+    if (!m) return void add();
+    if (m.email) { setText(m.email); setAddError(''); } else void add(m);
+  };
+  const onAddKey = (e: React.KeyboardEvent) => {
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && optionCount) {
+      e.preventDefault();
+      setClosed(false);
+      setActive((a) => (e.key === 'ArrowDown' ? (a + 1) % optionCount : (a <= 0 ? optionCount : a) - 1));
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (listOpen && active >= 0 && active < optionCount) pickRow(active); else void add();
+    } else if (e.key === 'Escape' && listOpen) {
+      e.nativeEvent.stopImmediatePropagation(); // closes the list, not the dialog around it
+      setClosed(true);
     }
   };
 
@@ -135,24 +166,26 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
           <div className="flex flex-wrap gap-2">
             <div className="relative flex-1 min-w-[12rem]">
               <input data-testid="share-add-input" aria-label="Add people by name or email" placeholder="Add people by name or email" value={text} autoComplete="off"
-                onChange={(e) => { setText(e.target.value); setAddError(''); }}
-                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void add(); } }}
+                role="combobox" aria-expanded={listOpen} aria-controls="share-suggestions" aria-autocomplete="list"
+                aria-activedescendant={listOpen && active >= 0 ? `share-opt-${active}` : undefined}
+                onChange={(e) => { setText(e.target.value); setAddError(''); setActive(-1); setClosed(false); }}
+                onKeyDown={onAddKey}
                 aria-invalid={!!addError} aria-describedby={addError ? 'share-add-error' : undefined} className={field + ' w-full'} />
-              {(suggestions.length > 0 || isNewEmail) && (
-                <ul data-testid="share-suggestions" role="listbox" aria-label="Suggestions" className="absolute z-10 left-0 right-0 mt-1 border border-border rounded bg-background shadow-lg max-h-56 overflow-y-auto">
-                  {suggestions.map((m) => (
-                    <li key={m.userId} role="option" aria-selected="false">
-                      <button type="button" data-testid={`share-sugg-${m.userId}`} onClick={() => { if (m.email) { setText(m.email); setAddError(''); } else void add(m); }} className="w-full text-left px-3 py-2 hover:bg-surface focus-visible:bg-surface">
+              {listOpen && (
+                <ul id="share-suggestions" data-testid="share-suggestions" role="listbox" aria-label="Suggestions" className="absolute z-10 left-0 right-0 mt-1 border border-border rounded bg-background shadow-lg max-h-56 overflow-y-auto">
+                  {suggestions.map((m, n) => (
+                    <li key={m.userId} id={`share-opt-${n}`} role="option" aria-selected={active === n}>
+                      <button type="button" tabIndex={-1} data-testid={`share-sugg-${m.userId}`} onClick={() => pickRow(n)} className={'w-full text-left px-3 py-2 hover:bg-surface' + (active === n ? ' bg-surface' : '')}>
                         <span className="block text-sm" dir="auto">{m.name}</span>
                         <span className="block text-xs text-text-muted">{m.email} · {WS_LABEL[m.workspaceRole] ?? m.workspaceRole}</span>
                       </button>
                     </li>
                   ))}
                   {isNewEmail && (
-                    <li role="option" aria-selected="false">
-                      <button type="button" data-testid="share-sugg-invite" onClick={() => void add()} className="w-full text-left px-3 py-2 hover:bg-surface focus-visible:bg-surface">
+                    <li id={`share-opt-${suggestions.length}`} role="option" aria-selected={active === suggestions.length}>
+                      <button type="button" tabIndex={-1} data-testid="share-sugg-invite" onClick={() => void add()} className={'w-full text-left px-3 py-2 hover:bg-surface' + (active === suggestions.length ? ' bg-surface' : '')}>
                         <span className="block text-sm">Invite {text.trim()}</span>
-                        <span className="block text-xs text-text-muted">They join {ws} as a limited member and see only this collection.</span>
+                        <span className="block text-xs text-text-muted">After they accept, they join {ws} as a limited member and see only this collection.</span>
                       </button>
                     </li>
                   )}
@@ -182,7 +215,7 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
           ))}
           {view.people.map((p) => {
             const k = keyOf(p);
-            const label = p.invited ? `${p.email} · Invited, joins when they sign in` : `${p.email ? `${p.email} · ` : ''}${WS_LABEL[p.workspaceRole ?? ''] ?? p.workspaceRole}`;
+            const label = p.invited ? `${p.email} · Invited, waiting for an answer` : `${p.email ? `${p.email} · ` : ''}${WS_LABEL[p.workspaceRole ?? ''] ?? p.workspaceRole}`;
             const back = !p.invited && p.workspaceRole === 'viewer';
             // A stored grant that cannot raise (an editor's) has no effect: shown, not editable.
             const noEffect = p.workspaceRole === 'editor';
@@ -208,12 +241,12 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
         {attachedEnvs.length ? (
           <p data-testid="share-env-note" className="text-xs text-text-muted mt-2">
             Limited members see only the environments attached to this collection: <bdi>{attachedEnvs.map((e) => e.name).join(', ')}</bdi>.{' '}
-            <button type="button" data-testid="share-env-manage" onClick={manageEnvs} className="underline hover:text-text">Manage environments</button>
+            <button type="button" data-testid="share-env-manage" onClick={manageEnvs} className="underline hover:text-text">Open environments (closes this dialog)</button>
           </p>
         ) : (
           <p data-testid="share-env-note" className="text-xs text-warning mt-2">
             Limited members have no environment for this collection.{usedNames.length ? <> Requests use <span className="font-mono" translate="no">{usedNames.map((n) => `{{${n}}}`).join(', ')}</span>, so they will have to type the values.</> : ''}{' '}
-            <button type="button" data-testid="share-env-manage" onClick={manageEnvs} className="underline hover:text-text">Attach an environment</button>
+            <button type="button" data-testid="share-env-manage" onClick={manageEnvs} className="underline hover:text-text">Open environments (closes this dialog)</button>
           </p>
         )}
       </section>

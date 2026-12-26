@@ -45,6 +45,8 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
 
   const [activeTab, setActiveTab] = useState<'description' | 'variables' | 'environments' | 'auth' | 'prerequest' | 'test' | 'wsdl'>(initialTab === 'environments' && type !== 'collection' ? 'description' : initialTab ?? 'description');
   const environments = useEnvironmentStore((s) => s.environments);
+  // Anyone who only views the collection reads its settings; the server refuses a save from them anyway.
+  const canEdit = useCanEditCollection(type === 'collection' ? id : (item as Folder | undefined)?.collectionId);
   const wsdls = useCollectionSchemas((s) => (type === 'collection' ? s.byCollection[id] : undefined));
   useEffect(() => { if (type === 'collection') void useCollectionSchemas.getState().load(id); }, [type, id]);
   const [variables, setVariables] = useState<any[]>(type === 'collection' && item ? (item as any).variables || [] : []);
@@ -133,7 +135,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
   useEscape(() => requestCloseRef.current());
 
   const handleSaveRef = useRef<() => void>(() => {});
-  useSaveShortcut(() => { if (!loading) handleSaveRef.current(); });
+  useSaveShortcut(() => { if (!loading && canEdit) handleSaveRef.current(); });
 
   if (!item) return null;
 
@@ -227,7 +229,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
       <div role="dialog" aria-modal="true" aria-label={`Edit ${type} ${name}`} className="bg-background text-text border border-border rounded-lg shadow-2xl w-full max-w-3xl flex flex-col h-[70vh] overflow-hidden" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border">
           <div className="min-w-0 flex-1">
-            <h2 className="text-base font-semibold truncate" title={name}>Edit {type === 'collection' ? 'Collection' : 'Folder'} — {name}</h2>
+            <h2 className="text-base font-semibold truncate" title={name}>{canEdit ? 'Edit ' : ''}{type === 'collection' ? 'Collection' : 'Folder'} — {name}</h2>
           </div>
           <button aria-label="Close" onClick={requestClose} className="shrink-0 p-1 pointer-coarse:p-2.5 rounded text-text-muted hover:text-text hover:bg-surface outline-none focus-visible:ring-2 focus-visible:ring-focus"><X size={16} aria-hidden="true" /></button>
         </div>
@@ -268,7 +270,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
             <DescriptionEditor
               kind={type}
               testBase="group-desc"
-              editable
+              editable={canEdit}
               value={description}
               onChange={setDescription}
               mode={descMode}
@@ -291,25 +293,25 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
                   {variables.map((v, i) => (
                     <tr key={i} className="hover:bg-surface">
                       <td className="p-2 text-center">
-                        <input type="checkbox" aria-label={`Enabled, row ${i + 1}`} checked={v.enabled} onChange={e => handleUpdateVar(i, 'enabled', e.target.checked)} className="cursor-pointer accent-primary" />
+                        <input type="checkbox" aria-label={`Enabled, row ${i + 1}`} disabled={!canEdit} checked={v.enabled} onChange={e => handleUpdateVar(i, 'enabled', e.target.checked)} className="cursor-pointer accent-primary" />
                       </td>
                       <td className="p-1">
-                        <input type="text" data-testid={`group-var-key-${i}`} aria-label={`Variable, row ${i + 1}`} value={v.key} onChange={e => handleUpdateVar(i, 'key', e.target.value)} className="w-full p-2 bg-transparent outline-none focus-visible:bg-surface focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus placeholder:text-text-muted" placeholder="New key" />
+                        <input type="text" readOnly={!canEdit} data-testid={`group-var-key-${i}`} aria-label={`Variable, row ${i + 1}`} value={v.key} onChange={e => handleUpdateVar(i, 'key', e.target.value)} className="w-full p-2 bg-transparent outline-none focus-visible:bg-surface focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus placeholder:text-text-muted" placeholder="New key" />
                       </td>
                       <td className="p-1">
-                        <input type="text" data-testid={`group-var-val-${i}`} aria-label={`Value, row ${i + 1}`} value={v.value} onChange={e => handleUpdateVar(i, 'value', e.target.value)} className="w-full p-2 bg-transparent outline-none focus-visible:bg-surface focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus placeholder:text-text-muted" placeholder="Value" />
+                        <input type="text" readOnly={!canEdit} data-testid={`group-var-val-${i}`} aria-label={`Value, row ${i + 1}`} value={v.value} onChange={e => handleUpdateVar(i, 'value', e.target.value)} className="w-full p-2 bg-transparent outline-none focus-visible:bg-surface focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus placeholder:text-text-muted" placeholder="Value" />
                       </td>
                       <td className="p-2 text-center">
-                        <button aria-label="Remove variable" onClick={() => handleRemoveVar(i)} className="text-text-muted hover:text-danger outline-none focus-visible:ring-2 focus-visible:ring-focus rounded"><X size={14} aria-hidden="true" /></button>
+                        {canEdit && <button aria-label="Remove variable" onClick={() => handleRemoveVar(i)} className="text-text-muted hover:text-danger outline-none focus-visible:ring-2 focus-visible:ring-focus rounded"><X size={14} aria-hidden="true" /></button>}
                       </td>
                     </tr>
                   ))}
-                  <tr className="hover:bg-surface">
+                  {canEdit && <tr className="hover:bg-surface">
                     <td className="p-2"></td>
                     <td className="p-0 font-sans text-sm" colSpan={3}>
                       <button type="button" data-testid="group-add-var-btn" onClick={handleAddVar} className="w-full p-2 inline-flex items-center gap-1 text-left text-text-muted hover:text-text cursor-pointer rounded outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"><Plus className="w-4 h-4" aria-hidden="true" />Add variable</button>
                     </td>
-                  </tr>
+                  </tr>}
                 </tbody>
               </table>
             </div>
@@ -329,7 +331,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
               </p>
               {/* A collection is the top of the chain — it has no parent to
                   inherit from, so that option is hidden there. */}
-              <AuthEditor value={auth} onChange={setAuth} hideInherit={type === 'collection'} />
+              <fieldset disabled={!canEdit} className="min-w-0"><AuthEditor value={auth} onChange={setAuth} hideInherit={type === 'collection'} /></fieldset>
             </div>
           )}
 
@@ -337,7 +339,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
             <div className="h-full flex flex-col gap-2">
               <p className="text-xs text-text-muted">Write JavaScript code to execute before sending any request in this {type}.</p>
               <div className="flex-1 min-h-0 border border-border rounded overflow-hidden" data-testid="group-prerequest-editor">
-                <ScriptEditor value={preRequestScript} onChange={setPreRequestScript} phase="pre" />
+                {canEdit ? <ScriptEditor value={preRequestScript} onChange={setPreRequestScript} phase="pre" /> : <ScriptText value={preRequestScript} />}
               </div>
             </div>
           )}
@@ -352,7 +354,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
             <div className="h-full flex flex-col gap-2">
               <p className="text-xs text-text-muted">Write JavaScript code to test the response of any request in this {type}.</p>
               <div className="flex-1 min-h-0 border border-border rounded overflow-hidden" data-testid="group-test-editor">
-                <ScriptEditor value={testScript} onChange={setTestScript} phase="test" />
+                {canEdit ? <ScriptEditor value={testScript} onChange={setTestScript} phase="test" /> : <ScriptText value={testScript} />}
               </div>
             </div>
           )}
@@ -369,6 +371,11 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
             </>}
             <button data-testid="group-edit-close-btn" onClick={requestClose} className="px-4 py-2 text-sm text-text border border-border hover:bg-surface rounded transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus">Done</button>
           </div>
+        ) : !canEdit ? (
+        <div className="px-5 py-3 border-t border-border flex items-center justify-end gap-2 shrink-0">
+          <span data-testid="group-view-only" className="mr-auto text-xs px-2 py-0.5 rounded-full border border-border text-text-muted">View only</span>
+          <button data-testid="group-edit-cancel" onClick={requestClose} className="px-4 py-2 text-sm text-text border border-border hover:bg-surface rounded outline-none focus-visible:ring-2 focus-visible:ring-focus">Close</button>
+        </div>
         ) : (
         <div className="px-5 py-3 border-t border-border flex items-center justify-end gap-2 shrink-0">
           {dirty && <span data-testid="group-unsaved" className="mr-auto text-xs text-text-muted">Unsaved changes</span>}
@@ -397,6 +404,9 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
     </>
   );
 };
+
+/** A script for someone who may only read it. */
+const ScriptText = ({ value }: { value: string }) => <pre tabIndex={0} className="h-full overflow-auto p-3 text-xs font-mono whitespace-pre-wrap bg-background">{value || <span className="font-sans text-text-muted">No script.</span>}</pre>;
 
 /**
  * Edit settings > Environments (docs/plans/collection-environment-spec.md): the environments this collection runs on,

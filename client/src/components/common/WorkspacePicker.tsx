@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useId } from 'react';
-import { ChevronDown, Search, Link2, Plus, Lock, Monitor } from 'lucide-react';
+import { ChevronDown, Search, Link2, Plus, Lock, Monitor, User } from 'lucide-react';
 import clsx from 'clsx';
 
 interface Item { _id: string; name: string }
@@ -16,10 +16,13 @@ interface Props<T extends Item> {
   locked?: boolean;
   /** Work kept in this browser is waiting: an extra item opens the move dialog. */
   onLocalWork?: () => void;
+  /** Workspace invites waiting for an answer: a dot by the name, and "Invites (N)…" on top of the list. */
+  invites?: number;
+  onInvites?: () => void;
 }
 
 /** Searchable single-select (combobox + listbox) used for the workspace switcher. */
-export function WorkspacePicker<T extends Item>({ items, activeId, current, onSelect, onJoinWithLink, onCreate, locked, onLocalWork }: Props<T>) {
+export function WorkspacePicker<T extends Item>({ items, activeId, current, onSelect, onJoinWithLink, onCreate, locked, onLocalWork, invites = 0, onInvites }: Props<T>) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [hi, setHi] = useState(0);
@@ -54,7 +57,7 @@ export function WorkspacePicker<T extends Item>({ items, activeId, current, onSe
     else if (e.key === 'ArrowUp') { e.preventDefault(); setHi(h => Math.max(h - 1, 0)); }
     else if (e.key === 'Enter') { e.preventDefault(); if (shown[hi]) pick(shown[hi]); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
-    else if (e.key === 'Tab' && (e.shiftKey || !(onJoinWithLink || onCreate))) close(false);
+    else if (e.key === 'Tab' && (e.shiftKey ? !invites : !(onJoinWithLink || onCreate))) close(false);
   };
 
   return (
@@ -76,10 +79,21 @@ export function WorkspacePicker<T extends Item>({ items, activeId, current, onSe
         className="w-full flex items-center justify-between gap-1 px-2 py-1.5 pointer-coarse:min-h-11 bg-transparent rounded text-[15px] font-semibold text-left hover:bg-hover outline-none focus-visible:ring-1 focus-visible:ring-focus"
       >
         <span className="truncate" title={active?.name}>{active?.name ?? ''}</span>
+        {invites > 0 && <span role="img" aria-label={`${invites} workspace invite${invites > 1 ? 's' : ''} waiting`} title="Workspace invites waiting" data-testid="workspace-invites-dot" className="w-2 h-2 ml-1 mr-auto shrink-0 rounded-full bg-primary-strong" />}
         <ChevronDown className="w-4 h-4 shrink-0 text-text-muted" aria-hidden="true" />
       </button>
       {open && (
         <div className="absolute z-50 left-0 min-w-full w-max max-w-72 mt-1 bg-surface border border-border rounded shadow-lg">
+          {invites > 0 && onInvites && (
+            <button
+              type="button"
+              data-testid="workspace-menu-invites"
+              onClick={() => { close(true); onInvites(); }}
+              className="w-full flex items-center gap-2 px-2 py-2 text-sm font-medium border-b border-border hover:bg-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
+            >
+              <User className="w-4 h-4" aria-hidden="true" /> Invites ({invites})…
+            </button>
+          )}
           <div className="relative p-1">
             <Search className="absolute left-3 top-3 w-4 h-4 text-text-muted" aria-hidden="true" />
             <input
