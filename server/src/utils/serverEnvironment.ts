@@ -18,6 +18,7 @@ interface EnvVarSpec { name: string; group: string; kind: Kind; default?: string
 export const ENV_REGISTRY: EnvVarSpec[] = [
   { name: 'NODE_ENV', group: 'Runtime', kind: 'plain', description: 'production enables secure cookies and same-origin CORS' },
   { name: 'PORT', group: 'Runtime', kind: 'plain', default: '3005', description: 'API port' },
+  { name: 'REQSPACE_LISTEN_HOST', group: 'Runtime', kind: 'plain', description: 'Interface the server listens on; unset = all (the desktop app sets 127.0.0.1)' },
   { name: 'DB_CONNECTION_STRING', group: 'Database', kind: 'url', description: 'postgres:// / mysql:// / mssql:// URL; unset = SQLite' },
   { name: 'DB_POOL_MAX', group: 'Database', kind: 'plain', default: '20', description: 'Postgres/MySQL connections per server process; pods x this must stay under the database limit' },
   { name: 'DB_STORAGE_PATH', group: 'Database', kind: 'plain', description: 'SQLite file path' },
