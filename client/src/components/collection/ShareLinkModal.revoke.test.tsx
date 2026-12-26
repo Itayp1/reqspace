@@ -1304,6 +1304,18 @@ describe('Import', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it('[UX-F-z] the success message leaves out folders when there are none', async () => {
+    mocks.post.mockResolvedValue({ data: { requests: 2, folders: 0 } });
+    mocks.addToast.mockClear();
+    await open({ initialFiles: [file('p.json', { openapi: '3.0.0', info: { title: 'Payments' }, paths: { '/a': { get: {} }, '/b': { get: {} } } })] });
+    await click('import-submit');
+    expect(mocks.addToast).toHaveBeenCalledWith('success', 'Imported “Payments”: 2 requests');
+    act(() => root.unmount()); document.body.innerHTML = '';
+    await open({ initialFiles: [file('c.json', { name: 'C', requests: [] })] });
+    await click('import-submit');
+    expect(mocks.addToast).toHaveBeenCalledWith('success', 'Imported 2 request(s)');
+  });
+
   it('[UX-J6] a WSDL import has a name field, and a blocked URL names the extension and the desktop app', async () => {
     const spy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
     await open({ initialTab: 'wsdl' });

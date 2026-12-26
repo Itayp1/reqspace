@@ -160,6 +160,9 @@ async function wsdlSchemaProblem(schemaId?: string): Promise<string | null> {
   }
 }
 
+/** "2 requests in 1 folder"; the folders part is left out when there are none. */
+const counts = (requests: number, folders: number) =>
+  `${requests} request${requests === 1 ? '' : 's'}${folders ? ` in ${folders} folder${folders === 1 ? '' : 's'}` : ''}`;
 const FILE_STATUS = { queued: 'Waiting', busy: 'Importing…', done: 'Imported', error: 'Not imported', part: 'Partly imported' };
 /** An OpenAPI import that left a collection with only some of its requests: not to be sent again. */
 class PartialImport extends Error {}
@@ -319,7 +322,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
     await loadWorkspace(activeWorkspace._id);
     // R6-IMPORT-REVEAL: the new collection opens in the tree and is scrolled to, as "Show in collection" does.
     if (res.data?.collectionId) revealCollection(res.data.collectionId);
-    useToastStore.getState().addToast('success', `Imported ${res.data?.requests ?? 0} request(s) in ${res.data?.folders ?? 0} folder(s)`);
+    useToastStore.getState().addToast('success', `Imported ${res.data?.requests ?? 0} request(s)${res.data?.folders ? ` in ${res.data.folders} folder(s)` : ''}`);
     // A WSDL document of the file that could not be imported (its requests lose the link).
     if (res.data?.warnings?.length) useToastStore.getState().addToast('warning', res.data.warnings.join('\n'));
   };
@@ -482,7 +485,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
 
     await loadWorkspace(activeWorkspace._id);
     revealCollection(collection._id);
-    useToastStore.getState().addToast('success', `Imported “${title}”: ${total} request${total === 1 ? '' : 's'} in ${foldersMap.size} folder${foldersMap.size === 1 ? '' : 's'}`);
+    useToastStore.getState().addToast('success', `Imported “${title}”: ${counts(total, foldersMap.size)}`);
   };
 
   const curlError = activeTab === 'curl' ? curlProblem(rawData) : '';
@@ -600,7 +603,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
           setLoading(false);
           return;
         }
-        useToastStore.getState().addToast('success', `Imported “${d.name}”: ${d.requestCount ?? 0} request${d.requestCount === 1 ? '' : 's'} in ${d.folderCount ?? 0} folder${d.folderCount === 1 ? '' : 's'}`);
+        useToastStore.getState().addToast('success', `Imported “${d.name}”: ${counts(d.requestCount ?? 0, d.folderCount ?? 0)}`);
       }
       onClose();
     } catch (err: any) {
@@ -693,7 +696,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                 <div className="mt-3 flex flex-col gap-2 max-h-40 overflow-y-auto" data-testid="import-names">
                   {fileQueue.map((f, i) => (
                     <div key={i} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                      <span className="shrink-0 w-32 text-text-muted">{f.format === 'environment' ? 'Environment name' : 'Collection name'}</span>
+                      <span className="shrink-0 w-32 max-sm:basis-full text-text-muted">{f.format === 'environment' ? 'Environment name' : 'Collection name'}</span>
                       <input
                         data-testid={`import-name-${i}`}
                         aria-label={`Name for ${f.name}`}
@@ -939,7 +942,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
           {wsdlBlocked && <p data-testid="import-wsdl-blocked" role="status" className="mr-auto min-w-0 text-xs text-warning">{wsdlBlocked}</p>}
           {activeTab === 'wsdl' && wsdlResult ? (
             <>
-              <Button data-testid="import-done" variant="secondary" size="sm" onClick={() => { useToastStore.getState().addToast('success', `Imported “${wsdlResult.name}”: ${wsdlResult.requestCount} requests in ${wsdlResult.folderCount} folders`); onClose(); }}>Done</Button>
+              <Button data-testid="import-done" variant="secondary" size="sm" onClick={() => { useToastStore.getState().addToast('success', `Imported “${wsdlResult.name}”: ${counts(wsdlResult.requestCount, wsdlResult.folderCount)}`); onClose(); }}>Done</Button>
               <Button data-testid="import-open-collection" size="sm" onClick={() => { revealCollection(wsdlResult.collectionId); onClose(); }}>Open collection</Button>
             </>
           ) : activeTab === 'openapi' && openApiStopped ? (
