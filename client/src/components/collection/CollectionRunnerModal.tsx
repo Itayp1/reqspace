@@ -689,7 +689,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             <button
               data-testid="collection-runner-stop-btn"
               onClick={stopRun}
-              className="h-7 flex items-center gap-1.5 px-4 rounded bg-danger hover:opacity-90 text-white font-medium transition-colors"
+              className="h-7 flex items-center gap-1.5 px-4 rounded bg-danger-strong hover:bg-danger-strong-hover text-white font-medium transition-colors"
             >
               <Loader2 size={13} className="animate-spin" />
               Stop

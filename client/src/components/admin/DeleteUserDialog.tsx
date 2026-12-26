@@ -260,7 +260,7 @@ export function DeleteUserDialog({ user, onClose, onDeleted }: {
               </button>
             ) : (
               <button type="button" data-testid="confirm-btn" onClick={submit} disabled={!plan || busy}
-                className={`px-4 py-2 text-sm rounded-lg bg-danger hover:opacity-90 text-white font-medium transition-colors disabled:opacity-60 flex items-center gap-2 ${FOCUS}`}>
+                className={`px-4 py-2 text-sm rounded-lg bg-danger-strong hover:bg-danger-strong-hover text-white font-medium transition-colors disabled:opacity-60 flex items-center gap-2 ${FOCUS}`}>
                 {busy && <span className="w-4 h-4 rounded-full border-2 border-white border-t-transparent animate-spin" aria-hidden="true" />}
                 {busy ? 'Deleting…' : confirmLabel}
               </button>

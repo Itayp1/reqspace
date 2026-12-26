@@ -984,7 +984,7 @@ export default function SharedCollectionPage() {
             <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11"><input type="checkbox" data-testid="live-dont-ask" checked={liveAsk.dontAsk} onChange={e => setLiveAsk(a => (a ? { ...a, dontAsk: e.target.checked } : a))} className="accent-primary" /> Don’t ask again in this tab</label>
             <div className="flex gap-3 justify-end max-md:flex-col-reverse">
               <button type="button" autoFocus data-testid="live-cancel" onClick={() => setLiveAsk(null)} className="px-4 py-2 text-sm rounded-lg text-text hover:bg-hover border border-border max-md:min-h-11 focus-visible:ring-2 focus-visible:ring-focus">Cancel</button>
-              <button type="button" data-testid="live-send" onClick={() => { const a = liveAsk; setLiveAsk(null); if (a.dontAsk) write(liveOkKey, '1'); send(a.req, a.values, a.blanks); }} className="px-4 py-2 text-sm rounded-lg bg-danger text-white font-medium hover:opacity-90 max-md:min-h-11 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2">Send to {chosen.name}</button>
+              <button type="button" data-testid="live-send" onClick={() => { const a = liveAsk; setLiveAsk(null); if (a.dontAsk) write(liveOkKey, '1'); send(a.req, a.values, a.blanks); }} className="px-4 py-2 text-sm rounded-lg bg-danger-strong text-white font-medium hover:bg-danger-strong-hover max-md:min-h-11 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2">Send to {chosen.name}</button>
             </div>
           </div>
         </ModalOverlay>

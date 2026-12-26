@@ -567,7 +567,7 @@ describe('closing a dialog', () => {
   });
 });
 
-// UX-A5: the colour tokens keep their contrast in both themes, and the sources use them.
+// UX-A5/A6: the colour tokens keep their contrast in both themes, and the sources use them.
 describe('colour tokens', () => {
   const src = join(__dirname, '../..');
   const css = readFileSync(join(src, 'index.css'), 'utf8');
@@ -588,12 +588,13 @@ describe('colour tokens', () => {
       for (const ground of ['background', 'surface', 'surface-raised']) {
         expect(contrast(hex(t, t.focus), hex(t, t[ground])), `ring on ${ground}`).toBeGreaterThanOrEqual(3);
       }
+      expect(contrast('#ffffff', t['danger-strong']), 'white on the danger button').toBeGreaterThanOrEqual(4.5);
     }
     expect(css).toContain('outline: 2px solid var(--color-focus)');
   });
 
   it('no component goes around them', () => {
-    const bad = /(ring|outline)-primary|focus(-visible|-within)?:border-primary/;
+    const bad = /(ring|outline)-primary|focus(-visible|-within)?:border-primary|bg-danger(?![-/\w])[^'\"`]*text-white|text-white[^'\"`]*bg-danger(?![-/\w])|bg-danger hover:/;
     const found = (readdirSync(src, { recursive: true }) as string[])
       .filter((f) => /\.tsx?$/.test(f) && !/\.test\./.test(f))
       .flatMap((f) => readFileSync(join(src, f), 'utf8').split('\n').map((l, i) => [`${f}:${i + 1}`, l]))

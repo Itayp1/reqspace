@@ -231,7 +231,7 @@ export function LoadTestModal({ onClose }: Props) {
               <Play size={16} /> Start
             </button>
           ) : (
-            <button data-testid="load-test-stop-btn" onClick={handleStop} className="px-4 py-2 bg-danger hover:opacity-90 text-white rounded text-sm font-medium flex items-center gap-1">
+            <button data-testid="load-test-stop-btn" onClick={handleStop} className="px-4 py-2 bg-danger-strong hover:bg-danger-strong-hover text-white rounded text-sm font-medium flex items-center gap-1">
               <StopCircle size={16} /> Stop
             </button>
           )}

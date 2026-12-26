@@ -344,7 +344,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                         handleDeleteWorkspace();
                       }
                     })}
-                    className="bg-danger text-white px-4 py-2 rounded hover:opacity-90 transition ml-auto"
+                    className="bg-danger-strong text-white px-4 py-2 rounded hover:bg-danger-strong-hover transition ml-auto"
                   >
                     Delete Workspace
                   </button>}
@@ -463,7 +463,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                       executeRemoveMember(user.id);
                     }
                   })}
-                  className="mt-4 bg-danger text-white text-sm px-4 py-2 rounded hover:opacity-90 transition"
+                  className="mt-4 bg-danger-strong text-white text-sm px-4 py-2 rounded hover:bg-danger-strong-hover transition"
                 >
                   Leave Workspace
                 </button>

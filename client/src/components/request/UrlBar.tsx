@@ -982,7 +982,7 @@ export function UrlBar() {
               data-testid="request-cancel-btn"
               aria-label="Cancel sending"
               onClick={() => sending.abort()}
-              className="bg-danger text-white hover:opacity-90 flex items-center justify-center gap-2 px-4 sm:px-6 h-8 pointer-coarse:h-11 rounded-md text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-danger focus-visible:ring-offset-1"
+              className="bg-danger-strong text-white hover:bg-danger-strong-hover flex items-center justify-center gap-2 px-4 sm:px-6 h-8 pointer-coarse:h-11 rounded-md text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-danger focus-visible:ring-offset-1"
             >
               <Loader2 size={16} className="animate-spin" aria-hidden="true" />
               <span>Cancel</span>

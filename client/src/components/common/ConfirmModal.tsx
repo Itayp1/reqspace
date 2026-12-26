@@ -165,7 +165,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
               data-testid={confirmTestId}
               onClick={confirmOnce}
               disabled={locked}
-              className={`disabled:opacity-60 disabled:cursor-not-allowed px-4 py-2 text-sm rounded-lg ${tone === 'danger' ? 'bg-danger hover:opacity-90' : 'bg-primary-strong hover:bg-primary-strong-hover'} text-white font-medium transition-colors max-md:min-h-11`}
+              className={`disabled:opacity-60 disabled:cursor-not-allowed px-4 py-2 text-sm rounded-lg ${tone === 'danger' ? 'bg-danger-strong hover:bg-danger-strong-hover' : 'bg-primary-strong hover:bg-primary-strong-hover'} text-white font-medium transition-colors max-md:min-h-11`}
             >
               {confirmLabel}
             </button>
