@@ -430,7 +430,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
       return (
         <div data-testid="response-empty-bar" className="flex-1 min-w-0 min-h-10 flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1 border-t border-l border-border bg-background text-sm">
           <span className="font-semibold text-text">Response</span>
-          <span className="text-text-muted text-xs">Hit Send to get a response · <kbd className="font-mono">{sendKeys}</kbd></span>
+          <span className="text-text-muted text-xs">Hit Send to get a response{sendKeys !== 'Not set' && <> · <kbd className="font-mono">{sendKeys}</kbd></>}</span>
           <span className="ml-auto flex flex-wrap items-center gap-2">
             {savedFor && savedCount > 0 && (
               <button type="button" data-testid="response-tab-saved" onClick={() => { setActiveTab('saved'); onExpandSaved?.(); }} className={`${barButton} text-text-muted hover:text-text`}>
@@ -452,9 +452,9 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
         {activeRequest && (
           <>
             <p className="text-text-muted text-sm">Hit Send to get a response</p>
-            <p className="text-text-muted text-xs">
+            {sendKeys !== 'Not set' && <p className="text-text-muted text-xs">
               <kbd className="font-mono">{sendKeys}</kbd> sends from anywhere in the request
-            </p>
+            </p>}
             {link && !linkGone && (
               <div className="mt-4 flex flex-col items-center gap-1">
                 <button type="button" data-testid="response-sample-btn" disabled={sampleState?.loading}
