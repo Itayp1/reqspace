@@ -51,6 +51,8 @@ export type CollectionSort = 'manual' | 'created' | 'updated' | 'name';
 interface SettingsStore {
   settings: GlobalSettings;
   updateSettings: (settings: Partial<GlobalSettings>) => void;
+  /** Counts the changes the server has accepted, for the "Saved" sign. */
+  savedAt: number;
   setSettings: (settings: GlobalSettings) => void;
 }
 
@@ -125,6 +127,7 @@ export const useSettingsStore = create<SettingsStore>()(
         },
         maxOpenTabs: DEFAULT_MAX_OPEN_TABS,
       },
+      savedAt: 0,
       setSettings: (settings) => set((state) => ({ settings: { ...state.settings, ...settings } })),
       updateSettings: (newSettings) => set((state) => {
         const next = { ...state.settings, ...newSettings };
@@ -134,7 +137,7 @@ export const useSettingsStore = create<SettingsStore>()(
           next.timeout = Number.isFinite(t) ? Math.min(Math.max(t, 0), 3600000) : 0;
         }
         const previous = state.settings;
-        saveChain = saveChain.then(() => api.put('/auth/settings', useSettingsStore.getState().settings)).catch((err) => {
+        saveChain = saveChain.then(() => api.put('/auth/settings', useSettingsStore.getState().settings)).then(() => useSettingsStore.setState((s) => ({ savedAt: s.savedAt + 1 }))).catch((err) => {
           console.error(err);
           // Don't leave the UI looking saved when the server rejected / never got it (P2.4):
           // roll back just the keys this call changed and tell the user.
