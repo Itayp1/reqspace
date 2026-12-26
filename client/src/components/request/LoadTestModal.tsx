@@ -70,6 +70,7 @@ export function LoadTestModal({ onClose }: Props) {
     times: number[];
   }>({ total: 0, success: 0, failed: 0, minTime: 0, maxTime: 0, avgTime: 0, p95Time: 0, rps: 0, times: [] });
   const [configError, setConfigError] = useState<string | null>(null);
+  const [stopped, setStopped] = useState(false);
 
   const abortControllerRef = React.useRef<AbortController | null>(null);
   // Start waits (maybe on the host question) before it shows as running: one start at a time, none once closed.
@@ -98,6 +99,7 @@ export function LoadTestModal({ onClose }: Props) {
     if (closedRef.current || useRequestStore.getState().activeRequest?.tabId !== activeRequest.tabId) return;
     if (refused) { setConfigError(refused); return; }
     setIsRunning(true);
+    setStopped(false);
     setAskStop(false);
     setProgress(0);
     setResults({ total: 0, success: 0, failed: 0, minTime: 0, maxTime: 0, avgTime: 0, p95Time: 0, rps: 0, times: [] });
@@ -154,6 +156,7 @@ export function LoadTestModal({ onClose }: Props) {
   const handleStop = () => {
     abortControllerRef.current?.abort();
     setIsRunning(false);
+    setStopped(true);
   };
 
   return (
@@ -162,7 +165,7 @@ export function LoadTestModal({ onClose }: Props) {
         <div className="flex items-center justify-between p-4 border-b border-border">
           <h2 id="load-test-title" className="flex items-center gap-2 text-text text-lg font-semibold">
             <Activity className="w-5 h-5 text-primary-strong dark:text-primary" aria-hidden="true" />
-            Load Tester
+            Load test
           </h2>
           <button onClick={requestClose} aria-label="Close" className="p-1 text-text-muted hover:text-text rounded">
             <X className="w-5 h-5" aria-hidden="true" />
@@ -170,6 +173,7 @@ export function LoadTestModal({ onClose }: Props) {
         </div>
         
         <div className="p-4 space-y-4">
+          <p data-testid="load-test-note" className="text-sm text-text-muted">Sends real requests to the server. Scripts do not run here.</p>
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium mb-1">Iterations</label>
@@ -230,9 +234,12 @@ export function LoadTestModal({ onClose }: Props) {
           </div>
           
           {isRunning && (
-            <div className="w-full bg-border rounded-full h-2.5">
+            <div role="progressbar" aria-label="Load test progress" aria-valuemin={0} aria-valuemax={iterations} aria-valuenow={results.total} className="w-full bg-border rounded-full h-2.5">
               <div className="bg-primary-strong h-2.5 rounded-full transition-all duration-200" style={{ width: `${Math.min(100, (progress / iterations) * 100)}%` }}></div>
             </div>
+          )}
+          {stopped && !isRunning && (
+            <p role="status" data-testid="load-test-stopped" className="text-sm text-text-muted">Stopped after {results.total} of {iterations} requests.</p>
           )}
         </div>
 
