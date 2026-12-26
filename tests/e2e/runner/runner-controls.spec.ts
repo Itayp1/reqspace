@@ -921,3 +921,20 @@ test('[FILE-VARS][CLI-PANEL] what the command-line runner needs is in the export
   expect(environment.values.find((v: any) => v.key === 'contract').file.sha256).toBe(sha256);
   expect(environment._reqSpace_files[sha256]).toEqual({ contentType: 'application/xml', data: data.toString('base64') });
 });
+
+// UX-K4: "Run folder…" runs only that folder, sub-folders included.
+test('[UX-K4] Run folder lists and runs only the requests of that folder', async ({ page }) => {
+  await registerUser(page, 'runfolder');
+  await createCollectionUi(page, 'RF Col');
+  await addViaMenu(page, 'RF Col', 'new-request', 'Outside');
+  await addViaMenu(page, 'RF Col', 'new-folder', 'Inner');
+  await treeNode(page, 'Inner').click();
+  await startNewRequest(page, 'Inner');
+  await page.getByTestId('prompt-input').fill('Inside');
+  await page.getByTestId('prompt-input').press('Enter');
+  await openNodeMenu(page, 'Inner');
+  await page.getByTestId('action-menu-run-folder').click();
+  await expect(page.getByTestId('runner-scope')).toHaveText('In RF Col · 1 request, sub-folders included');
+  await expect(page.getByTestId('collection-runner-row')).toHaveCount(1);
+  await expect(page.getByTestId('collection-runner-row')).toContainText('Inside');
+});

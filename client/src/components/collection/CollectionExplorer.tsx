@@ -650,7 +650,15 @@ const FolderNodeImpl = ({
     ...(canBulkEdit ? findReplaceItems(collectionId, folder._id) : []),
     { label: 'Duplicate', onClick: () => onDuplicate('folder', folder._id) },
     { label: 'Move to…', onClick: () => window.dispatchEvent(new CustomEvent('move-request', { detail: { id: folder._id, name: folder.name, kind: 'folder' } })) },
-    { label: 'View documentation…', separator: true, onClick: () => {
+    (() => {
+      // Known to be empty only once its contents are loaded.
+      const empty = Array.isArray(requestsOfFolder) && !requestsOfFolder.length && !(Array.isArray(foldersOfFolder) && foldersOfFolder.length);
+      return { label: 'Run folder…', separator: true, disabled: empty, title: empty ? 'This folder has no requests.' : undefined, onClick: () => {
+        const name = useCollectionStore.getState().collections.find(c => c._id === collectionId)?.name || '';
+        window.dispatchEvent(new CustomEvent('run-collection', { detail: { id: collectionId, name, folder: { id: folder._id, name: folder.name } } }));
+      } };
+    })(),
+    { label: 'View documentation…', onClick: () => {
       const name = useCollectionStore.getState().collections.find(c => c._id === collectionId)?.name || '';
       window.dispatchEvent(new CustomEvent('view-documentation', { detail: { id: collectionId, name, folderId: folder._id, folderName: folder.name } }));
     }},
@@ -1299,7 +1307,7 @@ export const CollectionExplorer: React.FC = () => {
   const [creatingCollection, setCreatingCollection] = useState(false);
   const [confirmConfig, setConfirmConfig] = useState<ConfirmConfig>({ isOpen: false, title: '', message: '', onConfirm: () => {} });
   const [moveConfig, setMoveConfig] = useState<MoveConfig>({ isOpen: false, requestId: '', requestName: '' });
-  const [runnerConfig, setRunnerConfig] = useState<{ isOpen: boolean; collectionId: string; collectionName: string }>({
+  const [runnerConfig, setRunnerConfig] = useState<{ isOpen: boolean; collectionId: string; collectionName: string; folder?: { id: string; name: string } }>({
     isOpen: false,
     collectionId: '',
     collectionName: '',
@@ -1379,7 +1387,7 @@ export const CollectionExplorer: React.FC = () => {
     };
     const handleRunCollection = (e: Event) => {
       const ev = e as CustomEvent;
-      setRunnerConfig({ isOpen: true, collectionId: ev.detail.id, collectionName: ev.detail.name });
+      setRunnerConfig({ isOpen: true, collectionId: ev.detail.id, collectionName: ev.detail.name, folder: ev.detail.folder });
     };
     const handleEditVariables = (e: Event) => {
       const ev = e as CustomEvent;
@@ -1700,6 +1708,7 @@ export const CollectionExplorer: React.FC = () => {
         <CollectionRunnerModal
           collectionId={runnerConfig.collectionId}
           collectionName={runnerConfig.collectionName}
+          folder={runnerConfig.folder}
           onClose={() => setRunnerConfig(r => ({ ...r, isOpen: false }))}
         />
       )}

@@ -122,6 +122,8 @@ const savedRuns = new Map<string, SavedRun>();
 interface CollectionRunnerModalProps {
   collectionId: string;
   collectionName: string;
+  /** "Run folder…": only this folder's requests (sub-folders included), with results of its own (UX-K4). */
+  folder?: { id: string; name: string };
   onClose: () => void;
 }
 
@@ -130,15 +132,17 @@ const SELECT_BUTTON = 'px-3 py-1 pointer-coarse:py-2 rounded border border-borde
 export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   collectionId,
   collectionName,
+  folder,
   onClose,
 }) => {
+  const runKey = folder?.id ?? collectionId;
   const environments = useEnvironmentStore(s => s.environments);
   // The runner's environment is for the run only: it is the active one while the run goes (so {{vars}} and
   // pm.environment writes use it), and the app's own choice comes back when the run ends.
   // Starts on the collection's default environment (collection-environment-spec), else the active one.
   const runCollection = useCollectionStore(s => s.collections.find(c => c._id === collectionId));
   const attachedEnvs = attachedEnvironments(runCollection, environments);
-  const [runEnvId, setRunEnvId] = useState(() => (savedRuns.get(collectionId)?.last?.envId && useEnvironmentStore.getState().environments.some(e => e._id === savedRuns.get(collectionId)!.last!.envId) ? savedRuns.get(collectionId)!.last!.envId : '') || attachedEnvironments(useCollectionStore.getState().collections.find(c => c._id === collectionId), useEnvironmentStore.getState().environments)[0]?._id || useEnvironmentStore.getState().activeEnvironmentId || '');
+  const [runEnvId, setRunEnvId] = useState(() => (savedRuns.get(runKey)?.last?.envId && useEnvironmentStore.getState().environments.some(e => e._id === savedRuns.get(runKey)!.last!.envId) ? savedRuns.get(runKey)!.last!.envId : '') || attachedEnvironments(useCollectionStore.getState().collections.find(c => c._id === collectionId), useEnvironmentStore.getState().environments)[0]?._id || useEnvironmentStore.getState().activeEnvironmentId || '');
   const appEnv = useRef<{ app: string | null; run: string | null } | null>(null);
   const applyRunEnv = (envId = runEnvId) => {
     const app = appEnv.current ? appEnv.current.app : useEnvironmentStore.getState().activeEnvironmentId;
@@ -169,10 +173,17 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     setLoadState('loading');
     // In the order of the sidebar (EXPLORE-R2-RUN-ORDER), not a flat sort on the per-folder order.
     Promise.all([api.get(`/collections/${collectionId}/requests`), api.get(`/collections/${collectionId}/folders`).catch(() => ({ data: [] }))])
-      .then(([r, f]) => { setCollectionRequests(inTreeOrder(r.data, Array.isArray(f.data) ? f.data : [])); setLoadState('ok'); })
+      .then(([r, f]) => {
+        const all: Folder[] = Array.isArray(f.data) ? f.data : [];
+        const inside = new Set(folder ? [folder.id] : []);
+        for (let size = -1; size !== inside.size;) { size = inside.size; all.forEach((x) => { if (x.parentFolderId && inside.has(x.parentFolderId)) inside.add(x._id); }); }
+        const ordered = inTreeOrder(r.data as ApiRequest[], all);
+        setCollectionRequests(folder ? ordered.filter((x) => !!x.folderId && inside.has(x.folderId)) : ordered);
+        setLoadState('ok');
+      })
       .catch(() => setLoadState('error'));
   };
-  useEffect(loadRequests, [collectionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(loadRequests, [collectionId, folder?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [isRunning, setIsRunning] = useState(false);
   // Closing mid-run would hide requests that are still being sent: ask first, also before a reload.
@@ -189,12 +200,12 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   // several ticks, and it needs to see a Stop click immediately on its next
   // iteration check rather than waiting for a re-render to read fresh state.
   const stopRequestedRef = useRef(false);
-  const [results, setResults] = useState<RunResult[]>(() => savedRuns.get(collectionId)?.results ?? []);
+  const [results, setResults] = useState<RunResult[]>(() => savedRuns.get(runKey)?.results ?? []);
   const [delayText, setDelayText] = useState('0');
-  const [iterationsText, setIterationsText] = useState(() => String(savedRuns.get(collectionId)?.last?.iterations ?? 1));
+  const [iterationsText, setIterationsText] = useState(() => String(savedRuns.get(runKey)?.last?.iterations ?? 1));
   const [bail, setBail] = useState(false); // Stop on first failure
-  const [dataArray, setDataArray] = useState<Record<string, any>[]>(() => savedRuns.get(collectionId)?.last?.data ?? []);
-  const [dataFileName, setDataFileName] = useState(() => savedRuns.get(collectionId)?.last?.dataName ?? '');
+  const [dataArray, setDataArray] = useState<Record<string, any>[]>(() => savedRuns.get(runKey)?.last?.data ?? []);
+  const [dataFileName, setDataFileName] = useState(() => savedRuns.get(runKey)?.last?.dataName ?? '');
   const [dataFileError, setDataFileError] = useState('');
   const [dataInputKey, setDataInputKey] = useState(0);
   const [iterationsSetNote, setIterationsSetNote] = useState(''); // a data file replaced the typed iterations
@@ -230,12 +241,12 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     // The setup of the run the results come from, not the runner's current picks (those may have changed since).
     const last = lastRunRef.current;
     const environment = last ? environments.find(e => e._id === last.envId)?.name : undefined;
-    const report = { collection: collectionName, exportedAt: new Date().toISOString(), environment, dataFile: last?.dataName || undefined, iterations: last?.iterations ?? iterations, results };
+    const report = { collection: folder ? `${collectionName} › ${folder.name}` : collectionName, exportedAt: new Date().toISOString(), environment, dataFile: last?.dataName || undefined, iterations: last?.iterations ?? iterations, results };
     const type = { html: 'text/html', junit: 'application/xml', json: 'application/json' }[kind];
     const url = URL.createObjectURL(new Blob([formatReport(report, kind)], { type }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = reportFileName(collectionName, kind);
+    a.download = reportFileName(folder ? `${collectionName} ${folder.name}` : collectionName, kind);
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -299,18 +310,18 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   };
 
   // What the last run used, so Rerun failed runs those rows the same way (requests, data rows, environment).
-  const lastRunRef = useRef<LastRun | null>(savedRuns.get(collectionId)?.last ?? null);
+  const lastRunRef = useRef<LastRun | null>(savedRuns.get(runKey)?.last ?? null);
   const [currentRow, setCurrentRow] = useState(-1);
   // The last full run ended early (Stop, Stop on first failure): rows without a result never ran, also during a rerun.
-  const [stopped, setStopped] = useState(() => savedRuns.get(collectionId)?.stopped ?? false);
+  const [stopped, setStopped] = useState(() => savedRuns.get(runKey)?.stopped ?? false);
   // The rows the last Rerun failed took, for its summary line.
-  const [rerunRows, setRerunRows] = useState<number[] | null>(() => savedRuns.get(collectionId)?.rerunRows ?? null);
+  const [rerunRows, setRerunRows] = useState<number[] | null>(() => savedRuns.get(runKey)?.rerunRows ?? null);
   // Keep the finished run for when the runner is opened again.
   useEffect(() => {
     if (isRunning) return;
-    if (results.length) savedRuns.set(collectionId, { results, stopped, rerunRows, last: lastRunRef.current });
-    else savedRuns.delete(collectionId);
-  }, [isRunning, results, stopped, rerunRows, collectionId]);
+    if (results.length) savedRuns.set(runKey, { results, stopped, rerunRows, last: lastRunRef.current });
+    else savedRuns.delete(runKey);
+  }, [isRunning, results, stopped, rerunRows, runKey]);
   const [openRow, setOpenRow] = useState<number | null>(null); // the result row whose details are open
 
   interface RunCtx { collection: any; folders: Folder[]; localVariables: Map<string, string>; abortController: AbortController }
@@ -541,7 +552,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
 
   return (
     <>
-    <ModalOverlay outsideAlways data-testid="collection-runner-modal" role="dialog" aria-modal="true" aria-label={`Run ${collectionName}`} onClick={requestClose}>
+    <ModalOverlay outsideAlways data-testid="collection-runner-modal" role="dialog" aria-modal="true" aria-label={`Run ${folder?.name ?? collectionName}`} onClick={requestClose}>
       <div
         className="bg-background border border-border rounded-xl shadow-2xl w-full max-w-2xl flex flex-col max-h-[85vh] overflow-hidden"
         onClick={e => e.stopPropagation()}
@@ -549,8 +560,8 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
           <div className="min-w-0">
-            <h2 className="flex min-w-0 text-sm font-semibold text-text" title={collectionName}><span className="whitespace-pre">Run “</span><span dir="auto" className="min-w-0 truncate text-left">{collectionName}</span>”</h2>
-            <p className="text-xs text-text-muted mt-0.5">{loadState !== 'ok' ? null : <>{collectionRequests.length} {collectionRequests.length === 1 ? 'request' : 'requests'} in collection</>}</p>
+            <h2 className="flex min-w-0 text-sm font-semibold text-text" title={folder?.name ?? collectionName}><span className="whitespace-pre">{folder ? 'Run folder “' : 'Run “'}</span><span dir="auto" className="min-w-0 truncate text-left">{folder?.name ?? collectionName}</span>”</h2>
+            <p data-testid="runner-scope" dir="auto" className="text-xs text-text-muted mt-0.5">{loadState !== 'ok' ? null : <>{folder ? `In ${collectionName} · ` : ''}{collectionRequests.length} {collectionRequests.length === 1 ? 'request' : 'requests'}{folder ? ', sub-folders included' : ' in collection'}</>}</p>
           </div>
           <button onClick={requestClose} aria-label="Close" className="p-1 pointer-coarse:p-2.5 text-text-muted hover:text-text rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"><X size={16} aria-hidden="true" /></button>
         </div>
@@ -882,6 +893,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           )}
         </div>
 
+        {showCli && folder && <p data-testid="runner-cli-folder-note" className="px-3 pt-2 text-xs text-text-muted border-t border-border">The command runs the whole collection, not only this folder.</p>}
         {showCli && <RunnerCliPanel id="collection-runner-cli" collectionId={collectionId} collectionName={collectionName} requests={collectionRequests} envId={runEnvId} dataFile={dataFileName && !dataFileError ? dataFileName : undefined} iterations={iterationsValid ? iterations : 1} bail={bail} />}
 
         {/* Footer */}
@@ -938,7 +950,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           onConfirm={() => {
             stopRun();
             // Kept for when the runner is opened again, as a finished run is.
-            savedRuns.set(collectionId, { results, stopped: true, rerunRows, last: lastRunRef.current });
+            savedRuns.set(runKey, { results, stopped: true, rerunRows, last: lastRunRef.current });
             onClose();
           }}
           onCancel={() => setAskStop(false)}

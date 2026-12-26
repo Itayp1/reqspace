@@ -1220,4 +1220,17 @@ describe('Collection Runner', () => {
     await click(q('collection-runner-select-all'));
     expect(q('collection-runner-selected')?.textContent).toBe('2 of 2 selected');
   });
+
+  it('[UX-K4] Run folder lists only that folder, sub-folders included, and says the command line runs it all', async () => {
+    mocks.get.mockImplementation(async (url: string) => ({ data: url.endsWith('/folders')
+      ? [{ _id: 'f1', collectionId: 'c', name: 'Checkout' }, { _id: 'f2', collectionId: 'c', parentFolderId: 'f1', name: 'Deep' }]
+      : [...requests, { _id: 'd', name: 'D', method: 'GET', url: 'http://x.test/d', folderId: 'f2', order: 2 }] }));
+    await open('run-k4', { folder: { id: 'f1', name: 'Checkout' } });
+    expect(document.querySelectorAll('[data-testid="collection-runner-row"]')).toHaveLength(2);
+    expect(q('collection-runner-selected')?.textContent).toBe('2 of 2 selected');
+    expect(document.body.textContent).toContain('Run folder “Checkout”');
+    expect(q('runner-scope')?.textContent).toBe('In Orders · 2 requests, sub-folders included');
+    await click(q('collection-runner-cli-btn'));
+    expect(q('runner-cli-folder-note')?.textContent).toBe('The command runs the whole collection, not only this folder.');
+  });
 });
