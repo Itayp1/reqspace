@@ -330,7 +330,7 @@ export default function AdminPage() {
         items={['users', 'workspaces', 'logs', 'settings', 'backup', 'errors', 'server'].map(tab => ({ id: tab, label: <span className="capitalize">{tab}</span>, testId: `admin-tab-${tab}` }))} />
 
       <div className="flex-1 min-w-0 bg-background rounded-lg border border-border shadow-sm overflow-clip flex flex-col">
-        {loading && (
+        {loading && activeTab !== 'users' && (
           <div className="flex-1 flex flex-col items-center justify-center py-20 gap-3 text-text-muted">
             <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-primary"></div>
             <span role="status">Loading…</span>
@@ -344,7 +344,7 @@ export default function AdminPage() {
           </div>
         )}
 
-        {!loading && loadError !== activeTab && activeTab === 'users' && (
+        {activeTab === 'users' && (
           <div className="flex flex-col h-full">
             <div className="p-4 border-b border-border flex flex-wrap justify-between gap-2 bg-surface">
               <form className="flex gap-2 min-w-0" onSubmit={e => { e.preventDefault(); fetchUsers(userSearch); }}>
@@ -362,6 +362,14 @@ export default function AdminPage() {
                 <Plus className="w-4 h-4" aria-hidden="true" /> Add user
               </Button>
             </div>
+            {/* The search box stays mounted: only the list waits (UX-O6). */}
+            <div className="flex-1 min-w-0" aria-busy={loading} data-testid="admin-users-list">
+            {loading ? (
+              <div className="flex flex-col items-center py-20 gap-3 text-text-muted">
+                <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-primary"></div>
+                <span role="status">Loading…</span>
+              </div>
+            ) : loadError !== 'users' && <>
             {!isDesktop && (
               <ul className="flex-1 divide-y divide-border">
                 {users.map(u => (
@@ -469,6 +477,8 @@ export default function AdminPage() {
                 <Button variant="secondary" data-testid="admin-users-load-more" onClick={() => fetchUsers(userSearch, usersNext)}>Load more</Button>
               </div>
             )}
+            </>}
+            </div>
           </div>
         )}
 

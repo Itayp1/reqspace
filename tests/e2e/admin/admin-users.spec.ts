@@ -579,3 +579,19 @@ test.describe('Admin load failures', () => {
     await expect(page.getByTestId('admin-load-error')).toHaveCount(0);
   });
 });
+
+test('[UX-O6] searching keeps the search box; only the list waits', async ({ page }) => {
+  await loginAdminUi(page);
+  await page.goto('/admin');
+  const search = page.getByTestId('admin-user-search');
+  await expect(page.locator('[data-testid^="user-row-"]').first()).toBeVisible();
+  let release!: () => void;
+  const held = new Promise<void>((r) => { release = r; });
+  await page.route('**/api/admin/users?**', async (route) => { await held; await route.continue(); });
+  await search.fill('admin');
+  await search.press('Enter');
+  await expect(page.getByTestId('admin-users-list')).toHaveAttribute('aria-busy', 'true');
+  await expect(search).toBeFocused();
+  release();
+  await expect(page.getByTestId('admin-users-list')).toHaveAttribute('aria-busy', 'false');
+});
