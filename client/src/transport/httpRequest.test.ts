@@ -11,6 +11,8 @@ import http from 'node:http';
 import { BrowserTransport, getBrowserTransportWarnings } from './browser';
 // @ts-expect-error CommonJS module shared with the Electron main process
 import httpRequest from '../../../electron/httpRequest.js';
+// @ts-expect-error plain CommonJS module of the desktop app
+import guards from '../../../electron/guards.js';
 
 const { hostnameMatches, findClientCertificate, bypassProxy } = httpRequest;
 
@@ -554,5 +556,23 @@ describe('script allowed hosts: a redirect to a host outside the list is refused
       await expect(sendRequest({ url: `http://${first}/`, allowedHosts: [first, `127.0.0.1:${tport}`] })).resolves.toMatchObject({ status: 200 });
       await expect(sendRequest({ url: `http://${first}/` })).resolves.toMatchObject({ status: 200 });
     } finally { hop.close(); target.close(); }
+  });
+});
+
+describe('desktop window guards (SEC-L10)', () => {
+  const hosted = 'https://rs.test';
+  it('allows only the clipboard, and only to the app', () => {
+    expect(guards.permissionAllowed('clipboard-read', true)).toBe(true);
+    expect(guards.permissionAllowed('clipboard-sanitized-write', true)).toBe(true);
+    expect(guards.permissionAllowed('clipboard-read', false)).toBe(false);
+    for (const p of ['media', 'geolocation', 'notifications', 'openExternal']) expect(guards.permissionAllowed(p, true), p).toBe(false);
+  });
+  it('asks before a page moves the app to another server, and before an unencrypted address', () => {
+    const ask = (from: string, to: string) => guards.repointQuestion(from, to, hosted);
+    expect(ask('https://rs.test/login', 'https://other.test:8443').message).toBe('Connect reqSpace to other.test:8443?');
+    expect(ask('https://rs.test/login', 'http://other.test').detail).toContain('not encrypted');
+    expect(ask('file:///app/setup.html', 'http://10.0.0.5:3005').detail).toContain('not encrypted');
+    for (const [from, to] of [['https://other.test/login', 'https://rs.test'], ['https://other.test/login', 'https://other.test'], ['file:///app/setup.html', 'https://other.test'],
+      ['file:///app/setup.html', 'http://localhost:3005'], ['file:///app/setup.html', 'http://127.0.0.1:3005'], ['file:///app/setup.html', 'http://[::1]:3005']]) expect(ask(from, to), `${from} -> ${to}`).toBeNull();
   });
 });

@@ -339,6 +339,8 @@ test.describe('Electron desktop app', () => {
       const opened = await recordExternalOpens(app);
       const ask = () => page.evaluate(() => (window as any).reqspaceSetup.defaultDbDir().then(() => 'answered', (e: Error) => e.message));
       expect(await ask()).toBe('answered');
+      // [SEC-L10] The app's page gets no permission it does not use.
+      expect(await page.evaluate(() => Notification.requestPermission())).toBe('denied');
 
       await page.evaluate(() => { setTimeout(() => { window.location.href = '/go'; }, 0); });
       await expect.poll(opened).toEqual([foreignUrl]);
@@ -495,9 +497,15 @@ test.describe('Electron desktop app', () => {
         await expect(error).toContainText(`Can't reach ${new URL(good.url).host}.`);
         expect(fs.existsSync(configFile())).toBe(false);
 
+        // [SEC-L10] A web page asking to move the app to another server: a native question first (setup.html is our own file).
+        await app.evaluate(({ dialog }) => {
+          (globalThis as any).__asked = [];
+          (dialog as any).showMessageBoxSync = (_w: unknown, o: { message: string }) => { (globalThis as any).__asked.push(o.message); return 1; };
+        });
         await tryAddress(good.url + '/');
         await expect(page.getByRole('heading', { name: 'stub server' })).toBeVisible();
         expect(readConfig()).toMatchObject({ mode: 'remote', url: good.url });
+        expect(await app.evaluate(() => (globalThis as any).__asked)).toEqual(label === 'the hosted login page' ? [`Connect reqSpace to ${new URL(good.url).host}?`] : []);
       } finally { await app.close(); notReqspace.srv.close(); good.srv.close(); }
     });
   }
