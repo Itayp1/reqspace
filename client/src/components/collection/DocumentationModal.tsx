@@ -84,6 +84,8 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
   useEffect(() => {
     if (folderIds) folderIds.split(',').forEach(id => loadFolderChildren(collectionId, id));
   }, [collectionId, folderIds, loadFolderChildren]);
+  // Until everything arrived this is not an empty collection (UX-J8).
+  const loading = useCollectionStore(s => [s.foldersByCollection[collectionId], s.requestsByFolder[collectionId], ...folderIds.split(',').map(id => s.requestsByFolder[id])].includes('loading' as never));
   const collection = collections.find(c => c._id === collectionId);
   const canEdit = useCanEditCollection(collectionId);
   // An editor sees where a collection or folder has no description, with a way to write one (Edit settings > Description).
@@ -154,7 +156,8 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
 
         {request.body && request.body.mode !== 'none' && (
           <div className="mb-4">
-            <h4 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Body ({request.body.mode})</h4>
+            <h4 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Body · {request.body.mode === 'raw' ? ({ json: 'JSON', xml: 'XML', html: 'HTML', javascript: 'JavaScript', text: 'Text' } as Record<string, string>)[request.body.rawLanguage || 'json'] ?? 'raw'
+              : request.body.mode === 'urlencoded' ? 'x-www-form-urlencoded' : request.body.mode === 'graphql' ? 'GraphQL' : request.body.mode}</h4>
             
             {request.body.mode === 'raw' && request.body.raw && (
               <pre className="bg-surface border border-border p-3 rounded text-xs font-mono text-text overflow-x-auto">
@@ -165,13 +168,14 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
             {request.body.mode === 'form-data' && request.body.formData && request.body.formData.filter((i: any) => i.enabled && i.key).length > 0 && (
               <table className="w-full text-sm text-left">
                 <thead className="text-xs text-text-muted bg-surface">
-                  <tr><th className="px-3 py-2">Key</th><th className="px-3 py-2">Value</th></tr>
+                  <tr><th className="px-3 py-2">Key</th><th className="px-3 py-2">Value</th><th className="px-3 py-2">Description</th></tr>
                 </thead>
                 <tbody className="divide-y divide-border text-text">
                   {request.body.formData.filter((i: any) => i.enabled && i.key).map((item: any, i: number) => (
                     <tr key={i}>
                       <td className="px-3 py-2 font-mono text-xs">{item.key}</td>
                       <td className="px-3 py-2 font-mono text-xs">{item.type === 'file' ? '(File)' : <MaskedValue name={item.key} value={item.value} />}</td>
+                      <td className="px-3 py-2 text-text-muted">{item.description || ''}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -181,13 +185,14 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
             {request.body.mode === 'urlencoded' && request.body.urlencoded && request.body.urlencoded.filter((i: any) => i.enabled && i.key).length > 0 && (
               <table className="w-full text-sm text-left">
                 <thead className="text-xs text-text-muted bg-surface">
-                  <tr><th className="px-3 py-2">Key</th><th className="px-3 py-2">Value</th></tr>
+                  <tr><th className="px-3 py-2">Key</th><th className="px-3 py-2">Value</th><th className="px-3 py-2">Description</th></tr>
                 </thead>
                 <tbody className="divide-y divide-border text-text">
                   {request.body.urlencoded.filter((i: any) => i.enabled && i.key).map((item: any, i: number) => (
                     <tr key={i}>
                       <td className="px-3 py-2 font-mono text-xs">{item.key}</td>
                       <td className="px-3 py-2 font-mono text-xs"><MaskedValue name={item.key} value={item.value} /></td>
+                      <td className="px-3 py-2 text-text-muted">{item.description || ''}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -283,7 +288,8 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
             {rootFolders.map(f => renderFolderDocs(f._id, 0))}
             {rootRequests.map(r => renderRequestDocs(r, 0))}
             
-            {rootFolders.length === 0 && rootRequests.length === 0 && (
+            {loading && <div role="status" className="text-center text-text-muted text-sm mt-6">Loading…</div>}
+            {!loading && rootFolders.length === 0 && rootRequests.length === 0 && (
               <div className="text-center text-text-muted text-sm mt-20">
                 This {folderId ? 'folder' : 'collection'} is empty. Add a request or folder to it and the documentation appears here.
               </div>

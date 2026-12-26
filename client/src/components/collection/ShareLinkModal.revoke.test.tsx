@@ -55,12 +55,28 @@ import { join } from 'node:path';
 import { useCollectionStore } from '../../store/collectionStore';
 import { forRole } from './CollectionExplorer';
 import { CommentsEditor } from '../request/CommentsEditor';
+import { DocumentationModal } from './DocumentationModal';
 import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
 
 it('[F-v] a viewer keeps the collection and folder settings in the menu, as View settings', () => {
   const items = [{ label: 'New request' }, { label: 'Settings…', menuTestId: 'action-menu-edit-settings' }, { label: 'Export…' }];
   expect(forRole(false, items).map((o) => o.label)).toEqual(['View settings…', 'Export…']);
   expect(forRole(true, items).map((o) => o.label)).toEqual(['New request', 'Settings…', 'Export…']);
+});
+
+describe('[UX-J8] documentation preview', () => {
+  it('says Loading while the collection loads, not that it is empty; the body and its descriptions are shown', async () => {
+    const root = createRoot(document.body.appendChild(document.createElement('div')));
+    useCollectionStore.setState({ collections: [{ _id: 'c9', name: 'Col' }] as any, foldersByCollection: { c9: 'loading' } as any, requestsByFolder: { c9: 'loading' } as any });
+    await act(async () => { root.render(<DocumentationModal collectionId="c9" collectionName="Col" onClose={() => {}} />); });
+    expect(document.body.textContent).toContain('Loading…');
+    expect(document.body.textContent).not.toContain('is empty');
+    await act(async () => { useCollectionStore.setState({ foldersByCollection: { c9: [] } as any, requestsByFolder: { c9: [{ _id: 'r1', name: 'R', method: 'POST', url: 'u', collectionId: 'c9',
+      body: { mode: 'urlencoded', urlencoded: [{ key: 'k', value: 'v', enabled: true, description: 'what k is' }] } }] } as any }); });
+    expect(document.body.textContent).toContain('Body · x-www-form-urlencoded');
+    expect(document.body.textContent).toContain('what k is');
+    act(() => root.unmount()); document.body.innerHTML = '';
+  });
 });
 
 describe('[UX-G15] comments', () => {
