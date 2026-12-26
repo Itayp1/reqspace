@@ -28,6 +28,8 @@ import { GroupEditModal } from './GroupEditModal';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { useEscape } from '../../hooks/useEscape';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { useCollectionStore } from '../../store/collectionStore';
 
 describe('ShareLinkModal revoke', () => {
@@ -562,6 +564,41 @@ describe('closing a dialog', () => {
     expect(below).not.toHaveBeenCalled();
     act(() => r.unmount());
     div.remove();
+  });
+});
+
+// UX-A5: the colour tokens keep their contrast in both themes, and the sources use them.
+describe('colour tokens', () => {
+  const src = join(__dirname, '../..');
+  const css = readFileSync(join(src, 'index.css'), 'utf8');
+  const tokens = (selector: string) => {
+    const from = css.indexOf(selector);
+    return Object.fromEntries([...css.slice(from, css.indexOf('\n}', from)).matchAll(/--color-([a-z-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2]]));
+  };
+  const light = tokens('@theme static {'), dark = { ...light, ...tokens('\nhtml.dark {') };
+  const hex = (t: Record<string, string>, v: string): string => (v.startsWith('var(') ? hex(t, t[v.slice(12, -1)]) : v);
+  const luminance = (c: string) => [1, 3, 5].reduce((sum, i, n) => {
+    const x = parseInt(c.slice(i, i + 2), 16) / 255;
+    return sum + [0.2126, 0.7152, 0.0722][n] * (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
+  }, 0);
+  const contrast = (a: string, b: string) => { const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+
+  it('focus ring >= 3:1 on every ground', () => {
+    for (const t of [light, dark]) {
+      for (const ground of ['background', 'surface', 'surface-raised']) {
+        expect(contrast(hex(t, t.focus), hex(t, t[ground])), `ring on ${ground}`).toBeGreaterThanOrEqual(3);
+      }
+    }
+    expect(css).toContain('outline: 2px solid var(--color-focus)');
+  });
+
+  it('no component goes around them', () => {
+    const bad = /(ring|outline)-primary|focus(-visible|-within)?:border-primary/;
+    const found = (readdirSync(src, { recursive: true }) as string[])
+      .filter((f) => /\.tsx?$/.test(f) && !/\.test\./.test(f))
+      .flatMap((f) => readFileSync(join(src, f), 'utf8').split('\n').map((l, i) => [`${f}:${i + 1}`, l]))
+      .filter(([, l]) => bad.test(l)).map(([at]) => at);
+    expect(found).toEqual([]);
   });
 });
 

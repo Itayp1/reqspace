@@ -132,9 +132,9 @@ export default function LoginPage() {
   const pickFolder = async () => { const d = await setup.pickDbFolder?.(); if (d) setFolder(d); };
   const startGuest = () => { if (!useAuthStore.getState().user?.isGuest) enterGuestMode(); navigate('/'); };
 
-  const input = 'w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 aria-[invalid=true]:border-danger dark:aria-[invalid=true]:border-danger';
-  const link = 'text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded';
-  const outlineBtn = 'w-full p-2 rounded border border-border bg-background text-text hover:bg-hover transition focus-visible:ring-2 focus-visible:ring-primary/40';
+  const input = 'w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus aria-[invalid=true]:border-danger dark:aria-[invalid=true]:border-danger';
+  const link = 'text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded';
+  const outlineBtn = 'w-full p-2 rounded border border-border bg-background text-text hover:bg-hover transition focus-visible:ring-2 focus-visible:ring-focus';
   const blockTitle = 'font-semibold text-sm';
   const blockLine = 'text-sm text-text-muted mt-1 mb-3';
 
@@ -234,11 +234,11 @@ export default function LoginPage() {
                 {forgotHint && !config?.passwordReset && <p role="status" data-testid="login-forgot-hint" className="text-sm text-text-muted mt-2">This server can't send email. Ask your workspace admin to reset your password.</p>}
               </div>
 
-              <button data-testid="login-submit" type="submit" disabled={submitting} className="w-full bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover transition disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">
+              <button data-testid="login-submit" type="submit" disabled={submitting} className="w-full bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover transition disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2">
                 {submitting ? (setupMode ? 'Creating…' : 'Signing in…') : setupMode ? 'Create admin' : 'Sign in'}
               </button>
               {!setupMode && providers.length > 0 && (
-                <button type="button" data-testid="login-email-back" onClick={closeEmail} className="w-full mt-2 text-sm text-text-muted hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Back to other sign-in options</button>
+                <button type="button" data-testid="login-email-back" onClick={closeEmail} className="w-full mt-2 text-sm text-text-muted hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded">Back to other sign-in options</button>
               )}
             </form>
           )}

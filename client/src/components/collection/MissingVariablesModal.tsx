@@ -79,7 +79,7 @@ function PublicMissingVariables({ missing, requestName, onSave, onRunAnyway, onC
             <h2 id="missing-vars-title" className="text-lg font-bold">{title}</h2>
             <p id="missing-vars-sub" className="text-sm text-text-muted">Values are kept in this browser tab only and never sent to reqSpace.</p>
           </div>
-          <button type="button" onClick={onCancel} aria-label="Close" className="p-1 pointer-coarse:p-3 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
+          <button type="button" onClick={onCancel} aria-label="Close" className="p-1 pointer-coarse:p-3 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-focus"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
         <form className="p-4 overflow-y-auto space-y-3" onSubmit={e => { e.preventDefault(); onSave(changed); }}>
           {empty.map(renderRow)}
@@ -225,7 +225,7 @@ function WorkspaceMissingVariables({ missing, used = [], collectionId, requestNa
             <h2 id="missing-vars-title" className="text-lg font-bold">{title}</h2>
             {single && <p id="missing-vars-sub" className="text-sm text-text-muted">used in {missingUsedIn(missing[0].usedIn)}</p>}
           </div>
-          <button type="button" onClick={onCancel} disabled={busy} aria-label="Close" data-testid="dialog-close" className="p-1 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
+          <button type="button" onClick={onCancel} disabled={busy} aria-label="Close" data-testid="dialog-close" className="p-1 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-focus"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
         <div className="p-4 overflow-y-auto space-y-3">
           {hiddenSecrets.map(({ name, env }) => (

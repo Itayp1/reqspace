@@ -120,7 +120,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
               onChange={(e) => setTyped(e.target.value)}
               autoComplete="off"
               spellCheck={false}
-              className="mt-1.5 w-full p-2 text-sm border border-border rounded bg-surface outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="mt-1.5 w-full p-2 text-sm border border-border rounded bg-surface outline-none focus-visible:ring-2 focus-visible:ring-focus"
             />
           </label>
         )}

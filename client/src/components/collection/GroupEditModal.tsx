@@ -228,7 +228,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
           <div>
             <h2 className="text-base font-semibold truncate" title={name}>Edit {type === 'collection' ? 'Collection' : 'Folder'} — {name}</h2>
           </div>
-          <button aria-label="Close" onClick={requestClose} className="p-1 pointer-coarse:p-2.5 rounded text-text-muted hover:text-text hover:bg-surface outline-none focus-visible:ring-2 focus-visible:ring-primary/40"><X size={16} aria-hidden="true" /></button>
+          <button aria-label="Close" onClick={requestClose} className="p-1 pointer-coarse:p-2.5 rounded text-text-muted hover:text-text hover:bg-surface outline-none focus-visible:ring-2 focus-visible:ring-focus"><X size={16} aria-hidden="true" /></button>
         </div>
 
         {notice && (
@@ -248,7 +248,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
         <div {...tabsFade} className="flex border-b border-border px-4 pt-2 overflow-x-auto scrollbar-hide">
           <button
             data-testid="group-tab-Description"
-            className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${activeTab === 'description' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
+            className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-focus ${activeTab === 'description' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
             onClick={() => setActiveTab('description')}
           >
             Description
@@ -256,7 +256,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
           {type === 'collection' && (
             <button
               data-testid="group-edit-variables-tab"
-              className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${activeTab === 'variables' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
+              className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-focus ${activeTab === 'variables' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
               onClick={() => setActiveTab('variables')}
             >
               Variables{variables.filter((v) => v.key?.trim()).length > 0 && <span data-testid="group-variables-count" className="ml-1.5 text-text-muted">{variables.filter((v) => v.key?.trim()).length}</span>}
@@ -267,7 +267,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
             return (
               <button
                 data-testid="group-edit-tab-Environments"
-                className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${activeTab === 'environments' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
+                className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-focus ${activeTab === 'environments' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
                 onClick={() => setActiveTab('environments')}
               >
                 Environments{n > 0 && <span className="ml-1.5 text-text-muted">{n}</span>}
@@ -276,21 +276,21 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
           })()}
           <button
             data-testid="group-edit-auth-tab"
-            className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${activeTab === 'auth' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
+            className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-focus ${activeTab === 'auth' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
             onClick={() => setActiveTab('auth')}
           >
             Authorization
           </button>
           <button
             data-testid="group-edit-prerequest-tab"
-            className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${activeTab === 'prerequest' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
+            className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-focus ${activeTab === 'prerequest' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
             onClick={() => setActiveTab('prerequest')}
           >
             Pre-request Script
           </button>
           <button
             data-testid="group-edit-test-tab"
-            className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${activeTab === 'test' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
+            className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-focus ${activeTab === 'test' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
             onClick={() => setActiveTab('test')}
           >
             Tests
@@ -298,7 +298,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
           {(wsdls?.length ?? 0) > 0 && (
             <button
               data-testid="group-edit-wsdl-tab"
-              className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${activeTab === 'wsdl' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
+              className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-focus ${activeTab === 'wsdl' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
               onClick={() => setActiveTab('wsdl')}
             >
               WSDL
@@ -343,7 +343,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
                         <input type="text" data-testid={`group-var-val-${i}`} value={v.value} onChange={e => handleUpdateVar(i, 'value', e.target.value)} className="w-full p-2 bg-transparent outline-none focus-visible:bg-surface placeholder:text-text-muted" placeholder="Value" />
                       </td>
                       <td className="p-2 text-center">
-                        <button aria-label="Remove variable" onClick={() => handleRemoveVar(i)} className="text-text-muted hover:text-danger outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded"><X size={14} aria-hidden="true" /></button>
+                        <button aria-label="Remove variable" onClick={() => handleRemoveVar(i)} className="text-text-muted hover:text-danger outline-none focus-visible:ring-2 focus-visible:ring-focus rounded"><X size={14} aria-hidden="true" /></button>
                       </td>
                     </tr>
                   ))}
@@ -403,13 +403,13 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
           // UX P3: what this tab changes (URL, refresh) applies at once: nothing to save here.
           <div className="px-5 py-3 border-t border-border flex items-center justify-end gap-2 shrink-0">
             <span className="mr-auto text-xs text-text-muted">Changes on this tab apply at once.</span>
-            <button data-testid="group-edit-close-btn" onClick={requestClose} className="px-4 py-2 text-sm text-text border border-border hover:bg-surface rounded transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Done</button>
+            <button data-testid="group-edit-close-btn" onClick={requestClose} className="px-4 py-2 text-sm text-text border border-border hover:bg-surface rounded transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus">Done</button>
           </div>
         ) : (
         <div className="px-5 py-3 border-t border-border flex items-center justify-end gap-2 shrink-0">
           {dirty && <span data-testid="group-unsaved" className="mr-auto text-xs text-text-muted">Unsaved changes</span>}
-          <button data-testid="group-edit-cancel" onClick={requestClose} className="px-4 py-2 text-sm text-text hover:bg-surface rounded transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Cancel</button>
-          <button data-testid="group-edit-save-btn" onClick={handleSave} disabled={loading} className="px-4 py-2 text-sm bg-primary-strong hover:bg-primary-strong-hover text-white rounded font-medium disabled:opacity-50 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background">
+          <button data-testid="group-edit-cancel" onClick={requestClose} className="px-4 py-2 text-sm text-text hover:bg-surface rounded transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus">Cancel</button>
+          <button data-testid="group-edit-save-btn" onClick={handleSave} disabled={loading} className="px-4 py-2 text-sm bg-primary-strong hover:bg-primary-strong-hover text-white rounded font-medium disabled:opacity-50 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-background">
             {loading ? 'Saving…' : 'Save'}
           </button>
         </div>

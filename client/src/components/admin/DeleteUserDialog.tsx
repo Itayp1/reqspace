@@ -19,7 +19,7 @@ interface HandoverWorkspace extends WorkspaceSummary {
 interface DeletionPlan { decide: SoloWorkspace[]; handover: HandoverWorkspace[]; empty: WorkspaceSummary[]; memberships: WorkspaceSummary[] }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
+const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus';
 const WRAP = '[overflow-wrap:anywhere]';
 const DANGER_TEXT = 'text-danger';
 

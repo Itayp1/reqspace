@@ -39,11 +39,11 @@ export const ToastContainer: React.FC = () => {
           </span>
           {toast.action && (
             <button data-testid={toast.action.testId} onClick={() => { toast.action!.run(); removeToast(toast.id); }}
-              className="px-2 py-1 text-sm font-medium text-primary-strong dark:text-primary hover:bg-hover rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">{toast.action.label}</button>
+              className="px-2 py-1 text-sm font-medium text-primary-strong dark:text-primary hover:bg-hover rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-focus">{toast.action.label}</button>
           )}
           <button
             onClick={() => removeToast(toast.id)}
-            className="p-1 hover:bg-hover rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className="p-1 hover:bg-hover rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
             aria-label="Close notification"
           >
             <X size={16} aria-hidden="true" />

@@ -81,7 +81,7 @@ export const CodeGenModal: React.FC<CodeGenModalProps> = ({ onClose }) => {
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border">
           <h2 className="text-base font-semibold">Generate code</h2>
-          <button aria-label="Close" onClick={onClose} className="p-1 rounded text-text-muted hover:text-text hover:bg-surface outline-none focus-visible:ring-2 focus-visible:ring-primary/40"><X size={16} aria-hidden="true" /></button>
+          <button aria-label="Close" onClick={onClose} className="p-1 rounded text-text-muted hover:text-text hover:bg-surface outline-none focus-visible:ring-2 focus-visible:ring-focus"><X size={16} aria-hidden="true" /></button>
         </div>
 
         {/* Language: one native select for the list (the grid of buttons was too busy). */}
@@ -92,7 +92,7 @@ export const CodeGenModal: React.FC<CodeGenModalProps> = ({ onClose }) => {
             data-testid="snippet-lang"
             value={language}
             onChange={e => setLanguage(e.target.value as Language)}
-            className="h-8 px-2 text-sm rounded border border-border bg-surface text-text outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="h-8 px-2 text-sm rounded border border-border bg-surface text-text outline-none focus-visible:ring-2 focus-visible:ring-focus"
           >
             {LANGUAGES.map(lang => (
               <option key={lang.id} value={lang.id}>{lang.label}</option>
@@ -112,12 +112,12 @@ export const CodeGenModal: React.FC<CodeGenModalProps> = ({ onClose }) => {
           <button
             data-testid="snippet-copy"
             onClick={handleCopy}
-            className="flex items-center gap-2 px-4 py-2 text-sm rounded border border-border text-text hover:bg-hover transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="flex items-center gap-2 px-4 py-2 text-sm rounded border border-border text-text hover:bg-hover transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus"
           >
             {copied ? <Check size={14} /> : <Copy size={14} />}
             <span role="status">{copied ? 'Copied' : 'Copy'}</span>
           </button>
-          <button onClick={onClose} className="px-4 py-2 text-sm rounded bg-primary-strong hover:bg-primary/90 text-white transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+          <button onClick={onClose} className="px-4 py-2 text-sm rounded bg-primary-strong hover:bg-primary/90 text-white transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus">
             Done
           </button>
         </div>

@@ -537,7 +537,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             <h2 className="flex min-w-0 text-sm font-semibold text-text" title={collectionName}><span className="whitespace-pre">Run “</span><span dir="auto" className="min-w-0 truncate text-left">{collectionName}</span>”</h2>
             <p className="text-xs text-text-muted mt-0.5">{collectionRequests.length} {collectionRequests.length === 1 ? 'request' : 'requests'} in collection{excludedIds.size > 0 ? ` (${runnable.length} selected)` : ''}</p>
           </div>
-          <button onClick={requestClose} aria-label="Close" className="p-1 pointer-coarse:p-2.5 text-text-muted hover:text-text rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X size={16} aria-hidden="true" /></button>
+          <button onClick={requestClose} aria-label="Close" className="p-1 pointer-coarse:p-2.5 text-text-muted hover:text-text rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"><X size={16} aria-hidden="true" /></button>
         </div>
 
         {/* Configuration Bar */}
@@ -545,7 +545,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           <div className="flex items-center gap-2">
             <span className="text-text-muted">Environment:</span>
             <select
-              className="h-7 bg-background border border-border rounded px-2 text-text focus-visible:outline-none focus-visible:border-primary"
+              className="h-7 bg-background border border-border rounded px-2 text-text focus-visible:outline-none focus-visible:border-focus"
               aria-label="Environment"
               data-testid="runner-env"
               value={runEnvId}
@@ -577,7 +577,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               data-testid="collection-runner-delay"
               aria-invalid={!delayValid}
               onChange={e => setDelayText(e.target.value)}
-              className={`h-7 bg-background border rounded px-2 text-text w-20 focus-visible:outline-none focus-visible:border-primary text-right ${delayValid ? 'border-border' : 'border-danger'}`}
+              className={`h-7 bg-background border rounded px-2 text-text w-20 focus-visible:outline-none focus-visible:border-focus text-right ${delayValid ? 'border-border' : 'border-danger'}`}
             />
             <span className="text-text-muted">ms</span>
             {!delayValid && (
@@ -598,7 +598,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               data-testid="collection-runner-iterations"
               aria-invalid={!iterationsValid}
               onChange={e => { setIterationsText(e.target.value); setIterationsSetNote(''); }}
-              className={`h-7 bg-background border rounded px-2 text-text w-20 focus-visible:outline-none focus-visible:border-primary text-right ${iterationsValid ? 'border-border' : 'border-danger'}`}
+              className={`h-7 bg-background border rounded px-2 text-text w-20 focus-visible:outline-none focus-visible:border-focus text-right ${iterationsValid ? 'border-border' : 'border-danger'}`}
             />
             {!iterationsValid && (
               <span data-testid="collection-runner-iterations-error" className="text-danger">
@@ -774,7 +774,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                 <React.Fragment key={`${row.id}-${idx}`}>
                 <div
                   data-testid="collection-runner-row"
-                  className={`p-3 flex flex-wrap items-center justify-between text-xs hover:bg-surface ${canOpen ? 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary' : ''}`}
+                  className={`p-3 flex flex-wrap items-center justify-between text-xs hover:bg-surface ${canOpen ? 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus' : ''}`}
                   {...(canOpen ? {
                     role: 'button', tabIndex: 0, 'aria-expanded': isOpen, title: isOpen ? 'Hide details' : 'Show what was sent and received',
                     onClick: toggle,

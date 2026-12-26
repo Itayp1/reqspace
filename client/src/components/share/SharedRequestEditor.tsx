@@ -70,10 +70,10 @@ export function SharedRequestEditor({ draft, authFrom, changed, edited, stale, u
         <input
           data-testid="shared-request-url-input" aria-label="Request URL" value={draft.url} spellCheck={false} autoComplete="off"
           onChange={e => onChange(withUrl(draft, e.target.value))}
-          className="flex-1 min-w-0 h-8 pointer-coarse:h-11 px-2 border border-border rounded bg-background font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          className="flex-1 min-w-0 h-8 pointer-coarse:h-11 px-2 border border-border rounded bg-background font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-focus"
         />
         <button type="button" data-testid="shared-request-editor-send" onClick={onSend} disabled={sending} title="Send (Ctrl or Cmd + Enter)"
-          className="inline-flex items-center gap-1.5 bg-primary-strong text-white px-3 h-8 pointer-coarse:h-11 rounded hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">
+          className="inline-flex items-center gap-1.5 bg-primary-strong text-white px-3 h-8 pointer-coarse:h-11 rounded hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2">
           <Play size={14} aria-hidden="true" /><span className="text-sm font-medium">Send</span>
         </button>
       </div>

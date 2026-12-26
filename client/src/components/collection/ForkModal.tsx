@@ -91,7 +91,7 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
             <GitFork className="w-5 h-5 text-primary-strong dark:text-primary" aria-hidden="true" />
             <h2 id="fork-title" className="text-base font-semibold">Fork Collection</h2>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" className="text-text-muted hover:text-text rounded focus-visible:ring-2 focus-visible:ring-primary">
+          <button type="button" onClick={onClose} aria-label="Close" className="text-text-muted hover:text-text rounded focus-visible:ring-2 focus-visible:ring-focus">
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
@@ -108,7 +108,7 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
             id="fork-name"
             autoComplete="off"
             data-testid="fork-name-input"
-            className="w-full bg-background border border-border rounded px-3 py-1.5 text-sm outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="w-full bg-background border border-border rounded px-3 py-1.5 text-sm outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus"
             value={forkName}
             onChange={e => setForkName(e.target.value)}
             placeholder="My fork name…"
@@ -145,7 +145,7 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
           <select
             id="fork-env"
             data-testid="fork-copy-env-select"
-            className="w-full bg-background border border-border rounded px-3 py-1.5 text-sm outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="w-full bg-background border border-border rounded px-3 py-1.5 text-sm outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus"
             value={copyEnvId}
             onChange={e => setCopyEnvId(e.target.value)}
           >

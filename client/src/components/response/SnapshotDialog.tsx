@@ -74,12 +74,12 @@ export function SnapshotDialog({ onClose, onSaved, request, response, sampleElem
             <label className="flex flex-col gap-1">
               <span className="font-medium">Name</span>
               <input ref={nameRef} data-testid="snapshot-name" dir="auto" autoFocus maxLength={120} value={name} onChange={(e) => setName(e.target.value)}
-                className="bg-background border border-border rounded px-2 py-1.5 focus:border-primary outline-none" />
+                className="bg-background border border-border rounded px-2 py-1.5 focus:border-focus outline-none" />
             </label>
             <label className="flex flex-col gap-1">
               <span className="font-medium">Description <span className="text-text-muted font-normal">(optional)</span></span>
               <textarea data-testid="snapshot-description-input" dir="auto" maxLength={2000} rows={3} value={description} onChange={(e) => setDescription(e.target.value)}
-                className="bg-background border border-border rounded px-2 py-1.5 focus:border-primary outline-none resize-y" />
+                className="bg-background border border-border rounded px-2 py-1.5 focus:border-focus outline-none resize-y" />
             </label>
             {!edit && (
               <>

@@ -777,7 +777,7 @@ export function UrlBar() {
             <ol className="flex items-center gap-1.5 min-w-0 text-sm text-text-muted">
               {crumbs.map((c, i) => (
                 <li key={c.id} className={`flex items-center gap-1.5 min-w-0 ${c.kind === 'collection' ? 'md:max-[999px]:hidden' : ''}`}>
-                  <button type="button" dir="auto" onClick={() => revealCrumb(i)} title={`Show ${c.name} in the tree`} className="truncate text-left max-w-[10rem] hover:text-text hover:underline rounded focus-visible:ring-1 focus-visible:ring-primary">{c.name}</button>
+                  <button type="button" dir="auto" onClick={() => revealCrumb(i)} title={`Show ${c.name} in the tree`} className="truncate text-left max-w-[10rem] hover:text-text hover:underline rounded focus-visible:ring-1 focus-visible:ring-focus">{c.name}</button>
                   <span aria-hidden="true">/</span>
                 </li>
               ))}
@@ -828,7 +828,7 @@ export function UrlBar() {
             <button type="button" data-testid={summary ? 'desc-summary' : 'desc-add'}
               onClick={() => openRequestDescription(activeRequest.tabId, !summary)}
               title={summary ? 'Open the description' : undefined}
-              className={`flex items-center gap-1.5 min-w-0 max-w-[46%] ml-2 px-1.5 py-0.5 rounded text-sm hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary max-sm:max-w-full max-sm:ml-0 max-sm:basis-full max-sm:order-last ${summary ? 'text-text-muted hover:text-text' : 'text-primary-strong dark:text-primary'}`}>
+              className={`flex items-center gap-1.5 min-w-0 max-w-[46%] ml-2 px-1.5 py-0.5 rounded text-sm hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus max-sm:max-w-full max-sm:ml-0 max-sm:basis-full max-sm:order-last ${summary ? 'text-text-muted hover:text-text' : 'text-primary-strong dark:text-primary'}`}>
               {summary ? <FileText size={14} aria-hidden="true" className="shrink-0" /> : <Plus size={14} aria-hidden="true" className="shrink-0" />}
               <span dir="auto" className="truncate">{summary || 'Add a description'}</span>
             </button>
@@ -838,7 +838,7 @@ export function UrlBar() {
           <button type="button" data-testid="request-favorite-btn" aria-pressed={isFavorite}
             title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
             onClick={() => toggleFavorite('request', favWsId, activeRequest._id!)}
-            className={`ml-auto shrink-0 inline-flex items-center gap-1 px-2 h-7 pointer-coarse:h-8 rounded text-xs hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${isFavorite ? 'text-text' : 'text-text-muted hover:text-text'}`}>
+            className={`ml-auto shrink-0 inline-flex items-center gap-1 px-2 h-7 pointer-coarse:h-8 rounded text-xs hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus ${isFavorite ? 'text-text' : 'text-text-muted hover:text-text'}`}>
             <Star size={14} aria-hidden="true" className={isFavorite ? 'fill-current text-warning' : ''} />
             Favorite
           </button>
@@ -848,11 +848,11 @@ export function UrlBar() {
       {/* URL Bar */}
       {/* The URL keeps at least 20rem; when the buttons do not fit beside it they wrap to one compact row below. */}
       <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-background border-b border-border">
-        <div data-testid="url-bar" className={`flex bg-surface rounded-md border border-border flex-[1_1_20rem] min-w-0 overflow-hidden transition-colors focus-within:border-primary ${addressBorder(address.problem)}`}>
+        <div data-testid="url-bar" className={`flex bg-surface rounded-md border border-border flex-[1_1_20rem] min-w-0 overflow-hidden transition-colors focus-within:border-focus ${addressBorder(address.problem)}`}>
           <select
             data-testid="method-select"
             aria-label="HTTP method"
-            className="bg-surface px-3 py-2 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary border-r border-border text-text cursor-pointer hover:bg-hover"
+            className="bg-surface px-3 py-2 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus border-r border-border text-text cursor-pointer hover:bg-hover"
             value={activeRequest.method}
             onChange={(e) => updateActiveRequest({ method: e.target.value })}
           >
@@ -931,7 +931,7 @@ export function UrlBar() {
               <button
                 data-testid="request-save-btn"
                 onClick={() => handleSaveClick(false)}
-                className="flex flex-1 items-center justify-center gap-1.5 px-3 h-8 pointer-coarse:h-11 text-sm font-medium text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary rounded-l-md"
+                className="flex flex-1 items-center justify-center gap-1.5 px-3 h-8 pointer-coarse:h-11 text-sm font-medium text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus rounded-l-md"
                 title={isDirty ? 'Unsaved' : 'Save request'}
               >
                 <Save size={16} />
@@ -945,7 +945,7 @@ export function UrlBar() {
                 aria-haspopup="menu"
                 aria-expanded={isSaveMenuOpen}
                 aria-label="Save options"
-                className="px-1.5 pointer-coarse:px-3 max-sm:px-3 h-8 pointer-coarse:h-11 flex items-center justify-center text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary rounded-r-md"
+                className="px-1.5 pointer-coarse:px-3 max-sm:px-3 h-8 pointer-coarse:h-11 flex items-center justify-center text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus rounded-r-md"
                 title="Save options"
               >
                 <ChevronDown size={14} />
@@ -995,7 +995,7 @@ export function UrlBar() {
               <button
                 data-testid="request-send-btn"
                 onClick={handleSend}
-                className="flex items-center justify-center gap-2 px-4 sm:px-6 h-8 pointer-coarse:h-11 bg-primary-strong text-white rounded-md hover:bg-primary-strong-hover text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1"
+                className="flex items-center justify-center gap-2 px-4 sm:px-6 h-8 pointer-coarse:h-11 bg-primary-strong text-white rounded-md hover:bg-primary-strong-hover text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-1"
               >
                 <Play size={16} />
                 Send

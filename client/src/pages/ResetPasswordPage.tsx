@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import api from '../api/axios';
 import { apiErrorMessage } from '../utils/apiError';
 
-const inputClass = 'w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 aria-[invalid=true]:border-danger dark:aria-[invalid=true]:border-danger';
+const inputClass = 'w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus aria-[invalid=true]:border-danger dark:aria-[invalid=true]:border-danger';
 
 // The page the reset email links to (spec 3.1): check the link, ask for the new password twice, say it worked.
 export default function ResetPasswordPage() {
@@ -48,8 +48,8 @@ export default function ResetPasswordPage() {
 
   const logo = <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />;
   const card = 'bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border';
-  const primary = 'w-full bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover transition disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2';
-  const backBtn = <button type="button" data-testid="reset-back" onClick={() => navigate('/login')} className="w-full mt-2 p-2 text-sm text-text-muted hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Back to sign in</button>;
+  const primary = 'w-full bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover transition disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2';
+  const backBtn = <button type="button" data-testid="reset-back" onClick={() => navigate('/login')} className="w-full mt-2 p-2 text-sm text-text-muted hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded">Back to sign in</button>;
   const shell = (testid: string, title: string, children: React.ReactNode) => (
     <div className="flex h-screen items-center justify-center bg-surface">
       <div className={card} data-testid={testid}>

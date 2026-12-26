@@ -168,7 +168,7 @@ export function LoadTestModal({ onClose }: Props) {
                 value={Number.isNaN(iterations) ? '' : iterations}
                 onChange={e => setIterations(e.target.value === '' ? NaN : Number(e.target.value))}
                 disabled={isRunning}
-                className="w-full h-9 px-2 text-sm border border-border rounded bg-transparent outline-none focus:border-primary"
+                className="w-full h-9 px-2 text-sm border border-border rounded bg-transparent outline-none focus:border-focus"
               />
             </div>
             <div>
@@ -182,7 +182,7 @@ export function LoadTestModal({ onClose }: Props) {
                 value={Number.isNaN(concurrency) ? '' : concurrency}
                 onChange={e => setConcurrency(e.target.value === '' ? NaN : Number(e.target.value))}
                 disabled={isRunning}
-                className="w-full h-9 px-2 text-sm border border-border rounded bg-transparent outline-none focus:border-primary"
+                className="w-full h-9 px-2 text-sm border border-border rounded bg-transparent outline-none focus:border-focus"
               />
             </div>
           </div>

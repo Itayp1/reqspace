@@ -64,11 +64,11 @@ export default function CompleteRegistrationPage() {
             <>
               <p role="alert" className="text-text-muted mb-6">{badReason}</p>
               {registrationOpen
-                ? <Link to="/register" data-testid="register-new-link" className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Get a new link</Link>
+                ? <Link to="/register" data-testid="register-new-link" className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded">Get a new link</Link>
                 : registrationOpen === false && (
                   <>
                     <p data-testid="register-new-link" className="text-sm text-text-muted mb-4">Ask your administrator for a new link.</p>
-                    <Link to="/login" className="inline-block py-2 text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Back to login</Link>
+                    <Link to="/login" className="inline-block py-2 text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded">Back to login</Link>
                   </>
                 )}
             </>
@@ -92,7 +92,7 @@ export default function CompleteRegistrationPage() {
         <div className="mb-4">
           <label htmlFor="complete-name" className="block text-sm font-medium mb-1">Name</label>
           <input id="complete-name" data-testid="complete-name" name="name" autoComplete="name" autoFocus type="text" value={name} onChange={(e) => setName(e.target.value)}
-            className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40" />
+            className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus" />
         </div>
         <div className="mb-6">
           <div className="flex items-center justify-between mb-1">
@@ -100,9 +100,9 @@ export default function CompleteRegistrationPage() {
             <span id="complete-password-hint" className="text-xs text-text-muted">At least 8 characters.</span>
           </div>
           <input id="complete-password" data-testid="complete-password" name="password" autoComplete="new-password" aria-describedby="complete-password-hint" type="password" value={password} onChange={(e) => setPassword(e.target.value)}
-            className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40" />
+            className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus" />
         </div>
-        <button data-testid="complete-submit" type="submit" disabled={submitting} className="w-full bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover transition mb-4 disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">
+        <button data-testid="complete-submit" type="submit" disabled={submitting} className="w-full bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover transition mb-4 disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2">
           {submitting ? 'Creating account…' : 'Create account'}
         </button>
         <p className="text-xs text-text-muted text-center">Later you can sign in with this email and password, or with single sign-on if your admin enabled it.</p>

@@ -7,7 +7,7 @@ import { useToastStore } from '../../store/toastStore';
 // GET /api/admin/secrets/status and POST /api/admin/secrets/reseal. Counts only, never values.
 interface Status { keyConfigured: boolean; current: number; plaintext: number; previousKey: number; unreadable: number; pending: number }
 
-const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
+const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus';
 
 function Row({ id, label, hint, count, warn }: { id: string; label: string; hint: string; count: number; warn?: boolean }) {
   return (

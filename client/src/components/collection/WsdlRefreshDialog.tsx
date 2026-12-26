@@ -40,7 +40,7 @@ interface Options { keepValues: boolean; keepHeaders: boolean; createNew: boolea
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const REMOVED_LABEL = { delete: 'deleted', mark: 'marked “Not in WSDL”', obsolete: 'moved to Obsolete' } as const;
-const btn = 'h-8 px-3 inline-flex items-center gap-1.5 rounded text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-50';
+const btn = 'h-8 px-3 inline-flex items-center gap-1.5 rounded text-sm outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50';
 const NOTHING_CHANGED = 'Nothing was changed: the stored WSDL, Validate and your requests are as they were.';
 
 /** What Apply will do, counted the way the server applies it. */

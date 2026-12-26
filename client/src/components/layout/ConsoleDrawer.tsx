@@ -80,7 +80,7 @@ export const ConsoleDrawer: React.FC = () => {
           <button
             data-testid="console-reveal-btn"
             onClick={() => setRevealSecrets(v => !v)}
-            className="px-1.5 py-0.5 pointer-coarse:px-2.5 pointer-coarse:py-2 max-sm:px-2.5 max-sm:py-2 text-2xs text-text-muted hover:text-text hover:bg-border rounded transition-colors focus-visible:ring-2 focus-visible:ring-primary"
+            className="px-1.5 py-0.5 pointer-coarse:px-2.5 pointer-coarse:py-2 max-sm:px-2.5 max-sm:py-2 text-2xs text-text-muted hover:text-text hover:bg-border rounded transition-colors focus-visible:ring-2 focus-visible:ring-focus"
             title="Toggle masking of Authorization / API key / Cookie headers"
           >
             {revealSecrets ? 'Hide secrets' : 'Show secrets'}
@@ -120,7 +120,7 @@ export const ConsoleDrawer: React.FC = () => {
                 <button
                   type="button"
                   aria-expanded={isExpanded}
-                  className="flex w-full items-center gap-2 cursor-pointer text-left rounded focus-visible:ring-2 focus-visible:ring-primary"
+                  className="flex w-full items-center gap-2 cursor-pointer text-left rounded focus-visible:ring-2 focus-visible:ring-focus"
                   onClick={() => toggleExpand(log.id)}
                 >
                   <span className="text-text-muted shrink-0" aria-hidden="true">

@@ -17,8 +17,8 @@ export interface FileRowUi { percent?: number; uploading?: { name: string; size:
 
 const line = 'flex items-start gap-1.5 text-xs mt-1 leading-snug';
 const box = 'rounded px-2 py-1';
-const textAction = 'inline-flex items-center gap-1 h-[26px] px-1.5 rounded text-xs text-text-muted whitespace-nowrap hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-primary';
-const iconAction = 'p-1 rounded text-text-muted hover:text-text hover:bg-hover focus-visible:outline-2 focus-visible:outline-primary';
+const textAction = 'inline-flex items-center gap-1 h-[26px] px-1.5 rounded text-xs text-text-muted whitespace-nowrap hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-focus';
+const iconAction = 'p-1 rounded text-text-muted hover:text-text hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus';
 
 function Note({ tone, testId, children }: { tone: 'err' | 'warn' | 'info' | 'muted'; testId: string; children: React.ReactNode }) {
   const cls = tone === 'err' ? `text-danger bg-danger-subtle ${box}` : tone === 'warn' ? 'text-warning' : tone === 'info' ? 'text-info' : 'text-text-muted';
@@ -99,21 +99,21 @@ export function FileVariableRow({ v, index, canWrite, isGlobal, ui, sameName, na
             onChange={(e) => setName(e.target.value)}
             onBlur={() => { const to = name.trim(); setName(to); if (to !== v.key) void onName(to).then((kept) => { if (!kept) setName(v.key); }); }}
             onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setName(v.key); } }}
-            className="w-full min-w-0 h-[30px] px-2 rounded-md border border-border bg-background font-mono focus:border-primary focus-visible:outline-none"
+            className="w-full min-w-0 h-[30px] px-2 rounded-md border border-border bg-background font-mono focus:border-focus focus-visible:outline-none"
           />
         </span>
       </td>
       <td className="p-1 border-l border-border text-center text-xs text-text-muted max-lg:hidden">File</td>
-      <td colSpan={2} {...drop} className={`p-2 border-l border-border min-w-0 max-lg:border-l-0 max-lg:col-start-2 max-lg:col-span-3 max-lg:row-start-2 max-lg:block ${over ? 'outline-2 -outline-offset-2 outline-dashed outline-primary' : ''}`}>
+      <td colSpan={2} {...drop} className={`p-2 border-l border-border min-w-0 max-lg:border-l-0 max-lg:col-start-2 max-lg:col-span-3 max-lg:row-start-2 max-lg:block ${over ? 'outline-2 -outline-offset-2 outline-dashed outline-focus' : ''}`}>
         {canWrite && <input ref={input} type="file" data-testid={`env-var-file-${index}`} aria-label={`File for ${v.key || 'the new variable'}`} tabIndex={-1} className="sr-only"
           onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onFile(f); }} />}
         {!shown ? (
           canWrite ? (
             <div data-testid="env-file-empty" className="flex flex-wrap items-center gap-2 min-w-0">
-              <button type="button" data-testid={`env-var-choose-${index}`} onClick={choose} className="h-7 px-2.5 rounded border border-border bg-background text-text text-[13px] font-medium hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary pointer-coarse:min-h-11">Choose file</button>
+              <button type="button" data-testid={`env-var-choose-${index}`} onClick={choose} className="h-7 px-2.5 rounded border border-border bg-background text-text text-[13px] font-medium hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus pointer-coarse:min-h-11">Choose file</button>
               <span className="text-[13px] text-text-muted max-lg:hidden">or drop it here</span>
               <span className="text-[13px] text-text-muted" aria-hidden="true">·</span>
-              <button type="button" data-testid={`env-var-paste-${index}`} onClick={onPaste} className="text-sm font-medium text-primary-strong hover:underline rounded focus-visible:outline-2 focus-visible:outline-primary pointer-coarse:min-h-11">Paste base64</button>
+              <button type="button" data-testid={`env-var-paste-${index}`} onClick={onPaste} className="text-sm font-medium text-primary-strong hover:underline rounded focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11">Paste base64</button>
             </div>
           ) : <span className="text-text-muted">No file</span>
         ) : (
@@ -162,7 +162,7 @@ export function FileVariableRow({ v, index, canWrite, isGlobal, ui, sameName, na
                       <span role="group" aria-label="In a text body" data-testid={`env-var-mode-${index}`} className="inline-flex h-[26px] rounded-md border border-border overflow-hidden">
                         {(['base64', 'asis'] as const).map((m) => (
                           <button key={m} type="button" data-testid={`env-var-mode-${m}-${index}`} aria-pressed={file!.mode === m} onClick={() => file!.mode !== m && onMode(m)}
-                            className={`px-2.5 text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary ${file!.mode === m ? 'bg-primary-strong text-white' : 'bg-background text-text-muted'}`}>
+                            className={`px-2.5 text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${file!.mode === m ? 'bg-primary-strong text-white' : 'bg-background text-text-muted'}`}>
                             {m === 'asis' ? 'as is' : 'base64'}
                           </button>
                         ))}
@@ -199,7 +199,7 @@ export function FileVariableRow({ v, index, canWrite, isGlobal, ui, sameName, na
                 Other environments name their file
                 {nameChips.map((c) => (
                   <button key={c.key} type="button" data-testid={`env-var-use-name-${c.key}`} title={`${c.file.name} in ${c.scope}`} onClick={() => onName(c.key)}
-                    className="font-mono text-[13px] text-primary-strong bg-primary/10 border border-primary/30 rounded px-1.5 py-px whitespace-nowrap hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-primary">{`{{${c.key}}}`}</button>
+                    className="font-mono text-[13px] text-primary-strong bg-primary/10 border border-primary/30 rounded px-1.5 py-px whitespace-nowrap hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-focus">{`{{${c.key}}}`}</button>
                 ))}
                 . Use the same name so it switches with the environment.
               </div>
@@ -243,7 +243,7 @@ export function PasteBase64Dialog({ onSave, onClose }: { onSave: (file: File) =>
     onSave(file);
   };
   useEscape(onClose);
-  const field = 'w-full rounded border border-border bg-background px-2 py-1.5 text-sm focus:border-primary focus-visible:outline-none';
+  const field = 'w-full rounded border border-border bg-background px-2 py-1.5 text-sm focus:border-focus focus-visible:outline-none';
   return (
     <ModalOverlay onClick={onClose} role="presentation">
       <div role="dialog" aria-modal="true" aria-labelledby="paste-b64-title" data-testid="paste-b64-dialog" className="bg-background border border-border rounded-lg shadow-xl w-full max-w-md p-6" onClick={(e) => e.stopPropagation()}>

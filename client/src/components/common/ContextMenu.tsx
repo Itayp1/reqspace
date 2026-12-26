@@ -87,7 +87,7 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
           role="menuitem"
           data-testid={item.testId ?? 'context-menu-item'}
           title={item.title}
-          className={`w-full flex items-center gap-2 px-3 py-2 text-sm text-left whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary transition-colors ${
+          className={`w-full flex items-center gap-2 px-3 py-2 text-sm text-left whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus transition-colors ${
             item.danger
               ? 'text-danger hover:bg-danger-subtle focus-visible:bg-danger-subtle hover:text-danger focus-visible:text-danger'
               : 'text-text hover:bg-primary/15 focus-visible:bg-primary/15 hover:text-primary-strong focus-visible:text-primary-strong dark:hover:text-primary dark:focus-visible:text-primary'

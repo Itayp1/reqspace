@@ -218,7 +218,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
             <select
               data-testid="body-raw-language-select"
               aria-label="Raw body format"
-              className="border border-border rounded px-2 py-1 bg-background text-text outline-none focus-visible:ring-2 focus-visible:ring-primary/40 text-sm cursor-pointer"
+              className="border border-border rounded px-2 py-1 bg-background text-text outline-none focus-visible:ring-2 focus-visible:ring-focus text-sm cursor-pointer"
               value={body.rawLanguage || 'json'}
               onChange={(e) => handleRawLanguageChange(e.target.value as any)}
             >
@@ -245,7 +245,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
                     aria-keyshortcuts={formatShortcut(validateBinding, false)}
                     title={`Validate against ${linked.operation} (${sc})`}
                     onClick={() => runValidation('button')}
-                    className="flex items-center gap-1 px-2 py-1 text-sm rounded border border-border bg-background text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                    className="flex items-center gap-1 px-2 py-1 text-sm rounded border border-border bg-background text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus"
                   >
                     {running ? <Loader2 size={12} aria-hidden="true" className="animate-spin" /> : <FileCheck2 size={12} aria-hidden="true" />}
                     {running ? 'Validating…' : 'Validate'}
@@ -291,7 +291,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
             {(body.rawLanguage === 'json' || !body.rawLanguage) && (
               <button
                 onClick={handleBeautifyJson}
-                className="flex items-center gap-1 px-2 py-1 text-sm rounded border border-border bg-background text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="flex items-center gap-1 px-2 py-1 text-sm rounded border border-border bg-background text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus"
                 title="Beautify / Format JSON"
               >
                 <Wand2 size={12} aria-hidden="true" />
@@ -301,7 +301,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
 
             {!controlled && allowFiles && canEdit && (
               <button type="button" data-testid="body-insert-file" onClick={(e) => openInsertFile(e.currentTarget)}
-                className="flex items-center gap-1 px-2 py-1 text-sm rounded border border-border bg-background text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="flex items-center gap-1 px-2 py-1 text-sm rounded border border-border bg-background text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus"
                 title="Put a file into the body at the cursor. Also on the right-click menu.">
                 <FileIcon size={12} aria-hidden="true" />
                 Insert file…
@@ -320,7 +320,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
                 title={o2j === 'objectErr'
                   ? `This looks like a JavaScript object. Convert object to JSON (${formatShortcut(o2jBinding)}) - some parts need fixing first`
                   : `This body is a JavaScript object, not JSON. Convert object to JSON (${formatShortcut(o2jBinding)})`}
-                className="o2j-appear flex items-center gap-1 px-2 py-1 text-sm font-medium rounded border border-primary-strong bg-primary/10 text-primary-strong dark:text-primary dark:border-primary hover:bg-primary/20 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="o2j-appear flex items-center gap-1 px-2 py-1 text-sm font-medium rounded border border-primary-strong bg-primary/10 text-primary-strong dark:text-primary dark:border-primary hover:bg-primary/20 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus"
               >
                 <Braces size={12} aria-hidden="true" />
                 <span className="hidden sm:inline">Convert object to JSON</span>

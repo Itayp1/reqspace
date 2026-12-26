@@ -74,7 +74,7 @@ export function ScriptHostsTab({ workspaceId, canManage }: { workspaceId: string
                 <div className="text-xs text-text-muted">{h.addedBy?.name ?? 'Unknown'} · {new Date(h.addedAt).toLocaleDateString()}</div>
               </div>
               <Badge tone={tone as any} title={tip} data-testid="script-host-source-badge">{label}</Badge>
-              {canManage && <button data-testid="script-host-remove" aria-label={`Remove ${h.host}`} title={`Remove ${h.host}`} onClick={() => del(h.id, h.host)} className="p-1.5 text-text-muted hover:text-danger rounded focus-visible:ring-2 focus-visible:ring-primary"><Trash2 className="w-4 h-4" aria-hidden="true" /></button>}
+              {canManage && <button data-testid="script-host-remove" aria-label={`Remove ${h.host}`} title={`Remove ${h.host}`} onClick={() => del(h.id, h.host)} className="p-1.5 text-text-muted hover:text-danger rounded focus-visible:ring-2 focus-visible:ring-focus"><Trash2 className="w-4 h-4" aria-hidden="true" /></button>}
             </li>
           );
         })}

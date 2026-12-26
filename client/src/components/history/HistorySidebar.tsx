@@ -233,7 +233,7 @@ export default function HistorySidebar() {
               placeholder="Search history..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-background border border-border rounded pl-7 pr-2 py-1.5 text-xs text-text outline-none focus:border-primary focus-visible:ring-1 focus-visible:ring-primary transition-colors"
+              className="w-full bg-background border border-border rounded pl-7 pr-2 py-1.5 text-xs text-text outline-none focus:border-focus focus-visible:ring-1 focus-visible:ring-focus transition-colors"
             />
           </div>
           {settings?.saveHistory === false && (

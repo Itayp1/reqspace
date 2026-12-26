@@ -4,8 +4,8 @@ import { errorText, pwHeader, saveBlob } from '../../utils/transferFile';
 import { customConfirm } from '../../utils/dialog';
 import { useToastStore } from '../../store/toastStore';
 
-const FIELD = 'w-full p-2 border border-border rounded bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40';
-const BTN = 'bg-surface border border-border px-4 py-2 rounded hover:bg-hover transition text-sm disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
+const FIELD = 'w-full p-2 border border-border rounded bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus';
+const BTN = 'bg-surface border border-border px-4 py-2 rounded hover:bg-hover transition text-sm disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus';
 const toast = (type: 'success' | 'error', msg: string) => useToastStore.getState().addToast(type, msg);
 
 interface AccountConflict { email: string; existingIsSuperAdmin: boolean; backupIsSuperAdmin: boolean }
@@ -107,7 +107,7 @@ export function SystemBackupPanel() {
           <span id="system-import-file-label" className="block">Backup file</span>
           <div className="mt-1 flex items-center gap-2 min-w-0">
             <input ref={fileInputRef} type="file" accept=".rqsx" tabIndex={-1} className="sr-only" aria-labelledby="system-import-file-label" data-testid="system-import-file" onChange={e => { setFile(e.target.files?.[0] ?? null); setPreview(null); setOnConflict(null); }} />
-            <button type="button" data-testid="system-import-file-btn" aria-describedby="system-import-file-label" onClick={() => fileInputRef.current?.click()} className="h-8 px-3 rounded border border-border bg-surface text-text hover:bg-hover transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+            <button type="button" data-testid="system-import-file-btn" aria-describedby="system-import-file-label" onClick={() => fileInputRef.current?.click()} className="h-8 px-3 rounded border border-border bg-surface text-text hover:bg-hover transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
               Choose file
             </button>
             <span data-testid="system-import-file-name" className={`truncate ${file ? 'text-text' : 'text-text-muted'}`} title={file?.name}>{file ? file.name : 'No file chosen'}</span>

@@ -124,7 +124,7 @@ function SaveTempsDialog({ request, keys }: Open) {
 
   const btn = 'px-4 py-2 text-sm rounded-lg text-text hover:bg-hover border border-border transition-colors max-md:min-h-11 disabled:opacity-50';
   const primary = 'px-4 py-2 text-sm rounded-lg bg-primary-strong text-white hover:bg-primary-strong-hover font-medium transition-colors max-md:min-h-11 disabled:opacity-50';
-  const field = 'w-full min-w-0 rounded border border-border bg-background px-2 py-1.5 text-sm focus:border-primary focus-visible:outline-none max-md:min-h-11';
+  const field = 'w-full min-w-0 rounded border border-border bg-background px-2 py-1.5 text-sm focus:border-focus focus-visible:outline-none max-md:min-h-11';
   const note = 'flex gap-1.5 text-xs';
   const link = 'underline font-medium text-primary-strong dark:text-primary rounded';
   const title = `Save "${request}"?`;

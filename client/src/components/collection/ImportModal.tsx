@@ -260,7 +260,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
       <span className="px-1.5 py-0.5 rounded bg-warning-subtle border border-warning/40 text-warning">Missing</span>
       <button type="button" data-testid="import-wsdl-pick-file" aria-label={`Choose the file for ${loc}`}
         onClick={() => { pickFor.current = loc; document.getElementById('import-wsdl-pick-file')?.click(); }}
-        className="px-1.5 py-0.5 rounded border border-border bg-surface text-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Choose file…</button>
+        className="px-1.5 py-0.5 rounded border border-border bg-surface text-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">Choose file…</button>
     </span>
   );
 
@@ -288,7 +288,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
   const wsdlBlocked = activeTab === 'wsdl' && !wsdlResult && wsdlRemotePending > 0 && !wsdlAllowRemote ? wsdlOtherHosts(wsdlRemotePending) : '';
   const addFilesButton = (
     <button type="button" data-testid="import-wsdl-add-files-btn" onClick={() => document.getElementById('import-wsdl-add-files')?.click()}
-      className="h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+      className="h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
       <FilePlus className="w-3.5 h-3.5" aria-hidden="true" />Add files…
     </button>
   );
@@ -570,7 +570,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
     }
   };
 
-  const inputClass = 'p-3 border border-border rounded bg-background text-text placeholder:text-text-muted font-mono text-xs focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none';
+  const inputClass = 'p-3 border border-border rounded bg-background text-text placeholder:text-text-muted font-mono text-xs focus:border-focus focus-visible:ring-2 focus-visible:ring-focus outline-none';
   const labelClass = 'text-xs font-medium text-text mb-1.5';
   // Icons show the input type: upload, pasted spec, shell command, HTTP text, SOAP document.
   const tabs = [
@@ -587,7 +587,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border">
           <h2 className="text-base font-semibold">Import</h2>
-          <button data-testid="import-close" aria-label="Close" onClick={onClose} className="p-1 pointer-coarse:p-2 hover:bg-surface rounded text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-primary/40 outline-none">
+          <button data-testid="import-close" aria-label="Close" onClick={onClose} className="p-1 pointer-coarse:p-2 hover:bg-surface rounded text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-focus outline-none">
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
@@ -606,7 +606,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
 
           {activeTab === 'file' && (
             <div className="flex-1 flex flex-col">
-              <label className="flex-1 min-h-40 flex flex-col items-center justify-center border-2 border-dashed border-border hover:border-primary/60 focus-within:border-primary rounded-lg p-8 text-center bg-surface hover:bg-surface/70 transition-colors cursor-pointer relative">
+              <label className="flex-1 min-h-40 flex flex-col items-center justify-center border-2 border-dashed border-border hover:border-primary/60 focus-within:border-focus rounded-lg p-8 text-center bg-surface hover:bg-surface/70 transition-colors cursor-pointer relative">
                 <input
                   data-testid="import-file-input"
                   type="file"

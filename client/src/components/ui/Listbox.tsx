@@ -293,7 +293,7 @@ export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'da
         disabled={disabled}
         onClick={() => (open ? close() : openList())}
         onKeyDown={onKeyDown}
-        className={`rounded-md cursor-pointer text-sm text-text text-left truncate disabled:opacity-50 pointer-coarse:h-11 outline-none focus-visible:ring-2 focus-visible:ring-primary ${look} ${className}`}
+        className={`rounded-md cursor-pointer text-sm text-text text-left truncate disabled:opacity-50 pointer-coarse:h-11 outline-none focus-visible:ring-2 focus-visible:ring-focus ${look} ${className}`}
       >
         {selected?.label ?? ''}
       </button>

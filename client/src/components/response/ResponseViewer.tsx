@@ -123,7 +123,7 @@ function SendingPane({ tabId }: { tabId: string }) {
           <span data-testid="response-sending-elapsed" role="timer" aria-label="Time waiting" className="text-xl font-semibold tabular-nums text-text">{formatElapsed(ms)}</span>
           {timeout > 0 && <span data-testid="response-sending-timeout" className="text-xs">Stops after {formatElapsed(timeout)} (Request timeout in Settings)</span>}
           <button type="button" data-testid="response-sending-cancel" onClick={() => useRequestStore.getState().sendingTabs[tabId]?.abort()}
-            className="mt-1 px-4 py-1.5 rounded-md border border-border text-sm text-text hover:bg-hover pointer-coarse:min-h-11 outline-none focus-visible:ring-2 focus-visible:ring-primary">Cancel request</button>
+            className="mt-1 px-4 py-1.5 rounded-md border border-border text-sm text-text hover:bg-hover pointer-coarse:min-h-11 outline-none focus-visible:ring-2 focus-visible:ring-focus">Cancel request</button>
         </>
       )}
     </div>
@@ -638,7 +638,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
             </button>
 
             {isJson && (format === 'Auto' || format === 'JSON') && (
-              <div className="flex items-center border border-border rounded px-1.5 py-0.5 pointer-coarse:min-h-8 max-sm:min-h-8 focus-within:border-primary">
+              <div className="flex items-center border border-border rounded px-1.5 py-0.5 pointer-coarse:min-h-8 max-sm:min-h-8 focus-within:border-focus">
                 <Search className="w-3 h-3 text-text-muted mr-1" aria-hidden="true" />
                 <input
                   type="text"
@@ -788,7 +788,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
         {activeTab === 'headers' && (
           <div className="flex flex-col h-full p-3">
             <div className="mb-3">
-              <div className="flex items-center border border-border rounded px-2 py-1 w-64 text-sm bg-background focus-within:border-primary">
+              <div className="flex items-center border border-border rounded px-2 py-1 w-64 text-sm bg-background focus-within:border-focus">
                 <Search className="w-4 h-4 text-text-muted mr-2" aria-hidden="true" />
                 <input
                   type="text"

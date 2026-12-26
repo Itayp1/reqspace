@@ -121,7 +121,7 @@ export const ActionMenu = ({
     <div className="relative flex items-center" ref={menuRef} onClick={(e) => e.stopPropagation()}>
       <button
         data-testid="action-menu-btn"
-        className="p-1 pointer-coarse:p-2.5 hover:bg-hover rounded text-text-muted hover:text-text cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        className="p-1 pointer-coarse:p-2.5 hover:bg-hover rounded text-text-muted hover:text-text cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         onClick={(e) => { e.stopPropagation(); toggle(); }}
         aria-label="Item actions"
         aria-haspopup="menu"
@@ -145,7 +145,7 @@ export const ActionMenu = ({
               role="menuitem"
               data-testid={opt.menuTestId ?? `action-menu-${opt.label.replace(/…$/, '').replace(/\s+/g, '-').toLowerCase()}`}
               title={opt.title}
-              className={`w-full text-left px-3 py-2 text-sm whitespace-nowrap truncate cursor-pointer hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${opt.danger ? 'text-danger' : 'text-text'}`}
+              className={`w-full text-left px-3 py-2 text-sm whitespace-nowrap truncate cursor-pointer hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus ${opt.danger ? 'text-danger' : 'text-text'}`}
               onClick={(e) => {
                 e.stopPropagation();
                 // The menu unmounts: park focus on the trigger so a modal opened by the item hands it back there (UX-213).
@@ -333,7 +333,7 @@ const dropRequestAt = async (d: { id: string; name: string }, target: ApiRequest
 };
 
 // The ring on a focused tree row (round 2, R2-4); on touch only for keyboard focus.
-const FOCUS_RING = 'focus:outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--color-primary)] pointer-fine:focus:shadow-[inset_0_0_0_2px_var(--color-primary)]';
+const FOCUS_RING = 'focus:outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--color-focus)] pointer-fine:focus:shadow-[inset_0_0_0_2px_var(--color-focus)]';
 // A folder / collection row under a dragged item: highlighted, no border (nothing shifts).
 const DROP_TARGET = 'bg-primary/15 shadow-[inset_0_0_0_1px_var(--color-primary)] text-text';
 
@@ -576,7 +576,7 @@ const RequestNodeImpl = ({
 const FavoriteMark = ({ name, onRemove }: { name: string; onRemove: () => void }) => (
   <button type="button" data-testid={`favorite-mark-${name}`} title="Remove from favorites" aria-label={`Remove ${name} from favorites`}
     onClick={(e) => { e.stopPropagation(); onRemove(); useToastStore.getState().addToast('info', `${name} was removed from favorites.`, { label: 'Undo', run: onRemove }); }}
-    className="self-center shrink-0 inline-flex items-center justify-center mx-1 p-0.5 pointer-coarse:min-w-11 pointer-coarse:min-h-11 rounded text-warning hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary">
+    className="self-center shrink-0 inline-flex items-center justify-center mx-1 p-0.5 pointer-coarse:min-w-11 pointer-coarse:min-h-11 rounded text-warning hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus">
     <Star size={12} className="fill-current" aria-hidden="true" />
   </button>
 );
@@ -759,7 +759,7 @@ const FolderNodeImpl = ({
                 aria-label={`Add request to ${folder.name}`}
                 title="Add request"
                 onClick={(e) => { e.stopPropagation(); setIsOpen(true); setCreating('request'); }}
-                className="p-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary pointer-coarse:hidden text-text-muted hover:text-text"
+                className="p-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus pointer-coarse:hidden text-text-muted hover:text-text"
               >
                 <Plus size={13} aria-hidden="true" />
               </button>
@@ -1061,7 +1061,7 @@ const CollectionNodeImpl = ({
                 aria-label={`Settings for ${collection.name}`}
                 title="Collection Settings"
                 onClick={(e) => { e.stopPropagation(); window.dispatchEvent(new CustomEvent('edit-group', { detail: { type: 'collection', id: collection._id, name: collection.name } })); }}
-                className="p-1 pointer-coarse:p-2.5 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden text-text-muted hover:text-text"
+                className="p-1 pointer-coarse:p-2.5 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden text-text-muted hover:text-text"
               >
                 <Settings size={12} aria-hidden="true" />
               </button>
@@ -1073,7 +1073,7 @@ const CollectionNodeImpl = ({
                 aria-label={`Add request to ${collection.name}`}
                 title="Add request"
                 onClick={(e) => { e.stopPropagation(); if (!isOpen) onToggle(); setCreating('request'); }}
-                className="p-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary pointer-coarse:hidden text-text-muted hover:text-text"
+                className="p-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus pointer-coarse:hidden text-text-muted hover:text-text"
               >
                 <Plus size={13} aria-hidden="true" />
               </button>
@@ -1578,7 +1578,7 @@ export const CollectionExplorer: React.FC = () => {
             title="Sort collections"
             value={sortMode}
             onChange={(e) => setSortMode(e.target.value as CollectionSort)}
-            className="w-[4.5rem] pointer-coarse:py-2.5 bg-transparent text-xs font-normal text-text-muted hover:text-text cursor-pointer rounded focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+            className="w-[4.5rem] pointer-coarse:py-2.5 bg-transparent text-xs font-normal text-text-muted hover:text-text cursor-pointer rounded focus:outline-none focus-visible:ring-1 focus-visible:ring-focus"
           >
             <option value="manual">Manual</option>
             <option value="created">Created</option>

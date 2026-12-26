@@ -168,7 +168,7 @@ export function ContinueWithoutAccount({ enabled }: { enabled: boolean }) {
   if (!enabled || !guestModeAllowed()) return null;
   return (
     <button type="button" data-testid="auth-continue-guest" onClick={() => { if (!useAuthStore.getState().user?.isGuest) enterGuestMode(); navigate('/'); }}
-      className="w-full mt-3 text-sm text-text-muted hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">
+      className="w-full mt-3 text-sm text-text-muted hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded">
       Continue without an account
     </button>
   );

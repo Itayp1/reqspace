@@ -501,7 +501,7 @@ export const ConnectionEditor: React.FC = () => {
           <option value="SSE">SSE</option>
           <option value="KAFKA">Kafka</option>
         </select>
-        <div data-testid="url-bar" className={`flex-[1_1_14rem] min-w-0 h-[38px] flex bg-surface border border-border rounded focus-within:border-primary ${addressBorder(address.problem)}`}>
+        <div data-testid="url-bar" className={`flex-[1_1_14rem] min-w-0 h-[38px] flex bg-surface border border-border rounded focus-within:border-focus ${addressBorder(address.problem)}`}>
           <VariableInput
             className="flex-1 min-w-0"
             data-testid="connection-url-input"

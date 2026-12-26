@@ -152,7 +152,7 @@ export function UserAutocomplete({ onSelect, value, onChange, onBlur, inputRef, 
             }
           }}
           placeholder={placeholder}
-          className={`w-full pl-8 p-2 border rounded bg-background text-text text-sm focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none ${error ? 'border-delete' : 'border-border'}`}
+          className={`w-full pl-8 p-2 border rounded bg-background text-text text-sm focus:border-focus focus-visible:ring-2 focus-visible:ring-focus outline-none ${error ? 'border-delete' : 'border-border'}`}
         />
         <Search className="absolute left-2.5 top-2.5 w-4 h-4 text-text-muted" aria-hidden="true" />
       </div>

@@ -6,8 +6,8 @@ import { customConfirm } from '../../utils/dialog';
 import { errorText, pwHeader, saveBlob } from '../../utils/transferFile';
 import { FilePicker } from '../common/FilePicker';
 
-const FIELD = 'w-full p-2 border border-border rounded bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40';
-const BTN = 'bg-surface border border-border px-4 py-2 rounded hover:bg-hover transition text-sm disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
+const FIELD = 'w-full p-2 border border-border rounded bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus';
+const BTN = 'bg-surface border border-border px-4 py-2 rounded hover:bg-hover transition text-sm disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus';
 const toast = (type: 'success' | 'error', msg: string) => useToastStore.getState().addToast(type, msg);
 const activeWorkspaceId = () => {
   const id = useAuthStore.getState().activeWorkspace?._id;

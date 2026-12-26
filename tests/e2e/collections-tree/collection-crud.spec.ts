@@ -664,10 +664,10 @@ test.describe('Favorites', () => {
     const row = treeNode(page, 'Refunds');
     expect(await isFocused(row)).toBe(true);
     const shadow = () => row.evaluate((el) => getComputedStyle(el).boxShadow);
-    await expect.poll(shadow).toMatch(/rgb\(255, 108, 55\)[^,]*inset|inset[^,]*rgb\(255, 108, 55\)/);
+    await expect.poll(shadow).toMatch(/rgb\((255, 108, 55|194, 65, 12)\)[^,]*inset|inset[^,]*rgb\((255, 108, 55|194, 65, 12)\)/); // --color-focus, dark | light
     const tree = (await page.getByTestId('collection-tree').boundingBox())!;
     await page.mouse.click(tree.x + 10, tree.y + tree.height - 5);
-    await expect.poll(shadow).not.toMatch(/rgb\(255, 108, 55\)/);
+    await expect.poll(shadow).not.toMatch(/rgb\((255, 108, 55|194, 65, 12)\)/);
   });
 
   test('[COPY-PASTE-REQ-R2] R2-5..R2-8 Paste items have stable ids and a full-label tooltip; the Pasted toast has the full path and replaces the previous one', async ({ page }) => {

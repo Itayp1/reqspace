@@ -21,7 +21,7 @@ export function FilePicker({ id, testId, accept, onChange, label, multiple, file
         onChange={e => { const f = Array.from(e.target.files ?? []); setName(f.length > 1 ? `${f.length} files: ${f.map((x) => x.name).join(', ')}` : f[0]?.name ?? ''); onChange(e); }}
       />
       <button type="button" data-testid={`${testId}-btn`} onClick={() => ref.current?.click()}
-        className="h-8 px-3 rounded border border-border bg-surface text-text hover:bg-hover transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+        className="h-8 px-3 rounded border border-border bg-surface text-text hover:bg-hover transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
         {multiple ? 'Choose files' : 'Choose file'}
       </button>
       <span data-testid={`${testId}-name`} className={`truncate ${name ? 'text-text' : 'text-text-muted'}`} title={name || undefined}>{name || (multiple ? 'No files chosen' : 'No file chosen')}</span>

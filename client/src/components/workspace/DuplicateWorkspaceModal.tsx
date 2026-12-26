@@ -52,14 +52,14 @@ export function DuplicateWorkspaceModal({ workspace, onClose, onDone }: {
         className="bg-background rounded-lg shadow-xl w-full max-w-[460px] border border-border flex flex-col">
         <div className="flex items-center justify-between p-4 border-b border-border">
           <h2 id="dup-ws-title" className="text-lg font-bold">Duplicate Workspace</h2>
-          <button type="button" onClick={onClose} disabled={busy} aria-label="Close" className="p-1 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
+          <button type="button" onClick={onClose} disabled={busy} aria-label="Close" className="p-1 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-focus"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
         <div className="p-4 space-y-4">
           <div>
             <label htmlFor="dup-ws-name" className="block text-sm font-medium mb-1">New Workspace Name</label>
             <input id="dup-ws-name" data-testid="duplicate-workspace-name" autoFocus autoComplete="off" value={name} disabled={busy}
               onChange={e => setName(e.target.value)} onFocus={e => e.target.select()}
-              className="w-full p-2 text-sm border border-border rounded bg-surface focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none" />
+              className="w-full p-2 text-sm border border-border rounded bg-surface focus:border-focus focus-visible:ring-2 focus-visible:ring-focus outline-none" />
           </div>
           <fieldset disabled={busy} className="space-y-2">
             <legend className="text-sm font-medium mb-1">What to include</legend>

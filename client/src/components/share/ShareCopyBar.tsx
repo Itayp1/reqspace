@@ -97,7 +97,7 @@ const ago = (iso?: string) => {
   return 'on ' + new Date(iso!).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 };
 const BAR = 'flex flex-wrap items-center gap-2 px-3 py-2 text-sm border-b border-border';
-const BTN = 'px-3 py-1 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40';
+const BTN = 'px-3 py-1 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus';
 
 /** The tree's mark on a copy that follows a shared link; a dot while updates wait, and a click brings the bar back. */
 export function CopyFollowIcon({ collection }: { collection: CopyCollection }) {

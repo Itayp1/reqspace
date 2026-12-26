@@ -115,7 +115,7 @@ export function CopyToWorkspaceModal({ type, sourceId, sourceName, onClose }: Pr
               aria-label="Target workspace"
               value={selectedWorkspaceId}
               onChange={(e) => setSelectedWorkspaceId(e.target.value)}
-              className="w-full p-2 text-sm border border-border rounded bg-surface text-text outline-none focus:border-primary"
+              className="w-full p-2 text-sm border border-border rounded bg-surface text-text outline-none focus:border-focus"
             >
               {workspaces.map(ws => (
                 <option key={ws._id} value={ws._id}>{ws.name}</option>
@@ -138,7 +138,7 @@ export function CopyToWorkspaceModal({ type, sourceId, sourceName, onClose }: Pr
                 aria-label="Target collection"
                 value={selectedCollectionId}
                 onChange={(e) => setSelectedCollectionId(e.target.value)}
-                className="w-full p-2 text-sm border border-border rounded bg-surface text-text outline-none focus:border-primary"
+                className="w-full p-2 text-sm border border-border rounded bg-surface text-text outline-none focus:border-focus"
                 disabled={targetCollections.length === 0}
                 title={targetCollections.length === 0 ? 'This workspace has no collections; one will be created for the copy' : undefined}
               >

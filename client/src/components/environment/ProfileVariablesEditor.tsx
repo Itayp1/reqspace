@@ -61,7 +61,7 @@ function VariableTable({
               </td>
               <td className="p-0 border-l border-border">
                 <VariableNameInput
-                  className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary"
+                  className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus"
                   value={v.key}
                   placeholder="New variable"
                   aria-label="Variable name"
@@ -86,7 +86,7 @@ function VariableTable({
               </td>
               <td className="p-0 border-l border-border">
                 <input
-                  className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary"
+                  className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus"
                   value={v.value || ''}
                   type={v.type === 'secret' && !showSecret[v.id] ? 'password' : 'text'}
                   placeholder="Value"
@@ -132,7 +132,7 @@ function VariableTable({
             <td className="p-2 border-l border-border" colSpan={4}>
               <button
                 type="button"
-                className="inline-flex items-center gap-1 text-sm text-text-muted hover:text-text transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary rounded"
+                className="inline-flex items-center gap-1 text-sm text-text-muted hover:text-text transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus rounded"
                 onClick={() => { focusNew.current = true; onAdd(); }}
               >
                 <Plus className="w-4 h-4" aria-hidden="true" />

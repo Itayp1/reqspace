@@ -45,7 +45,7 @@ function useIsDesktop() {
   }, []);
   return m;
 }
-const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
+const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus';
 
 function Section({ title, testId, children }: { title: string; testId?: string; children: React.ReactNode }) {
   const [open, setOpen] = useState(false);

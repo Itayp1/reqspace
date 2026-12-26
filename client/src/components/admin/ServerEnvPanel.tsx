@@ -18,7 +18,7 @@ interface ServerEnv {
   env: EnvRow[];
 }
 
-const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
+const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus';
 const STATUS = {
   set: { label: 'Set', Icon: CheckCircle2, cls: 'text-success' },
   default: { label: 'Default', Icon: Circle, cls: 'text-text-muted' },

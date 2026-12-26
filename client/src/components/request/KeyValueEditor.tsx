@@ -112,7 +112,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false, body 
       </div>
 
       {isBulkEdit ? (
-        <div className="flex-1 min-h-[160px] border border-border rounded-md bg-background p-1 focus-within:border-primary">
+        <div className="flex-1 min-h-[160px] border border-border rounded-md bg-background p-1 focus-within:border-focus">
           <textarea
             aria-label="Bulk edit, one key:value per line"
             value={bulkText}
@@ -204,7 +204,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false, body 
                         placeholder="Value"
                         value={item.value}
                         onChange={(val) => updateItem(i, 'value', val)}
-                        className="w-full h-full bg-transparent has-[input:focus-visible]:outline-2 has-[input:focus-visible]:-outline-offset-2 has-[input:focus-visible]:outline-primary has-[input:focus-visible]:bg-surface"
+                        className="w-full h-full bg-transparent has-[input:focus-visible]:outline-2 has-[input:focus-visible]:-outline-offset-2 has-[input:focus-visible]:outline-focus has-[input:focus-visible]:bg-surface"
                         style={{ padding: '0.5rem' }}
                       />
                     )}

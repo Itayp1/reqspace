@@ -392,7 +392,7 @@ export const RequestTabBar: React.FC = () => {
                   openMenuFor(tab.tabId!, e.clientX, e.clientY);
                 }}
                 onClick={() => selectTab(tab.tabId!)}
-                className={`scroll-mx-8 group relative flex items-center gap-2 pl-3 pr-1 py-1 text-xs rounded-t border-t-2 transition-colors max-w-[180px] min-w-24 shrink-0 has-[[role=tab]:focus-visible]:ring-2 has-[[role=tab]:focus-visible]:ring-primary ${
+                className={`scroll-mx-8 group relative flex items-center gap-2 pl-3 pr-1 py-1 text-xs rounded-t border-t-2 transition-colors max-w-[180px] min-w-24 shrink-0 has-[[role=tab]:focus-visible]:ring-2 has-[[role=tab]:focus-visible]:ring-focus ${
                   draggedTabId ? 'cursor-grabbing' : 'cursor-grab'
                 } ${draggedTabId === tab.tabId ? 'opacity-40' : ''} ${
                   isActive
@@ -429,7 +429,7 @@ export const RequestTabBar: React.FC = () => {
                   data-testid="close-tab-btn"
                   tabIndex={-1}
                   onClick={(e) => handleClose(e, tab)}
-                  className="opacity-60 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary p-0.5 pointer-coarse:p-2 max-sm:p-2 pointer-coarse:min-w-8 pointer-coarse:min-h-8 max-sm:min-w-8 max-sm:min-h-8 inline-flex items-center justify-center pointer-coarse:opacity-100 hover:bg-border rounded text-text-muted hover:text-text transition-opacity shrink-0"
+                  className="opacity-60 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-focus p-0.5 pointer-coarse:p-2 max-sm:p-2 pointer-coarse:min-w-8 pointer-coarse:min-h-8 max-sm:min-w-8 max-sm:min-h-8 inline-flex items-center justify-center pointer-coarse:opacity-100 hover:bg-border rounded text-text-muted hover:text-text transition-opacity shrink-0"
                   title="Close tab"
                   aria-label="Close tab"
                 >
@@ -571,7 +571,7 @@ function OpenTabsList({ limit, onClose, closeOne }: { limit: number; onClose: ()
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && shown[0]?.tabId) { e.preventDefault(); pick(shown[0].tabId); } }}
-          className="h-[30px] w-full px-2 rounded-md border border-border bg-background text-sm outline-none focus:border-primary"
+          className="h-[30px] w-full px-2 rounded-md border border-border bg-background text-sm outline-none focus:border-focus"
         />
         <span className="text-2xs text-text-muted">{tabs.length} of {limit} tabs open · limit in Settings › General</span>
       </div>

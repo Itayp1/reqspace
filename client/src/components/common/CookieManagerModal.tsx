@@ -113,7 +113,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                   placeholder="e.g. example.com"
                   value={newDomainInput}
                   onChange={(e) => setNewDomainInput(e.target.value)}
-                  className="w-full text-xs px-2 py-1 bg-background border border-border rounded text-text focus:border-primary focus-visible:outline-none focus-visible:border-primary mb-1.5"
+                  className="w-full text-xs px-2 py-1 bg-background border border-border rounded text-text focus:border-focus focus-visible:outline-none focus-visible:border-focus mb-1.5"
                   autoFocus
                 />
                 <div className="flex justify-end gap-1">
@@ -247,7 +247,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                               value={cookie.name}
                               onChange={(e) => updateCookie(cookie.id, { name: e.target.value })}
                               aria-label="Cookie name"
-                              className="w-full bg-transparent text-text outline-none border-b border-transparent focus:border-primary font-mono text-xs"
+                              className="w-full bg-transparent text-text outline-none border-b border-transparent focus:border-focus font-mono text-xs"
                               placeholder="Name"
                             />
                           </td>
@@ -259,7 +259,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                               onChange={(e) => updateCookie(cookie.id, { value: e.target.value })}
                               title={cookie.value}
                               aria-label="Cookie value"
-                              className="w-full bg-transparent text-text outline-none border-b border-transparent focus:border-primary font-mono text-xs"
+                              className="w-full bg-transparent text-text outline-none border-b border-transparent focus:border-focus font-mono text-xs"
                               placeholder="Value"
                             />
                           </td>
@@ -270,7 +270,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                               value={cookie.path}
                               onChange={(e) => updateCookie(cookie.id, { path: e.target.value })}
                               aria-label="Cookie path"
-                              className="w-full bg-transparent text-text-muted outline-none border-b border-transparent focus:border-primary font-mono text-xs"
+                              className="w-full bg-transparent text-text-muted outline-none border-b border-transparent focus:border-focus font-mono text-xs"
                               placeholder="/"
                             />
                           </td>
@@ -281,7 +281,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                               value={cookie.expires || ''}
                               onChange={(e) => updateCookie(cookie.id, { expires: e.target.value || undefined })}
                               aria-label="Cookie expires"
-                              className="w-full bg-transparent text-text-muted outline-none border-b border-transparent focus:border-primary font-mono text-xs"
+                              className="w-full bg-transparent text-text-muted outline-none border-b border-transparent focus:border-focus font-mono text-xs"
                               placeholder="Session"
                               title="ISO date, e.g. 2030-01-01T00:00:00Z. Empty = session cookie"
                             />
