@@ -58,7 +58,7 @@ export function ScriptEditor({ value, onChange, phase }: ScriptEditorProps) {
   const snippets = snippetsFor(phase);
 
   return (
-    <div className="flex h-full gap-4 max-sm:flex-col max-sm:gap-2">
+    <div className="flex flex-1 min-h-0 h-full gap-4 max-sm:flex-col max-sm:gap-2">
       <div data-testid="monaco-editor-container" className="flex-1 h-full min-h-[200px] max-sm:min-h-[220px] border border-border rounded-md overflow-hidden bg-background pt-2">
         <Editor
           height="100%"
