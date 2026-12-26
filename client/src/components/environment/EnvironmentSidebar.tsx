@@ -117,24 +117,24 @@ export default function EnvironmentSidebar() {
       </div>
       <div className="flex-1 overflow-y-auto p-2 space-y-1">
         {(
-          <div
+          <button type="button"
             data-testid="env-globals-btn"
-            className="p-2 text-sm rounded cursor-pointer hover:bg-hover transition flex items-center"
+            className="w-full text-left p-2 text-sm rounded cursor-pointer hover:bg-hover transition flex items-center focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
             onClick={() => openEnvironmentTab('global', 'Global')}
           >
             <Globe size={14} className="mr-2 shrink-0 text-text-muted" aria-hidden="true" />
             <span className="truncate flex-1 font-medium">Global</span>
-          </div>
+          </button>
         )}
         
-        <div
+        <button type="button"
           data-testid="env-profile-variables-btn"
-          className="p-2 text-sm rounded cursor-pointer hover:bg-hover transition flex items-center"
+          className="w-full text-left p-2 text-sm rounded cursor-pointer hover:bg-hover transition flex items-center focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
           onClick={() => openEnvironmentTab('profile-variables', 'Personal')}
         >
           <Braces size={14} className="mr-2 shrink-0 text-text-muted" aria-hidden="true" />
           <span className="truncate flex-1 font-medium">Personal</span>
-        </div>
+        </button>
         
           {environments.map(env => {
             const menuOptions = canWrite ? [
@@ -167,8 +167,11 @@ export default function EnvironmentSidebar() {
                   showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions, label: `Actions for ${env.name}` });
                 }}
               >
-                <Layers size={14} className="mr-2 shrink-0 text-text-muted" aria-hidden="true" />
-                <span data-testid={`env-node-${env.name}`} title={env.name} className="truncate flex-1">{env.name}</span>
+                {/* The click reaches the row's handler; the button is what the keyboard can press. */}
+                <button type="button" className="flex flex-1 min-w-0 items-center text-left rounded cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-focus">
+                  <Layers size={14} className="mr-2 shrink-0 text-text-muted" aria-hidden="true" />
+                  <span data-testid={`env-node-${env.name}`} title={env.name} className="truncate flex-1">{env.name}</span>
+                </button>
                 <div className="flex opacity-60 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 items-center gap-1 shrink-0">
                   <button
                     aria-label={`Actions for ${env.name}`}

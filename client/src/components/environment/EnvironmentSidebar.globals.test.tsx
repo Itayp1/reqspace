@@ -62,6 +62,14 @@ describe('EnvironmentSidebar globals', () => {
     expect(globals!.textContent).toContain('Global');
   });
 
+  it('UX-H2: the Global and Personal rows are buttons, reachable from the keyboard', async () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => { root.render(<ContextMenuProvider><EnvironmentSidebar /></ContextMenuProvider>); });
+    for (const id of ['env-globals-btn', 'env-profile-variables-btn']) expect(document.querySelector(`[data-testid="${id}"]`)!.tagName).toBe('BUTTON');
+  });
+
   it('COLLECTION-ENV: a limited member with no environment is told why, with no Create button', async () => {
     auth.myRole = 'limited';
     container = document.createElement('div');
