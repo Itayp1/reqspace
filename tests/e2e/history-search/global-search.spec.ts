@@ -1,5 +1,5 @@
 import { test, expect, registerApi } from '../fixtures';
-import { startNewRequest, registerUser, apiAs } from '../helpers';
+import { startNewRequest, registerUser, apiAs, loginAdminUi } from '../helpers';
 
 /**
  * Global search (Ctrl+K) had no coverage at all. The modal is built on real
@@ -109,13 +109,11 @@ test.describe('Global Search', () => {
     const dialog = page.getByRole('dialog', { name: 'Global search' });
     await dialog.getByRole('combobox').fill(`Request ${ts}`);
 
-    // Both requests match; nothing is selected until the first ArrowDown.
+    // UX-E6: the first result is selected as soon as there is one.
     const options = dialog.getByRole('option');
     await expect(options).toHaveCount(2);
-    await expect(options.nth(0)).toHaveAttribute('aria-selected', 'false');
-
-    await page.keyboard.press('ArrowDown');
     await expect(options.nth(0)).toHaveAttribute('aria-selected', 'true');
+
     await page.keyboard.press('ArrowDown');
     await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true');
 
@@ -127,7 +125,6 @@ test.describe('Global Search', () => {
 
     // Narrow to one result and open it with Enter.
     await dialog.getByRole('combobox').fill('Findable');
-    await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
 
     await expect(dialog).toBeHidden();
@@ -247,4 +244,21 @@ test('[EXPLORE-R3-SEARCHFOCUS] Ctrl+K from a focused field puts the caret in the
   await page.keyboard.type('abc');
   await expect(box).toHaveValue('abc');
   await expect(page.getByTestId('request-url-input')).not.toHaveValue(/abc/);
+});
+
+// UX-E6: opening a result from the admin page goes back to the app.
+test('[UX-E6] a search result opened from /admin shows the request', async ({ page }) => {
+  await loginAdminUi(page);
+  const [ws] = await (await page.request.get('/api/workspaces')).json();
+  const name = `FromAdmin ${Date.now()}`;
+  const made = await page.request.post(`/api/workspaces/${ws._id}/collections`, { data: { name }, headers: { origin: new URL(page.url()).origin } });
+  expect(made.ok(), await made.text()).toBeTruthy();
+  await page.goto('/admin');
+  await page.keyboard.press('Control+k');
+  const dialog = page.getByRole('dialog', { name: 'Global search' });
+  await dialog.getByRole('combobox').fill(name);
+  await expect(dialog.getByRole('option').first()).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(new URL('/', page.url()).href);
+  await expect(page.getByTestId(`node-${name}`)).toBeVisible();
 });

@@ -25,6 +25,8 @@ vi.mock('../../store/toastStore', () => ({
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
+import GlobalSearchModal from '../common/GlobalSearchModal';
+import { MemoryRouter } from 'react-router-dom';
 import { InlineCreateRow } from '../common/InlineNameInput';
 import { ValidateResponsesSelect } from '../request/ValidationPanel';
 import { useRequestStore } from '../../store/requestStore';
@@ -999,6 +1001,26 @@ describe('inline create row', () => {
     await enter();
     expect(create).toHaveBeenCalledTimes(2);
     expect(done).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+// UX-E6: Enter works without pressing an arrow first.
+describe('global search', () => {
+  it('selects the first result as soon as there is one', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    useCollectionStore.setState({ collections: [{ _id: 'c1', name: 'Alpha' }] as any });
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    act(() => root.render(<MemoryRouter><GlobalSearchModal onClose={() => {}} /></MemoryRouter>));
+    const input = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Alp');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(document.querySelector('[role="option"]')!.getAttribute('aria-selected')).toBe('true');
     act(() => root.unmount());
     box.remove();
   });
