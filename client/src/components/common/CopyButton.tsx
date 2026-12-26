@@ -5,6 +5,7 @@ import { copyText } from '../../utils/clipboard';
 export function CopyButton({ text, label = 'Copy', className }: { text: string; label?: string; className?: string }) {
   const [copied, setCopied] = useState(false);
   return (
+    <>
     <button
       type="button"
       className={className}
@@ -16,7 +17,10 @@ export function CopyButton({ text, label = 'Copy', className }: { text: string; 
         setTimeout(() => setCopied(false), 2000);
       }}
     >
-      <span role="status">{copied ? 'Copied' : label}</span>
+      {copied ? 'Copied' : label}
     </button>
+    {/* Outside the button: a status region inside it leaves the button without a name. */}
+    <span role="status" className="sr-only">{copied ? 'Copied' : ''}</span>
+    </>
   );
 }

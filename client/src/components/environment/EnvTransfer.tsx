@@ -146,7 +146,7 @@ export async function startEnvironmentImport(doc: any, noFiles = false): Promise
     }
     useTransfer.setState((s) => ({ notImported: new Set([...s.notImported, ...[...lost].map((k) => `${scopeId}:${k}`)]) }));
     const kept = rows.filter((r) => r.type === 'file' && r.file?.sha256);
-    show({ kind: 'done', label: postmanGlobals ? 'Postman globals' : isGlobal ? 'Global' : `"${made}"`, scopeId, name: isGlobal ? 'Global' : made, variables: rows.length, files: kept.length, size: kept.reduce((a, r) => a + (r.file!.size ?? 0), 0), notes, isGlobal });
+    show({ kind: 'done', label: postmanGlobals ? 'Postman globals' : isGlobal ? 'Global' : `“${made}”`, scopeId, name: isGlobal ? 'Global' : made, variables: rows.length, files: kept.length, size: kept.reduce((a, r) => a + (r.file!.size ?? 0), 0), notes, isGlobal });
   } catch (e: any) {
     if (cancelled) return;
     if (e?.response?.data?.code === 'FILES_QUOTA') { useFileStore.setState({ quotaRefused: true }); return show({ kind: 'quota', doc, need }); }

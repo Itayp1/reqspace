@@ -678,7 +678,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                   <>
                     <div className="font-medium text-success text-sm mb-1 break-all">✓ <bdi>{fileName}</bdi></div>
                     <div className="text-xs text-text-muted">
-                      Format: <span data-testid="import-detected-format" className="text-primary-strong dark:text-primary font-semibold">{importFormat === 'openapi' ? 'OpenAPI / Swagger' : fileParsed?._postman_variable_scope === 'globals' ? 'Postman globals' : importFormat === 'environment' ? (fileParsed?._postman_variable_scope === 'environment' ? 'Postman environment' : 'reqSpace environment') : 'Postman / reqSpace collection'}</span>
+                      Format: <span data-testid="import-detected-format" className="text-primary-strong dark:text-primary font-semibold">{importFormat === 'openapi' ? 'OpenAPI / Swagger' : fileParsed?._postman_variable_scope === 'globals' ? 'Postman globals' : importFormat === 'environment' ? (fileParsed?._reqSpace_variable_scope ? 'reqSpace environment' : 'Postman environment') : 'Postman / reqSpace collection'}</span>
                       {fileQueue.length > 1 ? ` (+${fileQueue.length - 1} more)` : ''}
                     </div>
                     <div className="text-xs text-text-muted mt-1">Click to choose different files</div>

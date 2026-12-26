@@ -114,6 +114,7 @@ export const CodeGenModal: React.FC<CodeGenModalProps> = ({ onClose }) => {
           <button
             data-testid="snippet-copy"
             onClick={handleCopy}
+            aria-label={copied ? 'Copied' : 'Copy'}
             className="flex items-center gap-2 px-4 py-2 text-sm rounded border border-border text-text hover:bg-hover transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus"
           >
             {copied ? <Check size={14} /> : <Copy size={14} />}

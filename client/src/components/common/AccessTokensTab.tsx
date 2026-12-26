@@ -142,7 +142,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
           When you create a token, download its <code dir="ltr">{ENV_FILE}</code> and put it in that <code dir="ltr">reqspace</code> folder.{' '}
           <code dir="ltr">{ENV_FILE}</code> holds your token: keep it private and out of git.
         </p>
-        <button type="button" data-testid="token-skill-download-btn" onClick={downloadSkill} disabled={skill === 'busy'} aria-busy={skill === 'busy'} className="disabled:opacity-60 flex items-center gap-1.5 px-3 py-1.5 text-xs border border-border rounded hover:bg-hover shrink-0">
+        <button type="button" data-testid="token-skill-download-btn" aria-label={skill === 'busy' ? 'Downloading…' : skill === 'done' ? 'Downloaded' : 'Download skill'} onClick={downloadSkill} disabled={skill === 'busy'} aria-busy={skill === 'busy'} className="disabled:opacity-60 flex items-center gap-1.5 px-3 py-1.5 text-xs border border-border rounded hover:bg-hover shrink-0">
           <Download size={14} aria-hidden="true" /> <span role="status">{skill === 'busy' ? 'Downloading…' : skill === 'done' ? 'Downloaded' : 'Download skill'}</span>
         </button>
       </div>
