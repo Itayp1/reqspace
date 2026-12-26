@@ -564,3 +564,18 @@ test.describe('Admin errors (API, sort and dedupe)', () => {
   });
 });
 });
+
+test.describe('Admin load failures', () => {
+  test.use({ allowFpErrors: [/admin\/users|status code 500/] });
+
+  test('[UX-O3] a failed load says so and offers a retry, not an empty list', async ({ page }) => {
+    await loginAdminUi(page);
+    await page.route('**/api/admin/users**', (r) => r.fulfill({ status: 500, json: { message: 'boom' } }));
+    await page.goto('/admin');
+    await expect(page.getByTestId('admin-load-error')).toContainText('Could not load users.');
+    await page.unroute('**/api/admin/users**');
+    await page.getByTestId('admin-load-retry').click();
+    await expect(page.locator('[data-testid^="user-row-"]').first()).toBeVisible();
+    await expect(page.getByTestId('admin-load-error')).toHaveCount(0);
+  });
+});

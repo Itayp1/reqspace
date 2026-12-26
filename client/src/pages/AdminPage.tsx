@@ -89,6 +89,8 @@ export default function AdminPage() {
   };
   const [activeTab, setActiveTab] = useState<'users' | 'workspaces' | 'logs' | 'settings' | 'errors' | 'server'>('users');
   const [loading, setLoading] = useState(false);
+  // The tab whose first page could not be loaded: it says so and offers a retry, never an empty "no data" screen.
+  const [loadError, setLoadError] = useState<'users' | 'workspaces' | 'logs' | 'settings' | null>(null);
   const [newWorkspaceName, setNewWorkspaceName] = useState('');
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string | null>(null);
   const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false);
@@ -110,18 +112,19 @@ export default function AdminPage() {
 
   const USERS_PAGE = 100;
   const fetchUsers = async (search = userSearch, cursor?: string) => {
-    if (!cursor) setLoading(true);
+    if (!cursor) { setLoading(true); setLoadError(null); }
     try {
       const res = await api.get('/admin/users', { params: { search: search || undefined, limit: USERS_PAGE, cursor } });
       setUsers(prev => (cursor ? [...prev, ...(res.data.users || [])] : res.data.users || []));
       setUsersNext(res.data.nextCursor || null);
-    } catch (e) { toastError('Could not load the users', e); }
+    } catch (e) { if (cursor) toastError('Could not load the users', e); else setLoadError('users'); }
     setLoading(false);
   };
   const WS_PAGE = 50;
   const fetchWorkspaces = async (scope: WsScope = wsScope, q: string = wsQ, cursor?: string) => {
     const req = ++wsReq.current;
     if (!wsLoaded.current) setLoading(true); // later refetches keep the search box mounted
+    if (!cursor) setLoadError(null);
     try {
       const res = await api.get('/admin/workspaces', { params: { scope, q: q || undefined, limit: WS_PAGE, cursor } });
       if (req !== wsReq.current) return;
@@ -129,12 +132,16 @@ export default function AdminPage() {
       setWsNext(res.data?.nextCursor || null);
       if (res.data?.counts) setWsCounts(res.data.counts);
       wsLoaded.current = true;
-    } catch (e) { toastError('Could not load the workspaces', e); }
+    } catch (e) {
+      if (cursor) toastError('Could not load the workspaces', e);
+      else if (req === wsReq.current) setLoadError('workspaces');
+    }
     if (req === wsReq.current) setLoading(false);
   };
   const LOGS_PAGE = 50;
   const fetchLogs = async (page = logPage, filters = logFilters) => {
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await api.get('/admin/logs', {
         params: {
@@ -148,12 +155,13 @@ export default function AdminPage() {
       setAuditLogs(res.data.logs || []);
       setLogTotal(res.data.total || 0);
       setLogPage(page);
-    } catch (e) { toastError('Could not load the audit log', e); }
+    } catch { setLoadError('logs'); }
     setLoading(false);
   };
   const fetchConfig = async () => {
     setLoading(true);
-    try { const res = await api.get('/admin/config'); undoStack.current = []; setConfigRaw(res.data || null); } catch (e) { toastError('Could not load the settings', e); }
+    setLoadError(null);
+    try { const res = await api.get('/admin/config'); undoStack.current = []; setConfigRaw(res.data || null); } catch { setLoadError('settings'); }
     setLoading(false);
   };
 
@@ -286,7 +294,14 @@ export default function AdminPage() {
           </div>
         )}
 
-        {!loading && activeTab === 'users' && (
+        {!loading && loadError === activeTab && (
+          <div role="alert" data-testid="admin-load-error" className="p-8 text-center">
+            <p className="mb-3 text-text-muted">Could not load {loadError}.</p>
+            <Button variant="secondary" data-testid="admin-load-retry" onClick={() => void { users: () => fetchUsers(), workspaces: () => fetchWorkspaces(), logs: () => fetchLogs(), settings: () => fetchConfig() }[loadError]()}>Try again</Button>
+          </div>
+        )}
+
+        {!loading && loadError !== activeTab && activeTab === 'users' && (
           <div className="flex flex-col h-full">
             <div className="p-4 border-b border-border flex flex-wrap justify-between gap-2 bg-surface">
               <form className="flex gap-2 min-w-0" onSubmit={e => { e.preventDefault(); fetchUsers(userSearch); }}>
@@ -414,7 +429,7 @@ export default function AdminPage() {
           </div>
         )}
 
-        {!loading && activeTab === 'workspaces' && (
+        {!loading && loadError !== activeTab && activeTab === 'workspaces' && (
           <div>
             <form
               className="flex flex-wrap gap-2 p-4 border-b border-border"
@@ -515,7 +530,7 @@ export default function AdminPage() {
           </div>
         )}
 
-        {!loading && activeTab === 'logs' && (
+        {!loading && loadError !== activeTab && activeTab === 'logs' && (
           <div>
             <form className="p-4 border-b border-border flex flex-wrap gap-2 bg-surface" onSubmit={e => { e.preventDefault(); fetchLogs(1); }}>
               <input data-testid="audit-filter-action" className="p-2 border border-border rounded bg-background text-sm" aria-label="Action" placeholder="Action, e.g. auth.login…" value={logFilters.action} onChange={e => setLogFilters({ ...logFilters, action: e.target.value })} />
@@ -574,7 +589,7 @@ export default function AdminPage() {
           </div>
         )}
 
-        {!loading && activeTab === 'settings' && config && (
+        {!loading && loadError !== activeTab && activeTab === 'settings' && config && (
           <div className="p-4 sm:p-8 max-w-3xl w-full space-y-6">
             <Section title="User registration & authentication" testId="admin-settings-title">
               <div className="space-y-6">
