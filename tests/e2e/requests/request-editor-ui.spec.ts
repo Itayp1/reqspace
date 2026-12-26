@@ -820,3 +820,19 @@ test.describe('[DESCRIPTIONS] request description', () => {
     await expect(page.getByTestId('desc-input')).toHaveValue('My local edit.');
   });
 });
+
+// UX-G8: one name for the tool that changes many requests, and it is reachable on a phone.
+test('[UX-G8] find and replace has its own name and is in the phone More menu', async ({ page }) => {
+  await registerUser(page, 'frname');
+  await createCollectionUi(page, 'FrCol');
+  await startNewRequest(page, 'FrCol');
+  await page.getByTestId('prompt-input').fill('FrReq');
+  await page.getByTestId('prompt-input').press('Enter');
+  await treeNode(page, 'FrReq').click();
+  await page.getByTestId('req-tab-headers').click();
+  await expect(page.getByTestId('bulk-edit-link')).toHaveText('Find and replace headers in FrCol…');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId('url-more-btn').click();
+  await page.getByTestId('url-more-find-replace').click();
+  await expect(page.getByTestId('find-replace-dialog')).toBeVisible();
+});

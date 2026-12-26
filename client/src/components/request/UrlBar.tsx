@@ -163,17 +163,24 @@ function describeNetworkError(url: string, corsBlocked = false): string {
 }
 
 /** Find and replace in the folder (or collection) of the open request; editors only. */
-function FindReplaceButton() {
+function useFindReplaceHere() {
   const collectionId = useRequestStore((s) => (s.activeRequest?._id ? s.activeRequest.collectionId : undefined));
   const folderId = useRequestStore((s) => s.activeRequest?.folderId);
   const collection = useCollectionStore((s) => s.collections.find((c) => c._id === collectionId));
   const folderName = useLoadedTree().folders.find((f) => f._id === folderId)?.name;
   const canBulkEdit = useCanBulkEdit()(collection);
   if (!collection || !canBulkEdit) return null;
-  const label = `Find and replace in ${(folderId && folderName) || collection.name}…`;
+  return {
+    label: `Find and replace in ${(folderId && folderName) || collection.name}…`,
+    open: () => useFindReplace.getState().open({ collectionId: collection._id, folderId: folderId || null, mode: 'text' }),
+  };
+}
+
+function FindReplaceButton() {
+  const here = useFindReplaceHere();
+  if (!here) return null;
   return (
-    <IconButton data-testid="url-find-replace" title={label} aria-label={label} className="text-text-muted max-sm:hidden"
-      onClick={() => useFindReplace.getState().open({ collectionId: collection._id, folderId: folderId || null, mode: 'text' })}>
+    <IconButton data-testid="url-find-replace" title={here.label} aria-label={here.label} className="text-text-muted max-sm:hidden" onClick={here.open}>
       <Replace size={16} />
     </IconButton>
   );
@@ -198,6 +205,7 @@ export function UrlBar() {
   const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
   const [saveMenu, setSaveMenu] = useState<HTMLElement | null>(null);
   const [moreMenu, setMoreMenu] = useState<HTMLElement | null>(null);
+  const findReplace = useFindReplaceHere();
   const [confirmConfig, setConfirmConfig] = useState<{ isOpen: boolean; testId?: string; tone?: 'danger' | 'primary'; title: string; message: string; confirmLabel: string; details?: React.ReactNode; extraAction?: { label: string; onClick: () => void }; onConfirm: () => void; onCancel: () => void }>({ isOpen: false, title: '', message: '', confirmLabel: '', onConfirm: () => {}, onCancel: () => {} });
   const [isLoadTestModalOpen, setIsLoadTestModalOpen] = useState(false);
   const [isCodeGenOpen, setIsCodeGenOpen] = useState(false);
@@ -902,6 +910,7 @@ export function UrlBar() {
           {moreMenu && (
             <Menu at={moreMenu} label="More actions" onClose={() => setMoreMenu(null)} items={[
               { testId: 'url-more-cookies', label: 'Cookies…', icon: <Cookie size={16} aria-hidden="true" />, onClick: () => setIsCookieModalOpen(true) },
+              ...(findReplace ? [{ testId: 'url-more-find-replace', label: findReplace.label, icon: <Replace size={16} aria-hidden="true" />, onClick: findReplace.open }] : []),
               { testId: 'url-more-codegen', label: 'Code snippet', icon: <Code2 size={16} aria-hidden="true" />, onClick: () => setIsCodeGenOpen(true) },
               { testId: 'url-more-load-test', label: 'Load test', icon: <Activity size={16} aria-hidden="true" />, onClick: () => setIsLoadTestModalOpen(true) },
               ...(activeRequest.settings?.schema ? [{ testId: 'url-more-validate', label: 'Validate against WSDL', icon: <FileCheck2 size={16} aria-hidden="true" />, onClick: () => { window.dispatchEvent(new CustomEvent('select-request-tab', { detail: 'Body' })); void runValidation('menu'); } }] : []),

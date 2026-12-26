@@ -159,7 +159,7 @@ function BulkEditLink({ tab }: { tab: TabType }) {
     <button type="button" data-testid="bulk-edit-link" title={`Change ${link[1]} in every request in ${where}`}
       onClick={() => useFindReplace.getState().open({ collectionId: collection._id, folderId: folderId || null, mode: 'bulk', target: link[0] })}
       className="ml-auto self-stretch border-b border-border px-4 py-1 text-xs text-primary-strong dark:text-primary hover:underline truncate max-w-full">
-      Bulk edit {link[1]} in {where}…
+      Find and replace {link[1]} in {where}…
     </button>
   );
 }

@@ -125,7 +125,7 @@ test.describe('URL, headers and body of a sent request', () => {
     };
 
     await page.getByTestId('req-tab-headers').click();
-    await expect(page.getByTestId('bulk-edit-link')).toHaveText('Bulk edit headers in LinkFolder…');
+    await expect(page.getByTestId('bulk-edit-link')).toHaveText('Find and replace headers in LinkFolder…');
     await page.getByTestId('bulk-edit-link').click();
     await dialog.getByRole('button', { name: 'Reset all' }).click();
     await apply();
