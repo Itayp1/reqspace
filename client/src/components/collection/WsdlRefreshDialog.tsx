@@ -271,10 +271,10 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
                 const reqs = preview.requests.filter((r) => (o.status === 'removed' ? r.oldKey === (o.oldKey ?? o.key) && r.status === 'removed' : r.newKey === o.key && r.status !== 'removed'));
                 return (
                   <li key={`${o.status}:${o.key}`} data-testid="wsdl-refresh-op" data-op={o.key} data-status={o.status} className="rounded border border-border p-2 [content-visibility:auto] [contain-intrinsic-size:auto_64px]">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className={`text-2xs uppercase font-semibold px-1.5 rounded ${o.status === 'changed' ? 'bg-warning-subtle text-warning' : o.status === 'added' ? 'bg-success-subtle text-success' : o.status === 'removed' ? 'bg-danger-subtle text-danger' : 'bg-surface text-text-muted'}`}>{o.status}</span>
-                      <span className="font-mono text-[13px]">{o.name}</span><span className="text-xs text-text-muted truncate">{o.service} / {o.port}</span>
-                      {o.renamedFrom && <span data-testid="wsdl-refresh-renamed" className="text-xs text-text-muted truncate">(was {o.renamedFrom.replace('/', ' / ')}: its requests follow it)</span>}
+                      <span className="font-mono text-[13px] break-all">{o.name}</span><span className="text-xs text-text-muted break-all">{o.service} / {o.port}</span>
+                      {o.renamedFrom && <span data-testid="wsdl-refresh-renamed" className="text-xs text-text-muted break-all">(was {o.renamedFrom.replace('/', ' / ')}: its requests follow it)</span>}
                       {o.status === 'added' && (
                         <label className="ml-auto inline-flex items-center gap-1.5 text-xs">
                           <input type="checkbox" data-testid="wsdl-refresh-create-op" disabled={!opts.createNew} checked={opts.createNew && !skip.has(o.key)}
@@ -283,7 +283,7 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
                       )}
                     </div>
                     {o.changes?.length > 0 && (
-                      <ul className="mt-1 ml-1 text-xs text-text-muted">
+                      <ul className="mt-1 ml-1 text-xs text-text-muted break-all">
                         {o.changes.map((c, i) => <li key={i}>{c.label}{c.from !== undefined || c.to !== undefined ? <>: <span className="font-mono">{c.from || '—'}</span> → <span className="font-mono text-text">{c.to || '—'}</span></> : c.text ? `: ${c.text}` : ''}</li>)}
                       </ul>
                     )}
@@ -292,7 +292,7 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
                         {reqs.map((r) => (
                           <li key={r.id} data-testid="wsdl-refresh-request" data-request-id={r.id} className="rounded bg-surface px-2 py-1.5 text-xs">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-medium text-text">{r.name}</span>
+                              <span className="font-medium text-text break-all">{r.name}</span>
                               {o.status === 'removed' ? (opts.removed === 'delete' && r.confirmDelete ? (<>
                                 <span className={confirmed.has(r.id) ? 'text-danger' : 'text-text-muted'}>{confirmed.has(r.id) ? 'Will be deleted with its saved responses; cannot be undone' : 'Holds your work: kept, marked “Not in WSDL”'}
                                   {' '}({[r.edited && 'edited', r.scripts && 'scripts', r.snapshots ? plural(r.snapshots, 'saved response') : ''].filter(Boolean).join(', ')})</span>
@@ -347,9 +347,9 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
               </label>
               {([['keepValues', 'keep-values', 'Keep existing values (copy them into elements that still exist)'], ['keepHeaders', 'keep-headers', 'Keep my headers (SOAPAction and Content-Type are updated)'],
                 ['createNew', 'create-new', 'Create requests for new operations'], ['endpoints', 'endpoints', 'Move endpoint URLs to the new address (only URLs still equal to the old address)'],
-                ['backup', 'backup', 'Saved response before overwriting']] as [keyof Options, string, string][]).map(([k, id, label]) => (
-                <label key={k} className="inline-flex items-center gap-2">
-                  <input type="checkbox" data-testid={`wsdl-refresh-opt-${id}`} checked={!!opts[k]} onChange={(e) => setOpts((o) => ({ ...o, [k]: e.target.checked }))} />{label}
+                ['backup', 'backup', 'Save a copy of each request before overwriting it (as a saved response named “Before WSDL refresh”)']] as [keyof Options, string, string][]).map(([k, id, label]) => (
+                <label key={k} className="inline-flex items-start gap-2">
+                  <input type="checkbox" className="shrink-0 mt-0.5" data-testid={`wsdl-refresh-opt-${id}`} checked={!!opts[k]} onChange={(e) => setOpts((o) => ({ ...o, [k]: e.target.checked }))} />{label}
                 </label>
               ))}
               {/* SOAP-REFRESH-DEFAULT: requests of removed operations are kept and marked unless the user picks Delete; no removed ones, no choice. */}
