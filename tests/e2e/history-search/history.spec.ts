@@ -265,6 +265,11 @@ test.describe('a failed history action says so (UX-A9)', () => {
     await page.getByTestId('tab-history').click();
     await page.getByTestId('history-item').first().getByTitle('Delete').focus();
     await page.keyboard.press('Enter');
+    await expect(page.getByText('No requests sent yet')).toBeVisible();
+    await page.getByTestId('history-undo').click();
+    await expect(page.getByTestId('history-item')).toHaveCount(1);
+    await page.getByTestId('history-item').first().getByTitle('Delete').click();
+    await page.getByTestId('toast-info').filter({ hasText: 'Deleted' }).getByRole('button', { name: 'Close notification' }).click();
     const toast = page.getByTestId('toast-error');
     await expect(toast).toContainText('Could not delete the history entry');
     await expect(toast).toContainText('Database is busy');

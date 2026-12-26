@@ -53,6 +53,9 @@ export const requestFromHistory = (item: any) => ({
 });
 
 
+/** Deleted on screen, waiting for the "Deleted · Undo" toast to go before the server is told. */
+const pendingDeletes = new Set<string>();
+
 /** The whole entry of a list row (rows carry no headers or bodies); null when it is gone. */
 const loadHistoryEntry = async (row: any): Promise<any> => {
   try {
@@ -114,6 +117,9 @@ export default function HistorySidebar() {
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [, setDeletes] = useState(0);
+  const redraw = () => setDeletes((n) => n + 1);
 
   // Page 1 replaces the list; later pages are appended ("Load more").
   const fetchHistory = async (pageNum = 1) => {
@@ -124,7 +130,9 @@ export default function HistorySidebar() {
       setHistory(prev => pageNum === 1 ? res.data.items : [...prev, ...res.data.items]);
       setTotal(res.data.total ?? res.data.items.length);
       setPage(pageNum);
+      setLoadFailed(false);
     } catch (err) {
+      if (pageNum === 1) setLoadFailed(true);
       toastError('Could not load the history', err);
     } finally {
       setLoading(false);
@@ -148,6 +156,7 @@ export default function HistorySidebar() {
   const handleClearHistory = async () => {
     if (!activeWorkspace) return;
     try {
+      if (!isFiltered) pendingDeletes.clear(); // the whole history goes anyway
       if (isFiltered) {
         const ids = filteredHistory.map(h => h._id);
         const results = await Promise.allSettled(ids.map(id => api.delete(`/history/${id}`)));
@@ -175,15 +184,29 @@ export default function HistorySidebar() {
     if (item) setActiveRequest(requestFromHistory(item), { onOpen: () => setShowSaveModal(true) });
   };
 
-  const handleDelete = async (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
+  const commitDelete = async (id: string) => {
+    if (!pendingDeletes.has(id)) return; // undone
     try {
       await api.delete(`/history/${id}`);
-      setHistory(history.filter(h => h._id !== id));
+      setHistory(prev => prev.filter(h => h._id !== id));
       setTotal(t => Math.max(0, t - 1));
     } catch (err) {
       toastError('Could not delete the history entry', err);
     }
+    pendingDeletes.delete(id);
+    redraw();
+  };
+
+  const handleDelete = (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    pendingDeletes.add(id);
+    redraw();
+    useToastStore.getState().addToast('info', 'Deleted', {
+      label: 'Undo',
+      testId: 'history-undo',
+      run: () => { pendingDeletes.delete(id); redraw(); },
+      dismissed: () => { void commitDelete(id); },
+    });
   };
 
   const getMethodColor = (method: string) => {
@@ -199,6 +222,7 @@ export default function HistorySidebar() {
 
   // Matches URL, method, request name or response status code (e.g. "404").
   const filteredHistory = history.filter(item => {
+    if (pendingDeletes.has(item._id)) return false;
     const q = searchQuery.trim().toLowerCase();
     if (!q) return true;
     return String(item.requestSnapshot?.url ?? '').toLowerCase().includes(q)
@@ -271,14 +295,24 @@ export default function HistorySidebar() {
           </div>
         </div>
 
+        {/* The server has no history search: only what is loaded here is searched. */}
+        {isFiltered && history.length < total && (
+          <p data-testid="history-search-scope" className="px-3 py-1.5 border-b border-border text-2xs text-text-muted">Searching the latest {history.length} of {total}</p>
+        )}
+
         <div className="flex-1 overflow-y-auto">
           {loading ? (
             <div className="p-4 text-center text-sm text-text-muted">Loading...</div>
+          ) : loadFailed && history.length === 0 ? (
+            <div role="alert" className="p-8 text-center text-sm text-text-muted">
+              Could not load history.{' '}
+              <button type="button" onClick={() => void fetchHistory(1)} className="underline text-text hover:text-primary-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-focus rounded">Try again</button>
+            </div>
           ) : filteredHistory.length === 0 ? (
             <div className="p-8 text-center text-sm text-text-muted">
               <Clock className="w-6 h-6 mx-auto mb-2 text-text-muted" aria-hidden="true" />
-              No history found.
-              <p className="mt-1 text-xs">Requests you send appear here.</p>
+              {isFiltered ? `No history matches “${searchQuery.trim()}”` : 'No requests sent yet'}
+              {!isFiltered && <p className="mt-1 text-xs">Requests you send appear here.</p>}
             </div>
           ) : (
             <>
@@ -297,6 +331,8 @@ export default function HistorySidebar() {
                 className="relative px-3 py-2 border-b border-border hover:bg-background cursor-pointer group"
                 onClick={() => handleReplay(item)}
               >
+                {/* The click reaches the row's handler; the button is what the keyboard can press. */}
+                <button type="button" className="block w-full text-left rounded cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-focus">
                 {/* Method and name (or path); the path of a named request; then status chip, host and relative time. */}
                 <div className="flex items-center gap-2 min-w-0" title={item.requestSnapshot.url}>
                   <span className={`text-2xs font-bold font-mono shrink-0 ${getMethodColor(item.requestSnapshot.method)}`}>
@@ -313,6 +349,7 @@ export default function HistorySidebar() {
                   <span className="truncate font-mono">{host}</span>
                   <span className="ml-auto whitespace-nowrap shrink-0" title={new Date(item.createdAt).toLocaleString()}>{relTime(item.createdAt)}</span>
                 </div>
+                </button>
                 {/* Visible on hover or keyboard focus, over the time; opacity (not display) keeps them tabbable.
                     Absolutely placed, so they no longer take width from the URL. */}
                 <div className="absolute right-2 top-1 pointer-coarse:static pointer-coarse:mt-1 pointer-coarse:justify-end flex items-center gap-1 rounded group-hover:bg-background group-focus-within:bg-background">

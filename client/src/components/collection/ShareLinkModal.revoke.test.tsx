@@ -614,6 +614,20 @@ describe('toast timing and roles', () => {
     expect(shown()).toEqual([]);
     vi.useRealTimers();
   });
+
+  it('UX-E7: an action is told when its toast goes, and two of them are never merged', async () => {
+    const real = await vi.importActual<typeof import('../../store/toastStore')>('../../store/toastStore');
+    const { addToast, removeToast } = real.useToastStore.getState();
+    const a = vi.fn(), b = vi.fn();
+    addToast('info', 'Deleted', { label: 'Undo', run: () => {}, dismissed: a });
+    addToast('info', 'Deleted', { label: 'Undo', run: () => {}, dismissed: b });
+    const ids = real.useToastStore.getState().toasts.map((t) => t.id);
+    expect(ids).toHaveLength(2);
+    removeToast(ids[1]);
+    expect([a.mock.calls.length, b.mock.calls.length]).toEqual([0, 1]);
+    removeToast(ids[0]);
+    expect(a).toHaveBeenCalledTimes(1);
+  });
 });
 
 // UX-A3: the one menu.

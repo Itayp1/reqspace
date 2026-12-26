@@ -6,7 +6,8 @@ export interface Toast {
   id: string;
   type: ToastType;
   message: string;
-  action?: { label: string; run: () => void; testId?: string };
+  /** `dismissed` runs when the toast goes away (timed out, closed, or after `run`). */
+  action?: { label: string; run: () => void; testId?: string; dismissed?: () => void };
   title?: string;
   /** A new toast of the same group replaces this one (e.g. the tree's Copied / Pasted / Moved). */
   group?: string;
@@ -28,7 +29,9 @@ export const useToastStore = create<ToastState>((set, get) => {
   const removeToast = (id: string) => {
     clearTimeout(timers.get(id));
     timers.delete(id);
+    const gone = get().toasts.find((t) => t.id === id);
     set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) }));
+    gone?.action?.dismissed?.();
   };
   /** 5 seconds; errors and toasts with an action 10 (time to read the reason or reach the button). */
   const start = (id: string) => {
@@ -41,7 +44,8 @@ export const useToastStore = create<ToastState>((set, get) => {
     addToast: (type, message, action, title, group) => {
       if (group) get().toasts.filter((t) => t.group === group && !(t.type === type && t.message === message)).forEach((t) => removeToast(t.id));
       // Identical toast already showing: refresh its timer instead of stacking a duplicate.
-      const dup = get().toasts.find((t) => t.type === type && t.message === message && t.title === title);
+      // Each pending action has its own end, so those are never merged.
+      const dup = action?.dismissed ? undefined : get().toasts.find((t) => t.type === type && t.message === message && t.title === title);
       const id = dup ? dup.id : crypto.randomUUID();
       if (!dup) set((state) => ({ toasts: [...state.toasts, { id, type, message, action, title, group }] }));
       start(id);

@@ -1131,6 +1131,7 @@ test.describe('Tabs, history and theme', () => {
     // The row's actions only show on hover.
     await items.filter({ hasText: '/first' }).hover();
     await items.filter({ hasText: '/first' }).getByTitle('Delete').click();
+    await page.getByTestId('toast-info').filter({ hasText: 'Deleted' }).getByRole('button', { name: 'Close notification' }).click();
     expect((await del).status()).toBe(200);
     await expect(items).toHaveCount(1);
     await expect(items.first()).toContainText('/second');
