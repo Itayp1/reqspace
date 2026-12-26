@@ -189,8 +189,10 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
   // SCALE-4c: edits inside collections land in the audit log, under the workspace, without bodies or secrets.
   describe('script allowed hosts (workspace allowlist for script requests)', () => {
     let viewerToken: string;
+    let viewerId: string;
     beforeAll(async () => {
       const viewer = await SqlUser.create({ name: 'Viewer User', email: 'viewer-hosts@example.com', passwordHash: 'hash' });
+      viewerId = viewer.id;
       await writeWorkspaceMembers(workspace.id, [{ userId: editorUser.id, role: 'editor' }, { userId: viewer.id, role: 'viewer' }]);
       workspaceRoleCache.clear();
       viewerToken = sign({ sub: viewer.id }, getJwtSecret() as string, { expiresIn: '1h' });
@@ -198,19 +200,32 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
     const as = (t: string) => ({ Cookie: `token=${t}` });
     let hostId: string;
 
-    it('an editor adds a host; it is normalised and records who added it', async () => {
-      const res = await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(token)).send({ host: 'https://API.Example.com/v1?x=1' });
+    let o: string;
+    beforeAll(async () => {
+      const owner = await SqlUser.create({ name: 'Owner Hosts', email: 'owner-hosts@example.com', passwordHash: 'hash' });
+      await writeWorkspaceMembers(workspace.id, [{ userId: editorUser.id, role: 'editor' }, { userId: viewerId, role: 'viewer' }, { userId: owner.id, role: 'owner' }]);
+      workspaceRoleCache.clear();
+      o = sign({ sub: owner.id }, getJwtSecret() as string, { expiresIn: '1h' });
+    });
+
+    it('an editor cannot add a host (403); the list stays as it was', async () => {
+      expect((await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(token)).send({ host: 'editor.example.net' })).status).toBe(403);
+      expect((await request(server).get(`/api/workspaces/${workspace.id}/script-hosts`).set(as(token))).body.map((h: any) => h.host)).not.toContain('editor.example.net');
+    });
+
+    it('an owner adds a host; it is normalised and records who added it', async () => {
+      const res = await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(o)).send({ host: 'https://API.Example.com/v1?x=1' });
       expect(res.status).toBe(201);
       expect(res.body.host).toBe('api.example.com');
       expect(res.body.source).toBe('manual');
-      expect(res.body.addedBy.name).toBe('Editor User');
+      expect(res.body.addedBy.name).toBe('Owner Hosts');
       hostId = res.body.id;
     });
 
     it('rejects a duplicate (409) and a lone * (400)', async () => {
-      const dup = await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(token)).send({ host: 'api.example.com' });
+      const dup = await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(o)).send({ host: 'api.example.com' });
       expect(dup.status).toBe(409);
-      const star = await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(token)).send({ host: '*' });
+      const star = await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(o)).send({ host: '*' });
       expect(star.status).toBe(400);
     });
 
@@ -220,14 +235,9 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
       expect((await request(server).delete(`/api/workspaces/${workspace.id}/script-hosts/${hostId}`).set(as(viewerToken))).status).toBe(403);
     });
 
-    it('an owner and a SuperAdmin can add hosts too', async () => {
-      const owner = await SqlUser.create({ name: 'Owner Hosts', email: 'owner-hosts@example.com', passwordHash: 'hash' });
+    it('a SuperAdmin can add hosts too', async () => {
       const admin = await SqlUser.create({ name: 'Admin Hosts', email: 'admin-hosts@example.com', passwordHash: 'hash', isSuperAdmin: true } as any);
-      await writeWorkspaceMembers(workspace.id, [{ userId: editorUser.id, role: 'editor' }, { userId: owner.id, role: 'owner' }]);
-      workspaceRoleCache.clear();
-      const o = sign({ sub: owner.id }, getJwtSecret() as string, { expiresIn: '1h' });
       const a = sign({ sub: admin.id }, getJwtSecret() as string, { expiresIn: '1h' });
-      expect((await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(o)).send({ host: 'owner.example.com' })).status).toBe(201);
       expect((await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(a)).send({ host: 'admin.example.com' })).status).toBe(201);
     });
 

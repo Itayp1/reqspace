@@ -70,7 +70,7 @@ export function askScriptHost(url: string): Promise<boolean> {
   if (hostAllowed(hosts.map((h) => h.host), host)) return Promise.resolve(true);
   if (!prompts) {
     blockedHosts.push(host);
-    useConsoleStore.getState().addLog({ type: 'error', message: `Blocked: ${host} is not in this workspace's Script allowed hosts. The runner does not ask: add it in Workspace settings > Script hosts, or Send the request once and choose Always allow.` });
+    useConsoleStore.getState().addLog({ type: 'error', message: `Blocked: ${host} is not in this workspace's Script allowed hosts. The runner does not ask: a workspace owner can add it in Workspace settings > Script hosts.` });
     return Promise.resolve(false);
   }
   return new Promise<boolean>((resolve) => {

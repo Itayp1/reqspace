@@ -13,8 +13,8 @@ const SRC = {
   migrated: ['Migrated', 'warning', "Added automatically from the URLs already in this workspace's requests when this list was introduced."],
 } as const;
 
-/** Workspace settings > Script hosts: the hosts scripts may call without asking. Viewers read, editors/owners/admins change. */
-export function ScriptHostsTab({ workspaceId, canManage }: { workspaceId: string; canManage: boolean }) {
+/** Workspace settings > Script hosts: the hosts scripts may call without asking. Viewers read, editors remove, owners/admins also add. */
+export function ScriptHostsTab({ workspaceId, canManage, canAdd }: { workspaceId: string; canManage: boolean; canAdd: boolean }) {
   const { hosts, load, add, remove } = useScriptHostStore();
   const [val, setVal] = useState('');
   const [err, setErr] = useState('');
@@ -40,7 +40,7 @@ export function ScriptHostsTab({ workspaceId, canManage }: { workspaceId: string
   const del = async (id: string, host: string) => {
     try {
       await remove(id);
-      useToastStore.getState().addToast('info', `${host} removed. Scripts will ask again before calling it.`, { label: 'Undo', testId: 'script-host-undo', run: () => { void add(host).catch(() => {}); } });
+      useToastStore.getState().addToast('info', `${host} removed. Scripts will ask again before calling it.`, canAdd ? { label: 'Undo', testId: 'script-host-undo', run: () => { void add(host).catch(() => {}); } } : undefined);
     } catch (ex: any) { setErr(apiErrorMessage(ex, 'Could not remove the host')); }
   };
 
@@ -50,7 +50,7 @@ export function ScriptHostsTab({ workspaceId, canManage }: { workspaceId: string
         <h3 id="sh-title" className="font-semibold text-base">Script allowed hosts</h3>
         <p className="text-sm text-text-muted">Scripts can only call hosts on this list. For any other host they ask first.</p>
       </div>
-      {canManage ? (
+      {canAdd ? (
         <form onSubmit={submit} className="flex flex-col sm:flex-row gap-2 items-start">
           <div className="flex-1 w-full">
             <label className="sr-only" htmlFor="sh-add">Host to allow</label>
@@ -61,7 +61,7 @@ export function ScriptHostsTab({ workspaceId, canManage }: { workspaceId: string
           <Button type="submit" disabled={!val.trim() || busy} data-testid="script-host-add" className="h-9"><Plus className="w-4 h-4" aria-hidden="true" /> Add host</Button>
         </form>
       ) : (
-        <p data-testid="script-hosts-readonly" className="text-xs text-text-muted bg-info-subtle border border-info/30 rounded-md p-2">Only editors and owners can change this list.</p>
+        <p data-testid="script-hosts-readonly" className="text-xs text-text-muted bg-info-subtle border border-info/30 rounded-md p-2">{canManage ? 'Only owners can add hosts to this list. You can remove them.' : 'Only owners can add hosts to this list.'}</p>
       )}
       <ul data-testid="script-hosts-table" aria-label="Script allowed hosts" className="divide-y divide-border border border-border rounded">
         {hosts.length === 0 && <li data-testid="script-hosts-empty" className="p-3 text-sm text-text-muted">No hosts yet. Scripts will ask before calling any host.</li>}

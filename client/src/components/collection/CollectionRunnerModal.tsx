@@ -817,7 +817,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                   </div>
                   {res?.blockedHosts && res.blockedHosts.length > 0 && (
                     <div data-testid="runner-blocked-host" className="basis-full mt-1 pl-6 text-warning" title="Workspace settings > Script hosts">
-                      A script call was blocked: {res.blockedHosts.join(', ')} is not an allowed script host. Add it in Workspace settings &gt; Script hosts, or Send the request once and choose Always allow.
+                      A script call was blocked: {res.blockedHosts.join(', ')} is not an allowed script host. A workspace owner can add it in Workspace settings &gt; Script hosts.
                     </div>
                   )}
                   {/* EXPLORE-R2-RUN-WHY: a failed row says why (the first failed test, or the error), without opening the request. */}

@@ -156,6 +156,14 @@ test.describe('TEST-4: API Authorization Layer', () => {
   // R6-EXISTENCE-ORACLE: on an item route a non-member gets the same 404 as for an id that does not exist.
   const endpoints = [
     {
+      name: 'Add a script allowed host (owners only, SEC-M4)',
+      method: 'POST',
+      url: () => `/api/workspaces/${workspaceIdA}/script-hosts`,
+      // A new host per call, so the owner and the SuperAdmin both get 201.
+      body: () => ({ host: `${getUuid()}.example.test` }),
+      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 403, owner: 201, superadmin: 201 },
+    },
+    {
       name: 'Create Collection',
       method: 'POST',
       url: () => `/api/workspaces/${workspaceIdA}/collections`,

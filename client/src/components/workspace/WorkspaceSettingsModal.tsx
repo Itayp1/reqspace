@@ -478,7 +478,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
           )}
 
           {activeTab === 'script-hosts' && activeWorkspace && (
-            <ScriptHostsTab workspaceId={activeWorkspace._id} canManage={['editor', 'owner'].includes(activeWorkspace.myRole) || !!user?.isSuperAdmin} />
+            <ScriptHostsTab workspaceId={activeWorkspace._id} canManage={['editor', 'owner'].includes(activeWorkspace.myRole) || !!user?.isSuperAdmin} canAdd={activeWorkspace.myRole === 'owner' || !!user?.isSuperAdmin} />
           )}
 
           {activeTab === 'activity' && (

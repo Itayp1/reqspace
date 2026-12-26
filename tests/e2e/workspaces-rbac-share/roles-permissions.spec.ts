@@ -474,7 +474,7 @@ test.describe('Viewer demotion and tree menu', () => {
 
 test.describe('[SCRIPT-HOSTS] viewer', () => {
 test.use({ allowFpErrors: [/(POST|DELETE) \/api\/workspaces\/.+\/script-hosts.* responded 403/] });
-test('[SCRIPT-HOSTS] a viewer sees the allowed hosts read-only and the server refuses their changes; editor and admin can change them', async ({ page }) => {
+test('[SCRIPT-HOSTS] a viewer sees the allowed hosts read-only and the server refuses their changes; only owner and admin can add, an editor can remove', async ({ page }) => {
   const viewerEmail = await registerUser(page, 'hosts_viewer', 'Hosts Viewer');
   const owner = await makeUser('hosts_owner');
   const editor = await makeUser('hosts_editor');
@@ -496,7 +496,8 @@ test('[SCRIPT-HOSTS] a viewer sees the allowed hosts read-only and the server re
 
   expect((await page.request.post(`/api/workspaces/${wsId}/script-hosts`, { data: { host: 'viewer-added.test' } })).status()).toBe(403);
   expect((await page.request.delete(`/api/workspaces/${wsId}/script-hosts/${hostId}`)).status()).toBe(403);
-  expect((await editor.ctx.post(`/api/workspaces/${wsId}/script-hosts`, { data: { host: 'editor-added.test' } })).status()).toBe(201);
+  expect((await editor.ctx.post(`/api/workspaces/${wsId}/script-hosts`, { data: { host: 'editor-added.test' } })).status()).toBe(403);
+  expect((await editor.ctx.delete(`/api/workspaces/${wsId}/script-hosts/${hostId}`)).status()).toBe(200);
   const admin = await apiAsAdmin();
   expect((await admin.post(`/api/workspaces/${wsId}/script-hosts`, { data: { host: 'admin-added.test' } })).status()).toBe(201);
 });
