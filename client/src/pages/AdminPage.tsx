@@ -192,8 +192,14 @@ export default function AdminPage() {
     }
     fetchUsers();
   };
-  const handlePromote = (id: string) => runUserAction(() => api.post(`/admin/users/${id}/promote`), 'User is now a super admin');
-  const handleRevoke = (id: string) => runUserAction(() => api.post(`/admin/users/${id}/revoke`), 'Super admin role revoked');
+  const handlePromote = async ({ _id, name, email }: { _id: string; name: string; email: string }) => {
+    if (!(await customConfirm('Make super admin', <>Make <bdi className="font-semibold text-text">{name}</bdi> ({email}) a super admin? They get full access to this dashboard and every workspace.</>, 'Make super admin'))) return;
+    runUserAction(() => api.post(`/admin/users/${_id}/promote`), 'User is now a super admin');
+  };
+  const handleRevoke = async ({ _id, name, email }: { _id: string; name: string; email: string }) => {
+    if (!(await customConfirm('Remove super admin', <>Remove super admin from <bdi className="font-semibold text-text">{name}</bdi> ({email})? They lose access to this dashboard and to workspaces they are not a member of.</>, 'Remove super admin'))) return;
+    runUserAction(() => api.post(`/admin/users/${_id}/revoke`), 'Super admin role revoked');
+  };
   // Suspending signs the user out at once, so it asks first; reactivating is harmless and stays one click.
   const handleSuspend = async (id: string, suspend: boolean, name?: string) => {
     if (suspend && !(await customConfirm('Suspend user', <>Suspend <bdi className="font-semibold text-text">{name || 'this user'}</bdi>? They are signed out at once and cannot sign in until reactivated.</>, 'Suspend'))) return;
@@ -315,9 +321,9 @@ export default function AdminPage() {
                     </div>
                     <div className="flex flex-wrap gap-x-3 gap-y-1 -ml-1">
                       {u.isSuperAdmin ? (u._id === user?.id ? null : /* the server refuses revoking yourself */
-                        <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u._id)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Revoke Admin"><ShieldOff className="w-4 h-4" /><span className="text-xs">Revoke Admin</span></button>
+                        <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Remove super admin"><ShieldOff className="w-4 h-4" /><span className="text-xs">Remove super admin</span></button>
                       ) : (
-                        <button data-testid={`user-promote-${u.name}`} onClick={() => handlePromote(u._id)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Make Admin"><Shield className="w-4 h-4" /><span className="text-xs">Make Admin</span></button>
+                        <button data-testid={`user-promote-${u.name}`} onClick={() => handlePromote(u)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Make super admin"><Shield className="w-4 h-4" /><span className="text-xs">Make super admin</span></button>
                       )}
                       {u._id !== user?.id && (<>
                       <button
@@ -349,7 +355,7 @@ export default function AdminPage() {
                   <th className="p-3">Name</th>
                   <th className="p-3">Email</th>
                   <th className="p-3">Status</th>
-                  <th className="p-3">SuperAdmin</th>
+                  <th className="p-3">Super admin</th>
                   <th className="p-3">Created</th>
                   <th className="p-3">Actions</th>
                 </tr>
@@ -369,9 +375,9 @@ export default function AdminPage() {
                     {/* The flex box sits inside the cell: a flex <td> stops being a table cell and its buttons got clipped (UX-065). */}
                     <td className="p-3"><div className="flex gap-x-3 gap-y-1 whitespace-nowrap">
                       {u.isSuperAdmin ? (u._id === user?.id ? null : /* the server refuses revoking yourself */
-                        <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u._id)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Revoke Admin"><ShieldOff className="w-4 h-4" /><span className="text-xs">Revoke Admin</span></button>
+                        <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Remove super admin"><ShieldOff className="w-4 h-4" /><span className="text-xs">Remove super admin</span></button>
                       ) : (
-                        <button data-testid={`user-promote-${u.name}`} onClick={() => handlePromote(u._id)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Make Admin"><Shield className="w-4 h-4" /><span className="text-xs">Make Admin</span></button>
+                        <button data-testid={`user-promote-${u.name}`} onClick={() => handlePromote(u)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Make super admin"><Shield className="w-4 h-4" /><span className="text-xs">Make super admin</span></button>
                       )}
                       {u._id !== user?.id && (<>
                       <button
