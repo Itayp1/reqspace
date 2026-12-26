@@ -560,6 +560,14 @@ describe('desktop start screen', () => {
     expect(startScreen.connectionInfo({}, online, '/db')).toEqual({ connection: 'hosted', where: 'online.example.test' });
     expect(startScreen.connectionOf(null, online)).toBeUndefined();
   });
+  it('the loading page follows the system theme, is announced and loads nothing remote', () => {
+    const html = require('fs').readFileSync(require('path').resolve(__dirname, '../../../loading.html'), 'utf8');
+    expect(html).toContain('prefers-color-scheme:dark');
+    expect(html).toContain('prefers-reduced-motion');
+    expect(html).toContain('role="status"');
+    expect(html).toContain('Starting reqSpace…');
+    expect(html).not.toMatch(/(src|href)=["']https?:/);
+  });
   it('names the unreachable server', () => {
     expect(startScreen.unreachableQuery(online, online + '/', '/db')).toEqual({ dir: '/db', down: '1', url: online, host: 'online.example.test' });
     expect(startScreen.unreachableQuery('http://reqspace:3005', online, '/db')).toMatchObject({ host: 'reqspace:3005', other: '1' });
