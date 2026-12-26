@@ -25,6 +25,7 @@ vi.mock('../../store/toastStore', () => ({
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
+import { AuthEditor } from '../request/AuthEditor';
 import { GroupEditModal } from './GroupEditModal';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { ModalOverlay } from '../common/ModalOverlay';
@@ -881,5 +882,25 @@ describe('connection status', () => {
     expect(connectionLabel({ guest: false, offline: true, socketDown: true })).toBe('Offline: changes are not saved');
     expect(connectionLabel({ guest: false, offline: false, socketDown: true })).toBe('Reconnecting…');
     expect(connectionLabel({ guest: true, offline: true, socketDown: false })).toBe('Saved in this browser');
+  });
+});
+
+// UX-G9: the API key value and the OAuth token are masked like the other secrets, and drawn only as dots.
+describe('auth secrets', () => {
+  it('masks the API key value and the access token', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    for (const [auth, testid] of [
+      [{ type: 'apikey', apikey: { key: 'X', value: 'sekret-value', in: 'header' } }, 'auth-apikey-value'],
+      [{ type: 'oauth2', oauth2: { token: 'sekret-value' } }, 'auth-oauth2-token'],
+    ] as const) {
+      act(() => root.render(<AuthEditor value={auth as any} onChange={() => {}} />));
+      expect(box.querySelector<HTMLInputElement>(`[data-testid="${testid}"]`)!.type).toBe('password');
+      expect(box.textContent).not.toContain('sekret-value');
+    }
+    act(() => root.unmount());
+    box.remove();
   });
 });

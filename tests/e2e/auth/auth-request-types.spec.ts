@@ -113,6 +113,10 @@ test.describe('Auth types', () => {
     await expect(page.getByTestId('auth-type-select')).toHaveValue('apikey');
     await expect(page.getByTestId('auth-apikey-key')).toHaveValue('X-Api-Key');
     await expect(page.getByTestId('auth-apikey-value')).toHaveValue('secret-key-value');
+    // UX-G9: masked until the eye is pressed.
+    await expect(page.getByTestId('auth-apikey-value')).toHaveAttribute('type', 'password');
+    await page.getByRole('button', { name: 'Show API key value' }).click();
+    await expect(page.getByTestId('auth-apikey-value')).toHaveAttribute('type', 'text');
 
     await page.route('**/echo', (route) => route.fulfill({ status: 200, body: 'ok' }));
     const sent = page.waitForRequest((r) => r.url().includes('/echo'));
@@ -161,6 +165,7 @@ test.describe('Auth types', () => {
     await reloadAndOpen(page, 'OAuth Req');
     await expect(page.getByTestId('auth-type-select')).toHaveValue('oauth2');
     await expect(page.getByTestId('auth-oauth2-token')).toHaveValue('oauth-access-token');
+    await expect(page.getByTestId('auth-oauth2-token')).toHaveAttribute('type', 'password');
 
     await page.route('**/echo', (route) => route.fulfill({ status: 200, body: 'ok' }));
     const sent = page.waitForRequest((r) => r.url().includes('/echo'));
