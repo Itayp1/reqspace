@@ -522,7 +522,8 @@ test.describe('O — connections (real servers)', () => {
       await expect(page.getByTestId('connection-msg-received').filter({ hasText: 'Ack [multi]' })).toContainText('[[1,{"a":2},"x"]]');
       await page.getByTestId('connection-message-input').fill('{bad json');
       await page.getByTestId('connection-send-btn').click();
-      await expect(page.getByTestId('connection-msg-error').filter({ hasText: /Invalid JSON/i })).toBeVisible();
+      await expect(page.getByTestId('connection-field-error')).toContainText(/Invalid JSON/i);
+      await expect(page.getByTestId('connection-message-input')).toHaveAttribute('aria-invalid', 'true');
       await expect(page.getByTestId('connection-msg-sent')).toHaveCount(1);
     } finally { io.close(); http.close(); }
   });
@@ -548,7 +549,7 @@ test.describe('O — connections (real servers)', () => {
         await page.getByTestId('connection-event-name-input').fill(name);
         await page.getByTestId('connection-message-input').fill('x');
         await page.getByTestId('connection-send-btn').click();
-        await expect(page.getByTestId('connection-msg-error').filter({ hasText: `"${name}" is a reserved` }).first()).toBeVisible();
+        await expect(page.getByTestId('connection-field-error')).toContainText(`"${name}" is a reserved`);
       }
       await expect(page.getByTestId('connection-msg-sent')).toHaveCount(0);
       await page.getByTestId('connection-listen-input').fill('disconnect');
@@ -817,4 +818,16 @@ test.describe('Socket.IO connections', () => {
     }).toPass({ timeout: 40000 });
   });
 });
+});
+
+// UX-G12: SSE says why Send is off, and on a phone the header row stays inside the screen.
+test('[UX-G12] SSE explains its disabled Send and its header rows fit a phone', async ({ page }) => {
+  await registerUser(page, 'g12');
+  await page.getByTestId('new-connection-btn').click();
+  await page.getByTestId('connection-protocol-select').selectOption('SSE');
+  await expect(page.getByTestId('connection-send-btn')).toHaveAttribute('title', 'SSE only receives messages.');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId('connection-sse-add-header').click();
+  const remove = page.getByRole('button', { name: 'Remove header' });
+  await expect(remove).toBeInViewport({ ratio: 1 });
 });
