@@ -29,6 +29,7 @@ import { ConfirmModal } from '../common/ConfirmModal';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { useEscape } from '../../hooks/useEscape';
 import { Menu } from '../common/Menu';
+import { useTreeKeys } from './treeKeys';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useCollectionStore } from '../../store/collectionStore';
@@ -544,6 +545,49 @@ describe('dialog focus trap', () => {
     const r = createRoot(div);
     act(() => { r.render(<ModalOverlay><div role="dialog"><button>x</button><input data-testid="first-field" /></div></ModalOverlay>); });
     expect(document.activeElement).toBe(document.body.querySelector('[data-testid="first-field"]'));
+    act(() => r.unmount());
+    div.remove();
+  });
+});
+
+// UX-E1: the tree from the keyboard.
+describe('tree keys', () => {
+  it('one Tab stop, arrows move and open or close, Enter opens', () => {
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    const opened = vi.fn();
+    function Tree() {
+      const keys = useTreeKeys();
+      const [open, setOpen] = useState(false);
+      return (
+        <div role="tree" {...keys}>
+          <div role="treeitem" aria-level={1} aria-expanded={open} aria-label="col" tabIndex={-1} onClick={() => setOpen((o) => !o)} />
+          {open && <div role="treeitem" aria-level={2} aria-label="req" tabIndex={-1} onClick={opened} />}
+          <div role="treeitem" aria-level={1} aria-label="other" tabIndex={-1} />
+        </div>
+      );
+    }
+    act(() => { r.render(<Tree />); });
+    const at = () => document.activeElement!.getAttribute('aria-label');
+    const stops = () => [...div.querySelectorAll('[tabindex="0"]')].map((e) => e.getAttribute('aria-label'));
+    const key = (k: string) => act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); });
+    expect(stops()).toEqual(['col']);
+    act(() => { (div.querySelector('[aria-label="col"]') as HTMLElement).focus(); });
+    key('ArrowRight');
+    key('ArrowRight');
+    expect(at()).toBe('req');
+    expect(stops()).toEqual(['req']);
+    expect(document.activeElement!.getAttribute('aria-setsize')).toBe('1');
+    key('Enter');
+    expect(opened).toHaveBeenCalledTimes(1);
+    key('ArrowLeft');
+    expect(at()).toBe('col');
+    key('ArrowLeft');
+    expect(div.querySelector('[aria-label="req"]')).toBeNull();
+    key('End');
+    expect(at()).toBe('other');
+    key('Home');
+    expect(at()).toBe('col');
     act(() => r.unmount());
     div.remove();
   });

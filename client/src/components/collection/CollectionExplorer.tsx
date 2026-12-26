@@ -28,6 +28,7 @@ import { ForkModal } from './ForkModal';
 import { useContextMenu } from '../common/ContextMenuProvider';
 import { Menu, type MenuItem } from '../common/Menu';
 import { formatShortcut } from '../../utils/shortcuts';
+import { useTreeKeys, refocusRow, focusNeighbourAfterDelete } from './treeKeys';
 import { runValidation } from '../../validation/run';
 import {
   ChevronDown, ChevronRight, Folder as FolderIcon, MoreVertical, Plus, FilePlus, Search, X, AlertTriangle, Star, Settings, GitFork, Eye
@@ -70,7 +71,10 @@ type MenuOpt = Omit<MenuItem, 'testId'> & { menuTestId?: string; testId?: string
 export const ActionMenu = ({
   name,
   options: optionsProp,
+  inTree,
 }: {
+  /** In a tree the row is the Tab stop; the button is for the pointer (Shift+F10 opens the same menu). */
+  inTree?: boolean;
   /** What the menu acts on: the button and the menu are named "Actions for {name}". */
   name: string;
   // A function is called only when the menu opens (tree rows build their menus lazily).
@@ -83,6 +87,7 @@ export const ActionMenu = ({
       <button
         type="button"
         data-testid="action-menu-btn"
+        tabIndex={inTree ? -1 : undefined}
         className="p-1 pointer-coarse:p-2.5 hover:bg-hover rounded text-text-muted hover:text-text cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         onClick={(e) => {
           e.stopPropagation();
@@ -172,6 +177,8 @@ const useProgressive = <T,>(items: T[], first = 100, step = 100): T[] => {
 // Ids of the tree items that survive the current filter (null = no filter).
 // Folders on the way to a match stay visible and are forced open.
 const FilterContext = createContext<Set<string> | null>(null);
+/** aria-level of the rows rendered here. */
+const TreeLevel = createContext(1);
 
 /** Can change: the access on this collection (collection access), or with no collection the workspace role. */
 export const useCanEdit = (collectionId?: string) => useCanEditCollection(collectionId);
@@ -272,13 +279,21 @@ const dropRequestAt = async (d: { id: string; name: string }, target: ApiRequest
 };
 
 // The ring on a focused tree row (round 2, R2-4); on touch only for keyboard focus.
-const FOCUS_RING = 'focus:outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--color-focus)] pointer-fine:focus:shadow-[inset_0_0_0_2px_var(--color-focus)]';
+const FOCUS_RING = 'focus:outline-none focus-visible:bg-hover focus-visible:shadow-[inset_0_0_0_2px_var(--color-focus)] pointer-fine:focus:shadow-[inset_0_0_0_2px_var(--color-focus)]';
 // A folder / collection row under a dragged item: highlighted, no border (nothing shifts).
 const DROP_TARGET = 'bg-primary/15 shadow-[inset_0_0_0_1px_var(--color-primary)] text-text';
 
 // Ctrl/Cmd+C and V on a focused tree row (a click focuses it). Not while typing in the row (rename).
-const clipboardKeys = (canEdit: boolean, onCopy: (() => void) | null, paste: () => void) => (e: React.KeyboardEvent) => {
-  if (!canEdit || e.target !== e.currentTarget || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+const rowKeys = (canEdit: boolean, onCopy: (() => void) | null, paste: () => void, rename: () => void, menu: (x: number, y: number) => void) => (e: React.KeyboardEvent<HTMLElement>) => {
+  if (e.target !== e.currentTarget) return;
+  if (e.key === 'F2') { if (canEdit) { e.preventDefault(); rename(); } return; }
+  if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+    e.preventDefault();
+    const r = e.currentTarget.getBoundingClientRect();
+    menu(r.left + 24, r.bottom);
+    return;
+  }
+  if (!canEdit || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
   const k = e.key.toLowerCase();
   if (k === 'c' && onCopy) { e.preventDefault(); onCopy(); }
   else if (k === 'v') { e.preventDefault(); paste(); }
@@ -370,6 +385,7 @@ const RequestNodeImpl = ({
   onMove: (id: string, name: string) => void;
 }) => {
   const navigate = useNavigate();
+  const level = useContext(TreeLevel);
   // Selectors, not whole stores: every row used to re-render on any request/collection store change.
   const isActive = useRequestStore(st => st.activeRequest?._id === request._id);
   const { renameRequest } = useCollectionStore.getState();
@@ -460,9 +476,14 @@ const RequestNodeImpl = ({
         void dropRequestAt(d, request, e.clientY < r.top + r.height / 2 ? 'before' : 'after');
       }}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions(), label: `Actions for ${request.name}` }); }}
+      role="treeitem"
+      aria-level={level}
+      aria-selected={isActive}
+      aria-label={`${(request.method || 'GET').toUpperCase()} ${request.name}${isFavorite ? ', favorite' : ''}`}
       tabIndex={-1}
-      onKeyDown={clipboardKeys(canEdit, () => useCollectionStore.getState().copyRequest(request._id),
-        () => pasteInto(request.collectionId, request.folderId ?? null))}
+      onKeyDown={rowKeys(canEdit, () => useCollectionStore.getState().copyRequest(request._id),
+        () => pasteInto(request.collectionId, request.folderId ?? null), () => setIsRenaming(true),
+        (x, y) => showContextMenu({ x, y, items: menuOptions(), label: `Actions for ${request.name}` }))}
       className={`relative flex ${isRenaming ? 'items-center' : 'items-start'} group px-2 py-1.5 rounded cursor-pointer transition-opacity ${FOCUS_RING} ${
         isDragging ? 'opacity-30 bg-border' : ''
       } ${isActive ? 'bg-hover text-text shadow-[inset_2px_0_0_var(--color-primary)]' : 'hover:bg-hover text-text-muted'}`}
@@ -486,8 +507,8 @@ const RequestNodeImpl = ({
       {isRenaming ? (
         <InlineRename
           value={request.name}
-          onSave={async (name) => { await renameRequest(request._id, name); setIsRenaming(false); }}
-          onCancel={() => setIsRenaming(false)}
+          onSave={async (name) => { await renameRequest(request._id, name); setIsRenaming(false); refocusRow(request._id); }}
+          onCancel={() => { setIsRenaming(false); refocusRow(request._id); }}
         />
       ) : (
         <span data-testid={`node-${request.name}`} dir="auto" title={request.name} className="flex-1 min-w-8 truncate text-left text-sm leading-5">{request.name}</span>
@@ -503,7 +524,7 @@ const RequestNodeImpl = ({
       {!isRenaming && isFavorite && <FavoriteMark name={request.name} onRemove={() => toggleFavorite('request', activeWsId, request._id)} />}
       {!isRenaming && (
         <div className="opacity-60 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 flex items-center shrink-0 self-center">
-          <ActionMenu name={request.name} options={menuOptions} />
+          <ActionMenu inTree name={request.name} options={menuOptions} />
         </div>
       )}
     </div>
@@ -513,7 +534,7 @@ const RequestNodeImpl = ({
 
 /** The filled star on a favorite tree row: always shown, also on touch. */
 const FavoriteMark = ({ name, onRemove }: { name: string; onRemove: () => void }) => (
-  <button type="button" data-testid={`favorite-mark-${name}`} title="Remove from favorites" aria-label={`Remove ${name} from favorites`}
+  <button type="button" data-testid={`favorite-mark-${name}`} tabIndex={-1} title="Remove from favorites" aria-label={`Remove ${name} from favorites`}
     onClick={(e) => { e.stopPropagation(); onRemove(); useToastStore.getState().addToast('info', `${name} was removed from favorites.`, { label: 'Undo', run: onRemove }); }}
     className="self-center shrink-0 inline-flex items-center justify-center mx-1 p-0.5 pointer-coarse:min-w-11 pointer-coarse:min-h-11 rounded text-warning hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus">
     <Star size={12} className="fill-current" aria-hidden="true" />
@@ -550,6 +571,7 @@ const FolderNodeImpl = ({
   onDuplicate: (type: 'folder', id: string) => void;
   onMoveRequest: (id: string, name: string) => void;
 }) => {
+  const level = useContext(TreeLevel);
   // Open/closed lives in the store with the collections', so it is remembered on this device (R3-5).
   const isOpenState = useCollectionStore(st => st.openCollectionIds.has(folder._id));
   const setIsOpen = useCallback((open: boolean) => useCollectionStore.getState().setOpen(folder._id, open), [folder._id]);
@@ -662,8 +684,13 @@ const FolderNodeImpl = ({
         onDragEnd={() => { dragged = null; setIsDragging(false); }}
         onDragOver={handleDragOver}
         onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions, label: `Actions for ${folder.name}` }); }}
+        role="treeitem"
+        aria-level={level}
+        aria-expanded={isOpen}
+        aria-label={`${folder.name}, folder`}
         tabIndex={-1}
-        onKeyDown={clipboardKeys(canEdit, null, () => { setIsOpen(true); pasteInto(collectionId, folder._id); })}
+        onKeyDown={rowKeys(canEdit, null, () => { setIsOpen(true); pasteInto(collectionId, folder._id); }, () => setIsRenaming(true),
+          (x, y) => showContextMenu({ x, y, items: menuOptions, label: `Actions for ${folder.name}` }))}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         data-drop-target={isDragOver || undefined}
@@ -683,8 +710,8 @@ const FolderNodeImpl = ({
         {isRenaming ? (
           <InlineRename
             value={folder.name}
-            onSave={async (name) => { await renameFolder(folder._id, name); setIsRenaming(false); }}
-            onCancel={() => setIsRenaming(false)}
+            onSave={async (name) => { await renameFolder(folder._id, name); setIsRenaming(false); refocusRow(folder._id); }}
+            onCancel={() => { setIsRenaming(false); refocusRow(folder._id); }}
           />
         ) : (
           <span data-testid={`node-${folder.name}`} dir="auto" title={folder.name} className="flex-1 min-w-0 truncate text-left text-sm">{folder.name}</span>
@@ -694,7 +721,7 @@ const FolderNodeImpl = ({
             {canEdit && (
               <button
                 type="button"
-                data-testid="add-request-btn"
+                data-testid="add-request-btn" tabIndex={-1}
                 aria-label={`Add request to ${folder.name}`}
                 title="Add request"
                 onClick={(e) => { e.stopPropagation(); setIsOpen(true); setCreating('request'); }}
@@ -703,13 +730,14 @@ const FolderNodeImpl = ({
                 <Plus size={13} aria-hidden="true" />
               </button>
             )}
-            <ActionMenu name={folder.name} options={menuOptions} />
+            <ActionMenu inTree name={folder.name} options={menuOptions} />
           </div>
         )}
       </div>
 
       {isOpen && (
-        <div className="pl-3 ml-2 border-l border-border mt-0.5">
+        <TreeLevel.Provider value={level + 1}>
+        <div role="group" className="pl-3 ml-2 border-l border-border mt-0.5">
           {isLoading && <div className="text-text-muted text-xs py-1 px-2 ml-4">Loading…</div>}
           {!isLoading && childFolders.map(childFolder => (
             <FolderNode
@@ -761,6 +789,7 @@ const FolderNodeImpl = ({
             <span className="italic">Add request</span>
           </button>
         </div>
+        </TreeLevel.Provider>
       )}
     </div>
   );
@@ -945,8 +974,13 @@ const CollectionNodeImpl = ({
         data-open={isOpen}
         onDragOver={handleDragOver}
           onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions, label: `Actions for ${collection.name}` }); }}
+          role="treeitem"
+          aria-level={1}
+          aria-expanded={isOpen}
+          aria-label={`${collection.name}, collection`}
           tabIndex={-1}
-          onKeyDown={clipboardKeys(canEdit, null, () => { if (!isOpen) onToggle(); pasteInto(collection._id, null); })}
+          onKeyDown={rowKeys(canEdit, null, () => { if (!isOpen) onToggle(); pasteInto(collection._id, null); }, () => setIsRenaming(true),
+            (x, y) => showContextMenu({ x, y, items: menuOptions, label: `Actions for ${collection.name}` }))}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
         data-drop-target={isDragOver || undefined}
@@ -964,8 +998,8 @@ const CollectionNodeImpl = ({
         {isRenaming ? (
           <InlineRename
             value={collection.name}
-            onSave={async (name) => { await renameCollection(collection._id, name); setIsRenaming(false); }}
-            onCancel={() => setIsRenaming(false)}
+            onSave={async (name) => { await renameCollection(collection._id, name); setIsRenaming(false); refocusRow(collection._id); }}
+            onCancel={() => { setIsRenaming(false); refocusRow(collection._id); }}
           />
         ) : (
           <span data-testid={`node-${collection.name}`} dir="auto" title={collection.name} className="flex-1 min-w-0 truncate text-left text-sm font-medium text-text">{collection.name}</span>
@@ -996,7 +1030,7 @@ const CollectionNodeImpl = ({
             {canEdit && (
               <button
                 type="button"
-                data-testid={`settings-${collection.name}`}
+                data-testid={`settings-${collection.name}`} tabIndex={-1}
                 aria-label={`Settings for ${collection.name}`}
                 title="Collection Settings"
                 onClick={(e) => { e.stopPropagation(); window.dispatchEvent(new CustomEvent('edit-group', { detail: { type: 'collection', id: collection._id, name: collection.name } })); }}
@@ -1008,7 +1042,7 @@ const CollectionNodeImpl = ({
             {canEdit && (
               <button
                 type="button"
-                data-testid="add-request-btn"
+                data-testid="add-request-btn" tabIndex={-1}
                 aria-label={`Add request to ${collection.name}`}
                 title="Add request"
                 onClick={(e) => { e.stopPropagation(); if (!isOpen) onToggle(); setCreating('request'); }}
@@ -1017,13 +1051,14 @@ const CollectionNodeImpl = ({
                 <Plus size={13} aria-hidden="true" />
               </button>
             )}
-            <ActionMenu name={collection.name} options={menuOptions} />
+            <ActionMenu inTree name={collection.name} options={menuOptions} />
           </div>
         )}
       </div>
 
       {isOpen && (
-        <div className="ml-2 border-l border-border pl-3">
+        <TreeLevel.Provider value={2}>
+        <div role="group" className="ml-2 border-l border-border pl-3">
           {isLoading && <div className="text-text-muted text-xs py-1 px-2 ml-4">Loading…</div>}
           {!isLoading && childFolders.map(folder => (
             <FolderNode
@@ -1083,6 +1118,7 @@ const CollectionNodeImpl = ({
             <span className="italic">Add request</span>
           </button>
         </div>
+        </TreeLevel.Provider>
       )}
     </div>
   );
@@ -1186,6 +1222,9 @@ const usePersistedOpen = (key: string): [boolean, () => void, (v: boolean) => vo
 const FavoritesSection = ({ items }: { items: ReturnType<typeof useFavoriteItems> }) => {
   const navigate = useNavigate();
   const { wsId, reqs } = items;
+  const treeKeys = useTreeKeys();
+  const { showContextMenu } = useContextMenu();
+  const favMenu = (r: ApiRequest) => [{ label: 'Show in collection', onClick: () => revealCollection(r.collectionId) }, { label: 'Remove from favorites', onClick: () => toggleFavorite('request', wsId, r._id) }];
   const [open, toggle] = usePersistedOpen(FAV_OPEN_KEY);
   const [all, setAll] = useState(false);
   const collections = useCollectionStore(st => st.collections);
@@ -1194,7 +1233,8 @@ const FavoritesSection = ({ items }: { items: ReturnType<typeof useFavoriteItems
   const row = 'group flex items-center gap-2 px-2 py-1 pointer-coarse:min-h-11 rounded cursor-pointer hover:bg-hover text-sm';
   const rows: React.ReactNode[] = [
     ...reqs.map(r => (
-      <li key={r._id} data-testid="favorite-row" data-kind="request" className={row.replace('items-center', 'items-start')} title={`${r.name}\n${colName.get(r.collectionId) ?? ''}`} onClick={() => void openTreeRequest(r, navigate)}>
+      <li key={r._id} role="treeitem" aria-level={1} aria-label={`${(r.method || 'GET').toUpperCase()} ${r.name}, ${colName.get(r.collectionId) ?? ''}`} tabIndex={-1}
+        onKeyDown={rowKeys(false, null, () => {}, () => {}, (x, y) => showContextMenu({ x, y, items: favMenu(r), label: `Actions for ${r.name}` }))} data-testid="favorite-row" data-kind="request" className={`${row.replace('items-center', 'items-start')} ${FOCUS_RING}`} title={`${r.name}\n${colName.get(r.collectionId) ?? ''}`} onClick={() => void openTreeRequest(r, navigate)}>
         <span className={`w-12 shrink-0 text-right text-2xs leading-5 font-semibold font-mono ${getMethodColor(r.method || 'GET')}`}>{(r.method || 'GET').toUpperCase()}</span>
         {/* The name gets the whole row; its collection goes on a second line. */}
         <span className="flex-1 min-w-0 flex flex-col">
@@ -1202,7 +1242,7 @@ const FavoritesSection = ({ items }: { items: ReturnType<typeof useFavoriteItems
           <span dir="auto" data-testid="favorite-row-collection" className="truncate text-left text-[11px] leading-4 text-text-muted">{colName.get(r.collectionId)}</span>
         </span>
         <span className="self-center opacity-60 group-hover:opacity-100 pointer-coarse:opacity-100 shrink-0">
-          <ActionMenu name={r.name} options={() => [{ label: 'Show in collection', onClick: () => revealCollection(r.collectionId) }, { label: 'Remove from favorites', onClick: () => toggleFavorite('request', wsId, r._id) }]} />
+          <ActionMenu inTree name={r.name} options={() => favMenu(r)} />
         </span>
       </li>
     )),
@@ -1214,10 +1254,10 @@ const FavoritesSection = ({ items }: { items: ReturnType<typeof useFavoriteItems
       <SectionHeading testId="favorites" open={open} onToggle={toggle} label="Favorite requests" count={count}
         icon={<Star size={12} className="fill-current text-warning" aria-hidden="true" />} />
       {open && (
-        <ul data-testid="favorites-list">
+        <ul data-testid="favorites-list" role="tree" aria-label="Favorite requests" {...treeKeys}>
           {cut && !all ? rows.slice(0, FAV_PREVIEW) : rows}
           {cut && (
-            <li>
+            <li role="none">
               <button type="button" data-testid="favorites-show-all" aria-expanded={all} onClick={() => setAll(a => !a)}
                 className="w-full text-left px-2 py-1 pointer-coarse:min-h-11 rounded text-xs font-medium text-primary-strong dark:text-primary hover:bg-hover">
                 {all ? 'Show less' : `Show all ${count}`}
@@ -1242,6 +1282,7 @@ export const CollectionExplorer: React.FC = () => {
   const canEdit = useCanEdit();
   const { showContextMenu: showTreeMenu } = useContextMenu();
   const favoriteItems = useFavoriteItems();
+  const treeKeys = useTreeKeys();
   const hasFavorites = favoriteItems.reqs.length > 0;
   const favColIds = useMemo(() => new Set(favoriteItems.cols.map(c => c._id)), [favoriteItems.cols]);
   const [collectionsOpen, toggleCollections, setCollectionsOpen] = usePersistedOpen('reqspace-collections-open');
@@ -1307,7 +1348,7 @@ export const CollectionExplorer: React.FC = () => {
         message: useAuthStore.getState().user?.isGuest
           ? <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>" with all its folders and requests? In this browser there is no recycle bin, so this can't be undone.</>
           : <>Delete “<bdi className="font-semibold text-text">{ev.detail.name}</bdi>”{forGoodDeleteTail(requestCountUnder(ev.detail.id))}{unsavedTabsNote(ev.detail.id, useRequestStore.getState().tabs)}</>,
-        onConfirm: () => { setConfirmConfig(c => ({ ...c, isOpen: false })); deleteFolder(ev.detail.id); },
+        onConfirm: () => { setConfirmConfig(c => ({ ...c, isOpen: false })); focusNeighbourAfterDelete(ev.detail.id); deleteFolder(ev.detail.id); },
       });
     };
     const handleDeleteRequest = (e: Event) => {
@@ -1319,7 +1360,7 @@ export const CollectionExplorer: React.FC = () => {
         message: useAuthStore.getState().user?.isGuest
           ? <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>"? In this browser there is no recycle bin, so this can't be undone.</>
           : <>Delete “<bdi className="font-semibold text-text">{ev.detail.name}</bdi>”{forGoodDeleteTail(0)}</>,
-        onConfirm: () => { setConfirmConfig(c => ({ ...c, isOpen: false })); deleteRequest(ev.detail.id); },
+        onConfirm: () => { setConfirmConfig(c => ({ ...c, isOpen: false })); focusNeighbourAfterDelete(ev.detail.id); deleteRequest(ev.detail.id); },
       });
     };
     const handleMoveRequest = (e: Event) => {
@@ -1404,6 +1445,7 @@ export const CollectionExplorer: React.FC = () => {
         : <>Delete "<bdi className="font-semibold text-text">{name}</bdi>"? It moves to the recycle bin with all its folders and requests.{unsavedTabsNote(id, useRequestStore.getState().tabs)}</>,
       onConfirm: () => {
         setConfirmConfig(c => ({ ...c, isOpen: false }));
+        focusNeighbourAfterDelete(id);
         deleteCollection(id);
       },
     });
@@ -1577,6 +1619,7 @@ export const CollectionExplorer: React.FC = () => {
             </div>
           ) : (
             <FilterContext.Provider value={visibleIds}>
+            <div role="tree" aria-label="Collections" className="space-y-0.5" {...treeKeys}>
             {favFirst.map((collection, i) => (
               <React.Fragment key={collection._id}>
               {favCount > 0 && i === favCount && <div role="separator" data-testid="favorites-divider" className="my-1 border-t border-border" />}
@@ -1589,6 +1632,7 @@ export const CollectionExplorer: React.FC = () => {
               />
               </React.Fragment>
             ))}
+            </div>
             </FilterContext.Provider>
           )}
           {creatingCollection && activeWorkspace && (
