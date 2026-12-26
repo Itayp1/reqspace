@@ -229,7 +229,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
       <div role="dialog" aria-modal="true" aria-label={`Edit ${type} ${name}`} className="bg-background text-text border border-border rounded-lg shadow-2xl w-full max-w-3xl flex flex-col h-[70vh] overflow-hidden" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border">
           <div className="min-w-0 flex-1">
-            <h2 className="text-base font-semibold truncate" title={name}>Edit {type === 'collection' ? 'Collection' : 'Folder'} — {name}</h2>
+            <h2 className="text-base font-semibold truncate" title={name}>{canEdit ? 'Edit ' : ''}{type === 'collection' ? 'Collection' : 'Folder'} — {name}</h2>
           </div>
           <button aria-label="Close" onClick={requestClose} className="shrink-0 p-1 pointer-coarse:p-2.5 rounded text-text-muted hover:text-text hover:bg-surface outline-none focus-visible:ring-2 focus-visible:ring-focus"><X size={16} aria-hidden="true" /></button>
         </div>
