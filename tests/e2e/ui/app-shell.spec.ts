@@ -1343,13 +1343,16 @@ test('[UX-D8] the sidebar is resized with the arrows, and a confirm dialog fits 
 });
 
 // UX-D1: the status bar follows the network.
-test('[UX-D1] the status bar says when the browser is offline', async ({ page, context }) => {
-  await registerUser(page, 'statusbar');
-  await expect(page.getByTestId('connection-status')).toHaveText('Online');
-  await context.setOffline(true);
-  await expect(page.getByTestId('connection-status')).toHaveText('Offline: changes are not saved');
-  await context.setOffline(false);
-  await expect(page.getByTestId('connection-status')).toHaveText('Online');
+test.describe('offline browser', () => {
+  test.use({ allowFpErrors: [/Network Error/] }); // going offline can cut a load that is still running
+  test('[UX-D1] the status bar says when the browser is offline', async ({ page, context }) => {
+    await registerUser(page, 'statusbar');
+    await expect(page.getByTestId('connection-status')).toHaveText('Online');
+    await context.setOffline(true);
+    await expect(page.getByTestId('connection-status')).toHaveText('Offline: changes are not saved');
+    await context.setOffline(false);
+    await expect(page.getByTestId('connection-status')).toHaveText('Online');
+  });
 });
 
 // UX-D2: at the width the sidebar opens with, Import and Recycle bin are named, not icon-only.
