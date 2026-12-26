@@ -201,6 +201,17 @@ test.describe('variable hover tooltip', () => {
     await hover('ak');
     await expect(page.getByTestId('variable-hover-value')).toHaveText('••••');
 
+    // [UX-H1] With the caret inside a secret's braces the value stays masked too.
+    await page.mouse.move(5, 5);
+    const urlField = page.getByTestId('request-url-input');
+    await urlField.click();
+    await urlField.evaluate((el: HTMLInputElement) => { const at = el.value.indexOf('{{ak}}') + 2; el.setSelectionRange(at, at); });
+    await page.keyboard.press('ArrowRight');
+    const atCaret = page.getByText('Value of ak').locator('..');
+    await expect(atCaret).toContainText('••••');
+    await expect(atCaret).not.toContainText('sekret');
+    await urlField.blur();
+
     await hover('$timestamp');
     await expect(page.getByTestId('variable-hover-source')).toHaveText('Dynamic value');
     await hover('no');

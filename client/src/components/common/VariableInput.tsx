@@ -270,6 +270,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
   // Determine if caret is inside a variable to show its value
   let activeVarVal = null;
   let activeVarName = null;
+  let activeVarSecret = false;
   const beforeCursor = value.slice(0, cursorPos);
   const afterCursor = value.slice(cursorPos);
   const openMatch = beforeCursor.match(/\{\{([^{}]*)$/);
@@ -280,6 +281,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
     if (winner) {
       activeVarName = varName;
       activeVarVal = winner.value;
+      activeVarSecret = !!winner.secret;
     }
   }
 
@@ -353,7 +355,8 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
       {activeVarVal !== null && activeVarName !== null && !popoverVar && (
         <div className="absolute left-0 bottom-full mb-1 z-50 bg-background text-text border border-border rounded-lg shadow-2xl px-3 py-2 text-xs font-mono max-w-sm break-all flex flex-col gap-1">
           <div className="text-2xs uppercase font-semibold text-text-muted">Value of {activeVarName}</div>
-          <div className="text-text">{activeVarVal}</div>
+          {/* Masked like the hover tooltip; Copy still gives the value. */}
+          <div className="text-text">{activeVarSecret ? '••••' : activeVarVal}</div>
           <button 
             className="text-2xs text-primary-strong dark:text-primary hover:underline self-start mt-1 cursor-pointer"
             onClick={(e) => { e.preventDefault(); navigator.clipboard.writeText(activeVarVal as string); }}
