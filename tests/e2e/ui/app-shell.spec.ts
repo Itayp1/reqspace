@@ -1348,4 +1348,7 @@ test('[F-j] the sidebar action row never spills past the sidebar', async ({ page
   for (let i = 0; i < 6; i++) await page.getByTestId('sidebar-resize').press('ArrowLeft'); // down to the minimum
   await expect.poll(fits).toBe(true);
   await expect(page.getByTestId('recycle-bin-btn').getByText('Recycle bin')).toBeHidden();
+  // UX-F-s: the three sidebar tabs fit at the minimum width too.
+  const tabs = page.getByRole('tablist', { name: 'Sidebar panels' });
+  await expect.poll(() => tabs.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
 });

@@ -222,7 +222,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         </div>
       )}
 
-      <Tabs ariaLabel="Sidebar panels" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} triggerClassName="flex-auto justify-center text-xs px-1.5!"
+      <Tabs ariaLabel="Sidebar panels" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} className="@container" triggerClassName="flex-auto justify-center text-xs px-1.5! @max-[230px]:px-0! @max-[230px]:text-2xs!"
         items={[
           { id: 'collections', domId: 'tab-collections', controls: 'panel-collections', testId: 'tab-collections', label: 'Collections' },
           { id: 'environments', domId: 'tab-environments', controls: 'panel-environments', testId: 'tab-environments', label: <span title="Edit Globals and environments">Environments</span> },
