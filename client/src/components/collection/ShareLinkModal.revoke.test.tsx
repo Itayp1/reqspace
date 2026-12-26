@@ -342,6 +342,35 @@ describe('ShareLinkModal revoke', () => {
       });
     };
 
+    it('[UX-L6] the suggestions work from the keyboard, and a failed load can be retried', async () => {
+      await open(view());
+      const key = async (k: string) => { await act(async () => { $('share-add-input').dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); }); };
+      await type('an'); // Ana
+      expect($('share-add-input').getAttribute('role')).toBe('combobox');
+      await key('ArrowDown');
+      const opt = document.getElementById($('share-add-input').getAttribute('aria-activedescendant')!)!;
+      expect(opt.getAttribute('aria-selected')).toBe('true');
+      expect(opt.textContent).toContain('Ana');
+      await key('Enter');
+      expect($('share-add-input').value).toBe('ana@acme.test');
+      await type('an');
+      await key('Escape');
+      expect($('share-suggestions')).toBeNull();
+      expect($('share-env-manage').textContent).toBe('Open environments (closes this dialog)');
+    });
+
+    it('[UX-L7] the list of people that failed to load has Try again', async () => {
+      let fail = true;
+      mocks.get.mockImplementation(async (url: string) => { if (url.endsWith('/access')) { if (fail) throw new Error('x'); return { data: view() }; } return { data: [] }; });
+      container = document.body.appendChild(document.createElement('div'));
+      root = createRoot(container);
+      await act(async () => { root.render(<ShareLinkModal collectionId="col-1" collectionName="Payments API" onClose={() => {}} />); });
+      expect(document.body.textContent).toContain('Could not load who has access.');
+      fail = false;
+      await act(async () => { $('share-people-retry').click(); });
+      expect($('share-people-panel')).not.toBeNull();
+    });
+
     it('ACCESS-ONLY-RAISE: opens on People with no "Who can open it" choice; grants only raise', async () => {
       await open(view({ people: [
         { userId: 'u3', name: 'Maya', email: 'maya@acme.test', workspaceRole: 'limited', role: 'viewer' },
