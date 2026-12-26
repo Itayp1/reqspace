@@ -9,3 +9,16 @@ server/dist
 .gitignore
 npm-debug.log
 client/dist-cli
+
+# Local secrets, databases, error dumps and test output never go to the build (patterns above match the root only).
+**/.env
+**/.env.*
+**/.jwt-secret.local
+**/*.sqlite*
+**/*.db
+**/*.jsonl
+**/*.log
+**/coverage
+**/test-results*
+**/playwright-report*
+dist-electron

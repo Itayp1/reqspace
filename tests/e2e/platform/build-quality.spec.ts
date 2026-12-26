@@ -217,6 +217,14 @@ test.describe('server and build source checks', () => {
   const ROOT = path.join(__dirname, '..', '..', '..');
   const src = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
+  test('[SEC-L15] the build context leaves out local secrets and data, images are pinned, Redis needs a password', async () => {
+    for (const p of ['**/.env', '**/*.sqlite*', '**/*.jsonl', '**/test-results*']) expect(src('.dockerignore')).toContain(p);
+    for (const from of src('Dockerfile').match(/^FROM .*/gm)!) expect(from).toMatch(/@sha256:[0-9a-f]{64}/);
+    for (const f of ['k8s/deployment.yaml', 'k8s/redis.yaml']) expect(src(f)).not.toContain(':latest');
+    expect(src('k8s/redis.yaml')).toContain('--requirepass');
+    expect(src('k8s/redis.yaml')).toContain('kind: NetworkPolicy');
+  });
+
   test('[SEC-L14] every workflow limits its job token', async () => {
     for (const f of fs.readdirSync(path.join(ROOT, '.github', 'workflows'))) {
       expect(src(`.github/workflows/${f}`), f).toMatch(/^\s*permissions:\s*\n\s+contents: (read|write)/m);
