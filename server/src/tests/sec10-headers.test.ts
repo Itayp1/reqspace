@@ -36,6 +36,11 @@ describe('SEC-10: CSP and HSTS headers', () => {
     expect(csp).toContain('object-src');
   });
 
+  it('[SEC-L5] limits base, form targets and who may frame the app to itself', async () => {
+    const csp = (await request(server).get('/api/health')).headers['content-security-policy'];
+    for (const d of ["base-uri 'self'", "form-action 'self'", "frame-ancestors 'self'"]) expect(csp.split(';').map((s: string) => s.trim())).toContain(d);
+  });
+
   it('allows the inline theme script by hash, with no blanket unsafe-inline for scripts (RT-CSP)', async () => {
     const crypto = require('crypto');
     const html = fs.readFileSync(path.resolve(__dirname, '../../../client/index.html'), 'utf-8');
