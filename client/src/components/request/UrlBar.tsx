@@ -82,6 +82,8 @@ function ViewerForkModal({ onClose, onCopy, text }: { onClose: () => void, onCop
 }
 
 const IGNORED_MISSING = new Set<string>();
+// Another environment may define them, or need them: ask again.
+useEnvironmentStore.subscribe((s, prev) => { if (s.activeEnvironmentId !== prev.activeEnvironmentId) IGNORED_MISSING.clear(); });
 const SHOWN_TRANSPORT_WARNINGS = new Set<string>();
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'];
@@ -1000,7 +1002,12 @@ export function UrlBar() {
           collectionId={activeRequest.collectionId || ''}
           requestName={activeRequest.name}
           onCreated={() => { setMissing(null); doSend(); }}
-          onRunAnyway={() => { missing.forEach(m => IGNORED_MISSING.add(m.name)); setMissing(null); doSend(); }}
+          onRunAnyway={() => {
+            missing.forEach(m => IGNORED_MISSING.add(m.name));
+            useToastStore.getState().addToast('info', `reqSpace will not ask about ${missing.map(m => m.name).join(', ')} again until you reload.`);
+            setMissing(null);
+            doSend();
+          }}
           onCancel={() => setMissing(null)}
         />
       )}
