@@ -17,6 +17,7 @@ import AppScreen from './pages/AppScreen';
 import { ContextMenuProvider } from './components/common/ContextMenuProvider';
 import ForcePasswordChangeModal from './components/auth/ForcePasswordChangeModal';
 import InvitePage from './pages/InvitePage';
+import { InvitesGate } from './components/workspace/Invites';
 import { rememberReturnTo } from './utils/returnTo';
 import { ToastContainer } from './components/common/ToastContainer';
 import { FileDialogHost } from './components/request/FileDialog';
@@ -212,7 +213,7 @@ function App() {
             
             <Route path="/invite/:token" element={<AuthGuard account><InvitePage /></AuthGuard>} />
 
-            <Route path="/" element={<AuthGuard><MainLayout /></AuthGuard>}>
+            <Route path="/" element={<AuthGuard><InvitesGate><MainLayout /></InvitesGate></AuthGuard>}>
               <Route index element={<AppScreen />} />
               <Route path="admin" element={<AuthGuard requireSuperAdmin><Suspense fallback={pageLoading}><AdminPage /></Suspense></AuthGuard>} />
             </Route>

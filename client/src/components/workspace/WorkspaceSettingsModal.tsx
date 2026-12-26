@@ -1,3 +1,4 @@
+import { WaitingInviteRow, inviteSentToast } from './WaitingInvite';
 import { useEscape } from '../../hooks/useEscape';
 import { toastError } from '../../utils/apiError';
 import { LockPanel } from '../common/GuestLock';
@@ -22,7 +23,6 @@ import { ScriptHostsTab } from './ScriptHostsTab';
 import { activityText } from '../../utils/auditActions';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** Under a member's email (owners only get these from the server): what collection access leaves them. */
 const memberSeesLine = (m: { role?: string; seesOnly?: string[] }) =>
@@ -47,7 +47,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
   // old name.
   const edited = useRef({ name: false, description: false, isPublic: false });
   const [members, setMembers] = useState<any[]>([]);
-  const [invites, setInvites] = useState<Array<{ email: string; role: string }>>([]);
+  const [invites, setInvites] = useState<Array<{ email: string; role: string; invitedAt?: string; invitedByName?: string }>>([]);
   const [activityLogs, setActivityLogs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [inviteEmail, setInviteEmail] = useState('');
@@ -151,9 +151,10 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
     const email = inviteEmail.trim().toLowerCase();
     setInviting(true);
     try {
+      const waiting = invites.find((i) => i.email === email);
       await api.post(`/workspaces/${activeWorkspace?._id}/members`, { email, role: inviteRole });
       await refreshMembers();
-      useToastStore.getState().addToast('success', `Invitation sent to ${email}`);
+      inviteSentToast(email, inviteRole, waiting?.role);
       setInviteEmail('');
       setError('');
     } catch (e: any) {
@@ -177,24 +178,16 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
     }
   };
 
-  const revokeInvite = (email: string) => setConfirmConfig({
-    isOpen: true,
-    title: 'Revoke Invite',
-    message: `${email} will not be able to join with this invite. This cannot be undone.`,
-    confirmLabel: 'Revoke',
-    onConfirm: async () => {
-      setConfirmConfig(prev => ({ ...prev, isOpen: false }));
-      try {
-        await api.delete(`/workspaces/${activeWorkspace?._id}/invites/${encodeURIComponent(email)}`);
-        await refreshMembers();
-        useToastStore.getState().addToast('success', `Invite for ${email} revoked`);
-      } catch (e: any) {
-        const message = e.response?.data?.message || 'Failed to revoke invite';
-        setError(message);
-        useToastStore.getState().addToast('error', message);
-      }
-    },
-  });
+  const cancelInvite = async (email: string) => {
+    try {
+      await api.delete(`/workspaces/${activeWorkspace?._id}/invites/${encodeURIComponent(email)}`);
+      await refreshMembers();
+      useToastStore.getState().addToast('success', `Invite for ${email} cancelled`);
+    } catch (e: any) {
+      toastError('Could not cancel the invite', e);
+      await refreshMembers();
+    }
+  };
 
   const executeRemoveMember = async (userId: string) => {
     try {
@@ -390,11 +383,11 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                   {emailError && <p id="workspace-invite-email-error" data-testid="workspace-invite-email-error" role="alert" className="text-xs text-danger mt-1">{emailError}</p>}
                   {inviteRole === 'owner' && <p className="text-xs text-text-muted mt-1">Owners can invite, remove and change anyone, including other owners.</p>}
                   {inviteRole === 'limited' && <p data-testid="invite-limited-hint" className="text-xs text-text-muted mt-1">Limited members see nothing until you share a collection with them (Share on the collection).</p>}
-                  <p className="text-xs text-text-muted mt-1">Suggestions show only people you already share a workspace with. Type a full email to invite someone new. Invited people who are signed in get access right away; anyone else gets it the next time they sign in.</p>
+                  <p data-testid="workspace-invite-help" className="text-xs text-text-muted mt-1">Suggestions show only people you already share a workspace with. Type a full email to invite someone new. They become a member only after they accept.</p>
                 </section>
               )}
 
-              <h3 className="text-sm font-semibold mb-2">Members ({members.length}){invites.length > 0 && ` · Pending (${invites.length})`}</h3>
+              <h3 className="text-sm font-semibold mb-2">Members ({members.length}){invites.length > 0 && ` · Invited (${invites.length})`}</h3>
               <ul className="border border-border rounded-md divide-y divide-border">
                 {members.map(m => (
                   <li key={m.userId?._id || Math.random()} data-testid="member-row" className="flex items-center justify-between gap-2 p-2 hover:bg-surface">
@@ -435,20 +428,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                     </div>
                   </li>
                 ))}
-                {invites.map(i => (
-                  <li key={i.email} data-testid="invite-row" className="flex items-center justify-between gap-2 p-2 hover:bg-surface">
-                    <div className="min-w-0">
-                      <div className="text-sm text-text truncate max-sm:whitespace-normal max-sm:break-all" data-testid="invite-email" title={i.email}>{i.email}</div>
-                      <div className="text-xs text-text-muted" data-testid="invite-role-text">Invited as {cap(i.role)}</div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Badge tone="warning" title="Gets access the next time they open reqSpace.">Pending</Badge>
-                      {isOwner && (
-                        <button data-testid="invite-cancel-btn" aria-label={`Revoke invite for ${i.email}`} onClick={() => revokeInvite(i.email)} className="text-sm text-text-muted hover:text-danger px-2 py-1 rounded-md focus-visible:ring-2 focus-visible:ring-focus">Revoke</button>
-                      )}
-                    </div>
-                  </li>
-                ))}
+                {invites.map(i => <WaitingInviteRow key={i.email} invite={i} onCancel={isOwner ? () => cancelInvite(i.email) : undefined} />)}
               </ul>
               {!isOwner && user && (
                 <button

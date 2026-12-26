@@ -204,6 +204,13 @@ describe('Password reset by email (in-process, sendMail mocked)', () => {
     await login('new-password-1').expect(200);
   });
 
+  it('[SEC-L13] login says firstSignIn only on the account\'s first sign-in (the invites page shows then)', async () => {
+    const user = await newUser();
+    const login = () => request(server).post('/api/auth/login').send({ email: user.email, password: 'old-password-1' }).expect(200);
+    expect((await login()).body.firstSignIn).toBe(true);
+    expect((await login()).body.firstSignIn).toBe(false);
+  });
+
   it('config reports passwordReset when SMTP and the Public URL are set', async () => {
     expect((await request(server).get('/api/auth/config')).body.passwordReset).toBe(true);
   });

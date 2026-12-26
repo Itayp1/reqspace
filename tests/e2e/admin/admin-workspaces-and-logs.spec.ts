@@ -82,7 +82,7 @@ test('the Workspaces tab renders and Manage Permissions adds, re-roles and remov
   await page.getByTestId('admin-perm-add-btn').click();
   // The invite is pending until the invitee's next request; then reopen the modal to see the membership.
   const check = await apiAs(EMAIL);
-  await check.get('/api/workspaces');
+  await acceptInvites(check);
   await page.getByTestId('admin-perm-close').click();
   await page.getByTestId(`admin-manage-permissions-${wsName}`).click();
   const memberRow = page.locator('tr', { hasText: EMAIL });
@@ -109,7 +109,7 @@ test('the Workspaces tab renders and Manage Permissions adds, re-roles and remov
 });
 
 /** ADMIN-ADD-OWNER: adding a registered user as owner did nothing visible (the invite stayed pending, no feedback). */
-test('ADMIN-ADD-OWNER: Manage Permissions shows an added owner at once and says when an invite is pending', async ({ page }) => {
+test('ADMIN-ADD-OWNER: Manage Permissions shows the waiting invite, and the owner once they accept', async ({ page }) => {
   const ts = Date.now();
   const EMAIL = `add_owner_${ts}@example.com`;
   const anon = await playwrightRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.251.0.12' } });
@@ -125,6 +125,12 @@ test('ADMIN-ADD-OWNER: Manage Permissions shows an added owner at once and says 
   await page.getByTestId('admin-perm-user-input').fill(EMAIL);
   await pickOption(page, 'admin-perm-invite-role', { value: 'owner' });
   await page.getByTestId('admin-perm-add-btn').click();
+  // Security L13: a waiting invite until they accept, registered or not.
+  await expect(page.getByTestId('admin-perm-pending')).toContainText(EMAIL);
+  await expect(page.getByTestId('admin-perm-viewer-note')).toBeVisible();
+  await acceptInvites(await apiAs(EMAIL));
+  await page.getByTestId('admin-perm-close').click();
+  await page.getByTestId(`admin-manage-permissions-${wsName}`).click();
   const memberRow = page.locator('tr', { hasText: EMAIL });
   await expect(memberRow).toBeVisible();
   await expect(memberRow.locator('select')).toHaveValue('owner');
@@ -192,7 +198,7 @@ test('ADMIN-PEOPLE-SEARCH: Manage Permissions type-ahead picks a person, marks m
   await expect(page.getByTestId('admin-perm-selected-user')).toContainText(unknown);
   await page.getByTestId('admin-perm-add-btn').click();
   await expect(page.getByTestId('admin-perm-pending')).toContainText(unknown);
-  await page.getByRole('button', { name: `Cancel invitation for ${unknown}` }).click();
+  await page.getByRole('button', { name: `Cancel invite for ${unknown}` }).click();
   await expect(page.getByTestId('admin-perm-pending')).toHaveCount(0);
   await page.getByTestId('admin-perm-close').click();
 });

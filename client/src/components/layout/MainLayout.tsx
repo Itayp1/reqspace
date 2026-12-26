@@ -7,6 +7,7 @@ import { ExtensionInstallPrompt } from '../common/ExtensionInstallPrompt';
 import { TabLimitDialog } from '../request/TabLimitDialog';
 import { WhatsNewHost } from '../common/WhatsNew';
 import { GuestNotice, GuestSync } from '../common/GuestNotice';
+import { InviteBar } from '../workspace/Invites';
 import { LocalWorkBar } from '../common/LocalMove';
 import { ShareCopyBar } from '../share/ShareCopyBar';
 import { useConsoleStore } from '../../store/consoleStore';
@@ -121,6 +122,7 @@ export default function MainLayout() {
       <main id="main-content" inert={isSidebarOpen && window.matchMedia?.('(max-width: 999px)').matches ? true : undefined} className="flex-1 flex flex-col min-w-0 h-full relative z-0" tabIndex={-1}>
         <TopBar onMenu={() => setIsSidebarOpen(o => !o)} menuOpen={isSidebarOpen} />
         <GuestNotice />
+        <InviteBar />
         <LocalWorkBar />
         <GuestSync />
         {/* Not on the admin pages: no requests are sent there (UX-031). */}

@@ -347,7 +347,7 @@ describe('ShareLinkModal revoke', () => {
       await act(async () => { $('share-add-btn').click(); });
       expect($('share-add-error').textContent).toBe('Dana is a workspace owner and always has access.');
       await type('lee@vendor.test');
-      expect($('share-sugg-invite').textContent).toContain('They join Acme team as a limited member and see only this collection.');
+      expect($('share-sugg-invite').textContent).toContain('After they accept, they join Acme team as a limited member and see only this collection.');
       mocks.put.mockResolvedValue({ data: view() });
       await act(async () => { $('share-sugg-invite').click(); });
       expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access/people', { email: 'lee@vendor.test', role: 'viewer' });

@@ -102,7 +102,7 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
       return;
     }
     if (await put({ email: t.toLowerCase(), role: addRole })) {
-      toast('success', `${t.toLowerCase()} will see only “${col}” after they sign in.`, undefined, 'Invitation sent');
+      toast('success', `${t.toLowerCase()} will see only “${col}” after they accept.`, undefined, 'Invitation sent');
       setText('');
       setAddError('');
     }
@@ -152,7 +152,7 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
                     <li role="option" aria-selected="false">
                       <button type="button" data-testid="share-sugg-invite" onClick={() => void add()} className="w-full text-left px-3 py-2 hover:bg-surface focus-visible:bg-surface">
                         <span className="block text-sm">Invite {text.trim()}</span>
-                        <span className="block text-xs text-text-muted">They join {ws} as a limited member and see only this collection.</span>
+                        <span className="block text-xs text-text-muted">After they accept, they join {ws} as a limited member and see only this collection.</span>
                       </button>
                     </li>
                   )}
@@ -182,7 +182,7 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
           ))}
           {view.people.map((p) => {
             const k = keyOf(p);
-            const label = p.invited ? `${p.email} · Invited, joins when they sign in` : `${p.email ? `${p.email} · ` : ''}${WS_LABEL[p.workspaceRole ?? ''] ?? p.workspaceRole}`;
+            const label = p.invited ? `${p.email} · Invited, waiting for an answer` : `${p.email ? `${p.email} · ` : ''}${WS_LABEL[p.workspaceRole ?? ''] ?? p.workspaceRole}`;
             const back = !p.invited && p.workspaceRole === 'viewer';
             // A stored grant that cannot raise (an editor's) has no effect: shown, not editable.
             const noEffect = p.workspaceRole === 'editor';

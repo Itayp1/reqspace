@@ -132,9 +132,11 @@ router.post('/register/complete', validate(schemas.completeRegistrationSchema), 
   }
   await createPersonalWorkspace(user);
   await logAudit(user._id as any, 'user.register', { ip: req.ip, details: { email, method: 'email-link' } });
+  await UserRepository.update(user._id as any, { lastLoginAt: new Date() } as any); // signed in by this very request
   setCookieToken(res, signToken(String(user._id), config.auth.jwtTtlDays, 0), config.auth.jwtTtlDays);
   return res.status(201).json({
     message: 'Registered successfully',
+    firstSignIn: true,
     user: { id: user._id, name: user.name, email: user.email, isSuperAdmin: user.isSuperAdmin },
   });
 });
@@ -261,6 +263,7 @@ router.post('/login', validate(schemas.loginSchema), loginLimiter, async (req: R
     return res.status(403).json({ message: "Administrator accounts can't sign in with a password here. Use SSO." });
   }
 
+  const firstSignIn = !user.lastLoginAt;
   await UserRepository.update(user._id as any, { lastLoginAt: new Date() } as any);
   await logAudit(user._id as any, 'auth.login', { ip: req.ip });
 
@@ -271,6 +274,7 @@ router.post('/login', validate(schemas.loginSchema), loginLimiter, async (req: R
   if (device) res.cookie(DEVICE_COOKIE, device, { httpOnly: true, secure: cookieSecure(req), sameSite: 'lax', path: '/api/auth', maxAge: DEVICE_MAX_AGE_MS });
 
   return res.json({
+    firstSignIn,
     user: {
       id: user._id,
       name: user.name,
@@ -605,6 +609,7 @@ const oauthLogin = (provider: OAuthProviderId) => async (req: Request, res: Resp
       return res.status(403).json({ message: 'Account suspended' });
     }
 
+    const firstSignIn = !user.lastLoginAt;
     await UserRepository.update(user._id as any, { lastLoginAt: new Date() } as any);
     await logAudit(user._id as any, 'auth.login', { ip: req.ip, details: { method: provider } });
 
@@ -613,6 +618,7 @@ const oauthLogin = (provider: OAuthProviderId) => async (req: Request, res: Resp
     setCookieToken(res, token, ttlDays);
 
     return res.json({
+      firstSignIn,
       user: {
         id: user._id,
         name: user.name,

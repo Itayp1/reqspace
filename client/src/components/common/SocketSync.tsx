@@ -7,6 +7,7 @@ import { useRequestStore } from '../../store/requestStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { closeTabsOfGoneEnvironments } from '../../utils/collectionEnvironments';
 import { useToastStore } from '../../store/toastStore';
+import { useInviteStore, joinedHere } from '../../store/inviteStore';
 import { useSnapshotStore } from '../../store/snapshotStore';
 import api from '../../api/axios';
 import { isOwnVersion } from '../../utils/clientSession';
@@ -19,9 +20,6 @@ function isNewer(r: { version?: number; updatedAt?: any }, tab: { version?: numb
   if (typeof r.version === 'number' && typeof tab.version === 'number') return r.version > tab.version;
   return !!r.updatedAt && !!tab.updatedAt && new Date(r.updatedAt).getTime() > new Date(tab.updatedAt).getTime();
 }
-
-/** Workspaces this tab is joining itself (invite page): the live "workspace:added" update adds no second notice. */
-export const joinedHere = new Set<string>();
 
 export function SocketSync() {
   // Effects key on the id: a rename or role change builds a new workspace object and must not reconnect.
@@ -78,6 +76,7 @@ export function SocketSync() {
       if (connectedBefore || !isWorkspaceLoading(workspaceId)) useCollectionStore.getState().loadWorkspace(workspaceId);
       void useScriptHostStore.getState().load(workspaceId).catch(() => {});
       if (!connectedBefore) { connectedBefore = true; return; }
+      void useInviteStore.getState().load();
       void useSnapshotStore.getState().load(workspaceId);
       // Reconnect: events were missed, so also refresh environments and open tabs.
       // A tab with unsaved edits is never touched.
@@ -224,6 +223,8 @@ export function SocketSync() {
       auth.setWorkspaces(auth.workspaces.map(patch));
       if (auth.activeWorkspace?._id === p._id) auth.setActiveWorkspace(patch(auth.activeWorkspace));
     });
+    // L13: an invite to this user appeared, changed or went (also from another tab).
+    socket.on('invites:changed', () => void useInviteStore.getState().load());
     // An invite was redeemed: an open members list swaps the pending row for the member.
     socket.on('workspace:script-hosts', (p: { workspaceId: string }) => { if (p?.workspaceId === workspaceId) void useScriptHostStore.getState().load(workspaceId).catch(() => {}); });
     socket.on('workspace:members_changed', (p: { workspaceId: string }) =>

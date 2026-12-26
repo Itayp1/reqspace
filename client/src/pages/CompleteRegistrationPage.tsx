@@ -6,6 +6,7 @@ import { AuthShell, authCard } from '../components/common/AuthShell';
 import { apiErrorMessage } from '../utils/apiError';
 import { useAuthStore } from '../store/authStore';
 import { markSignedIn } from '../utils/localMove';
+import { markFirstSignIn } from '../store/inviteStore';
 
 // The page the sign-up email links to: the address is already proven, so only a name and a password are asked.
 export default function CompleteRegistrationPage() {
@@ -43,6 +44,7 @@ export default function CompleteRegistrationPage() {
     try {
       const res = await api.post('/auth/register/complete', { token, name, password });
       markSignedIn('signup');
+      markFirstSignIn(res.data);
       setUser(res.data.user);
       navigate(takeReturnTo());
       window.location.reload();

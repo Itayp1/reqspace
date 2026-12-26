@@ -3,7 +3,8 @@ import { toastError } from '../utils/apiError';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { UserAutocomplete } from '../components/common/UserAutocomplete';
-import { Listbox, ROLE_OPTIONS } from '../components/ui/Listbox';
+import { Listbox, ROLE_OPTIONS, VIEWER_SECRETS_NOTE } from '../components/ui/Listbox';
+import { WaitingInviteRow, inviteSentToast, type Waiting } from '../components/workspace/WaitingInvite';
 import { Tabs } from '../components/ui/Tabs';
 import { useState, useEffect, useRef } from 'react';
 import { ModalOverlay } from '../components/common/ModalOverlay';
@@ -1100,7 +1101,6 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
   const [picked, setPicked] = useState<{ name?: string; email: string } | null>(null);
   const [role, setRole] = useState('viewer');
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
   useEscape(onClose);
   const memberRoles: Record<string, string> = {};
   for (const m of workspace?.members || []) if (m.userId?._id) memberRoles[m.userId._id] = m.role;
@@ -1124,12 +1124,12 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
   const handleInvite = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    setNotice('');
-    const target = (picked?.email ?? email).trim();
+    const target = (picked?.email ?? email).trim().toLowerCase();
     if (!picked && !EMAIL_RE.test(target)) return;
+    const waiting = workspace?.invites?.find((i: Waiting) => i.email === target);
     try {
-      const res = await api.post(`/workspaces/${workspaceId}/members`, { email: target, role });
-      setNotice(res.data?.added ? '' : `Invitation sent to ${target}. It becomes a membership when that user next signs in.`);
+      await api.post(`/workspaces/${workspaceId}/members`, { email: target, role });
+      inviteSentToast(target, role, waiting?.role);
       setEmail('');
       setPicked(null);
       fetchWorkspace();
@@ -1139,12 +1139,12 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
   };
 
   const handleCancelInvite = async (inviteEmail: string) => {
-    setNotice('');
     try {
       await api.delete(`/workspaces/${workspaceId}/invites/${encodeURIComponent(inviteEmail)}`);
+      useToastStore.getState().addToast('success', `Invite for ${inviteEmail} cancelled`);
       fetchWorkspace();
     } catch (e: any) {
-      setError(e.response?.data?.message || 'Failed to cancel invitation');
+      setError(e.response?.data?.message || 'Failed to cancel the invite');
     }
   };
 
@@ -1222,29 +1222,15 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
                     className="w-40"
                   />
                 </div>
-                <Button type="submit" data-testid="admin-perm-add-btn" disabled={!picked && !EMAIL_RE.test(email.trim())}>Add member</Button>
+                <Button type="submit" data-testid="admin-perm-add-btn" disabled={!picked && !EMAIL_RE.test(email.trim())}>Invite</Button>
               </form>
               <p data-testid="admin-perm-role-help" className="-mt-3 text-xs text-text-muted">
-                <strong>Viewer</strong> can read. <strong>Limited</strong> sees only the collections shared with them. <strong>Editor</strong> can also change requests and collections. <strong>Owner</strong> can also manage members and delete the workspace. A workspace always keeps at least one Owner.
+                <strong>Viewer</strong> can read. <strong>Limited</strong> sees only the collections shared with them. <strong>Editor</strong> can also change requests and collections. <strong>Owner</strong> can also manage members and delete the workspace. A workspace always keeps at least one Owner. The person becomes a member only after they accept.
               </p>
+              <p data-testid="admin-perm-viewer-note" className="-mt-5 text-xs text-text-muted">{VIEWER_SECRETS_NOTE}</p>
 
-              {(notice || workspace?.invites?.length > 0) && (
-                <div data-testid="admin-perm-pending" role="status" className="text-sm text-text-muted">
-                  {notice && <p>{notice}</p>}
-                  {workspace?.invites?.length > 0 && (
-                    <div>
-                      <p>Pending invitations</p>
-                      <ul>
-                        {workspace.invites.map((i: any) => (
-                          <li key={i.email} className="flex items-center gap-2">
-                            <span>{i.email} ({i.role})</span>
-                            <button type="button" onClick={() => handleCancelInvite(i.email)} aria-label={`Cancel invitation for ${i.email}`} className={`text-xs underline hover:text-text rounded ${FOCUS}`}>Cancel</button>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </div>
+              {workspace && (
+                <h3 className="-mb-3 text-sm font-semibold">Members ({workspace.members.length}){workspace.invites?.length > 0 && ` · Invited (${workspace.invites.length})`}</h3>
               )}
 
               {workspace && (
@@ -1285,6 +1271,11 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
                     </tbody>
                   </table>
                 </div>
+              )}
+              {workspace?.invites?.length > 0 && (
+                <ul data-testid="admin-perm-pending" className="-mt-3 shrink-0 border border-border rounded-lg divide-y divide-border">
+                  {workspace.invites.map((i: Waiting) => <WaitingInviteRow key={i.email} invite={i} onCancel={() => handleCancelInvite(i.email)} />)}
+                </ul>
               )}
             </>
           )}

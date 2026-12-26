@@ -5,6 +5,7 @@ import { AuthShell, authCard } from '../components/common/AuthShell';
 import { useAuthStore } from '../store/authStore';
 import { OAUTH_LABELS, type OAuthProvider } from '../utils/oauth';
 import { markSignedIn } from '../utils/localMove';
+import { markFirstSignIn } from '../store/inviteStore';
 import { takeReturnTo } from '../utils/returnTo';
 import { sessionCookieStored, SESSION_COOKIE_BLOCKED_MESSAGE } from '../utils/sessionCookie';
 
@@ -48,6 +49,7 @@ export default function OAuthCallbackPage() {
           return;
         }
         markSignedIn('signin');
+        markFirstSignIn(res.data);
         setUser(res.data.user);
         navigate(takeReturnTo()); // back to the invite link that sent them to sign in
         window.location.reload(); // To fetch workspaces (same as password login)

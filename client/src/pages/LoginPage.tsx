@@ -10,6 +10,7 @@ import { useAuthStore } from '../store/authStore';
 import OAuthButtons, { enabledOAuthProviders } from '../components/common/OAuthButtons';
 import SecretsSetup from '../components/common/SecretsSetup';
 import { markSignedIn } from '../utils/localMove';
+import { markFirstSignIn } from '../store/inviteStore';
 import { LocalWorkNote, useReturningGuest } from '../components/common/LocalMove';
 import { enterGuestMode, guestModeAllowed } from '../utils/guestMode';
 import { sessionCookieStored, SESSION_COOKIE_BLOCKED_MESSAGE } from '../utils/sessionCookie';
@@ -88,6 +89,7 @@ export default function LoginPage() {
         return;
       }
       markSignedIn('signin');
+      markFirstSignIn(res.data);
       setUser(res.data.user);
       navigate(takeReturnTo());
       window.location.reload(); // To fetch workspaces

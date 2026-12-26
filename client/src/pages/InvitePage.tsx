@@ -4,7 +4,7 @@ import api from '../api/axios';
 import { AuthShell, authCard } from '../components/common/AuthShell';
 import { useAuthStore } from '../store/authStore';
 import { useToastStore } from '../store/toastStore';
-import { joinedHere } from '../components/common/SocketSync';
+import { joinedHere, useInviteStore } from '../store/inviteStore';
 
 interface Invite { workspaceId: string; workspaceName: string; role: string; invitedByName: string; expiresAt: string; alreadyMember: boolean }
 type Err = { title: string; body: string; retry?: boolean };
@@ -50,6 +50,7 @@ export default function InvitePage() {
     const { data } = await api.get('/workspaces');
     const auth = useAuthStore.getState();
     auth.setWorkspaces(data);
+    void useInviteStore.getState().load(); // joining by link used up an email invite to the same workspace
     auth.setActiveWorkspace(data.find((w: any) => w._id === inv.workspaceId) || auth.activeWorkspace);
     if (toast) useToastStore.getState().addToast('success', `You joined ${inv.workspaceName}`);
     navigate('/');
