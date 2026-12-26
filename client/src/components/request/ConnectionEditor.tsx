@@ -253,8 +253,12 @@ export const ConnectionEditor: React.FC = () => {
     else addMsg('error', `Could not list topics: ${r.error}`);
   };
 
+  // Connect may wait on the host question before it shows as connected: one attempt at a time, none after unmount.
+  const connectingRef = useRef(false);
+  const unmountedRef = useRef(false);
+
   const connect = async () => {
-    if (connected) return;
+    if (connected || connectingRef.current) return;
     // The warning shows at once; the connection still tries (the user may know better).
     address.now();
     const url = resolveAllVariables(rawUrl, activeRequest?.collectionId, undefined, undefined, { url: true });
@@ -263,7 +267,10 @@ export const ConnectionEditor: React.FC = () => {
       addMsg('error', 'This is the address of reqSpace itself; connections to it are not allowed.');
       return;
     }
+    connectingRef.current = true;
     const refused = await scriptHostRefused(rawUrl, () => (protocol === 'KAFKA' ? kafkaCfg().brokers : url), activeRequest?.collectionId);
+    connectingRef.current = false;
+    if (unmountedRef.current) return;
     if (refused) { addMsg('error', refused); return; }
 
     if (protocol === 'WS' && (conn.wsAuthType && conn.wsAuthType !== 'none' || conn.wsVerifySsl === false)) {
@@ -466,7 +473,9 @@ export const ConnectionEditor: React.FC = () => {
   };
 
   useEffect(() => {
+    unmountedRef.current = false;
     return () => {
+      unmountedRef.current = true;
       disconnect(); // Cleanup on unmount
     };
   }, []);

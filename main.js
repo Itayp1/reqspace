@@ -40,6 +40,12 @@ for (const m of ['handle', 'on', 'once']) {
     return fn(e, ...a);
   });
 }
+const { permissionAllowed, repointQuestion } = require('./electron/guards');
+// Permissions are refused unless the app needs them, for every window and session (electron/guards.js).
+app.on('web-contents-created', (_e, contents) => {
+  contents.session.setPermissionRequestHandler((_wc, permission, done, details) => done(permissionAllowed(permission, isAppUrl(details.requestingUrl))));
+  contents.session.setPermissionCheckHandler((_wc, permission, origin) => permissionAllowed(permission, isAppUrl(origin)));
+});
 let serverProcess;
 // Offline mode: the embedded server signs in only requests carrying this (server/src/middleware/auth.ts).
 // New on every launch, never written to disk; only the app's own window gets it attached.
@@ -573,7 +579,7 @@ ipcMain.on('reqspace:work-offline', () => {
 ipcMain.handle('reqspace:hosted-url', () => HOSTED_URL);
 // The start screen's choice (offline + database folder, or a server address), from setup.html or from the login page of the
 // hosted / self-hosted server ("Connect", "Disconnect, use reqSpace online"). Only these two shapes are accepted.
-ipcMain.on('setup-choice', (_e, choice) => {
+ipcMain.on('setup-choice', (e, choice) => {
   const c = choice && typeof choice === 'object' ? choice : {};
   const { pick: _pick, selfUrl: _selfUrl, ...kept } = readConfig() || {};
   let next;
@@ -585,6 +591,9 @@ ipcMain.on('setup-choice', (_e, choice) => {
   } else if (c.mode === 'remote' && typeof c.url === 'string' && /^https?:\/\/[^/]/i.test(c.url)) {
     const { offline: _offline, ...rest } = kept;
     next = { ...rest, mode: 'remote', url: c.url };
+    let question;
+    try { question = repointQuestion(e.senderFrame.url, c.url, HOSTED_URL); } catch { return; } // not an address
+    if (question && dialog.showMessageBoxSync(mainWindow, { type: 'warning', title: 'reqSpace', buttons: ['Cancel', 'Connect'], defaultId: 0, cancelId: 0, ...question }) !== 1) return;
   } else return;
   if (serverProcess) { serverProcess.kill(); serverProcess = null; }
   writeConfig(next);

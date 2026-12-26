@@ -1,6 +1,6 @@
 import { test, expect, API_URL, fetchFpErrorsSince, registerApi } from '../fixtures';
 import net, { type AddressInfo } from 'net';
-import { apiAsAdmin } from '../helpers';
+import { apiAsAdmin, acceptInvites } from '../helpers';
 import fs from 'fs';
 import path from 'path';
 import { newCtx } from '../workspaces-rbac-share/invite-helpers';
@@ -205,6 +205,7 @@ test.describe('server API behaviour', () => {
       const viewer = await newUser('b81v');
       const wsId = await newWorkspace(owner.ctx);
       await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewer.email, role: 'viewer' } });
+      await acceptInvites(viewer.ctx);
       const col = await (await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'C' } })).json();
       const colId = col.id ?? col._id;
       expect((await viewer.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'X' } })).status()).toBe(403);

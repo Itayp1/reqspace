@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { runPreRequestScript, runTestScript } from './scripts';
 import { resolveAllVariables } from './variables';
+import { visualizerDoc } from './visualizerDoc';
 
 const { terminate, toWorker, send } = vi.hoisted(() => ({ terminate: vi.fn(), toWorker: [] as any[], send: vi.fn() }));
 
@@ -248,5 +249,17 @@ describe('[R4-PM-ENV-GET] pm.environment.get after a set in an earlier request',
       expect(seen[1].environment.newPetId).toBe(text);
       if (typeof value === 'number') expect(Number(seen[1].environment.newPetId)).toBe(70);
     }
+  });
+});
+
+describe('visualizer frame document (SEC-L8)', () => {
+  it('has its own policy, no inline script, and data that cannot end its block', () => {
+    const doc = new DOMParser().parseFromString(visualizerDoc('<b>{{a}}</b></script>', { a: '</script><script>x()' }, 'https://rs.test'), 'text/html');
+    const csp = doc.querySelector('meta[http-equiv="Content-Security-Policy"]')!.getAttribute('content')!;
+    for (const d of ["default-src 'none'", "connect-src 'none'", "form-action 'none'", 'img-src data:', "script-src https://rs.test 'unsafe-eval'"]) expect(csp).toContain(d);
+    expect(csp).not.toContain("script-src https://rs.test 'unsafe-inline'");
+    const scripts = [...doc.querySelectorAll('script')];
+    expect(scripts.map((s) => s.getAttribute('src'))).toEqual([null, null, 'https://rs.test/handlebars.min.js', 'https://rs.test/visualizer.js']);
+    expect(scripts.slice(0, 2).map((s) => [s.type, JSON.parse(s.textContent!)])).toEqual([['application/json', '<b>{{a}}</b></script>'], ['application/json', { a: '</script><script>x()' }]]);
   });
 });

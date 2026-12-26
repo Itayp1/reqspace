@@ -74,6 +74,9 @@ function isSameServer(url, origin) {
   return port(a) === port(b) && host(a) === host(b);
 }
 
+// Headers that carry a credential by their name. The same rule as SECRET_HEADER in server/src/utils/secretMasks.ts.
+const SECRET_HEADER = /(token|secret|key|auth|signature|password|cookie|session|credential)/i;
+
 /** May a redirect from `from` to `to` keep the credentials? Same host and port, or the upgrade of http to https. */
 function sameHost(from, to) {
   if (from.hostname !== to.hostname) return false;
@@ -260,7 +263,7 @@ async function sendRequest(payload, opts = {}, _redirects = 0) {
     if (status === 303 || ((status === 301 || status === 302) && method === 'POST')) { next.method = 'GET'; next.body = undefined; }
     if (!sameHost(url, new URL(next.url))) {
       // Another host gets none of the first one's credentials; a certificate picked by hostname is looked up again.
-      next.headers = Object.fromEntries(Object.entries(payload.headers || {}).filter(([k]) => !/^(authorization|cookie|proxy-authorization)$/i.test(k)));
+      next.headers = Object.fromEntries(Object.entries(payload.headers || {}).filter(([k]) => !SECRET_HEADER.test(k)));
       delete next.cert;
     }
     return sendRequest(next, opts, _redirects + 1);

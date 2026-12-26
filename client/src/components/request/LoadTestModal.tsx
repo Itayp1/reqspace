@@ -72,13 +72,18 @@ export function LoadTestModal({ onClose }: Props) {
   const [configError, setConfigError] = useState<string | null>(null);
 
   const abortControllerRef = React.useRef<AbortController | null>(null);
-  // However the dialog goes away, no more requests are sent.
-  React.useEffect(() => () => abortControllerRef.current?.abort(), []);
+  // Start waits (maybe on the host question) before it shows as running: one start at a time, none once closed.
+  const startingRef = React.useRef(false);
+  const closedRef = React.useRef(false);
+  React.useEffect(() => {
+    closedRef.current = false;
+    return () => { closedRef.current = true; abortControllerRef.current?.abort(); };
+  }, []);
 
   if (!activeRequest) return null;
 
   const handleStart = async () => {
-    if (isRunning) return;
+    if (isRunning || startingRef.current) return;
     const error = validateLoadTestConfig(iterations, concurrency);
     setConfigError(error);
     if (error) return;
@@ -86,7 +91,11 @@ export function LoadTestModal({ onClose }: Props) {
     if (fileWhy !== null) { setConfigError(fileWhy); return; }
     // Asked once, before the run starts.
     const resolved = async () => (await (await buildIterationRequest(activeRequest)).wire()).url;
+    startingRef.current = true;
     const refused = await scriptHostRefused(activeRequest.url || '', resolved, activeRequest.collectionId).catch((e: any) => String(e?.message || e));
+    startingRef.current = false;
+    // Closed meanwhile, or another tab is now in front.
+    if (closedRef.current || useRequestStore.getState().activeRequest?.tabId !== activeRequest.tabId) return;
     if (refused) { setConfigError(refused); return; }
     setIsRunning(true);
     setAskStop(false);

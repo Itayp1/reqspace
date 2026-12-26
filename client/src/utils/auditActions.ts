@@ -31,6 +31,8 @@ export const ACTION_TEXT: Record<string, string> = {
   'workspace.delete': 'deleted the workspace',
   'workspace.member.invite': 'invited',
   'workspace.invite.cancel': 'revoked the invite for',
+  'workspace.invite.accept': 'accepted an invite',
+  'workspace.invite.decline': 'declined an invite',
   'workspace.invite_link.create': 'created an invite link',
   'workspace.invite_link.revoke': 'revoked an invite link',
   'workspace.invite_link.accept': 'joined with an invite link',

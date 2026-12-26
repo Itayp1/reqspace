@@ -1,5 +1,5 @@
 import { test, expect, API_URL, registerApi } from '../fixtures';
-import { pickOption, loginAdminUi, apiAs, apiAsAdmin, registerUser } from '../helpers';
+import { pickOption, loginAdminUi, apiAs, apiAsAdmin, registerUser, acceptInvites } from '../helpers';
 import { request as playwrightRequest, type APIRequestContext } from '@playwright/test';
 
 /**
@@ -170,6 +170,11 @@ test('ADMIN-PEOPLE-SEARCH: Manage Permissions type-ahead picks a person, marks m
   await input.press('Enter');
   await expect(page.getByTestId('admin-perm-selected-user')).toContainText(email);
   await page.getByTestId('admin-perm-add-btn').click();
+  // A super admin's add is an invite like any other (security plan L13): a member only after they accept.
+  await expect(page.getByTestId('admin-perm-pending')).toContainText(email);
+  await acceptInvites(await apiAs(email));
+  await page.getByTestId('admin-perm-close').click();
+  await page.getByTestId(`admin-manage-permissions-${wsName}`).click();
   await expect(page.locator('tr', { hasText: email })).toBeVisible();
 
   // Already a member: the row is shown, disabled, and cannot be picked.
@@ -382,7 +387,7 @@ test.describe('Admin workspaces (API)', () => {
     const name = uniq('r3handover');
     const wsId = await newWorkspace(creator.ctx, name);
     expect((await creator.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: heir.email, role: 'owner' } })).status()).toBe(201);
-    await heir.ctx.get('/api/workspaces'); // redeems the pending invite
+    await acceptInvites(heir.ctx);
     expect((await creator.ctx.put(`/api/workspaces/${wsId}/members/${creator.id}`, { data: { role: 'editor' } })).status()).toBe(200);
     expect((await creator.ctx.delete(`/api/workspaces/${wsId}/members/${creator.id}`)).status()).toBe(200);
     const admin = await apiAsAdmin();

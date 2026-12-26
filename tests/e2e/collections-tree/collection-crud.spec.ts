@@ -1,5 +1,5 @@
 import { test, expect, registerApi } from '../fixtures';
-import { startNewRequest, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, registerUser, createCollectionUi, openNodeMenu, treeNode, apiAs, loginUi, expandNode, addViaMenu, openEmailForm } from '../helpers';
+import { startNewRequest, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, registerUser, createCollectionUi, openNodeMenu, treeNode, apiAs, loginUi, expandNode, addViaMenu, openEmailForm, acceptInvites } from '../helpers';
 import { seedRequest } from '../requests/seed';
 import { type Page } from '@playwright/test';
 const uuidv4 = () => require('crypto').randomUUID();
@@ -846,6 +846,7 @@ test.describe('Favorites', () => {
     const pageV = await ctxV.newPage();
     const viewerEmail = await registerUser(pageV, 'cpr31v');
     expect((await page.request.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).ok()).toBeTruthy();
+    await acceptInvites(pageV.request);
     await pageV.reload();
     await selectWorkspace(pageV, wsId);
     await pageV.getByTestId('node-Shared').click();
@@ -1431,6 +1432,7 @@ test.describe('Copy to Workspace as a viewer', () => {
     const r = await owner.post(`/api/collections/${col.id ?? col._id}/requests`, { data: { name: 'D103Req', method: 'GET', url: 'http://localhost/x', folderId: null } });
     expect(r.ok(), await r.text()).toBeTruthy();
     expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).ok()).toBeTruthy();
+    await acceptInvites(pageV.request);
 
     await pageV.reload();
     await selectWorkspace(pageV, wsId);

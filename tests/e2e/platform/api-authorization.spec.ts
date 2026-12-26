@@ -1,4 +1,5 @@
 import { test, expect, request as pwRequest, APIRequestContext, API_URL, registerApi } from '../fixtures';
+import { acceptInvites } from '../helpers';
 
 // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
 test.use({ allowFpErrors: [/server-auth|status code 40[013]/] });
@@ -68,6 +69,8 @@ test.describe('TEST-4: API Authorization Layer', () => {
     if (!res.ok()) throw new Error(`Add Editor failed: ${await res.text()}`);
     res = await ownerReq.post(`/api/workspaces/${workspaceIdA}/members`, { data: { email: viewerEmail, role: 'viewer' } });
     if (!res.ok()) throw new Error(`Add Viewer failed: ${await res.text()}`);
+    await acceptInvites(editorReq);
+    await acceptInvites(viewerReq);
 
     const colResA = await ownerReq.post(`/api/workspaces/${workspaceIdA}/collections`, { data: { name: 'Col A' } });
     if (!colResA.ok()) throw new Error(`Collection A failed: ${await colResA.text()}`);

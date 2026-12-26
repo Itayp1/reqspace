@@ -62,6 +62,8 @@ export default defineConfig({
       },
     },
   ],
+  // Fonts are never inlined as data: URLs: the server's content policy lets fonts come from files only.
+  build: { assetsInlineLimit: (file: string) => (/\.(woff2?|ttf)$/.test(file) ? false : undefined) },
   // Monaco is a huge lazily-imported module: transform it up front so the first editor does not
   // time out fetching it when the dev server is busy.
   optimizeDeps: { include: ['monaco-editor', '@monaco-editor/react', 'chai', 'lodash', 'crypto-js', 'ajv', 'ajv-draft-04', 'uuid'] },

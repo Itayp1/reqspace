@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '../fixtures';
-import { selectWorkspace, expectWorkspaceListed, registerUser, openNewWorkspace, apiAs, activeWorkspaceId, openEmailForm } from '../helpers';
+import { selectWorkspace, expectWorkspaceListed, registerUser, openNewWorkspace, apiAs, activeWorkspaceId, openEmailForm, acceptInvites } from '../helpers';
 
 /**
  * Profile variables are the user's own values (phone, email, ...) and must
@@ -119,6 +119,7 @@ test.describe('viewer', () => {
     const viewerEmail = await registerUser(viewerPage, 'pvviewer');
     const ownWsId = await activeWorkspaceId(viewerPage);
     expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).ok()).toBeTruthy();
+    await acceptInvites(viewerPage.request);
     await viewerPage.reload();
     await selectWorkspace(viewerPage, wsId);
 

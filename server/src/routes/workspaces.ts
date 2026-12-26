@@ -103,7 +103,8 @@ router.get('/:id', requireWorkspaceRole('limited'), async (req: AuthRequest, res
   if (!workspace) return res.status(404).json({ message: 'Workspace not found' });
   // Pending invite emails were typed by an owner; only owners see them.
   const isOwner = req.user!.isSuperAdmin || (req as AuthRequest & { workspaceRole?: UserRole }).workspaceRole === 'owner';
-  const invites = isOwner ? await WorkspaceRepository.listInvites(req.params.id) : [];
+  const invites = isOwner ? await Promise.all((await WorkspaceRepository.listInvites(req.params.id)).map(async ({ invitedBy, ...i }) =>
+    ({ ...i, invitedByName: (await UserRepository.findById(invitedBy))?.name ?? 'A workspace owner' }))) : [];
   // Member emails are for members only: a public workspace is readable by everyone, but not its roster's contact details.
   const isMember = req.user!.isSuperAdmin || workspace.members.some(m => String(m.userId) === String(req.user!._id));
   let members: any[] = await enrichMembers(workspace.members);
@@ -415,27 +416,12 @@ router.post(
       return res.status(403).json({ message: 'Cannot assign role equal or higher than your own' });
     }
 
-    // Every invite is pending, whether or not the email has an account, and the reply is the
-    // same either way — so inviting can't be used to find out who is registered.
-    // A pending invite becomes a membership on the invitee's next request (see authenticate).
+    // Every invite waits for the person to accept (routes/invites.ts), whoever sends it, and the reply is the same
+    // whether or not the email has an account.
     const normalized = String(email);
     const existing = await UserRepository.findByEmail(normalized);
     if (existing && workspace.members.some((m) => String(m.userId) === String(existing._id))) {
       return res.status(409).json({ message: 'User already a member' });
-    }
-
-    // A super admin may see who is registered, so a registered user is added at once (no pending step).
-    if (req.user?.isSuperAdmin && existing) {
-      await WorkspaceRepository.addMember(req.params.id, String(existing._id), role, String(req.user._id));
-      await WorkspaceRepository.claimForNewMember(req.params.id, String(existing._id), true);
-      invalidateCache({ cache: 'role', op: 'delete', key: `${existing._id}:${req.params.id}` });
-      logAudit(String(req.user._id), 'workspace.member.invite', {
-        targetType: 'Workspace', targetId: req.params.id, ip: req.ip,
-        details: { email: normalized, role, direct: true },
-      });
-      emitToUser(String(existing._id), 'workspace:added', { workspaceId: req.params.id });
-      emitToWorkspace(req.params.id, 'workspace:members_changed', { workspaceId: req.params.id });
-      return res.status(201).json({ message: 'Member added', added: true });
     }
 
     await WorkspaceRepository.upsertInvite(req.params.id, normalized, role, String(req.user!._id));
@@ -443,9 +429,9 @@ router.post(
       targetType: 'Workspace', targetId: req.params.id, ip: req.ip,
       details: { email: normalized, role },
     });
-    // EXPLORE-R2-INVITE-LIVE (owner decision 2026-12-14): an invitee who is signed in now is told at once. Their app
-    // reloads its workspace list, and that request redeems the invite (authenticate). The reply stays the same.
-    if (existing) emitToUser(String(existing._id), 'workspace:added', { workspaceId: req.params.id });
+    // Someone signed in now sees the invite at once.
+    if (existing) emitToUser(String(existing._id), 'invites:changed', { workspaceId: req.params.id });
+    emitToWorkspace(req.params.id, 'workspace:members_changed', { workspaceId: req.params.id });
 
     return res.status(201).json({ message: 'Invitation sent', invite: { email: normalized, role } });
   }
@@ -459,6 +445,9 @@ router.delete('/:id/invites/:email', requireWorkspaceRole('owner'), async (req: 
   }
   // The collections shared with that email stop listing it (collection access).
   await CollectionRepository.dropFromLists(req.params.id, { email });
+  const invitee = await UserRepository.findByEmail(email);
+  if (invitee) emitToUser(String(invitee._id), 'invites:changed', { workspaceId: req.params.id });
+  emitToWorkspace(req.params.id, 'workspace:members_changed', { workspaceId: req.params.id });
   logAudit(String(req.user!._id), 'workspace.invite.cancel', {
     targetType: 'Workspace', targetId: req.params.id, ip: req.ip, details: { email },
   });

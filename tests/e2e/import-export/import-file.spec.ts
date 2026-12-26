@@ -3,7 +3,7 @@ import { request as pwRequest, type APIRequestContext, type Page } from '@playwr
 import fs from 'fs';
 import { createHash } from 'crypto';
 import { scene, fileVar } from '../scene';
-import { registerUser, treeNode, openNodeMenu, expectToast, apiAsAdmin } from '../helpers';
+import { registerUser, treeNode, openNodeMenu, expectToast, apiAsAdmin, acceptInvites } from '../helpers';
 import http from 'http';
 import os from 'os';
 import path from 'path';
@@ -2189,6 +2189,7 @@ ${body}
       const mate = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': ip() } });
       expect((await registerApi(mate, { name: 'Mate', email: mateEmail, password: 'password123' })).status()).toBe(201);
       expect((await u.ctx.post(`/api/workspaces/${u.wsId}/members`, { data: { email: mateEmail, role: 'editor' } })).ok()).toBeTruthy();
+      await acceptInvites(mate);
       const before = await schemaRow(u, collectionId);
       const reviewed = (p: any) => p.requests.map((r: any) => ({ id: r.id, updatedAt: r.updatedAt }));
       const p = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files(refreshWsdl(V2)) })).json();

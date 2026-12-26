@@ -1,4 +1,7 @@
 
+# Screenshots dropped in the repo root
+/*.png
+
 # Playwright
 node_modules
 /test-results/

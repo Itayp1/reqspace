@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '../fixtures';
-import { loginUi, pickOption, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNodeMenu, registerUser, createCollectionUi, addViaMenu, startNewRequest, openNewWorkspace, apiAs, apiAsAdmin, expandNode } from '../helpers';
+import { loginUi, pickOption, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNodeMenu, registerUser, createCollectionUi, addViaMenu, startNewRequest, openNewWorkspace, apiAs, apiAsAdmin, expandNode, acceptInvites } from '../helpers';
 import { makeUser, makeWorkspace } from './invite-helpers';
 /** Serve the tree as if the caller had `role` on every collection (each collection's own role wins over the workspace's). */
 async function fakeCollectionRole(page: Page, role: string) {
@@ -62,8 +62,9 @@ test.describe('RBAC Roles', () => {
     await pageA.getByTestId('user-autocomplete-input').fill(userBEmail);
     await pickOption(pageA, 'workspace-invite-role', { value: 'viewer' });
     await pageA.getByTestId('workspace-invite-btn').click();
-    // A signed-in invitee joins at once (EXPLORE-R2-INVITE-LIVE), so the row may already be a member.
+    // The row is pending until the invitee accepts (security plan L13); they do so through the API below.
     await expect(pageA.getByTestId('invite-email').filter({ hasText: userBEmail }).or(pageA.getByTestId('member-email').filter({ hasText: userBEmail })).first()).toBeVisible();
+    await acceptInvites(pageB.request);
     await pageA.getByTestId('close-workspace-modal').click();
 
     // User B refreshes and switches to workspace
@@ -221,8 +222,9 @@ test.describe('Permission toast', () => {
     await pageOwner.getByTestId('workspace-members-tab').click();
     await pageOwner.getByTestId('user-autocomplete-input').fill(viewerEmail);
     await pageOwner.getByTestId('workspace-invite-btn').click();
-    // A signed-in invitee joins at once (EXPLORE-R2-INVITE-LIVE), so the row may already be a member.
+    // The row is pending until the invitee accepts (security plan L13); they do so through the API below.
     await expect(pageOwner.getByTestId('invite-email').filter({ hasText: viewerEmail }).or(pageOwner.getByTestId('member-email').filter({ hasText: viewerEmail })).first()).toBeVisible();
+    await acceptInvites(pageViewer.request);
     await pageOwner.getByTestId('close-workspace-modal').click();
 
     // The UI now hides editor-only actions from viewers, so to still exercise the
@@ -300,8 +302,9 @@ test.describe('Viewer fork offer', () => {
     await owner.getByTestId('user-autocomplete-input').fill(viewerEmail);
     await pickOption(owner, 'workspace-invite-role', { value: 'viewer' });
     await owner.getByTestId('workspace-invite-btn').click();
-    // A signed-in invitee joins at once (EXPLORE-R2-INVITE-LIVE), so the row may already be a member.
+    // The row is pending until the invitee accepts (security plan L13); they do so through the API below.
     await expect(owner.getByTestId('invite-email').filter({ hasText: viewerEmail }).or(owner.getByTestId('member-email').filter({ hasText: viewerEmail })).first()).toBeVisible();
+    await acceptInvites(viewer.request);
     await owner.getByTestId('close-workspace-modal').click();
 
     await viewer.reload();
@@ -346,6 +349,7 @@ test.describe('Viewer demotion and tree menu', () => {
       const viewerEmail = await registerUser(page, 'c18v');
       const wsId = await makeWorkspace(owner.ctx);
       expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).status()).toBe(201);
+      await acceptInvites(page.request);
       await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'ViewerCol' } });
       // UX P1-3: a WSDL collection: no Refresh WSDL… for a viewer either.
       const wsdl = `<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:q="urn:v" targetNamespace="urn:v" name="ViewerWsdl">
@@ -376,6 +380,7 @@ test.describe('Viewer demotion and tree menu', () => {
       const viewerEmail = await registerUser(page, 'frv');
       const wsId = await makeWorkspace(owner.ctx);
       await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } });
+      await acceptInvites(page.request);
       const col = await (await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'NoFrCol' } })).json();
       await owner.ctx.post(`/api/collections/${col._id}/requests`, { data: { name: 'NoFrReq', method: 'GET', url: 'http://x.test' } });
       await page.reload();
@@ -407,6 +412,7 @@ test.describe('Viewer demotion and tree menu', () => {
       const member = await makeUser('d62m');
       const wsId = await makeWorkspace(owner.ctx);
       await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: member.email, role: 'editor' } });
+      await acceptInvites(member.ctx);
       const col = await (await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'C' } })).json();
       const colId = col.id ?? col._id;
       expect((await member.ctx.post(`/api/collections/${colId}/requests`, { data: { name: 'ok', method: 'GET', url: 'http://x' } })).status()).toBe(201);
@@ -419,6 +425,7 @@ test.describe('Viewer demotion and tree menu', () => {
       const member = await makeUser('frapim');
       const wsId = await makeWorkspace(owner.ctx);
       await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: member.email, role: 'viewer' } });
+      await acceptInvites(member.ctx);
       const col = await (await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'C' } })).json();
       const preview = await member.ctx.post(`/api/collections/${col._id}/find-replace/preview`, { data: { target: 'all', op: { kind: 'text', find: 'a', replace: 'b', matchCase: false, wholeWord: false, regex: false } } });
       expect(preview.status()).toBe(403);
@@ -483,6 +490,8 @@ test('[SCRIPT-HOSTS] a viewer sees the allowed hosts read-only and the server re
   const wsId = await makeWorkspace(owner.ctx, `Hosts WS ${Date.now()}`);
   expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).status()).toBe(201);
   expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: editor.email, role: 'editor' } })).status()).toBe(201);
+  await acceptInvites(page.request);
+  await acceptInvites(editor.ctx);
   const added = await owner.ctx.post(`/api/workspaces/${wsId}/script-hosts`, { data: { host: 'owner-added.test' } });
   expect(added.status()).toBe(201);
   const hostId = (await added.json()).id;
@@ -518,7 +527,7 @@ test.describe('[COLLECTION-ACCESS] per-collection access', () => {
     const noa = await makeUser('ca_noa');
     for (const [u, role] of [[avi, 'editor'], [noa, 'viewer']] as const) {
       expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: u.email, role } })).ok()).toBeTruthy();
-      await u.ctx.get('/api/workspaces'); // signed in: a pending invite is redeemed
+      await acceptInvites(u.ctx);
     }
     await createCollectionUi(page, 'Orders API');
     const col = ((await (await owner.get(`/api/workspaces/${wsId}/collections`)).json()) as any[]).find((c) => c.name === 'Orders API')._id;
@@ -553,6 +562,7 @@ test.describe('[COLLECTION-ACCESS] per-collection access', () => {
     const wsId = await makeWorkspace(owner.ctx, `Access WS ${Date.now()}`);
     const email = await registerUser(page, 'ca_member', 'Avi');
     expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email, role: 'editor' } })).ok()).toBeTruthy();
+    await acceptInvites(page.request);
     const me = await (await (await apiAs(email)).get('/api/auth/me')).json();
     const myId = me.user?.id ?? me.user?._id ?? me.id;
     const pay = (await (await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Payments API' } })).json())._id;
@@ -584,6 +594,7 @@ test.describe('[COLLECTION-ACCESS] per-collection access', () => {
     const wsId = await makeWorkspace(owner.ctx, `Readonly WS ${Date.now()}`);
     const email = await registerUser(page, 'ca_editor', 'Ron');
     expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email, role: 'editor' } })).ok()).toBeTruthy();
+    await acceptInvites(page.request);
     expect((await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Shared API' } })).ok()).toBeTruthy();
     await page.reload();
     await selectWorkspace(page, wsId);
@@ -631,7 +642,7 @@ test.describe('[COLLECTION-ACCESS] per-collection access', () => {
     // A workspace viewer reads the tab but cannot change it; the server refuses too.
     const ed = await makeUser('ce_ed');
     expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: ed.email, role: 'viewer' } })).ok()).toBeTruthy();
-    await ed.ctx.get('/api/workspaces');
+    await acceptInvites(ed.ctx);
     expect((await ed.ctx.put(`/api/collections/${col._id}/environments`, { data: { environmentIds: [] } })).status()).toBe(403);
     const ectx = await browser.newContext();
     const epage = await ectx.newPage();

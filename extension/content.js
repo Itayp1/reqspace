@@ -1,4 +1,4 @@
-const DEFAULT_ALLOWLIST = ['http://localhost:5173', 'http://localhost:3005', 'http://127.0.0.1:5173', 'http://127.0.0.1:3005'];
+const DEFAULT_ALLOWLIST = [];
 
 // The content script runs on every page and never relays requests unless the
 // page's origin is in the user's allowlist. A non-allowlisted page only learns

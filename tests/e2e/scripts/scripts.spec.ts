@@ -425,6 +425,9 @@ test('[PENTEST] a visualizer template with </script> cannot break out of its scr
   const frame = page.frameLocator('iframe[title="visualizer"]');
   await expect(frame.locator('#v')).toHaveText('hi');
   await expect(frame.locator('body')).not.toHaveAttribute('data-x', '1');
+  // [SEC-L8] The frame carries its own policy and runs no inline script.
+  await expect(frame.locator('meta[http-equiv="Content-Security-Policy"]')).toHaveAttribute('content', /connect-src 'none'; form-action 'none'/);
+  await expect(frame.locator('script:not([src]):not([type="application/json"])')).toHaveCount(0);
 });
 
 test('[SCRIPT-NET] a middleware gets a value with axios and fetch, and puts it in the sent request', async ({ page }) => {

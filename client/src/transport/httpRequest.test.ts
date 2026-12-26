@@ -11,6 +11,9 @@ import http from 'node:http';
 import { BrowserTransport, getBrowserTransportWarnings } from './browser';
 // @ts-expect-error CommonJS module shared with the Electron main process
 import httpRequest from '../../../electron/httpRequest.js';
+// @ts-expect-error plain CommonJS module of the desktop app
+import guards from '../../../electron/guards.js';
+// @ts-expect-error plain CommonJS module of the desktop app
 import startScreen from '../../../electron/startScreen.js';
 
 const { hostnameMatches, findClientCertificate, bypassProxy } = httpRequest;
@@ -244,6 +247,24 @@ describe('credentials on redirect', () => {
   const listen = (h: any) => new Promise<any>((resolve) => { const s = http.createServer(h); s.listen(0, '127.0.0.1', () => resolve(s)); });
   const headers = { Authorization: 'Bearer t', cookie: 'a=1', 'Proxy-Authorization': 'Basic x', 'X-Trace': '1' };
 
+  it('[SEC-L11] a custom header named like a secret does not follow to another host', async () => {
+    const seen: any[] = [];
+    const other = await listen((q: any, res: any) => { seen.push(q.headers); res.end(); });
+    const first = await listen((q: any, res: any) => {
+      if (q.url === '/same') { seen.push(q.headers); return res.end(); }
+      res.writeHead(307, { location: q.url === '/stay' ? '/same' : `http://127.0.0.1:${other.address().port}/` });
+      res.end();
+    });
+    const secret = { 'X-API-Key': 'k', 'X-Auth-Token': 't', 'X-Session-Id': 's', 'X-Trace': '1' };
+    try {
+      await sendRequest({ url: `http://127.0.0.1:${first.address().port}/stay`, headers: secret });
+      await sendRequest({ url: `http://127.0.0.1:${first.address().port}/leave`, headers: secret });
+      expect(seen[0]).toMatchObject({ 'x-api-key': 'k', 'x-auth-token': 't', 'x-session-id': 's' });
+      expect(seen[1]['x-trace']).toBe('1');
+      for (const h of ['x-api-key', 'x-auth-token', 'x-session-id']) expect(seen[1]).not.toHaveProperty(h);
+    } finally { first.close(); other.close(); }
+  });
+
   it('are dropped when the redirect leaves the host, and kept on the same host', async () => {
     const seen: any[] = [];
     const other = await listen((q: any, res: any) => { seen.push(q.headers); res.end(); });
@@ -377,6 +398,14 @@ describe('extension: request settings (EXT-SETTINGS)', () => {
     });
     return (payload: object) => handle({ method: 'GET', url: 'http://t/x', headers: {}, ...payload }, 'http://app');
   }
+
+  it('[SEC-L9] a new install trusts no site: the user adds each one', async () => {
+    const { readFileSync } = await import('node:fs');
+    for (const f of ['background.js', 'content.js', 'popup.js', 'options.js']) {
+      const src = readFileSync(new URL(`../../../extension/${f}`, import.meta.url), 'utf-8');
+      expect(src, f).toContain('const DEFAULT_ALLOWLIST = [];');
+    }
+  });
 
   it('gives up after the timeout, and says so', async () => {
     const send = await worker((_u, init) => new Promise((_r, reject) => init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))));
@@ -547,6 +576,24 @@ describe('script allowed hosts: a redirect to a host outside the list is refused
       await expect(sendRequest({ url: `http://${first}/`, allowedHosts: [first, `127.0.0.1:${tport}`] })).resolves.toMatchObject({ status: 200 });
       await expect(sendRequest({ url: `http://${first}/` })).resolves.toMatchObject({ status: 200 });
     } finally { hop.close(); target.close(); }
+  });
+});
+
+describe('desktop window guards (SEC-L10)', () => {
+  const hosted = 'https://rs.test';
+  it('allows only the clipboard, and only to the app', () => {
+    expect(guards.permissionAllowed('clipboard-read', true)).toBe(true);
+    expect(guards.permissionAllowed('clipboard-sanitized-write', true)).toBe(true);
+    expect(guards.permissionAllowed('clipboard-read', false)).toBe(false);
+    for (const p of ['media', 'geolocation', 'notifications', 'openExternal']) expect(guards.permissionAllowed(p, true), p).toBe(false);
+  });
+  it('asks before a page moves the app to another server, and before an unencrypted address', () => {
+    const ask = (from: string, to: string) => guards.repointQuestion(from, to, hosted);
+    expect(ask('https://rs.test/login', 'https://other.test:8443').message).toBe('Connect reqSpace to other.test:8443?');
+    expect(ask('https://rs.test/login', 'http://other.test').detail).toContain('not encrypted');
+    expect(ask('file:///app/setup.html', 'http://10.0.0.5:3005').detail).toContain('not encrypted');
+    for (const [from, to] of [['https://other.test/login', 'https://rs.test'], ['https://other.test/login', 'https://other.test'], ['file:///app/setup.html', 'https://other.test'],
+      ['file:///app/setup.html', 'http://localhost:3005'], ['file:///app/setup.html', 'http://127.0.0.1:3005'], ['file:///app/setup.html', 'http://[::1]:3005']]) expect(ask(from, to), `${from} -> ${to}`).toBeNull();
   });
 });
 
