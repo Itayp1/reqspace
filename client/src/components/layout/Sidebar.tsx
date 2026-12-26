@@ -39,8 +39,13 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
     return () => window.removeEventListener('open-where-saved', open);
   }, []);
   const [showWorkspaceModal, setShowWorkspaceModal] = useState(false);
-  const [wsModalTab, setWsModalTab] = useState<'general' | 'members'>('general');
-  const openWsModal = (tab: 'general' | 'members') => { setWsModalTab(tab); setShowWorkspaceModal(true); };
+  const [wsModalTab, setWsModalTab] = useState<'general' | 'members' | 'script-hosts'>('general');
+  const openWsModal = (tab: 'general' | 'members' | 'script-hosts') => { setWsModalTab(tab); setShowWorkspaceModal(true); };
+  useEffect(() => {
+    const open = () => openWsModal('script-hosts');
+    window.addEventListener('open-script-hosts', open);
+    return () => window.removeEventListener('open-script-hosts', open);
+  }, []);
   useEffect(() => {
     const openEnvs = () => setActiveTab('environments');
     window.addEventListener('reqspace:open-environments', openEnvs);

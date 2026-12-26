@@ -252,6 +252,27 @@ describe('[R4-PM-ENV-GET] pm.environment.get after a set in an earlier request',
   });
 });
 
+describe('[UX-G11] the host check is told who asks', () => {
+  it('passes the phase, the request name and the variables the script read', async () => {
+    const asked: any[] = [];
+    await executeScript({
+      createWorker: () => {
+        const w: any = {
+          terminate() {},
+          postMessage(msg: any) {
+            if (msg.type === 'run') w.onmessage({ data: { type: 'sendRequest', id: '1', request: 'https://api.test/x', reads: ['token', 5] } });
+            else w.onmessage({ data: { type: 'result', testResults: [], variableWrites: [] } });
+          },
+        };
+        return w;
+      },
+      send: async () => ({}), log: () => {}, scopes: () => ({}), readScope: () => undefined, writeScope: () => {},
+      checkHost: async (url: string, who: any) => { asked.push({ url, ...who }); return false; },
+    } as any, 'pre-request', 'x', { request: { url: '', method: 'GET', headers: {}, name: 'Create order' } });
+    expect(asked).toEqual([{ url: 'https://api.test/x', phase: 'pre-request', requestName: 'Create order', reads: ['token'] }]);
+  });
+});
+
 describe('visualizer frame document (SEC-L8)', () => {
   it('has its own policy, no inline script, and data that cannot end its block', () => {
     const doc = new DOMParser().parseFromString(visualizerDoc('<b>{{a}}</b></script>', { a: '</script><script>x()' }, 'https://rs.test'), 'text/html');

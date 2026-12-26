@@ -828,12 +828,19 @@ test.describe('[SCRIPT-HOSTS] workspace allowed hosts for script requests', () =
     await expect(dlg).toBeVisible();
     await expect(page.getByTestId('script-host-name')).toContainText('new-host.test');
     // R6-CONSENT-WAITING: the request panel behind the prompt says it waits for the user, not for the server.
-    await expect(page.getByTestId('response-sending')).toContainText('Waiting for your approval');
+    await expect(page.getByTestId('script-waiting')).toHaveText('Running pre-request script: waiting for you to allow or block new-host.test');
+    // UX-G11: what the user needs to decide, and where the rule is explained.
+    await expect(dlg).toContainText('The script is paused. Choose whether it may send a request to this host.');
+    await expect(page.getByTestId('script-host-source')).toContainText('Pre-request Script of');
     await expect(page.getByTestId('response-sending')).not.toContainText('Still waiting for the server');
     await page.getByTestId('script-host-block').click();
     await expect(dlg).toBeHidden();
     await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20000 });
     expect(calls).toBe(0);
+    await expect(page.getByTestId('script-error-message')).toHaveText("Blocked: new-host.test is not in this workspace's Script allowed hosts");
+    await page.getByRole('tab', { name: /Pre-request Script/ }).click();
+    await page.getByTestId('script-hosts-link').click();
+    await expect(page.getByTestId('script-host-row').filter({ hasText: 'mock.test' })).toBeVisible();
   });
 
   test('Allow once lets it through and asks again next time; Always allow adds it to the list @electron', async ({ page }) => {
@@ -875,6 +882,7 @@ test.describe('[SCRIPT-HOSTS] workspace allowed hosts for script requests', () =
     await page.getByTestId('action-menu-run-collection').click();
     await page.getByTestId('collection-runner-run-btn').click();
     await expect(page.getByTestId('collection-runner-modal')).toContainText('moved.test is not an allowed script host');
+    await expect(page.getByTestId('runner-blocked-note')).toContainText('scripts could not call moved.test');
     await expect(page.getByTestId('script-host-prompt')).toHaveCount(0);
     expect(calls).toBe(0);
   });

@@ -97,13 +97,16 @@ export interface ScriptWorker {
   onerror: ((e: any) => void) | null;
 }
 
+/** Which script asks to call a host, and the variable names it read (the first few, as the script reports them). */
+export interface ScriptAsker { phase: 'pre-request' | 'test'; requestName?: string; reads: string[] }
+
 export interface ScriptHost {
   createWorker: () => ScriptWorker;
   /** Performs a pm.sendRequest. */
   send: (request: any) => Promise<any>;
   log: (level: string, message: string) => void;
   /** Asks whether a script may call this URL (workspace allowed hosts). Absent: no check. false: blocked. */
-  checkHost?: (url: string) => Promise<boolean>;
+  checkHost?: (url: string, who?: ScriptAsker) => Promise<boolean>;
   /** The list the check uses; the transport (desktop, CLI) re-checks it on every redirect. */
   allowedHosts?: () => string[];
   /** The stored scopes the script reads. */
@@ -277,7 +280,10 @@ export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'te
         // blockLinkLocal: the desktop transport checks the address again after DNS and on every redirect.
         const go = () => host.send({ ...payload, ...(host.allowedHosts ? { allowedHosts: [...host.allowedHosts(), hostOfUrl(String(payload.url))!] } : {}), timeout: SCRIPT_REQUEST_TIMEOUT_MS, blockLinkLocal: true, signal });
         new Promise((send) => send(host.checkHost
-          ? host.checkHost(String(payload.url)).then((ok) => { if (!ok) throw new Error(hostBlockedMessage(String(payload.url))); return go(); })
+          ? host.checkHost(String(payload.url), {
+              phase, requestName: options.request?.name,
+              reads: (Array.isArray(msg.reads) ? msg.reads : []).filter((r: unknown) => typeof r === 'string').slice(0, 3),
+            }).then((ok) => { if (!ok) throw new Error(hostBlockedMessage(String(payload.url))); return go(); })
           : go()))
           .finally(settled)
           .then((res: any) => {

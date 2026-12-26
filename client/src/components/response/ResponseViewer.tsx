@@ -106,14 +106,15 @@ function SendingPane({ tabId }: { tabId: string }) {
   const timeout = useSettingsStore((st) => st.settings.timeout);
   const ms = useElapsed(since);
   // A script's call to a host outside the list is waiting for the user's answer (ScriptHostPrompt), not for the server.
-  const awaitingApproval = useScriptHostStore((st) => st.questions.length > 0);
+  const awaiting = useScriptHostStore((st) => st.questions[0]);
+  const awaitingApproval = !!awaiting;
   const shown = ms >= 1000;
   return (
     <div data-testid="response-sending" className="flex-1 flex flex-col items-center justify-center gap-2 bg-background h-full text-text-muted p-4 text-center">
       <div role="status" className="flex flex-col items-center gap-2">
         <Loader2 className="w-6 h-6 animate-spin" aria-hidden="true" />
         {awaitingApproval
-          ? <span className="text-sm">Waiting for your approval…</span>
+          ? <span data-testid="script-waiting" className="text-sm break-all">{awaiting.source?.phase === 'test' ? 'Running tests' : 'Running pre-request script'}: waiting for you to allow or block {awaiting.host}</span>
           : <>
               <span className="text-sm">Sending…</span>
               {ms >= 10000 && <span data-testid="response-sending-slow" className="text-sm">Still waiting for the server to answer.</span>}

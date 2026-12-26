@@ -50,7 +50,7 @@ import { variableLookup, resolveAllVariables } from '../../utils/variables';
 import { folderChainClosestFirst } from '../../utils/requestAuth';
 import { runPreRequestScript, runTestScript, diffRequestMods, hostFromScript, beforeScriptWrites } from '../../utils/scripts';
 import { scriptHostChangeBlocked } from '../../utils/scriptHost';
-import { askScriptHost } from '../../store/scriptHostStore';
+import { askScriptHost, takeBlockedCalls, useScriptHostStore } from '../../store/scriptHostStore';
 import { toRequestPayload } from '../../utils/requestPayload';
 import { useToastStore } from '../../store/toastStore';
 import { notifyHistoryUpdated } from '../../utils/historySync';
@@ -318,6 +318,8 @@ export function UrlBar() {
     };
     try {
       setSending(tabId, abortController);
+      takeBlockedCalls();
+      useScriptHostStore.setState((s) => ({ blocked: { ...s.blocked, [tabId]: [] } }));
 
       const { collections, foldersByCollection } = useCollectionStore.getState();
       // There's no flat top-level folders list — each bucket is keyed by
@@ -532,6 +534,7 @@ export function UrlBar() {
         responseBody: errorBody,
       });
     } finally {
+      useScriptHostStore.setState((s) => ({ blocked: { ...s.blocked, [tabId]: takeBlockedCalls() } }));
       setSending(tabId, null);
     }
   };

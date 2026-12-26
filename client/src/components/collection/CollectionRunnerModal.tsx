@@ -6,6 +6,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { askScriptHost, takeBlockedHosts, useScriptHostStore } from '../../store/scriptHostStore';
+import { RunnerBlockedNote, openScriptHosts } from '../script/ScriptHostNotes';
 import { scriptHostChangeBlocked } from '../../utils/scriptHost';
 import { useEscape } from '../../hooks/useEscape';
 import { X, Play, CheckCircle, XCircle, Loader2, RotateCcw, ChevronDown, ChevronRight } from 'lucide-react';
@@ -765,6 +766,8 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             Requests without tests count as failed on a 4xx/5xx status or a network error.
           </p>
         )}
+
+        <RunnerBlockedNote results={results} isRunning={isRunning} onOpenList={() => { onClose(); openScriptHosts(); }} />
 
         {/* Requests List */}
         <div className="flex-1 overflow-y-auto divide-y divide-border">

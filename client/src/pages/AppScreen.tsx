@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { ScriptBlockedNote } from '../components/script/ScriptHostNotes';
 import { Loader2 } from 'lucide-react';
 import { RequestTabBar } from '../components/request/RequestTabBar';
 import { RequestEditor } from '../components/request/RequestEditor';
@@ -159,7 +160,12 @@ export default function AppScreen() {
             <div className="w-10 h-1 bg-text-muted/40 rounded-full" />
           </div>
           <div data-testid="response-pane" style={emptyPane ? { flex: '0 0 auto' } : responseH == null || isMobile ? undefined : { flex: `0 0 ${responseH}px` }} className={`flex-[1_1_0%] flex ${emptyPane ? 'min-h-10' : 'min-h-[120px]'} bg-background ${activeRequest ? '' : 'hidden'} ${showRes ? '' : 'hidden'}`}>
-            {snapshotId ? <SnapshotResponsePane key={snapshotId} snapshotId={snapshotId} /> : <ResponseViewer collapsed={emptyPane} onExpandSaved={() => setSavedOpenFor(activeTabId)} />}
+            {snapshotId ? <SnapshotResponsePane key={snapshotId} snapshotId={snapshotId} /> : (
+              <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+                <ScriptBlockedNote tabId={activeTabId ?? undefined} />
+                <div className="flex-1 min-h-0 flex"><ResponseViewer collapsed={emptyPane} onExpandSaved={() => setSavedOpenFor(activeTabId)} /></div>
+              </div>
+            )}
           </div>
         </>
       )}

@@ -56,6 +56,8 @@ const requireModule = (name: string) => {
 };
 
 const callbacks = new Map<string, (err: any, res: any) => void>();
+// Variable names the script has read, shown when its request needs the user's approval (a hint, UX-G11).
+const reads = new Set<string>();
 // Set by the running script: an error thrown after it returned (a pm.sendRequest callback) goes to its Console.
 let reportAsyncError: (err: any) => void = () => {};
 
@@ -63,7 +65,7 @@ let reportAsyncError: (err: any) => void = () => {};
 const net = netApi((request) => new Promise((resolve, reject) => {
   const id = uuidv4();
   callbacks.set(id, (err, res) => (err ? reject(new Error(String(err))) : resolve(res)));
-  postMessage({ type: 'sendRequest', id, request });
+  postMessage({ type: 'sendRequest', id, request, reads: [...reads] });
 }));
 MODULES.axios = net.axios;
 
@@ -94,6 +96,7 @@ self.onmessage = async (e) => {
     const { script, request, response, variables, info } = data;
     
     let testResults: Array<{ name: string; passed: boolean; error?: string }> = [];
+    reads.clear();
     let variableWrites: Array<{ scope: string; action: string; key: string; value: any }> = [];
     let consoleLines: Array<{ level: string; args: any[] }> = [];
     let visualizer: { template: string; data?: any } | undefined;
@@ -123,10 +126,10 @@ self.onmessage = async (e) => {
       return v;
     };
     const readers = (states: Record<string, any>[]) => ({
-      get: (key: string) => (states.find((s) => has(s, key)) || {})[key],
+      get: (key: string) => { const s = states.find((x) => has(x, key)); if (s) reads.add(key); return s?.[key]; },
       has: (key: string) => states.some((s) => has(s, key)),
       toObject: () => Object.assign({}, ...[...states].reverse()),
-      replaceIn: (tpl: any) => replaceDeep(tpl, (k) => { const s = states.find((x) => has(x, k)); return s && !isFile(s[k]) ? { found: true, value: s[k] } : { found: false }; }),
+      replaceIn: (tpl: any) => replaceDeep(tpl, (k) => { const s = states.find((x) => has(x, k)); if (s) reads.add(k); return s && !isFile(s[k]) ? { found: true, value: s[k] } : { found: false }; }),
     });
     const makeScope = (scope: string, state: Record<string, any>, readFrom: Record<string, any>[] = [state]) => ({
       ...readers(readFrom),
@@ -199,7 +202,7 @@ self.onmessage = async (e) => {
       sendRequest: (req: any, callback: (err: any, res: any) => void) => {
          const id = uuidv4();
          callbacks.set(id, callback);
-         postMessage({ type: 'sendRequest', id, request: req });
+         postMessage({ type: 'sendRequest', id, request: req, reads: [...reads] });
       },
       visualizer: {
         set: (template: string, data?: any) => {

@@ -2,6 +2,7 @@ import SandboxWorker from '../sandbox/worker?worker';
 import { useEnvironmentStore } from '../store/environmentStore';
 import { scopeLists, sessionCollectionKeys, snapshotSessionCollection, writeSessionCollection } from './variables';
 import { useConsoleStore } from '../store/consoleStore';
+import { useCollectionStore } from '../store/collectionStore';
 import { sendRequest } from '../transport';
 import { askScriptHost, useScriptHostStore } from '../store/scriptHostStore';
 import { connectionHostBlocked, executeScript, scriptSetHost, snapshotLocals, type ScriptHost, type ScriptOptions, type ScriptWorker, type SandboxRequest } from './scriptHost';
@@ -14,7 +15,7 @@ function appHost(collectionId?: string): ScriptHost {
   return {
     createWorker: () => new SandboxWorker() as unknown as ScriptWorker,
     send: (request) => sendRequest(request),
-    checkHost: askScriptHost,
+    checkHost: (url, who) => askScriptHost(url, who && { ...who, collectionName: useCollectionStore.getState().collections.find((c) => c._id === collectionId)?.name }),
     allowedHosts: () => useScriptHostStore.getState().hosts.map((h) => h.host),
     log: (level, message) => useConsoleStore.getState().addLog({ type: level as any, message }),
     scopes: () => scopeLists(collectionId),

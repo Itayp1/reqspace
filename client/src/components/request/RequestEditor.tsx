@@ -19,6 +19,7 @@ import { EnvMismatchHint } from '../environment/CollectionEnvironmentHint';
 import { KeyValueEditor } from './KeyValueEditor';
 import { BodyEditor } from './BodyEditor';
 import { ScriptEditor } from './ScriptEditor';
+import { ScriptHostsHint } from '../script/ScriptHostNotes';
 import { AuthEditor } from './AuthEditor';
 import { CommentsEditor } from './CommentsEditor';
 import { LockPanel } from '../common/GuestLock';
@@ -336,6 +337,7 @@ export function RequestEditor() {
               onChange={(val) => updateActiveRequest({ preRequestScript: val })}
               phase="pre"
             />
+            <ScriptHostsHint />
           </div>
         )}
 
@@ -347,6 +349,7 @@ export function RequestEditor() {
               onChange={(val) => updateActiveRequest({ testScript: val })}
               phase="test"
             />
+            <ScriptHostsHint />
           </div>
         )}
 

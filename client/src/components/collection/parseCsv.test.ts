@@ -160,6 +160,19 @@ describe('NEWMAN: the exported files run under Newman, Postman\'s command-line r
     useScriptHostStore.setState({ prompts: true });
   });
 
+  it('[UX-G11] a prompt says who asked and what it read, and a host the user blocks is remembered', async () => {
+    useScriptHostStore.setState({ hosts: [], prompts: true, questions: [] });
+    takeBlockedHosts();
+    const asked = askScriptHost('http://b\u00fccher.example/x', { phase: 'pre-request', requestName: 'Create order', reads: ['token', 'userId', 'a', 'b'] });
+    const q = useScriptHostStore.getState().questions[0] as any;
+    expect(q.host).toBe('xn--bcher-kva.example');
+    expect(q.url).toBe('http://xn--bcher-kva.example/x');
+    expect(q.source).toEqual({ phase: 'pre-request', requestName: 'Create order', reads: ['token', 'userId', 'a'] });
+    await useScriptHostStore.getState().answer(q.host, false, false);
+    expect(await asked).toBe(false);
+    expect(takeBlockedHosts()).toEqual(['xn--bcher-kva.example']);
+  });
+
   it('lists the requests that use what only reqSpace has', () => {
     expect(newmanGaps([
       { name: 'plain', url: '{{baseUrl}}/a', testScript: 'pm.test("ok", () => pm.response.to.have.status(200)); const x = require("lodash");' },
