@@ -137,7 +137,7 @@ async function isCorsBlocked(url: string): Promise<boolean> {
  * The text of a request that got no answer, as paragraphs split by blank lines: the cause, the advice, then (only
  * on an https app with an http URL) the mixed-content note, then the "Why?" details. NetworkErrorPanel reads it in this order.
  */
-function describeNetworkError(url: string, corsBlocked = false): string {
+export function describeNetworkError(url: string, corsBlocked = false): string {
   // An undefined {{variable}} is the cause, not the network: name it instead of listing CORS/SSL guesses.
   const undefinedVars = [...new Set([...url.matchAll(/\{\{\s*([^}$]+?)\s*\}\}/g)].map((m) => m[1]))];
   if (undefinedVars.length) {
@@ -156,7 +156,7 @@ function describeNetworkError(url: string, corsBlocked = false): string {
   const out = [`Could not connect to ${target}.`, 'Check that the server is running and the host and port are right, then send again.'];
   if (mixedContent) out.push('This app runs on https, so the browser blocks plain http requests. Use an https address.');
   const why = [`Your computer could not open a connection to ${target}: usually no server is running there or the port is wrong. The request was not sent, so the server did not see it.`];
-  if (isHttps) why.push('SSL/certificate error: for a self-signed or expired certificate the browser blocks the request and cannot say why. Hint: turn off "Verify SSL" in the request Settings (or Global Settings) to skip certificate validation - neither the web browser nor the extension can honor it, so send the request with the Desktop App.');
+  if (isHttps) why.push('SSL/certificate error: for a self-signed or expired certificate the browser blocks the request and cannot say why. Hint: turn off "Verify SSL" in Global Settings to skip certificate validation - neither the web browser nor the extension can honor it, so send the request with the Desktop App.');
   why.push('Other likely causes: the server blocks cross-origin (CORS) requests, a wrong URL or DNS failure, no network, or an ad blocker. Install the browser extension to send requests to servers that block CORS.');
   out.push(why.join('\n\n'));
   return out.join('\n\n');

@@ -25,6 +25,7 @@ vi.mock('../../store/toastStore', () => ({
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
+import { describeNetworkError } from '../request/UrlBar';
 import { storedSidebarWidth } from '../../utils/sidebarWidth';
 import { useExtensionStore } from '../../store/extensionStore';
 import { snippetsFor, snippetText } from '../request/ScriptEditor';
@@ -938,5 +939,14 @@ describe('stored sidebar width', () => {
     expect(storedSidebarWidth('256')).toBe(256);
     expect(storedSidebarWidth('450')).toBe(450);
     expect(storedSidebarWidth('junk')).toBe(320);
+  });
+});
+
+// F-l: the SSL hint names a setting that exists.
+describe('network error text', () => {
+  it('points to Verify SSL in Global Settings, not in a request setting', () => {
+    const text = describeNetworkError('https://api.example.com/x');
+    expect(text).toContain('turn off "Verify SSL" in Global Settings');
+    expect(text).not.toContain('request Settings');
   });
 });
