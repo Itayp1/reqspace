@@ -30,6 +30,16 @@ describe('parseBulkRows (UX-G1)', () => {
       { key: 'c', value: '4', enabled: true },
     ]);
   });
+  it('a renamed key keeps the description of the row it replaced, exact matches first', () => {
+    expect(parseBulkRows('a:1\na:2\nbee:3', rows)).toEqual([rows[0], rows[1], { ...rows[2], key: 'bee' }]);
+    // b moved to the top and the first row renamed: b keeps its own, the new name takes what is left at its place.
+    expect(parseBulkRows('b:3\nx:1\na:2', rows).map((r) => r.description)).toEqual(['bee', 'second a', 'first a']);
+    expect(parseBulkRows('a:1\nz:2\nb:3', rows)[1].description).toBe('second a');
+  });
+  it('an added or removed line takes nothing by position', () => {
+    expect(parseBulkRows('new:0\na:1\na:2\nb:3', rows)[0].description).toBeUndefined();
+    expect(parseBulkRows('new:0\nb:3', rows)[0].description).toBeUndefined();
+  });
 });
 
 describe('cleanSettings', () => {
