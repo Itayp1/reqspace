@@ -10,7 +10,7 @@ import type { TransportRequest } from './types';
 export function normalizeRequestUrl(raw: string): string {
   const out = normalizeUrlText(raw);
   // EXPLORE-R3-BADHOST: an address the URL parser refuses (a space in the host...) is the user's to fix, not a network error.
-  try { new URL(out); } catch { throw Object.assign(new Error(`"${out}" is not a valid address`), { code: 'INVALID_URL' }); }
+  try { new URL(out); } catch { throw Object.assign(new Error(`“${out}” is not a valid address`), { code: 'INVALID_URL' }); }
   return out;
 }
 
@@ -21,7 +21,7 @@ function normalizeUrlText(raw: string): string {
     ?? /^(javascript|data|file|ftp|vbscript|blob|mailto):/i.exec(url)?.[1];
   if (scheme) {
     if (!/^https?$/i.test(scheme)) {
-      throw Object.assign(new Error(`Unsupported protocol "${scheme.toLowerCase()}:" - only http:// and https:// URLs can be sent`), { code: 'UNSUPPORTED_PROTOCOL' });
+      throw Object.assign(new Error(`Unsupported protocol “${scheme.toLowerCase()}:” - only http:// and https:// URLs can be sent`), { code: 'UNSUPPORTED_PROTOCOL' });
     }
     return url;
   }

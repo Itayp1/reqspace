@@ -68,8 +68,8 @@ const BULK_TARGETS: [BulkTarget, string, string][] = [
   ['preRequestScript', 'Pre-request Script', 'Add code to the Pre-request Script, or clear it'],
   ['testScript', 'Tests', 'Add code to the Tests script, or clear it'],
 ];
-const AUTH_TYPES: [string, string][] = [['inherit', 'Inherit auth from parent'], ['none', 'No Auth'], ['bearer', 'Bearer Token'], ['basic', 'Basic Auth'], ['apikey', 'API Key']];
-const AUTH_FILTERS: [string, string][] = [['any', 'Any'], ['hasCredentials', 'Has own credentials'], ['inherit', 'Inherit'], ['none', 'None'], ['bearer', 'Bearer'], ['basic', 'Basic'], ['apikey', 'API Key'], ['oauth2', 'OAuth 2.0']];
+const AUTH_TYPES: [string, string][] = [['inherit', 'Inherit auth from parent'], ['none', 'No auth'], ['bearer', 'Bearer token'], ['basic', 'Basic auth'], ['apikey', 'API key']];
+const AUTH_FILTERS: [string, string][] = [['any', 'Any'], ['hasCredentials', 'Has own credentials'], ['inherit', 'Inherit'], ['none', 'None'], ['bearer', 'Bearer'], ['basic', 'Basic'], ['apikey', 'API key'], ['oauth2', 'OAuth 2.0']];
 const WARNINGS: Record<string, string> = { unsavedTab: 'unsaved changes in your tab', invalidJson: 'invalid JSON after replace', undefinedVariable: 'undefined variable', soapEdited: 'WSDL request' };
 const FORK_WARNING = 'This collection is a fork. Changed requests stop receiving updates from the source collection.';
 const WSDL_WARNING = 'These requests will count as edited in the next Refresh WSDL';
@@ -542,7 +542,7 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
                       <SecretField label="Value" value={form.apiValue} placeholder="{{apiKey}}" onChange={(apiValue) => set({ apiValue })} />
                       <Labelled label="Add to" className="w-36 max-sm:w-full">
                         <Select className="w-full" value={form.apiIn} onChange={(e) => set({ apiIn: e.target.value as 'header' | 'query' })}>
-                          <option value="header">Header</option><option value="query">Query Params</option>
+                          <option value="header">Header</option><option value="query">Query params</option>
                         </Select>
                       </Labelled>
                     </>

@@ -392,7 +392,7 @@ test.describe('signed-out forms', () => {
     await page.setViewportSize({ width: 800, height: 320 });
     for (const path of ['/login', '/forgot-password', '/reset-password?token=bad', '/register/complete?token=bad']) {
       await page.goto(path);
-      const logo = page.getByAltText('reqSpace Logo');
+      const logo = page.getByAltText('reqSpace logo');
       await expect(logo).toBeVisible();
       await logo.scrollIntoViewIfNeeded();
       expect((await logo.boundingBox())!.y, path).toBeGreaterThanOrEqual(0);

@@ -253,7 +253,7 @@ export default function HistorySidebar() {
             <input
               type="text"
               aria-label="Search history"
-              placeholder="Search history..."
+              placeholder="Search history…"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full bg-background border border-border rounded pl-7 pr-2 py-1.5 text-xs text-text outline-none focus:border-focus focus-visible:ring-1 focus-visible:ring-focus transition-colors"
@@ -299,7 +299,7 @@ export default function HistorySidebar() {
 
         <div className="flex-1 overflow-y-auto">
           {loading ? (
-            <div className="p-4 text-center text-sm text-text-muted">Loading...</div>
+            <div className="p-4 text-center text-sm text-text-muted">Loading…</div>
           ) : loadFailed && history.length === 0 ? (
             <div role="alert" className="p-8 text-center text-sm text-text-muted">
               Could not load history.{' '}
@@ -319,7 +319,7 @@ export default function HistorySidebar() {
               const { path, host } = splitUrl(item.requestSnapshot.url);
               const status = item.responseSnapshot?.status;
               // 'New Request' is the store's default for a tab that was never named.
-              const name = item.requestSnapshot.name !== 'New Request' ? item.requestSnapshot.name : '';
+              const name = !/^new request$/i.test(item.requestSnapshot.name ?? '') ? item.requestSnapshot.name : '';
               return (
               <Fragment key={item._id}>
               {newDay && <div data-testid="history-day" className="px-3 py-1 text-2xs font-semibold uppercase tracking-wide text-text-muted bg-background border-b border-border sticky top-0">{day}</div>}
@@ -353,7 +353,7 @@ export default function HistorySidebar() {
                   <button
                     className="opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 hit text-text-muted hover:text-info hover:bg-info-subtle rounded transition-colors"
                     onClick={(e) => handleSaveFromHistory(item, e)}
-                    title="Save to Collection"
+                    title="Save to collection"
                     aria-label="Save to collection"
                   >
                     <Save className="w-3.5 h-3.5" aria-hidden="true" />
@@ -378,7 +378,7 @@ export default function HistorySidebar() {
                 disabled={loadingMore}
                 className="w-full p-2 text-xs text-text-muted hover:text-text hover:bg-background disabled:opacity-50"
               >
-                {loadingMore ? 'Loading...' : `Load more (${history.length} of ${total})`}
+                {loadingMore ? 'Loading…' : `Load more (${history.length} of ${total})`}
               </button>
             )}
             </>
@@ -389,9 +389,9 @@ export default function HistorySidebar() {
       {/* Confirm Clear Modal */}
       {showClearConfirm && (
         <ConfirmModal
-          title="Clear History"
+          title="Clear history"
           message={isFiltered
-            ? `Delete the ${filteredHistory.length} history entries matching "${searchQuery.trim()}"? Other entries are kept. This cannot be undone.`
+            ? `Delete the ${filteredHistory.length} history entries matching “${searchQuery.trim()}”? Other entries are kept. This cannot be undone.`
             : 'Are you sure you want to clear all request history? This cannot be undone.'}
           confirmLabel={isFiltered ? 'Clear filtered' : 'Clear all'}
           onConfirm={handleClearHistory}

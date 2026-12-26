@@ -34,7 +34,7 @@ async function confirmDirty(count: number) {
   const msg = count === 1
     ? 'A tab you are closing has unsaved changes. Close it without saving?'
     : `${count} tabs you are closing have unsaved changes. Close them without saving?`;
-  return customConfirm('Unsaved Changes', msg, 'Close anyway');
+  return customConfirm('Unsaved changes', msg, 'Close anyway');
 }
 
 export const RequestTabBar: React.FC = () => {
@@ -128,7 +128,7 @@ export const RequestTabBar: React.FC = () => {
     if (from === -1 || from === to) return;
     pendingMove.current = { id, focus };
     moveTab(id, to);
-    setAnnounce(`Moved "${st.tabs[from].name}" to position ${to + 1} of ${st.tabs.length}`);
+    setAnnounce(`Moved “${st.tabs[from].name}” to position ${to + 1} of ${st.tabs.length}`);
   }, [moveTab]);
 
   // moveTabLeft / moveTabRight: the focused tab, else the active one (window, capture phase).

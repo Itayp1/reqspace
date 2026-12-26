@@ -127,10 +127,10 @@ function curlProblem(text: string): string {
 // file with a different name (the user can rename before confirming).
 function wrapped(p: any) { return !p.info && !p.item && p.collection && typeof p.collection === 'object'; }
 function defaultTitle(p: any, format: string): string {
-  if (format === 'environment') return p.name || 'Imported Environment';
-  if (format === 'openapi') return p.info?.title || 'OpenAPI Import';
+  if (format === 'environment') return p.name || 'Imported environment';
+  if (format === 'openapi') return p.info?.title || 'OpenAPI import';
   const c = wrapped(p) ? p.collection : p;
-  return c.info?.name || 'Imported Collection';
+  return c.info?.name || 'Imported collection';
 }
 function withTitle(p: any, format: string, title: string): any {
   if (format === 'environment') return { ...p, name: title };
@@ -300,7 +300,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
   const wsdlFailedShown = (wsdlText.trim() ? wsdlFailed.filter((f) => /^https?:\/\//i.test(f.location)) : wsdlFailed).filter((f) => !wsdlRemote.includes(f.location));
 
   // Every import on another host still waits for the user's OK: Import cannot go on, and says so next to the button.
-  const wsdlOtherHosts = (n: number) => `This WSDL imports ${n === 1 ? 'a file' : `${n} files`} from other hosts. Check "Fetch them from this machine" to load ${n === 1 ? 'it' : 'them'} from your machine, or add ${n === 1 ? 'it as a file' : 'them as files'}.`;
+  const wsdlOtherHosts = (n: number) => `This WSDL imports ${n === 1 ? 'a file' : `${n} files`} from other hosts. Check “Fetch them from this machine” to load ${n === 1 ? 'it' : 'them'} from your machine, or add ${n === 1 ? 'it as a file' : 'them as files'}.`;
   // An added file of the same name stands for an import on another host (EXPLORE-R3-WSDL-3): that one needs no fetch.
   const wsdlRemoteAdded = useMemo(() => matchRemoteExtras(wsdlRemote, wsdlExtras), [wsdlRemote, wsdlExtras]);
   const wsdlFailedAdded = useMemo(() => matchRemoteExtras(wsdlFailedShown.map((f) => f.location), wsdlExtras), [wsdlFailedShown, wsdlExtras]);
@@ -349,14 +349,14 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
       });
       
       const res = await api.post(`/workspaces/${activeWorkspace._id}/environments`, {
-        name: json.name || 'Imported Environment',
+        name: json.name || 'Imported environment',
         variables
       });
       setEnvironments([...environments, res.data]);
-      const asked = json.name || 'Imported Environment';
+      const asked = json.name || 'Imported environment';
       if (res.data.name !== asked) {
         envRenames.current.set(asked, res.data.name);
-        useToastStore.getState().addToast('info', `An environment named "${asked}" already exists, so this one is "${res.data.name}".`);
+        useToastStore.getState().addToast('info', `An environment named “${asked}” already exists, so this one is “${res.data.name}”.`);
       }
       useRequestStore.getState().openEnvironmentTab(res.data._id, res.data.name);
     } catch (e) {
@@ -369,7 +369,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
     if (!activeWorkspace || !spec) return;
     const { createCollection, loadWorkspace, toggleCollectionOpen } = useCollectionStore.getState();
 
-    const title = spec.info?.title || 'OpenAPI Import';
+    const title = spec.info?.title || 'OpenAPI import';
     const collection = await createCollection(activeWorkspace._id, title);
     toggleCollectionOpen(collection._id);
 
@@ -543,7 +543,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
       } else if (activeTab === 'curl') {
         // shortcut: only rejects clearly invalid input (no leading "curl" or no URL-like token); the server parser stays lenient.
         if (!/^curl\s/i.test(curlText.trim()) || !/https?:\/\/|localhost|\w\.\w/i.test(curlText)) {
-          setError('Not a valid cURL command. It must start with "curl" and include a URL.');
+          setError('Not a valid cURL command. It must start with “curl” and include a URL.');
           setLoading(false);
           return;
         }

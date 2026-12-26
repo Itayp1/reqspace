@@ -108,7 +108,7 @@ describe('[BUG-10] a script that never ends', () => {
     const run = runPreRequestScript('while(true){}');
     await vi.advanceTimersByTimeAsync(10_000);
     expect(terminate).toHaveBeenCalled();
-    expect((await run)?.testResults).toEqual([{ name: 'Script Execution', passed: false, error: 'Script timed out after 10 seconds' }]);
+    expect((await run)?.testResults).toEqual([{ name: 'Script execution', passed: false, error: 'Script timed out after 10 seconds' }]);
     vi.useRealTimers();
   });
 
@@ -118,7 +118,7 @@ describe('[BUG-10] a script that never ends', () => {
     const run = runTestScript('while(true){}', undefined, undefined, undefined, undefined, undefined, cancel.signal);
     cancel.abort();
     expect(terminate).toHaveBeenCalled();
-    expect((await run)?.testResults).toEqual([{ name: 'Script Execution', passed: false, error: 'Canceled' }]);
+    expect((await run)?.testResults).toEqual([{ name: 'Script execution', passed: false, error: 'Canceled' }]);
   });
 });
 
@@ -127,7 +127,7 @@ describe('[PENTEST] the host does not trust what a script posts', () => {
     terminate.mockClear();
     const r = await Promise.race([runPreRequestScript('forged-result'), new Promise((res) => setTimeout(() => res('hung'), 500))]);
     expect(r).not.toBe('hung');
-    expect((r as any).testResults[0]).toMatchObject({ name: 'Script Execution', passed: false });
+    expect((r as any).testResults[0]).toMatchObject({ name: 'Script execution', passed: false });
   });
 
   it('a pm.sendRequest that never answers still ends the script (overall limit)', async () => {
@@ -139,7 +139,7 @@ describe('[PENTEST] the host does not trust what a script posts', () => {
     const r = await Promise.race([run, Promise.resolve('hung')]);
     vi.useRealTimers();
     expect(r).not.toBe('hung');
-    expect((r as any).testResults[0]).toMatchObject({ name: 'Script Execution', passed: false });
+    expect((r as any).testResults[0]).toMatchObject({ name: 'Script execution', passed: false });
     expect(send.mock.calls[0][0].timeout).toBeGreaterThan(0);
   });
 });

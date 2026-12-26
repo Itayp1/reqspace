@@ -172,7 +172,7 @@ export const ConsoleDrawer: React.FC = () => {
                   <div data-testid="console-log-details" className="mt-2 ml-4 p-2 bg-surface rounded border border-border space-y-2 text-2xs">
                     {log.requestHeaders && Object.keys(log.requestHeaders).length > 0 && (
                       <div>
-                        <div className="text-text-muted font-semibold mb-0.5">Request Headers:</div>
+                        <div className="text-text-muted font-semibold mb-0.5">Request headers:</div>
                         <pre className="text-text-muted font-mono whitespace-pre-wrap">
                           {JSON.stringify(maskHeaders(log.requestHeaders, revealSecrets), null, 2)}
                         </pre>
@@ -180,13 +180,13 @@ export const ConsoleDrawer: React.FC = () => {
                     )}
                     {log.requestBody && (
                       <div>
-                        <div className="text-text-muted font-semibold mb-0.5">Request Body:</div>
+                        <div className="text-text-muted font-semibold mb-0.5">Request body:</div>
                         <pre className="text-text-muted font-mono whitespace-pre-wrap">{log.requestBody}</pre>
                       </div>
                     )}
                     {log.responseHeaders && Object.keys(log.responseHeaders).length > 0 && (
                       <div>
-                        <div className="text-text-muted font-semibold mb-0.5">Response Headers:</div>
+                        <div className="text-text-muted font-semibold mb-0.5">Response headers:</div>
                         <pre className="text-text-muted font-mono whitespace-pre-wrap">
                           {JSON.stringify(maskHeaders(log.responseHeaders, revealSecrets), null, 2)}
                         </pre>
@@ -194,7 +194,7 @@ export const ConsoleDrawer: React.FC = () => {
                     )}
                     {log.responseBody && (
                       <div>
-                        <div className="text-text-muted font-semibold mb-0.5">Response Body:</div>
+                        <div className="text-text-muted font-semibold mb-0.5">Response body:</div>
                         <pre className="text-text-muted font-mono whitespace-pre-wrap max-h-32 overflow-y-auto">
                           {log.responseBody}
                         </pre>

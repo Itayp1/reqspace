@@ -142,7 +142,7 @@ function Launchpad() {
 
 const BULK_LINKS: Partial<Record<TabType, [NonNullable<FrOpen['target']>, string]>> = {
   Params: ['query', 'query params'], Headers: ['headers', 'headers'], Authorization: ['auth', 'auth'], Body: ['body', 'body fields'],
-  'Pre-request Script': ['preRequestScript', 'Pre-request Scripts'], Tests: ['testScript', 'Tests'],
+  'Pre-request Script': ['preRequestScript', 'Pre-request scripts'], Tests: ['testScript', 'Tests'],
 };
 
 /** U-2: change this section in every request next to this one. */

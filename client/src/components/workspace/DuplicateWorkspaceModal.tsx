@@ -38,7 +38,7 @@ export function DuplicateWorkspaceModal({ workspace, onClose, onDone }: {
       const created = { ...data, myRole: 'owner' };
       auth.setWorkspaces([...auth.workspaces.filter(w => w._id !== created._id), created]);
       auth.setActiveWorkspace(created);
-      useToastStore.getState().addToast('success', `Duplicated "${workspace.name}" as "${created.name}"`);
+      useToastStore.getState().addToast('success', `Duplicated “${workspace.name}” as “${created.name}”`);
       onDone();
     } catch (err: any) {
       setError(err.response?.data?.message || 'Could not duplicate the workspace. Nothing was changed on your side; try again.');
@@ -51,12 +51,12 @@ export function DuplicateWorkspaceModal({ workspace, onClose, onDone }: {
       <form role="dialog" aria-modal="true" aria-labelledby="dup-ws-title" onSubmit={submit}
         className="bg-background rounded-lg shadow-xl w-full max-w-[460px] border border-border flex flex-col">
         <div className="flex items-center justify-between p-4 border-b border-border">
-          <h2 id="dup-ws-title" className="text-lg font-bold">Duplicate Workspace</h2>
+          <h2 id="dup-ws-title" className="text-lg font-bold">Duplicate workspace</h2>
           <button type="button" onClick={onClose} disabled={busy} aria-label="Close" className="p-1 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-focus"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
         <div className="p-4 space-y-4">
           <div>
-            <label htmlFor="dup-ws-name" className="block text-sm font-medium mb-1">New Workspace Name</label>
+            <label htmlFor="dup-ws-name" className="block text-sm font-medium mb-1">New workspace name</label>
             <input id="dup-ws-name" data-testid="duplicate-workspace-name" dir="auto" autoFocus autoComplete="off" value={name} disabled={busy}
               onChange={e => setName(e.target.value)} onFocus={e => e.target.select()}
               className="w-full p-2 text-sm border border-border rounded bg-surface focus:border-focus focus-visible:ring-2 focus-visible:ring-focus outline-none" />
@@ -76,13 +76,13 @@ export function DuplicateWorkspaceModal({ workspace, onClose, onDone }: {
               );
             })}
           </fieldset>
-          <p className="text-xs text-text-muted">You will be the owner of the copy. Profile variables are personal and are not copied.</p>
+          <p className="text-xs text-text-muted">You will be the owner of the copy. Personal variables are not copied.</p>
           {error && <div role="alert" className="bg-danger-subtle border border-danger/30 text-danger p-2 rounded text-sm">{error}</div>}
         </div>
         <div className="flex justify-end gap-2 p-4 border-t border-border text-sm">
           <button type="button" onClick={onClose} disabled={busy} className="px-4 py-2 rounded hover:bg-hover">Cancel</button>
           <button type="submit" data-testid="duplicate-workspace-submit" disabled={busy} className="bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover disabled:opacity-60">
-            {busy ? 'Duplicating…' : 'Duplicate Workspace'}
+            {busy ? 'Duplicating…' : 'Duplicate workspace'}
           </button>
         </div>
       </form>

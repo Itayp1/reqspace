@@ -8,7 +8,7 @@ import { apiErrorMessage, toastError } from '../../utils/apiError';
 import { isPrivateHost, normalizeScriptHost } from '../../utils/scriptHosts';
 
 const SRC = {
-  approved: ['Approved from a script', 'info', 'Someone chose "Always allow" when a script asked.'],
+  approved: ['Approved from a script', 'info', 'Someone chose “Always allow” when a script asked.'],
   manual: ['Added by hand', 'neutral', 'Typed into this list.'],
   migrated: ['Migrated', 'warning', "Added automatically from the URLs already in this workspace's requests when this list was introduced."],
 } as const;

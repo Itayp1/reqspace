@@ -156,7 +156,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
       {/* Row 1: logo, workspace switcher, collapse. Row 2: Share and the icon actions. */}
       <div className="p-2 pt-3 flex items-center gap-2">
         <Link to="/" className="hit hover:opacity-80 transition-opacity" aria-label="reqSpace home" title="reqSpace home">
-          <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-8 w-8 rounded-md object-cover border border-border" />
+          <img src="/reqspace-logo.jpg" alt="reqSpace logo" className="h-8 w-8 rounded-md object-cover border border-border" />
         </Link>
         <WorkspacePicker items={workspaces} activeId={activeWorkspace?._id || ''} current={activeWorkspace} onSelect={setActiveWorkspace} onJoinWithLink={unlessGuest('join', () => setJoiningByLink(true))} onCreate={unlessGuest('newws', () => setCreatingWs(true))} locked={isGuest} onLocalWork={localWork ? () => openMove('later') : undefined} invites={invites} onInvites={() => useInviteStore.getState().setDialog(true)} />
         {onCollapse && <IconButton
@@ -232,7 +232,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
       <Tabs ariaLabel="Sidebar panels" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} className="@container" triggerClassName="flex-auto justify-center text-xs px-1.5! @max-[230px]:px-0! @max-[230px]:text-2xs!"
         items={[
           { id: 'collections', domId: 'tab-collections', controls: 'panel-collections', testId: 'tab-collections', label: 'Collections' },
-          { id: 'environments', domId: 'tab-environments', controls: 'panel-environments', testId: 'tab-environments', label: <span title="Edit Globals and environments">Environments</span> },
+          { id: 'environments', domId: 'tab-environments', controls: 'panel-environments', testId: 'tab-environments', label: <span title="Edit environments and Global variables">Environments</span> },
           { id: 'history', domId: 'tab-history', controls: 'panel-history', testId: 'tab-history', label: 'History' },
         ]} />
 
@@ -269,7 +269,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           </div>
           <div className="flex items-center gap-1 shrink-0">
             {user?.isSuperAdmin && (
-              <Link data-testid="admin-dashboard-link" to="/admin" className="flex items-center gap-1 px-1.5 py-1 max-md:py-1.5 pointer-coarse:min-h-11 hover:bg-border rounded text-xs font-medium text-text-muted hover:text-text transition-colors" title="System Settings (admin)" aria-label="System administration settings">
+              <Link data-testid="admin-dashboard-link" to="/admin" className="flex items-center gap-1 px-1.5 py-1 max-md:py-1.5 pointer-coarse:min-h-11 hover:bg-border rounded text-xs font-medium text-text-muted hover:text-text transition-colors" title="System settings (admin)" aria-label="System administration settings">
                 <ServerCog className="w-4 h-4" aria-hidden="true" />
                 <span>Admin</span>
               </Link>
@@ -278,8 +278,8 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
               data-testid="logout-btn"
               onClick={handleLogout}
               className="hit p-1 max-md:p-1.5 hover:bg-danger-subtle rounded text-text-muted hover:text-danger transition-colors"
-              title="Logout"
-              aria-label="Log out of your account"
+              title="Sign out"
+              aria-label="Sign out"
             >
               <LogOut className="w-5 h-5" aria-hidden="true" />
             </button>

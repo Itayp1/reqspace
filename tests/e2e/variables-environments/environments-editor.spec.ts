@@ -154,7 +154,7 @@ test.describe('Environments Operations', () => {
 
     // 5. Export Environment
     const downloadPromise = page.waitForEvent('download');
-    await page.getByTitle('Export Environment JSON').click();
+    await page.getByTitle('Export environment JSON').click();
     const download = await downloadPromise;
     expect(download.suggestedFilename()).toBe('Precedence Env.reqspace_environment.json');
   });
@@ -375,7 +375,7 @@ test('[G1.6] an unsaved edit in the environment editor is flagged and closing th
   const tab = page.locator('[data-testid^="tab-"]:not([role="tab"])', { hasText: 'EnvA' });
   await tab.hover();
   await tab.getByRole('button').last().click();
-  await expect(page.getByText('Unsaved Changes').first()).toBeVisible();
+  await expect(page.getByText('Unsaved changes').first()).toBeVisible();
 });
 
 test('QA-Q5: Initial and Current value headers explain the difference', async ({ page }) => {
@@ -470,7 +470,7 @@ test.describe('Environment sidebar actions', () => {
     await selectWorkspace(page, { index: 0 });
 
     await createEnv(page, 'Portable', 'region', 'eu');
-    await envMenu(page, 'Portable', 'Copy to Workspace');
+    await envMenu(page, 'Portable', 'Copy to workspace…');
     await page.getByTestId('copy-target-workspace-select').selectOption(targetId);
     await page.getByTestId('copy-submit-btn').click();
     await expectToast(page, 'success', /Copied “Portable” to /);
@@ -911,7 +911,7 @@ test.describe('environment conflicts across client sessions', () => {
     await expect(page.getByTestId('env-var-initial-0')).toHaveValue('mine');
 
     await page.getByTestId('env-save-btn').click();
-    await expect(page.getByText('Conflict Detected')).toBeVisible();
+    await expect(page.getByText('Conflict detected')).toBeVisible();
     // CONFLICT-UX P2c + P3: says it was this user from another session, and shows the variables that differ.
     const msg = page.locator('#confirm-modal-description');
     await expect(msg).toContainText('updated by you in another browser, the desktop app or another device');
@@ -959,7 +959,7 @@ test.describe('environment conflicts across client sessions', () => {
     expect(await stored(page, wsId)).toBe('one'); // the text edit is still a draft; only the file was saved
     await page.getByTestId('env-save-btn').click();
     await expectToast(page, 'success', 'Environment saved');
-    await expect(page.getByText('Conflict Detected')).toHaveCount(0);
+    await expect(page.getByText('Conflict detected')).toHaveCount(0);
     const env = (await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json()).find((e: any) => e.name === 'Shared');
     expect(env.variables.map((x: any) => [x.key, x.type === 'file' ? x.file.name : x.initialValue])).toEqual([['host', 'mine'], ['contract', 'contract.xml']]);
   });
@@ -976,7 +976,7 @@ test.describe('environment conflicts across client sessions', () => {
     expect(await stored(page, wsId)).toBe('theirs');
     // Save still asks: the patch did not move this buffer past the other save.
     await page.getByTestId('env-save-btn').click();
-    await expect(page.getByText('Conflict Detected')).toBeVisible();
+    await expect(page.getByText('Conflict detected')).toBeVisible();
     await page.getByTestId('confirm-btn').click(); // Overwrite
     await expect.poll(() => stored(page, wsId)).toBe('mine');
     const env = (await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json()).find((e: any) => e.name === 'Shared');
@@ -1001,7 +1001,7 @@ test.describe('environment conflicts across client sessions', () => {
     await expect(page.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
     await expect(page.getByTestId('env-var-initial-0')).toHaveValue('mine');
     await page.getByTestId('env-save-btn').click();
-    await expect(page.getByText('Conflict Detected')).toBeVisible();
+    await expect(page.getByText('Conflict detected')).toBeVisible();
     // CONFLICT-UX P2a: Globals have a real save time.
     const msg = page.locator('#confirm-modal-description');
     await expect(msg).toContainText('last saved');

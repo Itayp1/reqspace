@@ -266,8 +266,8 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
         <button
           onClick={() => setIsCookieModalOpen(true)}
           className="max-sm:hidden p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors shrink-0 flex items-center gap-1 text-xs max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-11 pointer-coarse:min-h-11 justify-center"
-          title="Manage cookies"
-          aria-label="Manage cookies"
+          title="Cookies"
+          aria-label="Cookies"
         >
           <Cookie className="w-4 h-4" aria-hidden="true" />
           <span className="hidden lg:inline" aria-hidden="true">Cookies</span>
@@ -391,7 +391,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
                   {/* Global Environment Variables */}
                   <div className="p-3 border-t border-border">
                     <div className="flex justify-between items-center mb-2">
-                      <h4 className="text-text-muted uppercase font-bold text-2xs tracking-wider">Globals</h4>
+                      <h4 className="text-text-muted uppercase font-bold text-2xs tracking-wider">Global</h4>
                       <button
                         onClick={() => {
                           openEnvironmentTab('global', 'Global');

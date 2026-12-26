@@ -1191,9 +1191,9 @@ describe('stored sidebar width', () => {
 
 // F-l: the SSL hint names a setting that exists.
 describe('network error text', () => {
-  it('points to Verify SSL in Global Settings, not in a request setting', () => {
+  it('points to Verify SSL in Global settings, not in a request setting', () => {
     const text = describeNetworkError('https://api.example.com/x');
-    expect(text).toContain('turn off "Verify SSL" in Global Settings');
+    expect(text).toContain('turn off “Verify SSL” in Global settings');
     expect(text).not.toContain('request Settings');
   });
 });
@@ -1407,7 +1407,7 @@ describe('tree: New request / New folder (UX-E3)', () => {
   };
   it('names the place, offers a new collection when there is none, and shows viewers nothing', async () => {
     expect((await show('owner', [{ _id: 'c1', name: 'Orders' }])).names).toEqual(['New request in Orders', 'New folder in Orders', 'New items go into Orders. Change']);
-    expect((await show('editor', [])).text).toContain('a new collection "My requests"');
+    expect((await show('editor', [])).text).toContain('a new collection “My requests”');
     expect((await show('viewer', [{ _id: 'c1', name: 'Orders', myRole: 'viewer' }])).text).toBe('');
   });
 });

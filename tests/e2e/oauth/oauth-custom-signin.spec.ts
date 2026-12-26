@@ -404,7 +404,7 @@ test.describe('OAuth missing-configuration hints', () => {
     await expandAdminSections(page);
     const hint = page.getByTestId('admin-github-missing');
     await expect(hint).toBeVisible();
-    await expect(hint).toContainText('Client Secret');
+    await expect(hint).toContainText('Client secret');
     await expect(hint).not.toContainText('Client ID');
   });
 
@@ -415,7 +415,7 @@ test.describe('OAuth missing-configuration hints', () => {
     const { state } = await (await anon.get('/api/auth/state')).json();
     const res = await anon.post('/api/auth/github', { data: { code: 'x', state, redirectUri: `${process.env.REQSPACE_WEB_URL}/auth/github/callback` } });
     const body = await res.json();
-    expect(body.message).toContain('Client Secret');
+    expect(body.message).toContain('Client secret');
     await anon.dispose();
   });
 });

@@ -312,8 +312,8 @@ async function syncOpenTabsRequest(id: string, change: { name: string; collectio
         const bannerShown = state.activeRequest?.tabId === t.tabId && !t.lostAccess;
         // R4-FALSE-DELETED: a view-only tab has no Save, so the toast does not offer it.
         if (!bannerShown) useToastStore.getState().addToast('info', canEditCollection(t.collectionId) && !t.lostAccess
-          ? `"${t.name}" was deleted. Your unsaved changes are still in its tab; Save keeps them as a new request.`
-          : `"${t.name}" was deleted. Your unsaved changes stay in its tab until you close it.`);
+          ? `“${t.name}” was deleted. Your unsaved changes are still in its tab; Save keeps them as a new request.`
+          : `“${t.name}” was deleted. Your unsaved changes stay in its tab until you close it.`);
       } else if (t.tabId) {
         // R6-CLEAN-TAB-REMOTE-DELETE: a clean tab no longer vanishes without a word. The event does not say who.
         if (toastClean && !t.lostAccess) useToastStore.getState().addToast('info', `“${t.name}” was deleted by someone else.`);
@@ -1060,7 +1060,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
     const source = findRequest(id);
     if (!source) return;
     set({ copiedRequest: { id, name: source.name } });
-    useToastStore.getState().addToast('info', `Copied "${source.name}". Open a folder's or collection's menu and choose Paste.`, undefined, undefined, 'tree');
+    useToastStore.getState().addToast('info', `Copied “${source.name}”. Open a folder's or collection's menu and choose Paste.`, undefined, undefined, 'tree');
   },
 
   pasteRequest: async (collectionId, folderId) => {
@@ -1083,7 +1083,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
       useToastStore.getState().addToast('error', err?.response?.data?.message || 'Action failed');
       return;
     }
-    useToastStore.getState().addToast('success', `Pasted "${name}" into ${placePath(collectionId, folderId)}.`, undefined, undefined, 'tree');
+    useToastStore.getState().addToast('success', `Pasted “${name}” into ${placePath(collectionId, folderId)}.`, undefined, undefined, 'tree');
     return created;
   },
 

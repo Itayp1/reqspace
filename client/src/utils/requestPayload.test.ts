@@ -1309,7 +1309,7 @@ describe('file fields from variables and temporary files (FILE-VARS)', () => {
     const closed = '{{temp.gone}} was a temporary file of a window that was closed or reloaded. Choose the file again.';
     expect(fileProblem({ mode: 'form-data', formData: [{ key: 'up', value: '', enabled: true, type: 'file', var: 'temp.gone' }] })).toBe(closed);
     await expect(filePart('up', { value: '', var: 'temp.gone' })).rejects.toMatchObject({ name: 'FileMissingError', message: closed });
-    expect(fileProblem({ mode: 'binary', binary: { var: 'contract' } })).toBe('The file for "binary body" comes from {{contract}}, which is not set in Global (no environment chosen).');
+    expect(fileProblem({ mode: 'binary', binary: { var: 'contract' } })).toBe('The file for “binary body” comes from {{contract}}, which is not set in Global (no environment chosen).');
     // A row that is off, or has no key, is not sent and stops nothing.
     expect(fileProblem({ mode: 'form-data', formData: [{ key: 'up', value: '', enabled: false, type: 'file', var: 'temp.gone' }] })).toBeNull();
     useFileStore.setState({ temp: {} });

@@ -195,7 +195,7 @@ test.describe('variable hover tooltip', () => {
     // The profile value wins over the environment one, and the tooltip says so.
     await hover('host');
     await expect(page.getByTestId('variable-hover-value')).toHaveText('profile-host.test');
-    await expect(page.getByTestId('variable-hover-source')).toContainText('Source: Profile');
+    await expect(page.getByTestId('variable-hover-source')).toContainText('Source: Personal');
     await expect(page.getByTestId('variable-hover-source')).toContainText('overrides Environment Hover Env');
 
     await hover('ak');
@@ -436,7 +436,7 @@ test('variable name field suggests current-env names, then other sources, then s
 
   // Typing narrows; own row is excluded, current env first, then other sources, then dynamic.
   await key1.fill('token');
-  await expect(options).toHaveText([/tokenA.*This environment/, /tokenProfile.*Profile/, /tokenB.*Env B/]);
+  await expect(options).toHaveText([/tokenA.*This environment/, /tokenProfile.*Personal/, /tokenB.*Env B/]);
   await key1.fill('time');
   await expect(options.first()).toContainText('$timestamp');
   await expect(options.first()).toContainText('Dynamic');

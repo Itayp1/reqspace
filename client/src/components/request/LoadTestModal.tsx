@@ -221,7 +221,7 @@ export function LoadTestModal({ onClose }: Props) {
               </div>
               <div>
                 <div className="text-2xl font-bold text-text">{results.avgTime} ms</div>
-                <div className="text-xs text-text-muted uppercase">Avg Response</div>
+                <div className="text-xs text-text-muted uppercase">Avg response</div>
               </div>
             </div>
             <div className="mt-4 flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-text-muted">

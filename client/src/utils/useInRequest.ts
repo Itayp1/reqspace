@@ -35,7 +35,7 @@ export function useInActiveRequest(key: string, file?: { name?: string; size?: n
   const tooBigForText = (file?.size ?? 0) > useFileStore.getState().limits.maxVariableBytes;
   if (r?.body?.mode === 'raw' && !tooBigForText) {
     const line = insertInBody(`{{${key}}}`, opts.range);
-    if (opts.say) toast('success', `Inserted {{${key}}} in "${name}", line ${line}`, { label: 'Undo', run: undoBody });
+    if (opts.say) toast('success', `Inserted {{${key}}} in “${name}”, line ${line}`, { label: 'Undo', run: undoBody });
     return true;
   }
   if (r?.body?.mode === 'form-data') {
@@ -44,13 +44,13 @@ export function useInActiveRequest(key: string, file?: { name?: string; size?: n
     if (i < 0) { rows.push({ key: camelName(file?.name || key.replace(/^temp\./, '')), value: '', enabled: true, type: 'file' }); i = rows.length - 1; }
     rows[i] = { key: rows[i].key, description: rows[i].description, enabled: true, type: 'file', value: '', var: key };
     st.updateActiveRequest({ body: { ...r.body, formData: rows } });
-    if (opts.say) toast('success', `In "${name}".`, undefined, `{{${key}}} is now the file of "${rows[i].key}"`);
+    if (opts.say) toast('success', `In “${name}”.`, undefined, `{{${key}}} is now the file of “${rows[i].key}”`);
     return true;
   }
   if (r?.body?.mode === 'binary' || r?.body?.mode === 'raw') {
     // A file too big for a text body: it becomes the binary body, the raw text is kept.
     st.updateActiveRequest({ body: { ...r.body, mode: 'binary', binary: { var: key } } });
-    if (opts.say) toast('success', `Of "${name}".`, undefined, `{{${key}}} is now the binary body`);
+    if (opts.say) toast('success', `Of “${name}”.`, undefined, `{{${key}}} is now the binary body`);
     return true;
   }
   void navigator.clipboard?.writeText?.(`{{${key}}}`)?.catch(() => {});

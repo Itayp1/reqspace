@@ -219,7 +219,7 @@ test.describe('URL, headers and body of a sent request', () => {
     await expect(page.getByTestId('response-status')).not.toContainText('500');
   });
 
-  test('[D1.10] user:pass@host in the URL is sent as a Basic Authorization header', async ({ page }) => {
+  test('[D1.10] user:pass@host in the URL is sent as a Basic authorization header', async ({ page }) => {
     await newRequestPage(page);
     await setUrl(page, `http://admin:secret@localhost:${PORT}/basicauth`);
     await send(page);
@@ -415,7 +415,7 @@ test.describe('URL, headers and body of a sent request', () => {
   // OBJ-TO-JSON: docs/plans/object-to-json-spec.md section 7 (P1-P9).
   test.describe('Convert object to JSON in the raw JSON body', () => {
     const btn = (page: Page) => page.getByTestId('body-object-to-json-btn');
-    const beautify = (page: Page) => page.getByTitle('Beautify / Format JSON');
+    const beautify = (page: Page) => page.getByTitle('Beautify / format JSON');
 
     /** A saved POST request with this raw JSON body, Body tab open, editor ready. */
     async function openBody(page: Page, raw: string, env?: Array<Record<string, unknown>>, url = 'https://mock.test/x') {
@@ -1080,7 +1080,7 @@ test.describe('[FILE-VARS] file variables in file fields', () => {
     const empty = list.getByTestId('insert-no-vars');
     await expect(empty).toContainText('No file variables yet');
     await expect(empty).toContainText('A file variable keeps a file once, so every request can use it by name.');
-    await expect(empty).toContainText('To add one, choose From computer… above, then "As a variable". Or add it in Globals.');
+    await expect(empty).toContainText('To add one, choose From computer… above, then “As a variable”. Or add it in Global.');
     await list.getByTestId('insert-open-globals').click();
     await expect(list).toBeHidden();
     await expect(page.getByTestId('add-var-menu')).toBeVisible();
@@ -1113,7 +1113,7 @@ test.describe('[FILE-VARS] file variables in file fields', () => {
     const modeOf = async (key: string) => (await (await page.request.get(`/api/workspaces/${wsId}/global-environment`)).json()).variables.find((v: any) => v.key === key)?.file?.mode;
     // Not a text file: Send would stop.
     const notText = page.getByTestId('asis-warning');
-    await expect(notText).toContainText('{{stamp}} is set to "as is", but it is not a text file (image/png). Send stops until you switch it to base64.');
+    await expect(notText).toContainText('{{stamp}} is set to “as is”, but it is not a text file (image/png). Send stops until you switch it to base64.');
     await expect(notText.getByTestId('asis-to-b64-stamp')).toHaveText('Switch {{stamp}} to base64');
     // A text file between JSON quotes: a warning only.
     const inJson = page.getByTestId('asis-in-json-warning');
@@ -1147,8 +1147,8 @@ test.describe('[FILE-VARS] file variables in file fields', () => {
     await expect(menu.getByTestId('choose-computer')).toHaveText('From computer…');
     const empty = menu.getByTestId('choose-no-vars');
     await expect(empty).toContainText('No file variables yet');
-    await expect(empty).toContainText('To add one, choose From computer… above, then "Save as variable". Or add it in Globals.');
-    await expect(menu.getByTestId('choose-open-globals')).toHaveText('Open Globals');
+    await expect(empty).toContainText('To add one, choose From computer… above, then “Save as variable”. Or add it in Global.');
+    await expect(menu.getByTestId('choose-open-globals')).toHaveText('Open Global');
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
     // The button itself opens the list with no heading.

@@ -151,7 +151,7 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
         const r = created[0];
         // The sample body is what to fill in: open on Body.
         useRequestStore.getState().setActiveRequest({ ...r, tabType: 'request', params: r.params || [], headers: r.headers || [], auth: r.auth || { type: 'none' }, body: r.body || { mode: 'none' } }, {
-          createdNote: `Request "${r.name}" created - not opened (tab limit)`,
+          createdNote: `Request “${r.name}” created - not opened (tab limit)`,
           onOpen: () => setTimeout(() => window.dispatchEvent(new CustomEvent('select-request-tab', { detail: 'Body' })), 0),
         });
       } else {

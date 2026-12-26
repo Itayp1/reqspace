@@ -71,7 +71,7 @@ export const RunnerCliPanel: React.FC<{ id: string; collectionId: string; collec
             if (!seesSecrets && environment.variables.some((v) => v.isSecret)) useToastStore.getState().addToast('info', 'Secret values are left empty: you can\'t see them.');
           }}>Export environment</button>
         {hasGlobals && <button type="button" data-testid="collection-runner-cli-export-globals" className={button}
-          onClick={() => startEnvironmentExport(globals!.name || 'Globals', true, globals!.variables)}>Export globals</button>}
+          onClick={() => startEnvironmentExport(globals!.name || 'Global', true, globals!.variables)}>Export Global</button>}
       </div>
       <h4 className="font-semibold text-text">With Newman (Node.js), Postman's command-line runner</h4>
       <Command name="Newman command" testId="collection-runner-cli-newman" command={NEWMAN} />

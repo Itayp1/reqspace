@@ -42,7 +42,7 @@ describe('run reports', () => {
       { requestId: '1', name: 'ok', method: 'GET', url: '{{base}}/a', status: 200, time: 1500, passed: true, tests: [] },
       { requestId: '2', name: '<script>alert(1)</script>', method: 'GET', url: 'http://x/?a="b"&c', status: 200, time: 10, passed: false, tests: [{ name: 'fine', passed: true }, { name: 'body', passed: false, error: 'expected \u0000"a"\n<b>' }] },
       { requestId: '3', name: 'down', method: 'GET', status: 500, time: 0, passed: false, error: 'ECONNREFUSED', tests: [] },
-      { requestId: '4', name: 'broken script', method: 'GET', status: 200, time: 5, passed: false, tests: [{ name: 'Script Execution', passed: false, error: 'x is not defined' }] },
+      { requestId: '4', name: 'broken script', method: 'GET', status: 200, time: 5, passed: false, tests: [{ name: 'Script execution', passed: false, error: 'x is not defined' }] },
       { requestId: '5', name: 'no tests, 401', method: 'GET', status: 401, time: 5, passed: false },
       { requestId: '6', name: 'later', method: 'GET' },
     ],
@@ -57,7 +57,7 @@ describe('run reports', () => {
     const cases = [...doc.querySelectorAll('testcase')].map((c) => `${c.getAttribute('classname')}|${c.getAttribute('name')}|${c.firstElementChild?.tagName ?? 'ok'}`);
     expect(cases).toEqual([
       'ok|HTTP status is 2xx or 3xx|ok', '<script>alert(1)</script>|fine|ok', '<script>alert(1)</script>|body|failure',
-      'down|Request|error', 'broken script|Script Execution|error', 'no tests, 401|HTTP status is 2xx or 3xx|failure', 'later|Not run|skipped',
+      'down|Request|error', 'broken script|Script execution|error', 'no tests, 401|HTTP status is 2xx or 3xx|failure', 'later|Not run|skipped',
     ]);
     expect(doc.querySelector('failure')!.getAttribute('message')).toBe('expected "a"\n<b>');
   });
@@ -106,7 +106,7 @@ describe('run reports', () => {
   });
 
   it('passes and jumps by the runner rules', () => {
-    expect([requestPassed(500, []), requestPassed(500, [{ name: 't', passed: true }]), requestPassed(200, [], [{ name: 'Script Execution', passed: false }])]).toEqual([false, true, false]);
+    expect([requestPassed(500, []), requestPassed(500, [{ name: 't', passed: true }]), requestPassed(200, [], [{ name: 'Script execution', passed: false }])]).toEqual([false, true, false]);
     const list = [{ name: 'a', _id: '1' }, { name: 'b', _id: '2' }];
     expect([jumpIndex(list, 0, 'b'), jumpIndex(list, 1, '1'), jumpIndex(list, 1, 'nope'), jumpIndex(list, 1, undefined)]).toEqual([0, -1, 1, 1]);
   });

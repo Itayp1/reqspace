@@ -74,13 +74,13 @@ export const CodeGenModal: React.FC<CodeGenModalProps> = ({ onClose }) => {
         data-testid="codegen-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Generate code"
+        aria-label="Code"
         className="bg-background text-text border border-border rounded-lg shadow-2xl w-full max-w-2xl flex flex-col max-h-[80vh] overflow-hidden"
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border">
-          <h2 className="text-base font-semibold">Generate code</h2>
+          <h2 className="text-base font-semibold">Code</h2>
           <button aria-label="Close" onClick={onClose} className="p-1 rounded text-text-muted hover:text-text hover:bg-surface outline-none focus-visible:ring-2 focus-visible:ring-focus"><X size={16} aria-hidden="true" /></button>
         </div>
 

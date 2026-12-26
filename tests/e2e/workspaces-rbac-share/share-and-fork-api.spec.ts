@@ -259,7 +259,7 @@ test.describe('Share links and forks (API + share page)', () => {
     expect(plain.variables).toEqual([]);
   });
 
-  // EXPLORE-R2-SHARE-AUTH: a request that inherits the collection's Bearer showed "No Auth" on the page and never asked for the token.
+  // EXPLORE-R2-SHARE-AUTH: a request that inherits the collection's Bearer showed "No auth" on the page and never asked for the token.
   test('[SHARE-public] a request that inherits auth shows its folder\'s or collection\'s auth (placeholders only), and a fork keeps it', async () => {
     const u = await newUser('shpinh');
     const { colId } = await mkCollection(u.ctx, u.wsId, 'Inh', []);
@@ -1241,7 +1241,7 @@ test('[SHARE-dialog] creator picks expiry and variables; a secret needs a confir
   const row = page.getByTestId('my-share-link-row');
   await expect(row).toHaveCount(1);
   await expect(row).toContainText('Vars Shared');
-  await expect(page.getByRole('dialog', { name: 'Global Settings' })).not.toContainText('qa.example.test');
+  await expect(page.getByRole('dialog', { name: 'Global settings' })).not.toContainText('qa.example.test');
   // The link is named by its note, Status says Active, and the opened column is a relative "last opened".
   await expect(row).toContainText('for QA');
   await expect(row).toContainText('Vars Shared');

@@ -75,7 +75,7 @@ export interface RunReport {
 export type ReportKind = 'html' | 'junit' | 'json';
 
 /** The sandbox reports a script that did not finish under this test name. */
-export const SCRIPT_ERROR_TEST = 'Script Execution';
+export const SCRIPT_ERROR_TEST = 'Script execution';
 
 /**
  * A request passes when all its tests pass; with none, when the status is 2xx or 3xx.

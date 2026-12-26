@@ -115,7 +115,7 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
       if (found.length) {
         setRemote((prev) => Array.from(new Set([...prev, ...found])));
         setAllowRemote(false);
-        throw new Error(`This WSDL imports ${found.length === 1 ? 'a file' : `${found.length} files`} from other hosts. Check "Fetch them from this machine" to load them, or upload them with the WSDL.`);
+        throw new Error(`This WSDL imports ${found.length === 1 ? 'a file' : `${found.length} files`} from other hosts. Check “Fetch them from this machine” to load them, or upload them with the WSDL.`);
       }
       if (failed.length) throw new Error(failed.map((f) => f.reason).join('; '));
       const res = await api.post(`/schemas/${schema.id}/refresh/preview`, { main: 'f0', files, sourceKind: effMode, ...(effMode === 'url' ? { sourceUrl: effUrl.trim() } : {}) });

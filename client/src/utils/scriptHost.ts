@@ -207,7 +207,7 @@ export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'te
     };
     const fail = (error: string) => {
       stop();
-      resolve({ testResults: [{ name: 'Script Execution', passed: false, error }] });
+      resolve({ testResults: [{ name: 'Script execution', passed: false, error }] });
     };
     const cancel = () => fail('Canceled');
     const armTimeout = () => {

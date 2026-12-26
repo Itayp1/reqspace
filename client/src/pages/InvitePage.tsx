@@ -85,7 +85,7 @@ export default function InvitePage() {
           <div role="alert" data-testid="invite-error" className="flex flex-col gap-3 text-center">
             <h1 className="text-xl font-bold text-text">{error.title}</h1>
             <p className="text-sm text-text-muted">{error.body}</p>
-            {error.retry && <button data-testid="invite-retry-btn" onClick={() => setAttempt(a => a + 1)} className={btnSecondary}>Try Again</button>}
+            {error.retry && <button data-testid="invite-retry-btn" onClick={() => setAttempt(a => a + 1)} className={btnSecondary}>Try again</button>}
             <button data-testid="invite-home-btn" onClick={() => navigate('/')} className={btnPrimary}>Go to reqSpace</button>
           </div>
         )}
@@ -93,7 +93,7 @@ export default function InvitePage() {
           <div className="flex flex-col gap-3 text-center">
             <h1 data-testid="invite-title" className="text-xl font-bold text-balance break-words">You are already a member of <bdi>{invite.workspaceName}</bdi></h1>
             <p className="text-sm text-text-muted">Your role stays {cap(invite.role)}.</p>
-            <button data-testid="invite-open-btn" autoFocus onClick={() => open(invite, false).catch(e => setError(toError(e)))} className={btnPrimary}>Open Workspace</button>
+            <button data-testid="invite-open-btn" autoFocus onClick={() => open(invite, false).catch(e => setError(toError(e)))} className={btnPrimary}>Open workspace</button>
           </div>
         )}
         {state === 'ready' && invite && (
@@ -104,8 +104,8 @@ export default function InvitePage() {
             <p className="text-sm text-text-muted text-center">
               This invite expires {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(invite.expiresAt))}.
             </p>
-            <button data-testid="invite-join-btn" type="submit" autoFocus disabled={joining} className={btnPrimary}>{joining ? 'Joining…' : 'Join Workspace'}</button>
-            <button data-testid="invite-decline-btn" type="button" onClick={() => navigate('/')} className={btnSecondary}>Not Now</button>
+            <button data-testid="invite-join-btn" type="submit" autoFocus disabled={joining} className={btnPrimary}>{joining ? 'Joining…' : 'Join workspace'}</button>
+            <button data-testid="invite-decline-btn" type="button" onClick={() => navigate('/')} className={btnSecondary}>Not now</button>
           </form>
         )}
       </div>

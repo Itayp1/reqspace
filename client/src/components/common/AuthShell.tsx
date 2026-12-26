@@ -20,7 +20,7 @@ export function AuthShell({ title, titleTestId, testid, top, children }: { title
       <main className="w-full max-w-[440px] my-auto" data-testid={testid}>
         {top}
         <div className="flex flex-col items-center mb-5">
-          <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-14 w-14 rounded-xl object-cover border border-border shadow-sm" />
+          <img src="/reqspace-logo.jpg" alt="reqSpace logo" className="h-14 w-14 rounded-xl object-cover border border-border shadow-sm" />
           {title && <h1 ref={heading} tabIndex={-1} data-testid={titleTestId} className="outline-none mt-3 text-2xl font-bold text-center text-balance break-words max-w-full">{title}</h1>}
         </div>
         {children}

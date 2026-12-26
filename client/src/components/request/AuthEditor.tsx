@@ -8,10 +8,10 @@ import { folderChainClosestFirst, inheritedAuthSource } from '../../utils/reques
 
 export const AUTH_TYPES: Array<{ value: RequestAuth['type']; label: string }> = [
   { value: 'inherit', label: 'Inherit auth from parent' },
-  { value: 'none', label: 'No Auth' },
-  { value: 'bearer', label: 'Bearer Token' },
-  { value: 'basic', label: 'Basic Auth' },
-  { value: 'apikey', label: 'API Key' },
+  { value: 'none', label: 'No auth' },
+  { value: 'bearer', label: 'Bearer token' },
+  { value: 'basic', label: 'Basic auth' },
+  { value: 'apikey', label: 'API key' },
   { value: 'oauth2', label: 'OAuth 2.0' },
 ];
 
@@ -218,7 +218,7 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
                     onChange={() => update({ apikey: { key: auth.apikey?.key || '', value: auth.apikey?.value || '', in: opt } })}
                     className="accent-primary"
                   />
-                  {opt === 'header' ? 'Header' : 'Query Param'}
+                  {opt === 'header' ? 'Header' : 'Query param'}
                 </label>
               ))}
             </div>
@@ -237,7 +237,7 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
       {auth.type === 'oauth2' && (
         <div className="flex flex-col gap-3">
           <div className="flex items-center gap-3">
-            <label className="text-sm font-medium text-text-muted w-28 shrink-0">Access Token</label>
+            <label className="text-sm font-medium text-text-muted w-28 shrink-0">Access token</label>
             <div className="flex-1 min-w-0 relative">
               <VariableInput
                 data-testid="auth-oauth2-token"

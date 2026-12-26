@@ -81,13 +81,13 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
 
   // Portal: an ancestor with a transform/filter made `fixed` relative to the sidebar and clipped the dialog on the left.
   return (
-    <ModalOverlay data-testid="cookie-manager-modal" role="dialog" aria-modal="true" aria-label="Manage Cookies">
+    <ModalOverlay data-testid="cookie-manager-modal" role="dialog" aria-modal="true" aria-label="Cookies">
       <div className="bg-background border border-border rounded-lg shadow-2xl w-full max-w-5xl h-[560px] max-h-[90vh] flex flex-col overflow-hidden text-text">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border bg-surface">
           <div className="flex items-center gap-2">
             <Cookie className="text-primary-strong dark:text-primary w-5 h-5" />
-            <h2 className="text-base font-semibold text-text">Manage Cookies</h2>
+            <h2 className="text-base font-semibold text-text">Cookies</h2>
           </div>
           <button
             onClick={onClose}
@@ -220,7 +220,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                 className="flex items-center gap-1 text-xs px-3 py-1.5 bg-primary-strong hover:bg-primary/90 disabled:opacity-50 text-white rounded font-medium transition"
               >
                 <Plus size={13} />
-                <span>Add Cookie</span>
+                <span>Add cookie</span>
               </button>
               </div>
             </div>
@@ -231,7 +231,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                 <div className="h-full flex flex-col items-center justify-center text-text-muted text-xs">
                   <Cookie size={32} className="text-text-muted mb-2" />
                   <p>No cookies for {activeDomain || 'this domain'}.</p>
-                  <p className="text-2xs text-text-muted mt-1">Click “Add Cookie” above to create one.</p>
+                  <p className="text-2xs text-text-muted mt-1">Click “Add cookie” above to create one.</p>
                 </div>
               ) : (
                 <div className="border border-border rounded-md overflow-x-auto">
@@ -342,7 +342,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
             <ShieldCheck size={14} className="text-success" />
             {(window as any).electron || isExtensionInstalled()
               ? <span>With “Send cookies automatically” on, cookies matching the request host are attached.</span>
-              : <span data-testid="cookie-browser-warning" className="text-warning">A plain browser can't send these cookies or read Set-Cookie: use the Desktop App or the browser extension.</span>}
+              : <span data-testid="cookie-browser-warning" className="text-warning">A plain browser can't send these cookies or read Set-Cookie: use the desktop app or the browser extension.</span>}
           </div>
           <button
             data-testid="cookie-close-btn"

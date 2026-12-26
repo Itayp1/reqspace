@@ -500,7 +500,7 @@ export const useRequestStore = create<RequestStore>()(
           }, undefined, 'tab-autoclose');
           return;
         }
-        toast('success', `Closed ${n} tab${n === 1 ? '' : 's'} and opened "${name}"`);
+        toast('success', `Closed ${n} tab${n === 1 ? '' : 's'} and opened “${name}”`);
       },
 
       undo: () => set((state) => {
@@ -720,7 +720,7 @@ export const useRequestStore = create<RequestStore>()(
         const newReq: ActiveRequest = {
           tabId: Math.random().toString(36).substring(2, 9),
           tabType: 'request',
-          name: 'New Request',
+          name: 'New request',
           method: 'GET',
           url: '',
           params: [],
@@ -756,7 +756,7 @@ export const useRequestStore = create<RequestStore>()(
         const newReq: ActiveRequest = {
           tabId: Math.random().toString(36).substring(2, 9),
           tabType: 'connection',
-          name: 'New Connection',
+          name: 'New connection',
           method: 'WS', // Protocol placeholder
           url: '',
           params: [],

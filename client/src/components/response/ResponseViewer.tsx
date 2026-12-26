@@ -328,9 +328,9 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
     try { parsed = JSON.parse(body); } catch { return null; }
     try {
       const matches = queryJsonPath(parsed, jsonFilter);
-      return matches.length ? { matches } : { message: `No match for path "${jsonFilter}"`, bad: false };
+      return matches.length ? { matches } : { message: `No match for path “${jsonFilter}”`, bad: false };
     } catch (e: any) {
-      return { message: `Invalid JSON path "${jsonFilter}": ${e.message}`, bad: true };
+      return { message: `Invalid JSON path “${jsonFilter}”: ${e.message}`, bad: true };
     }
   }, [body, isJson, jsonFilter, format, isLargeResponse]);
 
@@ -706,7 +706,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                       <p className="text-sm mb-4">
                         The response is <strong>{oversized.sizeKnown ? formatSize(size || 0) : `over ${formatSize(MAX_RESPONSE_BYTES)}`}</strong>,
                         more than the {formatSize(MAX_RESPONSE_BYTES)} reqSpace loads, so it is not shown.
-                        {oversized.canSaveToFile ? ' Save it straight to disk, or discard it.' : ' This browser cannot stream it to disk (use Chrome, Edge or the Desktop App); you can discard it.'}
+                        {oversized.canSaveToFile ? ' Save it straight to disk, or discard it.' : ' This browser cannot stream it to disk (use Chrome, Edge or the desktop app); you can discard it.'}
                       </p>
                       <div className="flex flex-wrap items-center justify-center gap-2">
                         {oversized.canSaveToFile && (
@@ -771,7 +771,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
             ) : bodyMode === 'preview' && isHtml ? (
               <iframe
                 srcDoc={body}
-                title="Response HTML Preview"
+                title="Response HTML preview"
                 className="w-full h-full border-0 bg-white"
                 sandbox=""
               />
@@ -853,13 +853,13 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
         {activeTab === 'cookies' && (
           <div className="flex flex-col h-full p-3">
             <div className="flex items-center justify-between mb-3">
-              <span className="text-sm font-medium text-text">Domain Cookies</span>
+              <span className="text-sm font-medium text-text">Cookies for this domain</span>
               <button
                 onClick={() => setIsCookieModalOpen(true)}
                 className="text-xs px-2 py-1 bg-surface hover:bg-border text-text rounded font-medium transition flex items-center gap-1.5"
               >
                 <Cookie size={12} aria-hidden="true" />
-                <span>Manage cookies</span>
+                <span>Open Cookies</span>
               </button>
             </div>
             <div className="flex-1 overflow-auto border border-border rounded">
@@ -910,7 +910,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
               <div className="flex flex-col h-full">
                 <div className="mb-3 bg-surface border border-border rounded p-2 px-3 flex items-center justify-between">
                   <span className="font-medium text-text text-sm">
-                    Test Results
+                    Test results
                   </span>
                   <span className="text-sm font-medium text-text-muted">
                     <span className="tabular-nums">Passed ({testResults.filter(t => t.passed).length}/{testResults.length})</span>

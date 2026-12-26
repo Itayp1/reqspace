@@ -287,7 +287,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
               <button
                 onClick={handleBeautifyJson}
                 className="flex items-center gap-1 px-2 py-1 text-sm rounded border border-border bg-background text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                title="Beautify / Format JSON"
+                title="Beautify / format JSON"
               >
                 <Wand2 size={12} aria-hidden="true" />
                 Beautify
@@ -424,7 +424,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
               />
             </div>
             <div className="h-48 flex flex-col shrink-0">
-              <div className="px-2 py-1 text-xs font-semibold text-text-muted uppercase tracking-wider bg-surface">GraphQL Variables</div>
+              <div className="px-2 py-1 text-xs font-semibold text-text-muted uppercase tracking-wider bg-surface">GraphQL variables</div>
               <Editor
                 height="100%"
                 theme={monacoTheme}

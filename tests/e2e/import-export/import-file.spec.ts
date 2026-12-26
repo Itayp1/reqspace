@@ -2409,7 +2409,7 @@ ${body}
       await expect(card.getByTestId('wsdl-source-counts')).toHaveText('3 operations · 1 file');
       await expect(page.getByTestId('group-edit-save-btn'), 'nothing to save on this tab: changes here apply at once').toHaveCount(0);
       await page.getByTestId('group-edit-close-btn').click();
-      await expect(page.getByRole('dialog', { name: /Edit collection/ })).toHaveCount(0);
+      await expect(page.getByRole('dialog', { name: /^Settings: / })).toHaveCount(0);
     });
 
     test('UI: RF-8 a request edited by a teammate after the review stops Apply; nothing is changed', async ({ page }) => {
@@ -2464,7 +2464,7 @@ ${body}
       await dlg.getByRole('button', { name: 'Close', exact: true }).last().click();
       await expect(dlg).toHaveCount(0);
       await expect(card.getByTestId('wsdl-source-refreshed')).not.toContainText('Never');
-      await page.getByRole('dialog', { name: /Edit collection/ }).getByRole('button', { name: 'Close' }).click();
+      await page.getByRole('dialog', { name: /^Settings: / }).getByRole('button', { name: 'Close' }).click();
 
       // From the Body tab of the edited request.
       await page.getByTestId('node-GetQuote (2)').click();
@@ -2658,7 +2658,7 @@ test.describe('[FILE-VARS] environment export and import with files', () => {
     };
     await importEnv(page, doc);
     const dialog = page.getByTestId('import-dialog');
-    await expect(dialog).toContainText('Imported "staging"', { timeout: 30_000 });
+    await expect(dialog).toContainText('Imported “staging”', { timeout: 30_000 });
     await expect(page.getByTestId('import-summary')).toHaveText('4 variables, 1 file (19 B).');
     await expect(page.getByTestId('import-notes')).toContainText('{{huge}}: the file is 6.0 MB. A file variable can be up to 6 MB. Imported without its file.');
     await expect(page.getByTestId('import-notes')).toContainText('{{broken}}: the file in the export cannot be read. Imported without its file.');
@@ -2671,8 +2671,8 @@ test.describe('[FILE-VARS] environment export and import with files', () => {
     await expect(page.getByTestId('env-var-error')).toHaveCount(2);
 
     await importEnv(page, doc);
-    await expect(dialog).toContainText('Imported "staging (2)"', { timeout: 30_000 });
-    await expect(page.getByTestId('import-open')).toHaveText('Open "staging (2)"');
+    await expect(dialog).toContainText('Imported “staging (2)”', { timeout: 30_000 });
+    await expect(page.getByTestId('import-open')).toHaveText('Open “staging (2)”');
     await page.getByTestId('import-close').click();
     await expect(page.getByTestId('env-node-staging (2)')).toBeVisible();
   });
@@ -2735,7 +2735,7 @@ test.describe('[FILE-VARS] environment export and import with files', () => {
     await expect(page.getByTestId('workspace-select')).toBeVisible();
     await page.getByTestId('tab-environments').click();
     await importEnv(page, withFiles);
-    await expect(page.getByTestId('import-dialog')).toContainText('Imported Globals', { timeout: 30_000 });
+    await expect(page.getByTestId('import-dialog')).toContainText('Imported Global', { timeout: 30_000 });
     await expect(page.getByTestId('import-summary')).toHaveText('1 variable, 1 file (19 B). Variables with the same name were replaced.');
     const globals = await (await page.request.get(`/api/workspaces/${wsId}/global-environment`)).json();
     expect(globals.variables.map((v: any) => [v.key, v.type === 'file' ? 'file' : 'text', v.file?.sha256 ?? null])).toEqual([['keep', 'text', null], ['logo', 'file', sha(xml)]]);

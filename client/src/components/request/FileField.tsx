@@ -185,12 +185,12 @@ function ChooseMenu({ full, head, onComputer, onVar, onOtherEnv, onClose, align 
       <button type="button" role="menuitem" data-testid="choose-computer" className={menuItem} onClick={run(onComputer)}><Upload size={14} aria-hidden="true" /> From computer…</button>
       <hr className="my-1 border-border" />
       <div className={menuHead}>File variables</div>
-      {vars.length ? vars.map(option) : temps.length || others.length ? <div data-testid="choose-no-vars" className={menuNote}>No file variables yet. Save a file as a variable in Globals or an environment.</div> : (
+      {vars.length ? vars.map(option) : temps.length || others.length ? <div data-testid="choose-no-vars" className={menuNote}>No file variables yet. Save a file as a variable in Global or an environment.</div> : (
         <div data-testid="choose-no-vars" className={`${menuNote} flex flex-col items-start gap-1`}>
           <b className="text-text">No file variables yet</b>
           <span>A file variable keeps a file once, so every request can use it by name.</span>
-          <span>To add one, choose From computer… above, then "Save as variable". Or add it in Globals.</span>
-          <button type="button" role="menuitem" data-testid="choose-open-globals" className="mt-1 inline-flex items-center gap-1.5 h-7 px-2 rounded border border-border bg-surface text-text hover:bg-hover pointer-coarse:min-h-11" onClick={run(openGlobalsToAdd)}><Globe size={14} aria-hidden="true" /> Open Globals</button>
+          <span>To add one, choose From computer… above, then “Save as variable”. Or add it in Global.</span>
+          <button type="button" role="menuitem" data-testid="choose-open-globals" className="mt-1 inline-flex items-center gap-1.5 h-7 px-2 rounded border border-border bg-surface text-text hover:bg-hover pointer-coarse:min-h-11" onClick={run(openGlobalsToAdd)}><Globe size={14} aria-hidden="true" /> Open Global</button>
         </div>
       )}
       {others.length > 0 && <div data-testid="choose-more-envs" className={menuNote}>{`More in environments: ${others.map((e) => e.name).join(', ')}. Choose an environment at the top to use them.`}</div>}
@@ -248,7 +248,7 @@ function useFileActions({ entry, name, body, onFile, onVar }: {
   const neverAsk = (checked: boolean) => {
     if (!checked) return;
     localStorage.setItem(ASK_SAVE_KEY, '0');
-    useToastStore.getState().addToast('info', 'You can still save a file as a variable from its status line or its menu. Turn the question back on in Settings.', undefined, 'We won\'t ask "Save this file as a variable too?" again');
+    useToastStore.getState().addToast('info', 'You can still save a file as a variable from its status line or its menu. Turn the question back on in Settings.', undefined, 'We won\'t ask “Save this file as a variable too?” again');
   };
   const temps = useFileStore((s) => s.temp);
   /** Right-click on the file cell or the binary body: the same list as Choose file, with a heading. */
@@ -313,7 +313,7 @@ function SavedExtras({ a, t, entry, state, requestName }: { a: Actions; t: strin
   const switches = same ? scopeFiles().filter((x) => x.key === same.key && x.scopeId !== same.scopeId && x.file.sha256 !== same.file.sha256).map((x) => x.scope) : [];
   const useSame = (key: string) => {
     a.useVar(key);
-    useToastStore.getState().addToast('success', 'Only this request changed. Send uses it now; save the request to keep it.', saveRequestAction, `"${requestName}" now uses {{${key}}}`);
+    useToastStore.getState().addToast('success', 'Only this request changed. Send uses it now; save the request to keep it.', saveRequestAction, `“${requestName}” now uses {{${key}}}`);
   };
   const small = 'h-7 px-2 rounded border border-border bg-surface text-text text-xs hover:bg-hover shrink-0 pointer-coarse:min-h-11';
   const never = (
@@ -358,7 +358,7 @@ function SavedExtras({ a, t, entry, state, requestName }: { a: Actions; t: strin
                 <button type="button" data-testid="save-prompt-no" className={small} onClick={() => a.setPrompt(false)}>Just this request</button>
                 {never}
               </div>
-              <span data-testid="save-prompt-never-help" className="text-text-muted">"Don't ask" stops only this question. Save as variable stays on the file's status line.</span>
+              <span data-testid="save-prompt-never-help" className="text-text-muted">“Don't ask” stops only this question. Save as variable stays on the file's status line.</span>
             </>
           )}
         </div>

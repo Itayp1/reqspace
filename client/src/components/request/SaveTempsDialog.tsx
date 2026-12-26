@@ -127,7 +127,7 @@ function SaveTempsDialog({ request, keys }: Open) {
   const field = 'w-full min-w-0 rounded border border-border bg-background px-2 py-1.5 text-sm focus:border-focus focus-visible:outline-none max-md:min-h-11';
   const note = 'flex gap-1.5 text-xs';
   const link = 'underline font-medium text-primary-strong dark:text-primary rounded';
-  const title = `Save "${request}"?`;
+  const title = `Save “${request}”?`;
 
   const row = (r: Row, i: number) => {
     const dup = dupOf(r);

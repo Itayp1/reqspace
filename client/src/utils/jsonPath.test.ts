@@ -55,7 +55,7 @@ describe('XPath filter over a SOAP response', () => {
     expect(run('//m:Item/@id')).toEqual({ kind: 'ok', matches: 2, text: '1\n2' });
     expect(run('count(//m:Item)')).toEqual({ kind: 'ok', text: '2' });
     expect(run('string(//m:Name)')).toEqual({ kind: 'ok', text: 'Pen' });
-    expect(run('//Item')).toEqual({ kind: 'ok', matches: 0, text: '<!-- No match for XPath "//Item" -->' });
+    expect(run('//Item')).toEqual({ kind: 'ok', matches: 0, text: '<!-- No match for XPath “//Item” -->' });
   });
   it('reports a bad expression and a body that is not XML', () => {
     expect(run('//m:Item[')).toEqual({ kind: 'invalid' });

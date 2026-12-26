@@ -340,7 +340,7 @@ test.describe('Workspace Management', () => {
 
 test.describe('Members list stays live', () => {
   // EXPLORE-R3-MEMBERS-LIVE / -LEAVE / -REMOVE-NAME: another owner's open Members list kept a changed role, a removed
-  // member and a member who left until a reload; "Leave Workspace" asked with a red "Delete" button; the activity
+  // member and a member who left until a reload; "Leave workspace" asked with a red "Delete" button; the activity
   // entry for a removal said "removed a member" without saying who.
   test('an open Members list follows role changes, removals and leaves; Leave says Leave; the removal names the member', async ({ page, browser }) => {
     const ownerEmail = await registerUser(page, 'r3live_owner', 'R3 Owner');
@@ -1010,7 +1010,7 @@ test.describe('invite links UI', () => {
   // same allowance the invite-link specs carry; this test provokes no 4xx on purpose
   test.use({ allowFpErrors: [/server-auth|status code 40[13]/] });
 
-  test('"Join with Invite Link" in the workspace picker accepts a pasted link', async ({ page }) => {
+  test('"Join with invite link" in the workspace picker accepts a pasted link', async ({ page }) => {
     const owner = await makeUser('pick_owner');
     const ws = await makeWorkspace(owner.ctx, 'Picker Target');
     const { token } = await createLink(owner.ctx, ws, { role: 'viewer', singleUse: true });

@@ -31,7 +31,7 @@ type Msg = {
 
 // Kafka and authenticated / SSL-tuned WebSockets run in the Electron main process; browsers can't do either.
 const desktop = () => (window as any).electron?.connOpen ? ((window as any).electron as any) : null;
-const DESKTOP_ONLY = 'Available only in the Electron desktop app';
+const DESKTOP_ONLY = 'Available only in the desktop app';
 
 /** A binary frame as text: UTF-8 when it decodes cleanly, otherwise hex. Always labelled with its size. */
 const binaryToText = (bytes: ArrayBuffer | ArrayBufferView): string => {
@@ -77,7 +77,7 @@ async function runSse(opts: {
       }
       const ct = res.headers.get('content-type') || '';
       if (!ct.toLowerCase().includes('text/event-stream') || !res.body) {
-        opts.onFatal(`Not an SSE endpoint: expected Content-Type text/event-stream, got "${ct || 'none'}"`);
+        opts.onFatal(`Not an SSE endpoint: expected Content-Type text/event-stream, got “${ct || 'none'}”`);
         return;
       }
       attempt = 0;
@@ -456,7 +456,7 @@ export const ConnectionEditor: React.FC = () => {
     } else if (protocol === 'SOCKETIO' && socketIoRef.current) {
       const name = eventName.trim() || 'message';
       if (RESERVED_EVENTS.includes(name)) {
-        bad('event', `"${name}" is a reserved Socket.IO event name — pick another`);
+        bad('event', `“${name}” is a reserved Socket.IO event name — pick another`);
         return;
       }
       // A JSON array is the argument list: [1,{"a":2},"x"] -> emit(name, 1, {a:2}, "x").
@@ -576,7 +576,7 @@ export const ConnectionEditor: React.FC = () => {
         <div className="px-3 py-2 border-b border-border text-xs flex flex-col gap-2">
           {!desktop() && (
             <div data-testid="connection-kafka-desktop-banner" className="p-2 rounded border border-border bg-surface text-text-muted">
-              Kafka is available only in the Electron desktop app. Browsers cannot open broker connections.
+              Kafka is available only in the desktop app. Browsers cannot open broker connections.
             </div>
           )}
           <div className="flex items-center gap-2 flex-wrap">
@@ -691,7 +691,7 @@ export const ConnectionEditor: React.FC = () => {
                 if (e.key !== 'Enter') return;
                 const n = newListen.trim();
                 if (!n) return;
-                if (RESERVED_EVENTS.includes(n)) { bad('listen', `"${n}" is a reserved Socket.IO event name`); return; }
+                if (RESERVED_EVENTS.includes(n)) { bad('listen', `“${n}” is a reserved Socket.IO event name`); return; }
                 if (!(conn.listen ?? []).includes(n)) updateConn({ listen: [...(conn.listen ?? []), n] });
                 setNewListen('');
               }}

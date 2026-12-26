@@ -119,7 +119,7 @@ function FileDialog({ file, fileName, opts }: Open) {
     ), (
       <>
         <button type="button" data-testid="save-var-another" className={btn} onClick={() => setAnother(true)}>Use another name</button>
-        <button type="button" data-testid="save-var-use-it" className={primary} onClick={use}>{opts.onUse ? 'Use it' : fits ? `Use it in "${fits}"` : `Copy {{${dup.key}}}`}</button>
+        <button type="button" data-testid="save-var-use-it" className={primary} onClick={use}>{opts.onUse ? 'Use it' : fits ? `Use it in “${fits}”` : `Copy {{${dup.key}}}`}</button>
       </>
     ));
   }
@@ -136,7 +136,7 @@ function FileDialog({ file, fileName, opts }: Open) {
     close();
     const changed = opts.onSaved ? (opts.onSaved(trimmed, scope), true) : useInActiveRequest(trimmed, { name: fileName, size: file.size }, { range: opts.range });
     const request = fitsRequest();
-    if (changed && request) toast('success', `"${request}" now uses it. Send uses it now; save the request to keep it.`, saveRequestAction, `Saved {{${trimmed}}} in ${scopeName(scope)}`);
+    if (changed && request) toast('success', `“${request}” now uses it. Send uses it now; save the request to keep it.`, saveRequestAction, `Saved {{${trimmed}}} in ${scopeName(scope)}`);
     else if (changed || !opts.onSaved) toast('success', 'Use it in a body (right-click, Insert file) or in a file field (Choose file).', undefined, `Saved {{${trimmed}}} in ${scopeName(scope)}`);
   };
   const go = () => {
@@ -222,7 +222,7 @@ function FileDialog({ file, fileName, opts }: Open) {
             <span className="rounded border border-dashed border-primary px-1.5 py-0.5 font-mono text-xs text-primary-strong dark:text-primary">{`{{temp.${trimmed || 'name'}}}`}</span>
             <button type="button" data-testid="save-var-change-name" className="text-primary-strong dark:text-primary underline text-sm" onClick={() => setEditName(true)}>Change</button>
           </div>
-          <span className="block mt-1 text-xs text-text-muted">"temp." means the file is kept only in this window. Use this name in a body or a file field.</span>
+          <span className="block mt-1 text-xs text-text-muted">“temp.” means the file is kept only in this window. Use this name in a body or a file field.</span>
         </div>
       ) : (
         <label className="block mb-1 text-sm">

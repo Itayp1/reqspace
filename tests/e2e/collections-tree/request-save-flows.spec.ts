@@ -68,7 +68,7 @@ test('QA-64b: tree Duplicate and Duplicate Tab keep {{baseUrl}}', async ({ page 
 
 /**
  * The Save split-button's dropdown ("Save" / "Save As...") and the Save
- * modal's own "New Collection" / "New Folder" shortcuts were unreferenced by
+ * modal's own "New collection" / "New folder" shortcuts were unreferenced by
  * any test. requests.spec.ts only ever exercises the plain Save button
  * against a collection the sidebar created first.
  */
@@ -114,7 +114,7 @@ test.describe('Save As & in-modal creation', () => {
     await page.getByRole('button', { name: 'Create', exact: true }).click();
 
     // Creating a collection selects it, which enables both submit and the
-    // New Folder button (that one needs a selected parent).
+    // New folder button (that one needs a selected parent).
     await expect(page.getByTestId('save-req-submit-btn')).toBeEnabled();
     await expect(page.getByTestId('save-req-new-folder')).toBeEnabled();
 
@@ -256,7 +256,7 @@ test('undo after a save does not make the next save conflict with that save', as
   await page.keyboard.press('Control+s');
   // Saved straight away: no "newer version on the server" prompt about our own earlier save.
   await expect.poll(async () => (await (await page.request.get(`/api/requests/${id}`)).json()).url).toBe('{{host}}/a/{{other}}');
-  await expect(page.getByText('Conflict Detected')).toHaveCount(0);
+  await expect(page.getByText('Conflict detected')).toHaveCount(0);
   await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
 });
 

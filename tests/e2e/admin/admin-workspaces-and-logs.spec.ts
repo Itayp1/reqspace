@@ -5,7 +5,7 @@ import { request as playwrightRequest, type APIRequestContext } from '@playwrigh
 /**
  * The Super Admin Workspaces and Logs tabs:
  *  - Workspaces: the tab crashed the whole page (the paginated response object was rendered as if it
- *    were an array), and Manage Permissions offered roles the server rejects.
+ *    were an array), and Manage permissions offered roles the server rejects.
  *  - Audit logs: showed "undefined (undefined)" and raw user ids.
  */
 async function openAdminTab(page: import('@playwright/test').Page, tab: string) {
@@ -59,7 +59,7 @@ test('[QP-3] Open in Admin > Workspaces switches the app to a workspace the admi
   await expect(page.getByTestId('workspace-select')).toHaveText(name);
 });
 
-test('the Workspaces tab renders and Manage Permissions adds, re-roles and removes a member', async ({ page }) => {
+test('the Workspaces tab renders and Manage permissions adds, re-roles and removes a member', async ({ page }) => {
   const ts = Date.now();
   const EMAIL = `managed_ws_${ts}@example.com`;
   const anon = await playwrightRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.251.0.11' } });
@@ -109,7 +109,7 @@ test('the Workspaces tab renders and Manage Permissions adds, re-roles and remov
 });
 
 /** ADMIN-ADD-OWNER: adding a registered user as owner did nothing visible (the invite stayed pending, no feedback). */
-test('ADMIN-ADD-OWNER: Manage Permissions shows the waiting invite, and the owner once they accept', async ({ page }) => {
+test('ADMIN-ADD-OWNER: Manage permissions shows the waiting invite, and the owner once they accept', async ({ page }) => {
   const ts = Date.now();
   const EMAIL = `add_owner_${ts}@example.com`;
   const anon = await playwrightRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.251.0.12' } });
@@ -150,8 +150,8 @@ async function namedUser(ts: number, tag: string, name: string, ipTail: number) 
   return email;
 }
 
-/** ADMIN-PEOPLE-SEARCH: Manage Permissions finds people by typing part of a name or email. */
-test('ADMIN-PEOPLE-SEARCH: Manage Permissions type-ahead picks a person, marks members, and offers an email invite', async ({ page }) => {
+/** ADMIN-PEOPLE-SEARCH: Manage permissions finds people by typing part of a name or email. */
+test('ADMIN-PEOPLE-SEARCH: Manage permissions type-ahead picks a person, marks members, and offers an email invite', async ({ page }) => {
   const ts = Date.now();
   const name = `Zelda${ts} Finder`;
   const email = await namedUser(ts, 'finder', name, 21);
@@ -466,8 +466,8 @@ test('Admin workspaces table uses singular for a count of 1', async ({ page }) =
   expect(text).not.toMatch(/\b1 collections\b/);
 });
 
-/** QA-76: Escape must close the admin Manage Permissions modal even when focus is outside it; an inner confirm closes first. */
-test('Escape closes the Manage Permissions modal, inner confirm first', async ({ page }) => {
+/** QA-76: Escape must close the admin Manage permissions modal even when focus is outside it; an inner confirm closes first. */
+test('Escape closes the Manage permissions modal, inner confirm first', async ({ page }) => {
   const admin = await apiAsAdmin();
   const wsName = `QA76 WS ${Date.now()}`;
   await admin.post('/api/workspaces', { data: { name: wsName } });
@@ -483,8 +483,8 @@ test('Escape closes the Manage Permissions modal, inner confirm first', async ({
   await expect(page.getByTestId('admin-perm-close')).toHaveCount(0);
 });
 
-// QA-115 (follow-up of QA-71): Manage Permissions never explains Viewer / Editor / Owner.
-test('QA-115: Manage Permissions dialog explains the roles', async ({ page }) => {
+// QA-115 (follow-up of QA-71): Manage permissions never explains Viewer / Editor / Owner.
+test('QA-115: Manage permissions dialog explains the roles', async ({ page }) => {
   const wsName = `Role Help WS ${Date.now()}`;
   const admin = await apiAsAdmin();
   await admin.post('/api/workspaces', { data: { name: wsName } });

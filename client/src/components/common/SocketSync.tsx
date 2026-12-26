@@ -131,7 +131,7 @@ export function SocketSync() {
     socket.on('collection:fork-detached', (p: { collectionId: string; name?: string; reason?: string }) => {
       useCollectionStore.getState().applyForkDetached(p.collectionId);
       if (p.reason !== 'manual') {
-        useToastStore.getState().addToast('info', `The source of fork "${p.name ?? ''}" is no longer available; it is now a regular collection`);
+        useToastStore.getState().addToast('info', `The source of fork “${p.name ?? ''}” is no longer available; it is now a regular collection`);
       }
     });
     socket.on('folder:created', (data) => useCollectionStore.getState().applyFolderUpserted(data));
@@ -173,7 +173,7 @@ export function SocketSync() {
       useToastStore.getState().addToast('info', message(name, next?.name ?? 'no workspace'), undefined, undefined, undefined, sticky);
     };
     socket.on('workspace:deleted', (p: { workspaceId: string; name?: string }) =>
-      leaveWorkspace(p.workspaceId, () => `Workspace "${p.name ?? ''}" was deleted by its owner`));
+      leaveWorkspace(p.workspaceId, () => `Workspace “${p.name ?? ''}” was deleted by its owner`));
     socket.on('workspace:access_revoked', (p: { workspaceId: string }) => {
       const own = leftHere.delete(p.workspaceId);
       return leaveWorkspace(p.workspaceId, (name, now) => `${own ? 'You left' : 'You were removed from'} “${name}”. You are now in ${now}.`, !own);

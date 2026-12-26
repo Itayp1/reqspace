@@ -97,7 +97,7 @@ export default function LoginPage() {
     } catch (err: any) {
       const wrong = !config?.needsSetup && err?.response?.status === 401;
       // The server keeps "Invalid credentials" on the wire; the page says it in plain words.
-      setError(wrong ? 'The email or password is wrong.' : apiErrorMessage(err, 'Login failed'));
+      setError(wrong ? 'The email or password is wrong.' : apiErrorMessage(err, 'Sign in failed'));
       setSubmitting(false);
       // Wrong credentials: the server does not say which field, so both are marked and the password is retyped.
       if (wrong) { setPassword(''); flagInvalid(['password', 'email']); }

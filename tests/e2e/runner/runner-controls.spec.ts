@@ -525,7 +525,7 @@ test.describe('Collection Runner', () => {
     await expect(colNode).toBeVisible();
 
     // Create the request (custom in-app modal, not a native dialog), then
-    // open it to set its URL — the "New Request" prompt only asks for a name.
+    // open it to set its URL — the "New request" prompt only asks for a name.
     await colNode.hover();
     await startNewRequest(page, colNode);
     await page.getByTestId('prompt-input').fill('Echo Request');

@@ -37,7 +37,7 @@ import { LocalMoveHost } from './components/common/LocalMove';
 // Their own chunks: most sessions never open either.
 const AdminPage = lazy(() => import('./pages/AdminPage'));
 const SharedCollectionPage = lazy(() => import('./pages/SharedCollectionPage'));
-const pageLoading = <div role="status" className="p-8 text-text-muted">Loading...</div>;
+const pageLoading = <div role="status" className="p-8 text-text-muted">Loading…</div>;
 
 // Bind before the first commit. A 401 during the loading shell (or in the
 // gap before this component's effect runs) must still reach /login.
@@ -171,7 +171,7 @@ function App() {
     return (
       <div role="status" className="flex h-screen items-center justify-center flex-col gap-4 bg-background text-text-muted font-sans">
         <div className="w-10 h-10 border-3 border-border border-t-primary rounded-full animate-spin" />
-        <span>Loading...</span>
+        <span>Loading…</span>
       </div>
     );
   }

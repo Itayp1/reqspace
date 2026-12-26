@@ -95,7 +95,7 @@ test.describe('request editor UX', () => {
 
   test('[UX-F1] the open-tabs list and the tab menu work from the keyboard', async ({ page }) => {
     await page.getByTestId('new-tab-btn').click();
-    const tabs = page.getByRole('tab', { name: /New Request/ });
+    const tabs = page.getByRole('tab', { name: /New request/ });
     await tabs.last().focus();
     await page.keyboard.press('Shift+F10');
     await expect(page.getByRole('menu', { name: 'Tab actions' })).toBeVisible();

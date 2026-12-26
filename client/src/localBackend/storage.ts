@@ -75,7 +75,7 @@ export function onOtherTabChange(onChange: () => void): () => void {
 export function reportSaveFailure(what: string): void {
   useToastStore.getState().addToast('error', 'Browser storage is full. Export a backup and clear old history, or save to an account.',
     { label: 'Open Local data', testId: 'toast-open-local', run: () => window.dispatchEvent(new CustomEvent('open-settings', { detail: { tab: 'local' } })) },
-    `Couldn't save "${what}"`);
+    `Couldn't save “${what}”`);
 }
 
 /** A database newer than this code cannot be opened: Dexie says VersionError, or DatabaseClosedError after a `versionchange`. */

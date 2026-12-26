@@ -145,7 +145,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
   const [hoverAt, setHoverAt] = useState<DOMRect | null>(null);
   const tip = useFloating(hoverVar ? hoverAt : null, [hoverVar]);
   const hoverEnvName = activeEnv?.name || 'environment';
-  const scopeLabel = (s: VarScope) => (s === 'environment' ? `Environment ${hoverEnvName}` : s === 'profile' ? 'Profile' : s === 'collection' ? 'Collection' : 'Global');
+  const scopeLabel = (s: VarScope) => (s === 'environment' ? `Environment ${hoverEnvName}` : s === 'profile' ? 'Personal' : s === 'collection' ? 'Collection' : 'Global');
 
   // Parse text to highlight {{var}}
   const renderHighlighted = () => {

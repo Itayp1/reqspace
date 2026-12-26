@@ -187,10 +187,10 @@ export function isExtensionInstalled(): boolean {
 export function getExtensionTransportWarnings(req: Pick<TransportRequest, 'verifySsl' | 'followRedirects' | 'timeout'> & { url?: string }, version = extensionVersion): string[] {
   const warnings: string[] = [];
   if (req.verifySsl === false && !/^http:/i.test(req.url ?? '')) { // only https has a certificate to check
-    warnings.push('"Verify SSL" is off, but a browser extension cannot skip certificate checks, so self-signed/invalid certificates will still fail. Use the Desktop App.');
+    warnings.push('“Verify SSL” is off, but a browser extension cannot skip certificate checks, so self-signed/invalid certificates will still fail. Use the desktop app.');
   }
   if (version && olderThan(version, EXTENSION_SETTINGS_VERSION) && (req.followRedirects === false || (req.timeout ?? 0) > 0)) {
-    warnings.push(`The reqSpace extension ${version} ignores the timeout and "Follow redirects: off". Update it to ${EXTENSION_SETTINGS_VERSION} or newer, then reload this page.`);
+    warnings.push(`The reqSpace extension ${version} ignores the timeout and “Follow redirects: off”. Update it to ${EXTENSION_SETTINGS_VERSION} or newer, then reload this page.`);
   }
   return warnings;
 }
@@ -208,7 +208,7 @@ export function extensionFailure(error: string, body?: any): TransportResponse {
   const files: { filename?: string; blob: Blob }[] = body?._isBinary ? [body] : body?._isFormData ? body.items.filter((i: any) => i.type === 'file' && i.blob) : [];
   const big = files.sort((a, b) => b.blob.size - a.blob.size)[0];
   const name = big?.filename || 'the file', size = sizeText(big?.blob.size ?? 0);
-  return { ...base, statusText: 'Not sent', body: `${EXTENSION_DISK_FULL}\n\nThe extension copies ${name} (${size}) to the browser's disk before it sends it, and the disk is too full.\nFree up at least ${size} of disk space and send again, or send it with the Desktop App.` };
+  return { ...base, statusText: 'Not sent', body: `${EXTENSION_DISK_FULL}\n\nThe extension copies ${name} (${size}) to the browser's disk before it sends it, and the disk is too full.\nFree up at least ${size} of disk space and send again, or send it with the desktop app.` };
 }
 
 export class ExtensionTransport implements Transport {

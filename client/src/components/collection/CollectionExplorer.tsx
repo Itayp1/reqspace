@@ -182,7 +182,7 @@ const flashRow = (id: string, focus: boolean) => {
 
 /** After a drop or Move to…: the moved row flashes and a toast says where it went (it replaces the previous one). */
 const announceMove = (id: string, name: string, collectionId: string, folderId: string | null) => {
-  useToastStore.getState().addToast('success', `Moved "${name}" to ${placePath(collectionId, folderId)}.`, undefined, undefined, 'tree');
+  useToastStore.getState().addToast('success', `Moved “${name}” to ${placePath(collectionId, folderId)}.`, undefined, undefined, 'tree');
   flashRow(id, false);
 };
 
@@ -243,7 +243,7 @@ const dropRequestAt = async (d: { id: string; name: string }, target: ApiRequest
   }
   if (same) {
     // A reorder says next to which request it landed (R3-4).
-    useToastStore.getState().addToast('success', `Moved "${d.name}" ${pos === 'before' ? 'above' : 'below'} "${target.name}".`, undefined, undefined, 'tree');
+    useToastStore.getState().addToast('success', `Moved “${d.name}” ${pos === 'before' ? 'above' : 'below'} “${target.name}”.`, undefined, undefined, 'tree');
     flashRow(d.id, false);
   } else announceMove(d.id, d.name, target.collectionId, folderId);
 };
@@ -862,7 +862,7 @@ const CollectionNodeImpl = ({
     try {
       await api.delete(`/collections/${collection._id}/fork`);
       useCollectionStore.getState().applyForkDetached(collection._id);
-      useToastStore.getState().addToast('success', `"${collection.name}" is now a regular collection`);
+      useToastStore.getState().addToast('success', `“${collection.name}” is now a regular collection`);
     } catch {
       useToastStore.getState().addToast('error', 'Could not detach the fork from its source');
     }
@@ -963,7 +963,7 @@ const CollectionNodeImpl = ({
   return (
     <div className="select-none">
       {askDetach && createPortal(
-        <ConfirmModal title="Detach from source" confirmLabel="Detach" message={<>Stop syncing "<bdi className="font-semibold text-text">{collection.name}</bdi>" from its source? Your copy stays; this can't be undone.</>}
+        <ConfirmModal title="Detach from source" confirmLabel="Detach" message={<>Stop syncing “<bdi className="font-semibold text-text">{collection.name}</bdi>” from its source? Your copy stays; this can't be undone.</>}
           onCancel={() => setAskDetach(false)} onConfirm={() => { setAskDetach(false); void detachFromSource(); }} />,
         document.body,
       )}
@@ -1030,8 +1030,8 @@ const CollectionNodeImpl = ({
               <button
                 type="button"
                 data-testid={`settings-${collection.name}`} tabIndex={-1}
-                aria-label={`Settings for ${collection.name}`}
-                title="Collection Settings"
+                aria-label={`Settings: ${collection.name}`}
+                title={`Settings: ${collection.name}`}
                 onClick={(e) => { e.stopPropagation(); window.dispatchEvent(new CustomEvent('edit-group', { detail: { type: 'collection', id: collection._id, name: collection.name } })); }}
                 className="hit -my-px pointer-coarse:-my-1.5 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden text-text-muted hover:text-text"
               >
@@ -1141,7 +1141,7 @@ const TreeFilterInput = ({ onChange }: { onChange: (debounced: string) => void }
     <>
       <input
         type="text"
-        placeholder="Filter requests..."
+        placeholder="Filter requests…"
         aria-label="Filter requests"
         value={value}
         onChange={e => setValue(e.target.value)}
@@ -1358,7 +1358,7 @@ export const CollectionExplorer: React.FC = () => {
         isOpen: true,
         title: 'Delete folder',
         message: useAuthStore.getState().user?.isGuest
-          ? <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>" with all its folders and requests? In this browser there is no recycle bin, so this can't be undone.</>
+          ? <>Delete “<bdi className="font-semibold text-text">{ev.detail.name}</bdi>” with all its folders and requests? In this browser there is no recycle bin, so this can't be undone.</>
           : <>Delete “<bdi className="font-semibold text-text">{ev.detail.name}</bdi>”{forGoodDeleteTail(requestCountUnder(ev.detail.id), folderCountUnder(ev.detail.id))}{unsavedTabsNote(ev.detail.id, useRequestStore.getState().tabs)}</>,
         onConfirm: () => { setConfirmConfig(c => ({ ...c, isOpen: false })); focusNeighbourAfterDelete(ev.detail.id); deleteFolder(ev.detail.id); },
       });
@@ -1370,7 +1370,7 @@ export const CollectionExplorer: React.FC = () => {
         title: 'Delete request',
         // EXPLORE-R3-DEL-COPY: say where it goes, like the folder and collection dialogs (FOLDER-REQUEST-FOR-GOOD: not the bin).
         message: useAuthStore.getState().user?.isGuest
-          ? <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>"? In this browser there is no recycle bin, so this can't be undone.</>
+          ? <>Delete “<bdi className="font-semibold text-text">{ev.detail.name}</bdi>”? In this browser there is no recycle bin, so this can't be undone.</>
           : <>Delete “<bdi className="font-semibold text-text">{ev.detail.name}</bdi>”{forGoodDeleteTail(0)}</>,
         onConfirm: () => { setConfirmConfig(c => ({ ...c, isOpen: false })); focusNeighbourAfterDelete(ev.detail.id); deleteRequest(ev.detail.id); },
       });
@@ -1451,10 +1451,10 @@ export const CollectionExplorer: React.FC = () => {
   const handleCollectionDelete = (id: string, name: string) => {
     setConfirmConfig({
       isOpen: true,
-      title: 'Delete Collection',
+      title: 'Delete collection',
       message: useAuthStore.getState().user?.isGuest
-        ? <>Delete "<bdi className="font-semibold text-text">{name}</bdi>" with all its folders and requests? In this browser there is no recycle bin, so this can't be undone.</>
-        : <>Delete "<bdi className="font-semibold text-text">{name}</bdi>"? It moves to the recycle bin with all its folders and requests.{unsavedTabsNote(id, useRequestStore.getState().tabs)}</>,
+        ? <>Delete “<bdi className="font-semibold text-text">{name}</bdi>” with all its folders and requests? In this browser there is no recycle bin, so this can't be undone.</>
+        : <>Delete “<bdi className="font-semibold text-text">{name}</bdi>”? It moves to the recycle bin with all its folders and requests.{unsavedTabsNote(id, useRequestStore.getState().tabs)}</>,
       onConfirm: () => {
         setConfirmConfig(c => ({ ...c, isOpen: false }));
         focusNeighbourAfterDelete(id);
@@ -1596,7 +1596,7 @@ export const CollectionExplorer: React.FC = () => {
           {canEdit && <button
             data-testid="new-collection-btn"
             className="hit gap-0.5 px-1 rounded hover:bg-hover text-text-muted hover:text-text transition-colors shrink-0"
-            title="New Collection"
+            title="New collection"
             aria-label="New collection"
             onClick={handleCreateCollection}
           >
@@ -1646,7 +1646,7 @@ export const CollectionExplorer: React.FC = () => {
             </div>
           ) : filteredCollections.length === 0 && collections.length > 0 ? (
             <div className="text-center mt-8 px-4">
-              <p className="text-xs text-text-muted">No results for "{debouncedFilter}"</p>
+              <p className="text-xs text-text-muted">No results for “{debouncedFilter}”</p>
             </div>
           ) : (
             <FilterContext.Provider value={visibleIds}>

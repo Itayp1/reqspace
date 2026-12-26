@@ -71,7 +71,7 @@ test.describe('Response & Code Gen', () => {
     expect(errors.filter(e => /Maximum update depth/.test(e))).toEqual([]);
   });
 
-  test('Test Results and Code Generation Modal', async ({ page }) => {
+  test('Test results and Code Generation Modal', async ({ page }) => {
     // Register
     await registerUser(page, 'response', 'Response User');
 
@@ -91,7 +91,7 @@ test.describe('Response & Code Gen', () => {
     // Real HTTP/2 responses (as httpbin.org serves) have no reason phrase.
     await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 15000 });
 
-    // Check Test Results tab
+    // Check Test results tab
     await page.click('[data-testid="response-tab-test_results"]');
     const testResultItem = page.locator('[data-testid="test-result-item"]');
     await expect(testResultItem).toBeVisible();
@@ -164,7 +164,7 @@ test.describe('Response & Code Gen', () => {
     await page.click('[data-testid="request-send-btn"]');
     await expect(page.getByTestId('response-status')).toContainText('200 OK');
     await page.click('button:has-text("preview")');
-    await expect(page.locator('iframe[title="Response HTML Preview"]')).toBeVisible();
+    await expect(page.locator('iframe[title="Response HTML preview"]')).toBeVisible();
 
     // 3. Image
     await page.getByTestId('request-url-input').fill('https://mock.com/image');
@@ -214,7 +214,7 @@ test('[I2.4] JSON Path filter supports recursive ($..id) and wildcard ($.a.b[*])
   await expect(page.getByTestId('json-filter-message')).toContainText('Invalid JSON path');
   await expect(viewer).toContainText('NOPE_VALUE');
   await filter.fill('$.nothing');
-  await expect(page.getByTestId('json-filter-message')).toHaveText('No match for path "$.nothing"');
+  await expect(page.getByTestId('json-filter-message')).toHaveText('No match for path “$.nothing”');
   await expect(viewer).toContainText('NOPE_VALUE');
 
   await filter.fill('$..id');

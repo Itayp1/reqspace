@@ -19,7 +19,7 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
   // A guest's first Save, with no collection yet: no dialog, "My requests" is made and the request goes in it.
   const myRequests = useAuthStore(s => !!s.user?.isGuest) && collections.length === 0;
 
-  const [name, setName] = useState(activeRequest?.name || 'New Request');
+  const [name, setName] = useState(activeRequest?.name || 'New request');
   const [selectedLocation, setSelectedLocation] = useState<{ type: 'collection' | 'folder', id: string } | null>(null);
   // Only collections the user has picked show their folders (and have them loaded): with hundreds of
   // collections, rendering and fetching every folder tree made this dialog slow to open.
@@ -48,7 +48,7 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
         useToastStore.getState().addToast('success', 'We made this collection for your requests.', {
           label: 'Rename it', testId: 'toast-rename-col',
           run: () => window.dispatchEvent(new CustomEvent('rename-collection', { detail: { id: data.collection._id } })),
-        }, 'Saved in "My requests"');
+        }, 'Saved in “My requests”');
       } catch (err) {
         console.error('Failed to save request', err);
         useToastStore.getState().addToast('error', 'Failed to save request');
@@ -219,7 +219,7 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
     <ModalOverlay>
       <div role="dialog" aria-modal="true" aria-labelledby="save-req-title" className="bg-surface border border-border rounded-lg shadow-xl w-full max-w-md overflow-hidden flex flex-col max-h-[min(500px,90vh)]">
         <div className="flex items-center justify-between p-4 border-b border-border">
-          <h2 id="save-req-title" className="text-lg font-semibold text-text">Save Request</h2>
+          <h2 id="save-req-title" className="text-lg font-semibold text-text">Save request</h2>
           <button type="button" onClick={onClose} aria-label="Close" className="text-text-muted hover:text-text transition-colors rounded focus-visible:ring-2 focus-visible:ring-focus">
             <X size={20} aria-hidden="true" />
           </button>
@@ -227,7 +227,7 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
         
         <form onSubmit={handleSave} className="flex flex-col flex-1 overflow-hidden">
           <div className="p-4 border-b border-border">
-            <label htmlFor="save-req-name" className="block text-sm font-medium text-text-muted mb-1">Request Name</label>
+            <label htmlFor="save-req-name" className="block text-sm font-medium text-text-muted mb-1">Request name</label>
             <input
               type="text"
               id="save-req-name"
@@ -245,8 +245,8 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
             <div className="flex items-center justify-between mb-2">
               <span id="save-req-dest" className="block text-sm font-medium text-text-muted">Save to…</span>
               <div className="flex gap-1">
-                <Button variant="secondary" size="sm" data-testid="save-req-new-collection" onClick={() => { setCreating('collection'); setNewName(''); }}><Plus size={12} /> New Collection</Button>
-                <Button variant="secondary" size="sm" data-testid="save-req-new-folder" disabled={!selectedLocation} onClick={() => { setCreating('folder'); setNewName(''); }}><FolderPlus size={12} /> New Folder</Button>
+                <Button variant="secondary" size="sm" data-testid="save-req-new-collection" onClick={() => { setCreating('collection'); setNewName(''); }}><Plus size={12} /> New collection</Button>
+                <Button variant="secondary" size="sm" data-testid="save-req-new-folder" disabled={!selectedLocation} onClick={() => { setCreating('folder'); setNewName(''); }}><FolderPlus size={12} /> New folder</Button>
               </div>
             </div>
             {creating && (

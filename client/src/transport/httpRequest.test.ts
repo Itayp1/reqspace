@@ -301,7 +301,7 @@ describe('transports and big files (FILE-VARS)', () => {
     const body = { _isFormData: true, items: [{ type: 'text', key: 'a', value: 'b' }, { type: 'file', key: 'f', filename: 'small.txt', blob: new Blob(['x']) }, { type: 'file', key: 'g', filename: 'scan.pdf', blob: new Blob([new Uint8Array(3 * 1024 * 1024)]) }] };
     const res = extensionFailure(EXTENSION_DISK_FULL, body);
     expect(res).toMatchObject({ status: 0, statusText: 'Not sent' });
-    expect(res.body).toBe("Not enough disk space to send this file through the extension.\n\nThe extension copies scan.pdf (3.0 MB) to the browser's disk before it sends it, and the disk is too full.\nFree up at least 3.0 MB of disk space and send again, or send it with the Desktop App.");
+    expect(res.body).toBe("Not enough disk space to send this file through the extension.\n\nThe extension copies scan.pdf (3.0 MB) to the browser's disk before it sends it, and the disk is too full.\nFree up at least 3.0 MB of disk space and send again, or send it with the desktop app.");
     expect(extensionFailure('boom', body)).toMatchObject({ status: 0, statusText: 'Error', body: 'boom' });
     // The service worker reports exactly this text.
     const src = readFileSync(new URL('../../../extension/background.js', import.meta.url), 'utf-8');
@@ -425,7 +425,7 @@ describe('extension: request settings (EXT-SETTINGS)', () => {
   it('warns about what the extension cannot do', async () => {
     vi.stubGlobal('window', { addEventListener: () => {}, postMessage: () => {} });
     const { getExtensionTransportWarnings } = await import('./extension');
-    expect(getExtensionTransportWarnings({ verifySsl: false }, '1.5.0')).toEqual([expect.stringMatching(/^"Verify SSL" is off.*Desktop App\.$/)]);
+    expect(getExtensionTransportWarnings({ verifySsl: false }, '1.5.0')).toEqual([expect.stringMatching(/^“Verify SSL” is off.*desktop app\.$/)]);
     expect(getExtensionTransportWarnings({ followRedirects: false }, '1.4.0')).toEqual([expect.stringContaining('1.5.0')]);
     expect(getExtensionTransportWarnings({ followRedirects: false, timeout: 5 }, '1.5.0')).toEqual([]);
     expect(getBrowserTransportWarnings({ headers: {}, verifySsl: false })[0]).not.toContain('Extension');

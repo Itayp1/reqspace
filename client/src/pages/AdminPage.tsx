@@ -545,7 +545,7 @@ export default function AdminPage() {
                   <th className="p-4">Owner</th>
                   <th className="p-4">Members</th>
                   <th className="p-4">Size</th>
-                  <th className="p-4">Created At</th>
+                  <th className="p-4">Created at</th>
                   <th className="p-4">Actions</th>
                 </tr>
               </thead>
@@ -566,7 +566,7 @@ export default function AdminPage() {
                         onClick={() => setSelectedWorkspaceId(w._id)}
                         className={`text-primary-strong dark:text-primary hover:underline text-sm font-semibold whitespace-nowrap ${FOCUS}`}
                       >
-                        Manage Permissions
+                        Manage permissions
                       </button>
                       <button
                         data-testid={`admin-open-workspace-${w.name}`}
@@ -702,7 +702,7 @@ export default function AdminPage() {
                           <input id="admin-smtp-port" autoComplete="off" data-testid="admin-smtp-port" type="number" value={config.auth.smtp.port || 587} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, port: Number(e.target.value)}}})} className="w-full p-2 border border-border rounded bg-background text-sm" />
                         </div>
                         <div>
-                          <label htmlFor="admin-smtp-from" className="block text-xs mb-1 text-text-muted">From Address</label>
+                          <label htmlFor="admin-smtp-from" className="block text-xs mb-1 text-text-muted">From address</label>
                           <input id="admin-smtp-from" autoComplete="off" data-testid="admin-smtp-from" type="text" value={config.auth.smtp.fromAddress || ''} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, fromAddress: e.target.value}}})} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="noreply@reqspace.com" />
                         </div>
                       </div>
@@ -739,7 +739,7 @@ export default function AdminPage() {
                         data-testid="admin-smtp-test"
                         className="bg-primary-strong text-white text-xs px-3 py-1.5 rounded hover:bg-primary-strong-hover transition disabled:opacity-50"
                       >
-                        {testingSmtp ? 'Testing…' : 'Test Connection'}
+                        {testingSmtp ? 'Testing…' : 'Test connection'}
                       </button>
                     </div>
                   )}
@@ -850,7 +850,7 @@ export default function AdminPage() {
                             )}
                           </div>
                           {(() => {
-                            const required: [string, unknown][] = [['Client ID', p.clientId], ['Client Secret', p.clientSecret], ['OAuth URL hostname', p.redirectHost],
+                            const required: [string, unknown][] = [['Client ID', p.clientId], ['Client secret', p.clientSecret], ['OAuth URL hostname', p.redirectHost],
                               ...(provider === 'custom' ? [['Authorize URL', p.authorizeUrl], ['Token URL', p.tokenUrl], ['UserInfo URL', p.userinfoUrl]] as [string, unknown][] : [])];
                             const missing = required.filter(([, v]) => !String(v ?? '').trim()).map(([n]) => n);
                             return (
@@ -868,7 +868,7 @@ export default function AdminPage() {
                             <input id={`admin-${provider}-client-id`} autoComplete="off" data-testid={`admin-${provider}-client-id`} type="text" value={p.clientId || ''} onChange={e => setP({ clientId: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" />
                           </div>
                           <div>
-                            <label htmlFor={`admin-${provider}-client-secret`} className="block text-xs mb-1 text-text-muted">Client Secret</label>
+                            <label htmlFor={`admin-${provider}-client-secret`} className="block text-xs mb-1 text-text-muted">Client secret</label>
                             <input id={`admin-${provider}-client-secret`} autoComplete="new-password" data-testid={`admin-${provider}-client-secret`} type="password" value={p.clientSecret || ''} onChange={e => setP({ clientSecret: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" />
                           </div>
                           <div>
@@ -921,7 +921,7 @@ export default function AdminPage() {
                 return (
                   <div className="space-y-4">
                     <div>
-                      <label htmlFor="admin-server-cookie-secure" className="block text-sm font-medium mb-1">Session cookie "Secure" flag</label>
+                      <label htmlFor="admin-server-cookie-secure" className="block text-sm font-medium mb-1">Session cookie “Secure” flag</label>
                       <select id="admin-server-cookie-secure"
                         data-testid="admin-server-cookie-secure"
                         value={server.cookieSecure || 'auto'}
@@ -945,7 +945,7 @@ export default function AdminPage() {
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
-                        <label htmlFor="admin-server-login-max" className="block text-sm font-medium mb-1">Login attempts per 15 min (per IP)</label>
+                        <label htmlFor="admin-server-login-max" className="block text-sm font-medium mb-1">Sign-in attempts per 15 min (per IP)</label>
                         <input id="admin-server-login-max" autoComplete="off"
                           type="number"
                           min={1}
@@ -1047,7 +1047,7 @@ export default function AdminPage() {
                                 }}
                                 className="bg-primary-strong text-white text-xs px-3 py-1.5 rounded hover:bg-primary-strong-hover transition disabled:opacity-50 w-fit"
                               >
-                                {testingRedis ? 'Testing…' : 'Test Connection'}
+                                {testingRedis ? 'Testing…' : 'Test connection'}
                               </button>
                             </div>
                           )}
@@ -1100,7 +1100,7 @@ export default function AdminPage() {
             <Section title="History limits">
               <div className="space-y-4">
                 <div>
-                  <label htmlFor="admin-history-max-body-kb" className="block text-sm font-medium mb-1">Max Request Body KB (before truncate)</label>
+                  <label htmlFor="admin-history-max-body-kb" className="block text-sm font-medium mb-1">Max request body KB (before truncate)</label>
                   <input id="admin-history-max-body-kb" data-testid="admin-history-max-body-kb" autoComplete="off" 
                     type="number" 
                     value={config.history?.maxRequestBodyKB || 10} 
@@ -1109,7 +1109,7 @@ export default function AdminPage() {
                   />
                 </div>
                 <div>
-                  <label htmlFor="admin-history-max-user-mb" className="block text-sm font-medium mb-1">Max Total History per User MB</label>
+                  <label htmlFor="admin-history-max-user-mb" className="block text-sm font-medium mb-1">Max total history per user MB</label>
                   <input id="admin-history-max-user-mb" data-testid="admin-history-max-user-mb" autoComplete="off" 
                     type="number" 
                     value={config.history?.maxTotalPerUserMB || 20} 
@@ -1118,7 +1118,7 @@ export default function AdminPage() {
                   />
                 </div>
                 <div>
-                  <label htmlFor="admin-history-max-workspace-mb" className="block text-sm font-medium mb-1">Max History per User in a Workspace MB (0 = off, oldest entries are deleted first)</label>
+                  <label htmlFor="admin-history-max-workspace-mb" className="block text-sm font-medium mb-1">Max history per user in a workspace MB (0 = off, oldest entries are deleted first)</label>
                   <input id="admin-history-max-workspace-mb" autoComplete="off"
                     type="number"
                     min={0}
@@ -1129,7 +1129,7 @@ export default function AdminPage() {
                   />
                 </div>
                 <div>
-                  <label htmlFor="admin-history-max-records" className="block text-sm font-medium mb-1">Max History Records per User (0 = unlimited)</label>
+                  <label htmlFor="admin-history-max-records" className="block text-sm font-medium mb-1">Max history records per user (0 = unlimited)</label>
                   <input id="admin-history-max-records" autoComplete="off"
                     type="number"
                     min={0}
@@ -1140,7 +1140,7 @@ export default function AdminPage() {
                   />
                 </div>
                 <div>
-                  <label htmlFor="admin-history-retention-days" className="block text-sm font-medium mb-1">History Retention Days (0 = keep forever)</label>
+                  <label htmlFor="admin-history-retention-days" className="block text-sm font-medium mb-1">History retention days (0 = keep forever)</label>
                   <input id="admin-history-retention-days" autoComplete="off"
                     type="number"
                     min={0}
@@ -1284,7 +1284,7 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
   };
 
   return (
-    <ModalOverlay role="dialog" aria-modal="true" aria-label="Manage Permissions">
+    <ModalOverlay role="dialog" aria-modal="true" aria-label="Manage permissions">
       <div className="bg-background rounded-xl shadow-2xl w-full max-w-2xl flex flex-col max-h-[90vh] border border-border">
         <div className="flex items-center justify-between p-4 border-b border-border">
           <h2 className="text-xl font-bold">Manage permissions {workspace ? <>- <bdi>{workspace.name}</bdi></> : ''}</h2>
@@ -1363,7 +1363,7 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
                     <tbody>
                       {workspace.members.map((m: any) => (
                         <tr key={m.userId?._id || Math.random()} className="border-b border-border last:border-0 hover:bg-surface">
-                          <td className="p-3 font-medium"><bdi>{m.userId?.name || "Deleted User"}</bdi></td>
+                          <td className="p-3 font-medium"><bdi>{m.userId?.name || "Deleted user"}</bdi></td>
                           <td className="p-3 text-text-muted">{m.userId?.email || "N/A"}</td>
                           <td className="p-3">
                             <select

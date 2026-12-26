@@ -77,7 +77,7 @@ export async function restoreSnapshot(id: string) {
       params: keepMasked(q.params ?? [], cur.params), headers: keepMasked(q.headers ?? [], cur.headers),
       auth: keepMasked(q.auth ?? { type: 'none' }, cur.auth), body: keepMasked(q.body ?? { mode: 'none' }, cur.body),
     } as any);
-    toast('success', `Restored "${rec.name}" as unsaved changes`);
+    toast('success', `Restored “${rec.name}” as unsaved changes`);
   } catch (e: any) {
     toast('error', e?.response?.data?.message || 'The saved response could not be restored');
   }
@@ -94,7 +94,7 @@ export async function duplicateSnapshotAsRequest(id: string) {
     const name = `${src.name} (${rec.name})`.slice(0, 200);
     const res = await api.post(`/collections/${src.collectionId}/requests`, { ...toRequestPayload({ ...merged, name }), folderId: src.folderId ?? null });
     useCollectionStore.getState().applyRequestUpserted(res.data);
-    toast('success', `Created "${name}"`);
+    toast('success', `Created “${name}”`);
   } catch (e: any) {
     toast('error', e?.response?.data?.message || 'The request could not be created');
   }
@@ -273,7 +273,7 @@ export function SavedResponsesPanel({ requestId, requestName }: { requestId: str
   const modals = createPortal(<>
     {edit && <SnapshotDialog edit={edit} onClose={() => setEdit(null)} />}
     {del && (
-      <ConfirmModal title="Delete saved response" message={<>Delete "<bdi className="font-semibold text-text">{del.name}</bdi>"? This cannot be undone.</>}
+      <ConfirmModal title="Delete saved response" message={<>Delete “<bdi className="font-semibold text-text">{del.name}</bdi>”? This cannot be undone.</>}
         onCancel={() => setDel(null)}
         onConfirm={async () => {
           const s = del; setDel(null);

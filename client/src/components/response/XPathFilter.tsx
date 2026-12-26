@@ -38,7 +38,7 @@ export function XPathFilter({ value, onChange, namespaces }: { value: string; on
       <Search className="w-3 h-3 shrink-0 text-text-muted mr-1" aria-hidden="true" />
       <input
         type="text"
-        placeholder="Filter XML (XPath)..."
+        placeholder="Filter XML (XPath)…"
         aria-label="Filter XML by XPath"
         autoComplete="off"
         spellCheck={false}

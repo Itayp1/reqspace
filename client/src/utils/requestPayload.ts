@@ -135,7 +135,7 @@ export function cleanSettings(req: RequestLike): Record<string, unknown> {
 /** The request fields every create/update shares; callers add folderId etc. */
 export function toRequestPayload(req: RequestLike) {
   const payload: Record<string, unknown> = {
-    name: req.name || 'New Request',
+    name: req.name || 'New request',
     method: req.method || 'GET',
     url: req.url || '',
     params: cleanItems(req.params),

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { test, expect, type Page } from '../fixtures';
 import { pickOption, startNewRequest, expectWorkspaceListed, registerUser, openNewWorkspace, activeWorkspaceId, expandNode } from '../helpers';
 import { mockServer, scene, envVar } from '../scene';
-test.describe('Script Execution', () => {
+test.describe('Script execution', () => {
   test.describe.configure({ mode: 'serial' });
 
   test.beforeEach(async ({ page }) => {

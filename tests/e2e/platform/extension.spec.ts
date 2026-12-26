@@ -469,7 +469,7 @@ test('[FILE-VARS] a full disk in the extension is "Not sent", with what to do, n
     await expect(page.getByTestId('toast-error')).toContainText('Not enough disk space to send this file through the extension.');
     const body = page.locator('.monaco-editor').last();
     await expect(body).toContainText('The extension copies blob.bin (2 KB) to the browser\'s disk before it sends it, and the disk is too full.');
-    await expect(body).toContainText('Free up at least 2 KB of disk space and send again, or send it with the Desktop App.');
+    await expect(body).toContainText('Free up at least 2 KB of disk space and send again, or send it with the desktop app.');
   } finally {
     srv.close();
   }

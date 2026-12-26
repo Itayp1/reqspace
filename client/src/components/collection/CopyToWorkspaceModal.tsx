@@ -115,7 +115,7 @@ export function CopyToWorkspaceModal({ type, sourceId, sourceName, onClose }: Pr
           <button type="button" aria-label="Close" title="Close" onClick={onClose} disabled={isLoading} className="absolute right-3 top-3 p-1 pointer-coarse:p-3 rounded text-text-muted hover:text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">
             <X size={18} aria-hidden="true" />
           </button>
-          <h2 className="text-base font-semibold text-text">Copy {type === 'collection' ? 'Collection' : type === 'environment' ? 'Environment' : 'Request'} to Workspace</h2>
+          <h2 className="text-base font-semibold text-text">Copy {type === 'collection' ? 'Collection' : type === 'environment' ? 'Environment' : 'Request'} to workspace</h2>
           <p className="text-xs text-text-muted mt-1 truncate">Copying: {sourceName}</p>
         </div>
         
@@ -123,7 +123,7 @@ export function CopyToWorkspaceModal({ type, sourceId, sourceName, onClose }: Pr
           {error && <div className="text-xs text-danger bg-danger-subtle p-2 rounded">{error}</div>}
           
           <div>
-            <label className="block text-sm font-medium mb-1 text-text">Target Workspace</label>
+            <label className="block text-sm font-medium mb-1 text-text">Target workspace</label>
             <select
               data-testid="copy-target-workspace-select"
               aria-label="Target workspace"
@@ -146,7 +146,7 @@ export function CopyToWorkspaceModal({ type, sourceId, sourceName, onClose }: Pr
 
           {type === 'request' && (
             <div>
-              <label className="block text-sm font-medium mb-1 text-text">Target Collection</label>
+              <label className="block text-sm font-medium mb-1 text-text">Target collection</label>
               <select
                 data-testid="copy-target-collection-select"
                 aria-label="Target collection"

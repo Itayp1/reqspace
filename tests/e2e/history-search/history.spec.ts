@@ -86,7 +86,7 @@ test.describe("History Logging", () => {
     await page.getByTestId("tab-history").click();
 
     // Search for search1
-    await page.getByPlaceholder("Search history...").fill("search1");
+    await page.getByPlaceholder("Search history…").fill("search1");
 
     // Expect search1 to be visible
     await expect(
@@ -98,7 +98,7 @@ test.describe("History Logging", () => {
     ).not.toBeVisible();
   });
 
-  test("Save to Collection from History", async ({ page }) => {
+  test("Save to collection from History", async ({ page }) => {
     await selectWorkspace(page, workspaceId);
 
     // Ensure we have a collection (custom in-app modal, not a native dialog)
@@ -116,12 +116,12 @@ test.describe("History Logging", () => {
     await page.getByTestId("tab-history").click();
 
     // Clear search if any
-    await page.getByPlaceholder("Search history...").fill("");
+    await page.getByPlaceholder("Search history…").fill("");
 
     // Hover and click Save on the first item
     const firstItem = page.locator('[data-testid="history-item"]').first();
     await firstItem.hover();
-    await firstItem.locator('button[title="Save to Collection"]').click();
+    await firstItem.locator('button[title="Save to collection"]').click();
 
     await page.getByTestId("save-req-name-input").fill("Saved from History");
     const saveModal = page
@@ -373,7 +373,7 @@ test.describe('History recording and storage', () => {
   // UI-HISTORY-NAME: rows showed only the path, so requests to the same path could not be told apart.
   test('[UI-HISTORY-NAME] a named request shows its name above the path and is found by name', async ({ page }) => {
     const u = await newUser('uihn');
-    for (const [name, path] of [['בדיקת לקוח', 'named'], ['New Request', 'unnamed']]) {
+    for (const [name, path] of [['בדיקת לקוח', 'named'], ['New request', 'unnamed']]) {
       await u.ctx.post(`/api/workspaces/${u.wsId}/history`, { data: hist(200, { requestSnapshot: { method: 'GET', url: `http://h.test/${path}`, name, headers: [], body: { mode: 'none' } } }) });
     }
     await loginUi(page, u.email);
@@ -487,7 +487,7 @@ test.describe('History recording and storage', () => {
     expect(JSON.stringify(full).length).toBeLessThan(200 * 1024);
   });
 
-  test('[K4.3] saving history can be switched off in Global Settings', async ({ page }) => {
+  test('[K4.3] saving history can be switched off in Global settings', async ({ page }) => {
     const u = await newUser('k43');
     await page.route('http://off.test/**', (r) => r.fulfill({ status: 200, body: 'ok' }));
     await loginUi(page, u.email);
@@ -763,7 +763,7 @@ test('[K1.3] history search filters by response status code', async ({ page }) =
   await page.getByTestId('tab-history').click();
   await expect(page.getByTestId('history-item')).toHaveCount(2);
 
-  await page.getByPlaceholder('Search history...').fill('404');
+  await page.getByPlaceholder('Search history…').fill('404');
   await expect(page.getByTestId('history-item')).toHaveCount(1);
   await expect(page.getByTestId('history-item').first()).toContainText('missingpath');
 });
@@ -780,7 +780,7 @@ test.describe('K — history', () => {
     await page.getByTestId('tab-history').click();
     await expect(page.getByTestId('history-item')).toHaveCount(4);
 
-    await page.getByPlaceholder('Search history...').fill('drop.test');
+    await page.getByPlaceholder('Search history…').fill('drop.test');
     await expect(page.getByTestId('history-item')).toHaveCount(2);
 
     await page.getByRole('button', { name: /^Clear/ }).first().click();

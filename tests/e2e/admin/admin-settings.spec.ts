@@ -72,7 +72,7 @@ test('[UI-P1-14] the admin page has a one-line title and no env selector or cook
   await openAdminTab(page, 'users');
   await expect(page.getByTestId('admin-dashboard-title')).toHaveCSS('font-size', '20px');
   await expect(page.getByTestId('env-select')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Manage cookies' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Cookies', exact: true })).toHaveCount(0);
   await expect(page.getByTestId('settings-btn')).toBeVisible();
 });
 
@@ -150,7 +150,7 @@ test('[PUBLIC-URL-DIRECTORY-SETTINGS] Public URL and Global user search are save
 });
 
 test.describe('Q9.6 SMTP test connection double click', () => {
-  test('[Q9.6] double-clicking Test Connection sends a single request', async ({ page }) => {
+  test('[Q9.6] double-clicking Test connection sends a single request', async ({ page }) => {
     let calls = 0;
     await page.route('**/api/admin/test-smtp', async (route) => {
       calls++;
@@ -166,7 +166,7 @@ test.describe('Q9.6 SMTP test connection double click', () => {
     await btn.dblclick({ delay: 0 });
     // Also fire two clicks in the same task, before React can re-render the disabled state.
     await btn.evaluate((el: HTMLButtonElement) => { el.click(); el.click(); });
-    await expect(btn).toHaveText('Test Connection', { timeout: 10_000 });
+    await expect(btn).toHaveText('Test connection', { timeout: 10_000 });
     expect(calls).toBe(1);
   });
 });
@@ -197,7 +197,7 @@ test.describe('Admin settings that change the saved config', () => {
     await expandAdminSections(page);
 
     // Update configuration
-    const historyInput = page.locator('label:has-text("Max Total History per User MB") + input');
+    const historyInput = page.locator('label:has-text("Max total history per user MB") + input');
     const original = await historyInput.inputValue();
     await historyInput.fill('25');
 
@@ -237,7 +237,7 @@ test.describe('Admin settings that change the saved config', () => {
     await expect(port).toHaveValue('587');
   });
 
-  test('SMTP and Google OAuth settings are saved; Test Connection reports a failure', async ({ page }) => {
+  test('SMTP and Google OAuth settings are saved; Test connection reports a failure', async ({ page }) => {
     const ts = Date.now();
     await openAdminTab(page, 'settings');
     await expandAdminSections(page);
@@ -326,7 +326,7 @@ test.describe('Admin settings that change the saved config', () => {
   });
 
   // allowPrivateTargets switch (SMTP test; the server no longer fetches URLs for users)
-  test('[Q8.6] SMTP Test Connection to a private address is blocked when off and reaches the host when on', async () => {
+  test('[Q8.6] SMTP Test connection to a private address is blocked when off and reaches the host when on', async () => {
     // Minimal SMTP responder: greets, answers EHLO, accepts QUIT.
     let hits = 0;
     const CRLF = String.fromCharCode(13, 10);
@@ -436,7 +436,7 @@ test.describe('Admin settings (API validation)', () => {
     }
   });
 
-  test('[Q9.6] a double click on SMTP Test Connection does not run two checks', async () => {
+  test('[Q9.6] a double click on SMTP Test connection does not run two checks', async () => {
     const admin = await apiAsAdmin();
     const [a, b] = await Promise.all([
       admin.post('/api/admin/test-smtp', { data: { host: '127.0.0.1', port: 25 } }),
@@ -479,7 +479,7 @@ test.describe('Admin settings (API history and SMTP)', () => {
 });
 
 test.describe('Manual-pass bugs (admin settings)', () => {
-  test('BUG-04: SMTP Test Connection with an empty host names the missing field', async ({ page }) => {
+  test('BUG-04: SMTP Test connection with an empty host names the missing field', async ({ page }) => {
     await loginAdminUi(page);
     await page.goto('/admin');
     await page.getByTestId('admin-tab-settings').click();
@@ -1019,7 +1019,7 @@ test.describe('[UX-O4] unsaved settings', () => {
 test('[UX-O5] settings fields are tied to their labels', async ({ page }) => {
   await openAdminTab(page, 'settings');
   await expandAdminSections(page);
-  await expect(page.getByLabel('Session cookie "Secure" flag')).toHaveAttribute('data-testid', 'admin-server-cookie-secure');
-  await expect(page.getByLabel('Login attempts per 15 min (per IP)')).toHaveAttribute('data-testid', 'admin-server-login-max');
-  await expect(page.getByLabel('History Retention Days (0 = keep forever)')).toHaveAttribute('data-testid', 'admin-history-retention-days');
+  await expect(page.getByLabel('Session cookie “Secure” flag')).toHaveAttribute('data-testid', 'admin-server-cookie-secure');
+  await expect(page.getByLabel('Sign-in attempts per 15 min (per IP)')).toHaveAttribute('data-testid', 'admin-server-login-max');
+  await expect(page.getByLabel('History retention days (0 = keep forever)')).toHaveAttribute('data-testid', 'admin-history-retention-days');
 });

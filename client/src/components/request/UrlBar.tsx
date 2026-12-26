@@ -143,13 +143,13 @@ export function describeNetworkError(url: string, corsBlocked = false): string {
   // An undefined {{variable}} is the cause, not the network: name it instead of listing CORS/SSL guesses.
   const undefinedVars = [...new Set([...url.matchAll(/\{\{\s*([^}$]+?)\s*\}\}/g)].map((m) => m[1]))];
   if (undefinedVars.length) {
-    return [`Variable${undefinedVars.length > 1 ? 's' : ''} not defined in the current environment: ${undefinedVars.join(', ')}.`, 'Select an environment that defines it, or add it to Globals.'].join('\n\n');
+    return [`Variable${undefinedVars.length > 1 ? 's' : ''} not defined in the current environment: ${undefinedVars.join(', ')}.`, 'Select an environment that defines it, or add it to Global.'].join('\n\n');
   }
   const mixedContent = typeof window !== 'undefined' && window.location.protocol === 'https:' && /^http:\/\//i.test(url);
   const isHttps = /^https:\/\//i.test(url);
   if (corsBlocked) {
     const extension = (window as any).electron || isExtensionInstalled()
-      ? 'The request was sent through the Desktop App / extension, so check the extension is allowed for this site.'
+      ? 'The request was sent through the desktop app / extension, so check the extension is allowed for this site.'
       : 'Extension not installed.\nInstall the reqSpace extension or the desktop app (Get app button) to send requests to servers that block CORS.';
     return [`Blocked by CORS: ${url}`, '', `The server is reachable, but it does not allow requests from this web page (${window.location.origin}), so the browser blocked the response.`, '', extension, 'Alternatively, make the server send an Access-Control-Allow-Origin header for this origin.'].join('\n');
   }
@@ -158,7 +158,7 @@ export function describeNetworkError(url: string, corsBlocked = false): string {
   const out = [`Could not connect to ${target}.`, 'Check that the server is running and the host and port are right, then send again.'];
   if (mixedContent) out.push('This app runs on https, so the browser blocks plain http requests. Use an https address.');
   const why = [`Your computer could not open a connection to ${target}: usually no server is running there or the port is wrong. The request was not sent, so the server did not see it.`];
-  if (isHttps) why.push('SSL/certificate error: for a self-signed or expired certificate the browser blocks the request and cannot say why. Hint: turn off "Verify SSL" in Global Settings to skip certificate validation - neither the web browser nor the extension can honor it, so send the request with the Desktop App.');
+  if (isHttps) why.push('SSL/certificate error: for a self-signed or expired certificate the browser blocks the request and cannot say why. Hint: turn off “Verify SSL” in Global settings to skip certificate validation - neither the web browser nor the extension can honor it, so send the request with the desktop app.');
   why.push('Other likely causes: the server blocks cross-origin (CORS) requests, a wrong URL or DNS failure, no network, or an ad blocker. Install the browser extension to send requests to servers that block CORS.');
   out.push(why.join('\n\n'));
   return out.join('\n\n');
@@ -372,12 +372,12 @@ export function UrlBar() {
         const warnings = transport instanceof BrowserTransport ? getBrowserTransportWarnings(reqPayload) : getExtensionTransportWarnings(reqPayload);
         // "Verify SSL is off" is logged once until the Console is cleared; other warnings on every send.
         warnings.forEach((message) => {
-          const dup = message.startsWith('"Verify SSL" is off') && useConsoleStore.getState().logs.some(l => l.type === 'warn' && l.message === message);
+          const dup = message.startsWith('“Verify SSL” is off') && useConsoleStore.getState().logs.some(l => l.type === 'warn' && l.message === message);
           if (!dup) useConsoleStore.getState().addLog({ type: 'warn', message });
         });
         // Toast each warning once per session; the Console still logs it on every send.
         // The "Verify SSL is off" warning stays in the Console only (it is the global default).
-        warnings.filter((m) => !SHOWN_TRANSPORT_WARNINGS.has(m) && !m.startsWith('"Verify SSL" is off')).forEach((message) => {
+        warnings.filter((m) => !SHOWN_TRANSPORT_WARNINGS.has(m) && !m.startsWith('“Verify SSL” is off')).forEach((message) => {
           SHOWN_TRANSPORT_WARNINGS.add(message);
           useToastStore.getState().addToast('info', message);
         });
@@ -519,7 +519,7 @@ export function UrlBar() {
       recordHistory({
         responseBody: errorBody,
         responseStatus: err.response?.status || ((isNetworkError || isClientError) ? 0 : 500),
-        responseStatusText: err.response?.statusText || (isNetworkError ? 'Network Error' : err?.code === 'PRE_SCRIPT' ? 'Pre-request script error' : isClientError ? 'Invalid request' : 'Error'),
+        responseStatusText: err.response?.statusText || (isNetworkError ? 'Could not send' : err?.code === 'PRE_SCRIPT' ? 'Pre-request script error' : isClientError ? 'Invalid request' : 'Error'),
         responseHeaders: {},
         responseTime: Date.now() - startTime,
         responseSize: 0,
@@ -651,7 +651,7 @@ export function UrlBar() {
 
           setConfirmConfig({
             isOpen: true,
-            title: 'Conflict Detected',
+            title: 'Conflict detected',
             details: conflictDiff(remoteReq, updatePayload),
             message: `A newer version of this request exists on the server, updated by ${who} (last saved ${new Date(remoteReq.updatedAt).toLocaleString()}). Do you want to overwrite it?`,
             confirmLabel: 'Overwrite',
@@ -893,7 +893,7 @@ export function UrlBar() {
         <FindReplaceButton />
 
         {/* Code Gen Button */}
-        <button type="button" data-testid="gen-code" onClick={() => setIsCodeGenOpen(true)} title="Generate code" className="inline-flex items-center gap-1.5 h-8 px-2 rounded text-sm text-text-muted hover:text-text hover:bg-hover max-sm:hidden">
+        <button type="button" data-testid="gen-code" onClick={() => setIsCodeGenOpen(true)} title="Code" className="inline-flex items-center gap-1.5 h-8 px-2 rounded text-sm text-text-muted hover:text-text hover:bg-hover max-sm:hidden">
           <Code2 size={16} aria-hidden="true" />
           <span>Code</span>
         </button>
@@ -907,7 +907,7 @@ export function UrlBar() {
             <Menu at={moreMenu} label="More actions" onClose={() => setMoreMenu(null)} items={[
               { testId: 'url-more-cookies', label: 'Cookies…', icon: <Cookie size={16} aria-hidden="true" />, onClick: () => setIsCookieModalOpen(true) },
               ...(findReplace ? [{ testId: 'url-more-find-replace', label: findReplace.label, icon: <Replace size={16} aria-hidden="true" />, onClick: findReplace.open }] : []),
-              { testId: 'url-more-codegen', label: 'Code snippet', icon: <Code2 size={16} aria-hidden="true" />, onClick: () => setIsCodeGenOpen(true) },
+              { testId: 'url-more-codegen', label: 'Code…', icon: <Code2 size={16} aria-hidden="true" />, onClick: () => setIsCodeGenOpen(true) },
               { testId: 'url-more-load-test', label: 'Load test', icon: <Activity size={16} aria-hidden="true" />, onClick: () => setIsLoadTestModalOpen(true) },
               ...(activeRequest.settings?.schema ? [{ testId: 'url-more-validate', label: 'Validate against WSDL', icon: <FileCheck2 size={16} aria-hidden="true" />, onClick: () => { window.dispatchEvent(new CustomEvent('select-request-tab', { detail: 'Body' })); void runValidation('menu'); } }] : []),
             ]} />

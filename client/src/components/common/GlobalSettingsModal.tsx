@@ -225,19 +225,19 @@ function ClientCertificatesManager() {
         <div className="bg-background border border-border p-4 rounded space-y-3">
           {error && <div role="alert" className="text-danger text-xs">{error}</div>}
           <div>
-            <label htmlFor="cert-hostname" className="block text-xs mb-1">Hostname (Supports Wildcards e.g. *.example.com)</label>
+            <label htmlFor="cert-hostname" className="block text-xs mb-1">Hostname (supports wildcards, e.g. *.example.com)</label>
             <input id="cert-hostname" autoComplete="off" type="text" data-testid="cert-hostname-input" value={hostname} onChange={e => setHostname(e.target.value)} placeholder="api.company.local" className="w-full bg-surface border border-border p-1.5 rounded text-sm font-mono" />
           </div>
           <div className="flex gap-2">
             <div className="flex-1">
               <label htmlFor="cert-pem" className="block text-xs mb-1">Certificate (.pem / .crt)</label>
                 <FilePicker id="cert-cert-file" testId="cert-cert-file" accept=".pem,.crt" label="Upload certificate file" onChange={e => handleFileUpload(e, setCert)} />
-              <textarea id="cert-pem" data-testid="cert-cert-input" value={cert} onChange={e => setCert(e.target.value)} placeholder="-----BEGIN CERTIFICATE-----..." className="w-full h-20 bg-surface border border-border p-1.5 rounded text-2xs font-mono resize-none" />
+              <textarea id="cert-pem" data-testid="cert-cert-input" value={cert} onChange={e => setCert(e.target.value)} placeholder="-----BEGIN CERTIFICATE-----…" className="w-full h-20 bg-surface border border-border p-1.5 rounded text-2xs font-mono resize-none" />
             </div>
             <div className="flex-1">
               <label htmlFor="cert-key" className="block text-xs mb-1">Private key (.key)</label>
                 <FilePicker id="cert-key-file" testId="cert-key-file" accept=".pem,.key" label="Upload private key file" onChange={e => handleFileUpload(e, setKey)} />
-              <textarea id="cert-key" data-testid="cert-key-input" value={key} onChange={e => setKey(e.target.value)} placeholder="-----BEGIN PRIVATE KEY-----..." className="w-full h-20 bg-surface border border-border p-1.5 rounded text-2xs font-mono resize-none" />
+              <textarea id="cert-key" data-testid="cert-key-input" value={key} onChange={e => setKey(e.target.value)} placeholder="-----BEGIN PRIVATE KEY-----…" className="w-full h-20 bg-surface border border-border p-1.5 rounded text-2xs font-mono resize-none" />
             </div>
           </div>
           <div>
@@ -246,12 +246,12 @@ function ClientCertificatesManager() {
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <button onClick={() => setIsAdding(false)} className="px-3 py-1 text-xs hover:bg-hover rounded">Cancel</button>
-            <button data-testid="cert-save-btn" onClick={handleAdd} className="px-3 py-1 text-xs bg-primary-strong hover:bg-primary-strong-hover text-white rounded font-medium">Save Certificate</button>
+            <button data-testid="cert-save-btn" onClick={handleAdd} className="px-3 py-1 text-xs bg-primary-strong hover:bg-primary-strong-hover text-white rounded font-medium">Save certificate</button>
           </div>
         </div>
       ) : (
         <button data-testid="cert-add-btn" onClick={() => setIsAdding(true)} className="flex items-center gap-1 text-sm text-primary-strong dark:text-primary hover:underline font-medium">
-          <Plus size={16} /> Add Certificate
+          <Plus size={16} /> Add certificate
         </button>
       )}
     </div>
@@ -289,10 +289,10 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
   const proxyUrlInvalid = proxyMode === 'custom' && !isValidProxyUrl(settings.proxyUrl || '');
 
   return (
-    <ModalOverlay role="dialog" aria-modal="true" aria-label="Global Settings">
+    <ModalOverlay role="dialog" aria-modal="true" aria-label="Global settings">
       <DialogPanel className="max-w-[560px] h-[min(640px,90dvh)]">
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
-          <h2 className="text-lg font-bold">Global Settings</h2>
+          <h2 className="text-lg font-bold">Global settings</h2>
           <button data-testid="global-settings-close-btn" onClick={onClose} disabled={tokenShown} title={tokenShown ? SAVE_TOKEN_FIRST : undefined} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
 
@@ -370,9 +370,9 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
               <div className="flex items-center justify-between gap-6">
                 <div>
                   <label htmlFor="sendCookies" className="text-sm font-medium block">Send cookies automatically</label>
-                  <p className="text-xs text-text-muted">Attach matching cookies from the Cookie Jar to outgoing requests.</p>
+                  <p className="text-xs text-text-muted">Attach matching cookies from stored cookies to outgoing requests.</p>
                   {isPureBrowser() && (
-                    <p data-testid="cookies-browser-warning" className="text-xs text-warning">A plain browser can't send jar cookies or read Set-Cookie. This needs the Desktop App or the browser extension.</p>
+                    <p data-testid="cookies-browser-warning" className="text-xs text-warning">A plain browser can't send stored cookies or read Set-Cookie. This needs the desktop app or the browser extension.</p>
                   )}
                 </div>
                 <input
@@ -402,7 +402,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
 
               <div className="flex items-center justify-between gap-6">
                 <div>
-                  <label htmlFor="askSaveFileAsVar" className="text-sm font-medium block">Ask "Save this file as a variable too?" after I pick a file</label>
+                  <label htmlFor="askSaveFileAsVar" className="text-sm font-medium block">Ask “Save this file as a variable too?” after I pick a file</label>
                   <p className="text-xs text-text-muted">Kept in this browser only.</p>
                 </div>
                 <input
@@ -449,7 +449,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
               
 
               <div className="pt-4 mt-4 border-t border-border">
-                <h3 className="font-semibold mb-3">Client Certificates (mTLS)</h3>
+                <h3 className="font-semibold mb-3">Client certificates (mTLS)</h3>
                 {/* Only the desktop app can present a certificate; a browser (with or without the extension) can't */}
                 {isGuest ? <LockPanel feature="certs" /> : (window as any).electron ? (
                   <>
@@ -457,7 +457,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
                     <ClientCertificatesManager />
                   </>
                 ) : (
-                  <p data-testid="cert-desktop-only" className="text-xs text-text-muted">Needs the Desktop App: a web browser, with or without the extension, cannot attach a client certificate to a request.</p>
+                  <p data-testid="cert-desktop-only" className="text-xs text-text-muted">Needs the desktop app: a web browser, with or without the extension, cannot attach a client certificate to a request.</p>
                 )}
               </div>
             </div>
@@ -476,7 +476,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
               <div className="flex items-center justify-between gap-6">
                 <div>
                   <label htmlFor="quoteTextVariables" className="text-sm font-medium block">Add quotes around text variables in JSON</label>
-                  <p className="text-xs text-text-muted">When you pick a variable whose value is text, it goes in as "{'{{name}}'}". Numbers, true/false and names that are not set stay without quotes.</p>
+                  <p className="text-xs text-text-muted">When you pick a variable whose value is text, it goes in as “{'{{name}}'}”. Numbers, true/false and names that are not set stay without quotes.</p>
                 </div>
                 <input
                   type="checkbox" role="switch" className="ui-switch"
@@ -592,7 +592,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
                   )}
                   {proxyMode === 'custom' && isPureBrowser() && (
                     <p data-testid="proxy-browser-warning" className="text-xs text-warning">
-                      A plain browser can't route requests through a proxy. The proxy applies only with the reqSpace Desktop app or browser extension transport.
+                      A plain browser can't route requests through a proxy. The proxy applies only with the reqSpace desktop app or browser extension transport.
                     </p>
                   )}
 

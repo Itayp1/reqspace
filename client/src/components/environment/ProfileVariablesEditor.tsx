@@ -71,7 +71,7 @@ function VariableTable({
                   placeholder="New variable"
                   aria-label="Variable name"
                   onChange={(val) => onUpdate(v.id, 'key', val)}
-                  getSuggestions={(q) => suggestVariableNames(q, vars.filter(x => x.id !== v.id).map(x => x.key), 'Profile', 'profile')}
+                  getSuggestions={(q) => suggestVariableNames(q, vars.filter(x => x.id !== v.id).map(x => x.key), 'Personal', 'profile')}
                 />
               </td>
               <td className="p-1 border-l border-border text-center max-lg:border-l-0 max-lg:col-start-3 max-lg:row-start-1 max-lg:self-center">
@@ -287,7 +287,7 @@ export default function ProfileVariablesEditor() {
             data-testid="env-export-btn"
             onClick={handleExport}
             className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 pointer-coarse:min-h-11 rounded transition text-sm flex items-center gap-1.5"
-            title="Export Variables JSON"
+            title="Export variables JSON"
           >
             <Download className="w-4 h-4" aria-hidden="true" />
             Export

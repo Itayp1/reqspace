@@ -251,7 +251,7 @@ router.post('/requests/import/raw-http', validate(schemas.importRawHttpSchema), 
 
   const parsed = parseRawHttp(raw);
   if (!parsed) return res.status(400).json({ message: 'Empty input' });
-  return res.json({ name: 'Imported Raw HTTP', ...parsed });
+  return res.json({ name: 'Imported raw HTTP', ...parsed });
 });
 
 // ──────── POST /api/import/wsdl ────────────────────────────────────────────────────

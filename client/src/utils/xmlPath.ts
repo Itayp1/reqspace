@@ -29,7 +29,7 @@ export function filterXml({ doc, namespaces }: XmlDocument, expression: string):
       // Attributes and text come out as their value, everything else as XML.
       found.push(n.nodeType === 2 || n.nodeType === 3 || n.nodeType === 4 ? n.nodeValue ?? '' : formatXml(new XMLSerializer().serializeToString(n)));
     }
-    return { kind: 'ok', matches: found.length, text: found.length ? found.join('\n') : `<!-- No match for XPath "${expression}" -->` };
+    return { kind: 'ok', matches: found.length, text: found.length ? found.join('\n') : `<!-- No match for XPath “${expression}” -->` };
   } catch {
     return { kind: 'invalid' };
   }

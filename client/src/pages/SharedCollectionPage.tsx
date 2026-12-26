@@ -553,7 +553,7 @@ export default function SharedCollectionPage() {
       <div className="flex h-screen items-center justify-center bg-surface">
         <div className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border text-center">
           <div className="flex flex-col items-center mb-4">
-            <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />
+            <img src="/reqspace-logo.jpg" alt="reqSpace logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />
             <h1 className="text-2xl font-bold text-balance">{unreachable ? 'Could not load this link' : 'This link no longer works'}</h1>
           </div>
           <p data-testid="shared-collection-error" data-reason={error} role="alert" className="text-text-muted mb-6 break-words">{unreachable ? 'Check your connection and try again.' : 'It may have expired, or the person who shared it turned it off. Ask them for a new link.'}</p>

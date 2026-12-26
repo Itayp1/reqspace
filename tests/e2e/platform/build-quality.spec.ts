@@ -243,3 +243,29 @@ test.describe('server and build source checks', () => {
     expect(lazy).not.toMatch(/^import (?!type).* from ['"]@monaco-editor\/react['"]/m);
   });
 });
+
+test.describe('interface wording', () => {
+  // UX-A11: one name per thing, sentence case, a real ellipsis. Exact phrases only, so code, comments and
+  // Postman's own terms (Pre-request Script, x-www-form-urlencoded) are not flagged.
+  const BANNED = [
+    'Manage Cookies', 'Manage cookies', 'Domain Cookies', 'Code snippet', 'Generate code', 'Desktop App', 'Electron desktop app',
+    'Browser Extension', 'Open Globals', 'in Globals.', 'Log out of', 'Back to login', 'Collection Settings',
+    'Global Settings', 'Bearer Token', 'Basic Auth', 'No Auth', 'New Request', 'New Collection', 'New Folder', 'Save Request',
+    'Unsaved Changes', 'Conflict Detected', 'Copy to Workspace', 'Target Workspace', 'Delete Workspace', 'Leave Workspace',
+    'Duplicate Workspace', 'Save Changes', 'Join Workspace', 'Open Workspace', 'Try Again', 'Create Link', 'Move Here',
+    'Script allowed hosts', 'Loading...', 'Filter requests...', 'Search history...',
+  ];
+
+  test('[UX-A11] no old wording in the client source', () => {
+    const root = path.join(__dirname, '..', '..', '..', 'client', 'src');
+    const found: string[] = [];
+    for (const file of fs.readdirSync(root, { recursive: true }) as string[]) {
+      if (!/\.tsx?$/.test(file) || /\.test\./.test(file)) continue;
+      fs.readFileSync(path.join(root, file), 'utf8').split('\n').forEach((line, i) => {
+        const code = line.replace(/^\s*(\/\/|\/\*|\*|\{\/\*).*$/, '').replace(/\s\/\/\s.*$|\{?\/\*.*?\*\/\}?/g, '');
+        for (const phrase of BANNED) if (code.includes(phrase)) found.push(`${file}:${i + 1} ${phrase}`);
+      });
+    }
+    expect(found).toEqual([]);
+  });
+});

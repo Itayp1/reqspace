@@ -131,7 +131,7 @@ test.describe('unreachable and canceled requests', () => {
     await cancel.click();
     await expect(status(page)).toContainText('Canceled');
     release();
-    await page.getByRole('tab', { name: /New Request/ }).click();
+    await page.getByRole('tab', { name: /New request/ }).click();
     await expect(status(page)).toContainText('200');
   });
 

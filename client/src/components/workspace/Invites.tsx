@@ -124,7 +124,7 @@ export function InvitesGate({ children }: { children: ReactNode }) {
   useEffect(() => { if (first && loaded && !invites.length) done(); }, [first, loaded, invites.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (first && !skip) {
-    if (!loaded) return <div role="status" className="p-8 text-text-muted">Loading...</div>;
+    if (!loaded) return <div role="status" className="p-8 text-text-muted">Loading…</div>;
     if (invites.length) return <InvitesPage onLater={done} />;
   }
   return <>{children}<InvitesDialog /></>;

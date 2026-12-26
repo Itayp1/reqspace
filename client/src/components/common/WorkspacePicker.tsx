@@ -156,7 +156,7 @@ export function WorkspacePicker<T extends Item>({ items, activeId, current, onSe
               onBlur={(e) => { if (!rootRef.current?.contains(e.relatedTarget as Node)) setOpen(false); }}
               className={clsx('w-full flex items-center gap-2 px-2 py-2 text-sm text-text-muted hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus', !onCreate && 'border-t border-border')}
             >
-              <Link2 className="w-4 h-4" aria-hidden="true" /> Join with Invite Link…{locked && <Lock className="w-3 h-3 ml-auto" aria-hidden="true" />}
+              <Link2 className="w-4 h-4" aria-hidden="true" /> Join with invite link…{locked && <Lock className="w-3 h-3 ml-auto" aria-hidden="true" />}
             </button>
           )}
           {onLocalWork && (

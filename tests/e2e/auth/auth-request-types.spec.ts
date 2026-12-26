@@ -202,7 +202,7 @@ test.describe('Auth types', () => {
     await page.keyboard.press('Escape');
   });
 
-  // EXPLORE-R2-AUTH: a request added in the tree was "No Auth", so the collection's Bearer was silently not sent.
+  // EXPLORE-R2-AUTH: a request added in the tree was "No auth", so the collection's Bearer was silently not sent.
   test('a new request starts as Inherit auth from parent, like in Postman', async ({ page }) => {
     await registerUser(page, 'inhdef');
     const ws = await (await page.request.get('/api/workspaces')).json();

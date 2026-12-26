@@ -42,7 +42,7 @@ export function suggestVariableNames(query: string, current: string[], currentLa
   };
   add(current, currentLabel, 0);
   if (skip !== 'global') add((globalEnvironment?.variables || []).map(v => v.key), 'Global', 1);
-  if (skip !== 'profile') add((userProfileVariables || []).map(v => v.key), 'Profile', 1);
+  if (skip !== 'profile') add((userProfileVariables || []).map(v => v.key), 'Personal', 1);
   for (const e of environments) if (e._id !== skip) add((e.variables || []).map(v => v.key), e.name, 1);
   for (const c of collections) add(((c as any).variables || []).map((v: any) => v.key), 'Collection', 1);
   add(DYNAMIC_VARS, 'Dynamic', 2);

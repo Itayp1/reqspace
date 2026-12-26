@@ -9,7 +9,7 @@ export type FilePart = { type: 'file'; key: string; filename: string; blob: Blob
 export type BinaryBody = { _isBinary: true; blob: Blob; filename: string; contentType: string; var?: string };
 
 export class FileMissingError extends Error {
-  constructor(key: string, message = `The file for "${key}" was not saved. Choose it again, or turn the row off.`) {
+  constructor(key: string, message = `The file for “${key}” was not saved. Choose it again, or turn the row off.`) {
     super(message);
     this.name = 'FileMissingError';
   }
@@ -25,7 +25,7 @@ export const tempGoneText = (name: string) => `{{${name}}} was a temporary file 
 export function variableProblem(name: string, key: string, files: Map<string, FileValue> = fileVariables()): string | null {
   const f = files.get(name);
   if (f?.temp || f?.sha256) return null;
-  return name.startsWith('temp.') ? tempGoneText(name) : `The file for "${key}" comes from {{${name}}}, which is not set in ${envLabel()}.`;
+  return name.startsWith('temp.') ? tempGoneText(name) : `The file for “${key}” comes from {{${name}}}, which is not set in ${envLabel()}.`;
 }
 
 /** Why the body's files cannot be sent (the first enabled file row, or the binary body, with nothing to send), or null. */

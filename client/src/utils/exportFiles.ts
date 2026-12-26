@@ -41,7 +41,7 @@ export function exportEnvironment(name: string | undefined, variables: any[], is
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  if (!quiet) useToastStore.getState().addToast('success', `Exported “${name || 'Globals'}”`);
+  if (!quiet) useToastStore.getState().addToast('success', `Exported “${name || 'Global'}”`);
 }
 
 /**

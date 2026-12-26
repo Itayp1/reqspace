@@ -113,7 +113,7 @@ export function UserAutocomplete({ onSelect, value, onChange, onBlur, inputRef, 
     if (value.length < 2) message = 'Type at least 2 letters of a name or email.';
     else if (status === 'loading') message = <span data-testid={`${testIdPrefix}-user-loading`}>Searching…</span>;
     else if (status === 'error') message = 'Search failed. Try again.';
-    else if (status === 'done' && results.length === 0) message = `No user matches '${q}'.`;
+    else if (status === 'done' && results.length === 0) message = `No user matches “${q}”.`;
   }
 
   return (

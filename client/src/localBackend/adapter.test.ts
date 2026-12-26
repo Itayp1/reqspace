@@ -42,7 +42,7 @@ describe('guest write failures', () => {
     await expect(call('post', '/workspaces/local/collections', { name: 'Big' })).rejects.toThrow();
     const t = useToastStore.getState().toasts.at(-1)!;
     expect(t.type).toBe('error');
-    expect(t.title).toBe('Couldn\'t save "Big"');
+    expect(t.title).toBe('Couldn\'t save “Big”');
     expect(t.action?.testId).toBe('toast-open-local');
     failure = null;
   });

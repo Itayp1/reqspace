@@ -142,7 +142,7 @@ export const MoveRequestModal: React.FC<MoveRequestModalProps> = ({ requestId, r
     <ModalOverlay onClick={selected && !isCurrent ? undefined : onClose}>
       <div role="dialog" aria-modal="true" aria-labelledby="move-req-title" className="bg-surface border border-border rounded-lg shadow-xl w-full max-w-sm overflow-hidden flex flex-col max-h-[80vh]" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between gap-2 p-4 border-b border-border">
-          <h2 id="move-req-title" className="text-sm font-semibold text-text truncate">Move "{requestName}"</h2>
+          <h2 id="move-req-title" className="text-sm font-semibold text-text truncate">Move “{requestName}”</h2>
           <button type="button" onClick={onClose} aria-label="Close" className="text-text-muted hover:text-text rounded focus-visible:ring-2 focus-visible:ring-focus"><X size={16} aria-hidden="true" /></button>
         </div>
 
@@ -170,7 +170,7 @@ export const MoveRequestModal: React.FC<MoveRequestModalProps> = ({ requestId, r
             title={isCurrent ? 'Already here. Pick another folder or collection.' : undefined}
             className="px-4 py-1.5 text-sm rounded bg-primary-strong hover:bg-primary-strong-hover text-white font-medium disabled:opacity-50"
           >
-            {loading ? 'Moving…' : 'Move Here'}
+            {loading ? 'Moving…' : 'Move here'}
           </button>
         </div>
       </div>

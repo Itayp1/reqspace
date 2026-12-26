@@ -321,7 +321,7 @@ describe('R4-FALSE-DELETED: deleting a folder touches only the tabs of requests 
     const said = useToastStore.getState().toasts.map((x) => x.message).join('|');
     // R6-DUP-DELETED-NOTICE: "in" is the open tab, so its deleted banner says it (no toast).
     expect(useRequestStore.getState().tabs.find((x) => x.tabId === 'in')?.deletedRemotely).toBe(true);
-    expect(said).not.toContain('"Req in" was deleted');
+    expect(said).not.toContain('“Req in” was deleted');
     expect(said).not.toContain('Salaries');
     expect(said).not.toContain('Req gone');
   });

@@ -508,7 +508,7 @@ test.describe('Socket events coverage', () => {
     await request.delete(`${apiUrl}/requests/${reqId}`, { headers });
     // Delete Folder
     await request.delete(`${apiUrl}/folders/${folId}`, { headers });
-    // Delete Collection
+    // Delete collection
     await request.delete(`${apiUrl}/collections/${colId}`, { headers });
 
     // 4. Wait a bit for events to arrive
@@ -682,8 +682,8 @@ test('[BUG-1] global variables survive a socket reconnect', async ({ page }) => 
   await expect.poll(() => seen.map((r) => r.url)).toEqual(['https://mock.test/x?g=gv']);
 });
 
-// BUG-3: SocketSync looked for a tab by tabId === request id; a tab saved from "New Request" keeps its random tabId.
-test('[BUG-3] a tab saved from New Request receives live updates', async ({ page }) => {
+// BUG-3: SocketSync looked for a tab by tabId === request id; a tab saved from "New request" keeps its random tabId.
+test('[BUG-3] a tab saved from New request receives live updates', async ({ page }) => {
   await registerUser(page, 'bug3', 'Bug Three');
   await createCollectionUi(page, 'B3Col');
   await page.getByTestId('new-tab-btn').click();
@@ -834,7 +834,7 @@ test('a newer version saved from another window of the same session is not a con
 
   await page.getByTestId('request-save-btn').click();
   await expect.poll(async () => (await (await page.request.get(`/api/requests/${id}`)).json()).url).toBe('https://mock.test/this-window');
-  await expect(page.getByText('Conflict Detected')).toHaveCount(0);
+  await expect(page.getByText('Conflict detected')).toHaveCount(0);
   await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
 });
 
@@ -861,7 +861,7 @@ test('a newer version saved by the same user in another session is a conflict', 
   const you = 'you in another browser, the desktop app or another device';
   await expect(page.getByTestId('conflict-banner')).toContainText(`A newer version was saved by ${you}`);
   await page.getByTestId('request-save-btn').click();
-  await expect(page.getByText('Conflict Detected')).toBeVisible();
+  await expect(page.getByText('Conflict detected')).toBeVisible();
   await expect(page.locator('#confirm-modal-description')).toContainText(`updated by ${you}`);
   await ctx2.close();
 });
@@ -886,7 +886,7 @@ test('a teammate saves under my edits: the banner names them and Load server ver
   await page.getByTestId('request-url-input').fill('https://mock.test/after-load');
   await page.getByTestId('request-save-btn').click();
   await expect.poll(async () => (await (await page.request.get(`/api/requests/${id}`)).json()).url).toBe('https://mock.test/after-load');
-  await expect(page.getByText('Conflict Detected')).toHaveCount(0);
+  await expect(page.getByText('Conflict detected')).toHaveCount(0);
 });
 
 test('the conflict dialog offers Load server version; Cancel leaves the banner to recover later', async ({ page }) => {
@@ -899,7 +899,7 @@ test('the conflict dialog offers Load server version; Cancel leaves the banner t
   await expect(page.getByTestId('conflict-banner')).toHaveCount(0);
 
   await page.getByTestId('request-save-btn').click();
-  await expect(page.getByText('Conflict Detected')).toBeVisible();
+  await expect(page.getByText('Conflict detected')).toBeVisible();
   await page.getByTestId('confirm-cancel-btn').click();
   await expect(page.getByTestId('conflict-banner')).toBeVisible();
   await page.getByTestId('request-save-btn').click();
@@ -1340,7 +1340,7 @@ test.describe('Request comments', () => {
     const put = page.waitForResponse(r => /\/api\/requests\/[^/]+$/.test(r.url()) && r.request().method() === 'PUT');
     await page.getByTestId('request-save-btn').click();
     expect((await put).status()).toBe(200);
-    await expect(page.getByText('Conflict Detected')).toHaveCount(0);
+    await expect(page.getByText('Conflict detected')).toHaveCount(0);
     await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
   });
 });

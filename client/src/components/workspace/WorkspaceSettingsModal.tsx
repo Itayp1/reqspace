@@ -358,20 +358,20 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                     onClick={handleUpdate}
                     className="bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover transition"
                   >
-                    Save Changes
+                    Save changes
                   </button>
                   <button
                     data-testid="duplicate-workspace-btn"
                     onClick={() => setShowDuplicate(true)}
                     className="border border-border px-4 py-2 rounded hover:bg-hover transition"
                   >
-                    Duplicate Workspace…
+                    Duplicate workspace…
                   </button>
                   {!activeWorkspace?.isPersonal && <button
                     data-testid="delete-workspace-btn"
                     onClick={() => setConfirmConfig({
                       isOpen: true,
-                      title: 'Delete Workspace',
+                      title: 'Delete workspace',
                       message: `Delete “${activeWorkspace?.name}”? All its collections, requests and environments are deleted for ${members.length > 1 ? `all ${members.length} members` : 'its members'}. This cannot be undone.`,
                       confirmLabel: 'Delete workspace',
                       requireText: activeWorkspace?.name ?? '',
@@ -382,7 +382,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                     })}
                     className="bg-danger-strong text-white px-4 py-2 rounded hover:bg-danger-strong-hover transition ml-auto"
                   >
-                    Delete Workspace
+                    Delete workspace
                   </button>}
                 </div>
               )}
@@ -442,7 +442,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                 {members.map(m => (
                   <li key={m.userId?._id || Math.random()} data-testid="member-row" className="flex items-center justify-between gap-2 p-2 hover:bg-surface">
                     <div className="min-w-0">
-                      <div dir="auto" className="text-sm truncate text-left" data-testid="member-name">{m.userId?.name || "Deleted User"}</div>
+                      <div dir="auto" className="text-sm truncate text-left" data-testid="member-name">{m.userId?.name || "Deleted user"}</div>
                       <div className="text-xs text-text-muted truncate" data-testid="member-email">{m.userId?.email || "N/A"}</div>
                       {memberSeesLine(m) && <div className="text-xs text-text-muted truncate" data-testid={`member-sees-${m.userId?._id}`} title={memberSeesLine(m)}>{memberSeesLine(m)}</div>}
                     </div>
@@ -476,7 +476,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                   data-testid="leave-workspace-btn"
                   onClick={() => setConfirmConfig({
                     isOpen: true,
-                    title: 'Leave Workspace',
+                    title: 'Leave workspace',
                     message: `Leave “${activeWorkspace?.name}”? You lose access to its collections and environments. An owner must invite you again.`,
                     confirmLabel: 'Leave',
                     onConfirm: () => {
@@ -486,7 +486,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                   })}
                   className="mt-4 bg-danger-strong text-white text-sm px-4 py-2 rounded hover:bg-danger-strong-hover transition"
                 >
-                  Leave Workspace
+                  Leave workspace
                 </button>
               )}
             </div>
@@ -510,7 +510,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                   {activityLogs.map((log) => (
                     <div key={log._id} data-testid="activity-log-entry" className="p-3 bg-surface border border-border rounded text-sm">
                       <div className="flex justify-between items-start mb-1">
-                        <bdi className="font-medium text-text">{log.userId?.name || 'Unknown User'}</bdi>
+                        <bdi className="font-medium text-text">{log.userId?.name || 'Unknown user'}</bdi>
                         <span className="text-text-muted text-xs">{new Date(log.createdAt).toLocaleString()}</span>
                       </div>
                       {(() => {

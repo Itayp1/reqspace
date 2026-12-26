@@ -71,7 +71,7 @@ export default function OAuthCallbackPage() {
         <div className={`${authCard} text-center`}>
           <p role="alert" className="text-text-muted mb-4 break-words">{error}</p>
           {details && <details open className="text-xs text-text-muted mb-4 text-left break-words"><summary className="cursor-pointer">Details</summary><p className="mt-1">{details}</p></details>}
-          <Link to="/login" className="inline-block py-2 text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded">Back to login</Link>
+          <Link to="/login" className="inline-block py-2 text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded">Back to sign in</Link>
         </div>
       </AuthShell>
     );

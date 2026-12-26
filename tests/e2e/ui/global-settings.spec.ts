@@ -7,12 +7,12 @@ import http from 'node:http';
 import { seedRequest } from '../requests/seed';
 
 /**
- * Global Settings had no coverage: the proxy fields' test ids existed but
+ * Global settings had no coverage: the proxy fields' test ids existed but
  * nothing referenced them, and the settings button itself was never clicked
  * by any spec. These settings are the ones that change how every request is
  * sent, so each assertion here checks the stored value AND its effect.
  */
-test.describe('Global Settings', () => {
+test.describe('Global settings', () => {
   test.describe.configure({ mode: 'serial' });
 
   test.beforeEach(async ({ page }) => {
@@ -27,7 +27,7 @@ test.describe('Global Settings', () => {
     }
     const [page_bg, dialog_bg] = await Promise.all([
       page.locator('body').evaluate(el => getComputedStyle(el).backgroundColor),
-      page.getByRole('dialog', { name: 'Global Settings' }).evaluate(el => getComputedStyle(el).backgroundColor),
+      page.getByRole('dialog', { name: 'Global settings' }).evaluate(el => getComputedStyle(el).backgroundColor),
     ]);
     expect(dialog_bg).not.toBe(page_bg);
   });
@@ -40,7 +40,7 @@ test.describe('Global Settings', () => {
     );
 
     await page.getByTestId('settings-btn').click();
-    await expect(page.getByRole('heading', { name: 'Global Settings' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Global settings' })).toBeVisible();
 
     const followRedirects = page.locator('#followRedirects');
     const verifySsl = page.locator('#verifySsl');
@@ -169,15 +169,15 @@ test.describe('Global Settings', () => {
   });
 });
 
-test('[ABOUT] Global Settings shows the app version', async ({ page }) => {
+test('[ABOUT] Global settings shows the app version', async ({ page }) => {
   await registerUser(page, 'about1');
   await page.getByTestId('settings-btn').click();
   await expect(page.getByTestId('about-section')).toBeVisible();
   await expect(page.getByTestId('app-version')).toHaveText(/^\d+\.\d+\.\d+$/);
 });
 
-// Modals must be role="dialog" and Escape must close Global Settings (QA-19).
-test('Global Settings is a dialog and Escape closes it', async ({ page }) => {
+// Modals must be role="dialog" and Escape must close Global settings (QA-19).
+test('Global settings is a dialog and Escape closes it', async ({ page }) => {
   await registerUser(page, 'qa19');
   await page.getByLabel('Open general settings').click();
   await expect(page.getByTestId('global-settings-close-btn')).toBeVisible();
@@ -267,7 +267,7 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     await registerUser(page, 'f02');
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByTestId('settings-btn').click();
-    const panel = page.getByRole('dialog', { name: 'Global Settings' }).locator('> div');
+    const panel = page.getByRole('dialog', { name: 'Global settings' }).locator('> div');
     expect((await panel.boundingBox())!.width).toBeLessThanOrEqual(560);
     const mac = process.platform === 'darwin'; // the browser reports the host platform
     await expect(page.getByTestId('shortcut-search-label')).toHaveText(mac ? '⌘K' : 'Ctrl+K');
@@ -287,7 +287,7 @@ test.describe('Settings API, shortcuts and certificates form', () => {
   test('[P4.10] a plain browser does not offer the client certificates form (Desktop only)', async ({ page }) => {
     await registerUser(page, 'p410');
     await page.getByTestId('settings-btn').click();
-    await expect(page.getByTestId('cert-desktop-only')).toContainText('Desktop App');
+    await expect(page.getByTestId('cert-desktop-only')).toContainText('desktop app');
     await expect(page.getByTestId('cert-add-btn')).toHaveCount(0);
   });
 
@@ -316,7 +316,7 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await registerUser(page, 'tokui');
     await page.getByTestId('settings-btn').click();
-    const dialog = page.getByRole('dialog', { name: 'Global Settings' });
+    const dialog = page.getByRole('dialog', { name: 'Global settings' });
 
     // Tabs are keyboard operable
     await page.getByTestId('settings-tab-general').focus();

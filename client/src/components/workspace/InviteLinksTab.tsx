@@ -77,7 +77,7 @@ export function InviteLinksTab({ workspaceId, confirm }: {
   };
 
   const revoke = (l: Link) => confirm({
-    title: 'Revoke Invite Link',
+    title: 'Revoke invite link',
     message: `Revoke the ${roleLabel(l.role)} invite link that expires ${new Intl.RelativeTimeFormat(undefined, { numeric: 'always' }).format(Math.max(1, Math.round((new Date(l.expiresAt).getTime() - Date.now()) / 60000)), 'minute')}? People who have not joined yet can no longer use it.`,
     confirmLabel: 'Revoke',
     onConfirm: async () => {
@@ -108,7 +108,7 @@ export function InviteLinksTab({ workspaceId, confirm }: {
           <Listbox data-testid="invite-link-expiry" aria-label="Valid for" aria-labelledby="invite-link-expiry-label" value={expiry} onChange={setExpiry} options={EXPIRY_OPTIONS} className="h-10" />
         </div>
         <Button data-testid="invite-link-create-btn" type="submit" disabled={creating} className="h-10 px-4 text-sm">
-          {creating ? 'Creating…' : 'Create Link'}
+          {creating ? 'Creating…' : 'Create link'}
         </Button>
       </form>
       <p data-testid="invite-link-viewer-note" className="text-xs text-text-muted mt-2">{VIEWER_SECRETS_NOTE}</p>

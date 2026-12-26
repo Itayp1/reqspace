@@ -6,7 +6,7 @@ import { resolveWithSource, type VarScope } from '../../utils/variables';
 import { saveVariable } from '../../utils/saveVariable';
 import { apiErrorMessage } from '../../utils/apiError';
 
-const LABEL: Record<VarScope, string> = { profile: 'Profile', collection: 'Collection', environment: 'Environment', global: 'Global' };
+const LABEL: Record<VarScope, string> = { profile: 'Personal', collection: 'Collection', environment: 'Environment', global: 'Global' };
 
 /**
  * Places a floating box (portalled to <body>) with position: fixed under `anchor`, above it when there is no room

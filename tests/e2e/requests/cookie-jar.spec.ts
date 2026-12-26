@@ -11,7 +11,7 @@ test.describe('Cookies & Console', () => {
   test('a cookie added in the manager is attached to a matching request', async ({ page }) => {
     await registerAndOpenRequest(page, 'cookie');
 
-    await page.getByLabel('Manage cookies').first().click();
+    await page.getByLabel('Cookies', { exact: true }).first().click();
     const modal = page.getByTestId('cookie-manager-modal');
     await expect(modal).toBeVisible();
 
@@ -56,7 +56,7 @@ test.describe('Cookies & Console', () => {
   test('a cookie for a different domain is not attached', async ({ page }) => {
     await registerAndOpenRequest(page, 'cookie_other');
 
-    await page.getByLabel('Manage cookies').first().click();
+    await page.getByLabel('Cookies', { exact: true }).first().click();
     await page.getByTestId('cookie-add-domain-toggle').click();
     await page.getByTestId('cookie-new-domain-input').fill('somewhere-else.example.org');
     await page.getByTestId('cookie-new-domain-submit').click();
@@ -79,7 +79,7 @@ test.describe('Cookies & Console', () => {
   test('cookies survive a reload, and deleting removes them', async ({ page }) => {
     await registerAndOpenRequest(page, 'cookie_persist');
 
-    await page.getByLabel('Manage cookies').first().click();
+    await page.getByLabel('Cookies', { exact: true }).first().click();
     await page.getByTestId('cookie-add-domain-toggle').click();
     await page.getByTestId('cookie-new-domain-input').fill(DOMAIN);
     await page.getByTestId('cookie-new-domain-submit').click();
@@ -90,7 +90,7 @@ test.describe('Cookies & Console', () => {
 
     // The jar lives in localStorage, so it has to come back after a reload.
     await page.reload();
-    await page.getByLabel('Manage cookies').first().click();
+    await page.getByLabel('Cookies', { exact: true }).first().click();
     await page.getByTestId(`cookie-domain-${DOMAIN}`).click();
     await expect(page.getByTestId('cookie-name-input')).toHaveValue('persisted');
     await expect(page.getByTestId('cookie-value-input')).toHaveValue('yes');
@@ -185,7 +185,7 @@ test('[D12.1] Set-Cookie from a response is captured into the jar, shown, and se
   await expect(table).toContainText('dom_c');
 
   // Stored in the jar (visible in the cookie manager, per domain).
-  await page.locator('button[aria-label="Manage cookies"]').click();
+  await page.locator('button[aria-label="Cookies"]').click();
   await expect(page.getByTestId('cookie-manager-modal')).toBeVisible();
   await expect(page.getByTestId('cookie-domain-cookie.test')).toBeVisible();
   await page.getByTestId('cookie-domain-cookie.test').click();
@@ -259,8 +259,8 @@ test('[I2.2] Cookies tab lists Set-Cookie cookies, matches the jar, and drops co
   await expect(panel.locator('tbody tr', { hasText: 'theme' })).toHaveCount(1);
 
   // The same cookies are in the jar (Manage cookies).
-  await expect(page.getByRole('button', { name: 'Manage cookies' })).toHaveCount(1); // [UX-D6] one way in, the top bar
-  await page.getByRole('button', { name: 'Manage cookies' }).click();
+  await expect(page.getByRole('button', { name: 'Cookies', exact: true })).toHaveCount(1); // [UX-D6] one way in, the top bar
+  await page.getByRole('button', { name: 'Cookies', exact: true }).click();
   await page.getByTestId('cookie-domain-mock.test').click();
   await expect(page.getByTestId('cookie-name-input')).toHaveCount(2);
   await page.getByTestId('cookie-close-btn').click();
@@ -272,7 +272,7 @@ test('[I2.2] Cookies tab lists Set-Cookie cookies, matches the jar, and drops co
   await page.getByTestId('response-tab-cookies').click();
   await expect(panel.locator('tbody tr', { hasText: 'sid' })).toHaveCount(1);
   await expect(panel.locator('tbody tr', { hasText: 'theme' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Manage cookies' }).click();
+  await page.getByRole('button', { name: 'Cookies', exact: true }).click();
   await page.getByTestId('cookie-domain-mock.test').click();
   await expect(page.getByTestId('cookie-name-input')).toHaveCount(1);
 });
@@ -362,7 +362,7 @@ test.describe('cookies sent from the jar', () => {
   }
 
   async function openCookieManager(page: Page) {
-    await page.locator('button[aria-label="Manage cookies"]').click();
+    await page.locator('button[aria-label="Cookies"]').click();
     await expect(page.getByTestId('cookie-manager-modal')).toBeVisible();
   }
   async function addCookieRow(page: Page, fields: { name: string; value: string; path?: string; expires?: string; secure?: boolean }, rowIdx: number) {

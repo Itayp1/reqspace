@@ -140,9 +140,9 @@ export default function EnvironmentSidebar() {
             const menuOptions = canWrite ? [
               { label: 'Rename', onClick: () => setRenamingId(env._id) },
               { label: 'Duplicate', onClick: () => handleDuplicate(env) },
-              { label: 'Copy to Workspace', onClick: () => setCopyEnv({ id: env._id, name: env.name }) },
+              { label: 'Copy to workspace…', onClick: () => setCopyEnv({ id: env._id, name: env.name }) },
               { label: 'Delete', onClick: () => handleDelete(env._id), danger: true, separator: true },
-            ] : [{ label: 'Copy to Workspace', onClick: () => setCopyEnv({ id: env._id, name: env.name }) }];
+            ] : [{ label: 'Copy to workspace…', onClick: () => setCopyEnv({ id: env._id, name: env.name }) }];
             if (renamingId === env._id) {
               return (
                 <div key={env._id} className="p-2 rounded bg-border flex items-center">

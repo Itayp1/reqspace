@@ -135,7 +135,7 @@ test('UI-P0-3: mobile has a single header row with a More menu', async ({ page }
   expect(box.y + box.height).toBeLessThanOrEqual(60);
   await expect(page.getByTestId('env-select')).toBeVisible();
   await expect(page.getByTestId('settings-btn')).toBeVisible();
-  await expect(page.getByLabel('Manage cookies')).toBeHidden();
+  await expect(page.getByLabel('Cookies', { exact: true })).toBeHidden();
   await toolbar.getByRole('button', { name: 'More actions' }).click();
   await expect(page.getByRole('menuitem', { name: /Cookies/ })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: /mode/ })).toBeVisible();
@@ -314,7 +314,7 @@ test.describe('Modal and menu keyboard handling (source checks)', () => {
 });
 
 /** UX-005: a modal opened from the top bar covers the sidebar, so the sidebar cannot be clicked behind it. */
-test('Global Settings modal covers the sidebar', async ({ page }) => {
+test('Global settings modal covers the sidebar', async ({ page }) => {
   await registerUser(page, 'uxcover');
   await page.getByTestId('settings-btn').click();
   await expect(page.getByRole('dialog')).toBeVisible();
@@ -546,7 +546,7 @@ test.describe('Tab close and context menu', () => {
   test('closing a dirty tab asks first; Cancel keeps it, confirming closes it', async ({ page }) => {
     await openTabs(page, ['https://one.example.test']);
     await tabs(page).first().getByTestId('close-tab-btn').click();
-    await expect(page.getByRole('heading', { name: 'Unsaved Changes' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Unsaved changes' })).toBeVisible();
     await page.getByTestId('confirm-cancel-btn').click();
     await expect(tabs(page)).toHaveCount(1);
 
@@ -564,7 +564,7 @@ test.describe('Tab close and context menu', () => {
     const tab = tabs(page).filter({ hasText: 'Req' });
     await tab.getByTestId('close-tab-btn').click();
     const dialog = page.getByRole('alertdialog');
-    await expect(dialog).toContainText('"Req" has changes that are not saved.');
+    await expect(dialog).toContainText('“Req” has changes that are not saved.');
     await expect(dialog.getByTestId('confirm-btn')).toHaveText('Close without saving');
     await expect(dialog.getByTestId('confirm-save-btn')).toBeFocused();
     await page.keyboard.press('Enter');
@@ -574,18 +574,18 @@ test.describe('Tab close and context menu', () => {
     // Never saved: the Save dialog opens; cancelling it keeps the tab, saving closes it.
     await page.getByTestId('new-tab-btn').click();
     await urlBox.fill('https://mock.test/new');
-    const fresh = tabs(page).filter({ hasText: 'New Request' });
+    const fresh = tabs(page).filter({ hasText: 'New request' });
     await fresh.getByTestId('close-tab-btn').click();
     await dialog.getByTestId('confirm-save-btn').click();
-    await page.getByRole('dialog', { name: 'Save Request' }).getByRole('button', { name: 'Close' }).click();
+    await page.getByRole('dialog', { name: 'Save request' }).getByRole('button', { name: 'Close' }).click();
     await expect(fresh).toHaveCount(1);
     await fresh.getByTestId('close-tab-btn').click();
     await dialog.getByTestId('confirm-save-btn').click();
-    const save = page.getByRole('dialog', { name: 'Save Request' });
+    const save = page.getByRole('dialog', { name: 'Save request' });
     await save.getByTestId('save-req-name-input').fill('Saved on close');
     await save.getByRole('button', { name: 'Col', exact: true }).click();
     await save.getByTestId('save-req-submit-btn').click();
-    // The tab closes only after the save lands (it is still called "New Request" until then).
+    // The tab closes only after the save lands (it is still called "New request" until then).
     await expect(fresh).toHaveCount(0);
     await expect(tabs(page).filter({ hasText: 'Saved on close' })).toHaveCount(0);
     const rows = await (await page.request.get(`/api/collections/${colId}/requests`)).json();
@@ -598,7 +598,7 @@ test.describe('Tab close and context menu', () => {
     // Close All to the Right of the 2nd tab -> a, b remain.
     await tabs(page).nth(1).click({ button: 'right' });
     await page.getByTestId('tab-menu-close-right').click();
-    await expect(page.getByRole('heading', { name: 'Unsaved Changes' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Unsaved changes' })).toBeVisible();
     await page.getByTestId('confirm-btn').click();
     await expect(tabs(page)).toHaveCount(2);
 
@@ -797,7 +797,7 @@ test.describe('Tab reorder and limit', () => {
     // Delete on the dirty tab asks first.
     await barTabs(page).nth(1).focus();
     await page.keyboard.press('Delete');
-    await expect(page.getByRole('heading', { name: 'Unsaved Changes' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Unsaved changes' })).toBeVisible();
     await page.getByTestId('confirm-cancel-btn').click();
     await expect(barTabs(page)).toHaveCount(3);
     await barTabs(page).nth(2).focus();
@@ -813,7 +813,7 @@ test.describe('Tab reorder and limit', () => {
     await expect.poll(() => names(page)).toEqual(['A1', 'C3', 'B2']);
     await page.keyboard.press('Alt+Shift+PageUp');
     await expect.poll(() => names(page)).toEqual(['C3', 'A1', 'B2']);
-    await expect(page.getByTestId('tabs-live')).toHaveText('Moved "C3" to position 1 of 3');
+    await expect(page.getByTestId('tabs-live')).toHaveText('Moved “C3” to position 1 of 3');
     await page.keyboard.press('Alt+Shift+PageUp');
     await expect.poll(() => names(page)).toEqual(['C3', 'A1', 'B2']);
     await page.keyboard.press('Alt+Shift+PageDown');
@@ -910,7 +910,7 @@ test.describe('Tab reorder and limit', () => {
     const next = await tabId(3);
     await page.getByTestId('new-tab-btn').click();
     await expect(dialog(page)).toBeHidden();
-    await expect(page.getByText('Closed New Request to stay under 20 tabs.')).toBeVisible();
+    await expect(page.getByText('Closed New request to stay under 20 tabs.')).toBeVisible();
     await expect(barTabs(page)).toHaveCount(20);
     await expect(barTabs(page).last()).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId(`tab-${oldest}`)).toHaveCount(0);
@@ -945,7 +945,7 @@ test.describe('Tab reorder and limit', () => {
     await expect(dialog(page)).toBeHidden();
     await expect(barTabs(page)).toHaveCount(20);
     await expect(page.locator('[data-testid="dirty-indicator"]')).toHaveCount(20);
-    await expect(barTabs(page).filter({ hasText: 'New Connection' })).toHaveCount(0);
+    await expect(barTabs(page).filter({ hasText: 'New connection' })).toHaveCount(0);
   });
 
   test('T9b Select all ticks every tab, unsaved ones too, and is tri-state', async ({ page }) => {
@@ -1106,7 +1106,7 @@ test('tab bar hides its scrollbar and tabs carry a title tooltip', async ({ page
   const bar = page.getByRole('tablist', { name: 'Open tabs' });
   await expect(bar).toHaveCSS('scrollbar-width', 'none');
   // TABS-LIMIT: the title has the full name and says the tab can be dragged.
-  await expect(page.getByTestId('close-tab-btn').locator('xpath=..')).toHaveAttribute('title', /New Request[\s\S]*Drag to reorder/);
+  await expect(page.getByTestId('close-tab-btn').locator('xpath=..')).toHaveAttribute('title', /New request[\s\S]*Drag to reorder/);
 });
 
 test('request tab method label uses the theme method token', async ({ page }) => {
@@ -1183,7 +1183,7 @@ test.describe('Tabs, history and theme', () => {
     await expect(page.getByTestId('history-item')).toHaveCount(0);
   });
 
-  test('turning off "Save Request History" stops logging new sends', async ({ page }) => {
+  test('turning off "Save request History" stops logging new sends', async ({ page }) => {
     await page.route('https://nohist.example.test/**', (route) => route.fulfill({ status: 200, body: 'ok' }));
     await page.getByTestId('tab-history').click();
     // Controlled checkbox: it only flips once the confirmation is accepted.

@@ -51,7 +51,7 @@ export function TreeNew({ collections, onCreated }: { collections: Collection[];
   useEffect(() => { if (active?.folderId && activeCollection) void useCollectionStore.getState().loadCollectionChildren(activeCollection); }, [active?.folderId, activeCollection]);
 
   if (!ws || (editable.length === 0 && !(collections.length === 0 && ['owner', 'editor'].includes(ws.myRole)))) return null;
-  const pathOf = (p: Place | null) => (p ? placePath(p.collectionId, p.folderId) : 'a new collection "My requests"');
+  const pathOf = (p: Place | null) => (p ? placePath(p.collectionId, p.folderId) : 'a new collection “My requests”');
   const where = pathOf(place);
 
   const make = async (name: string) => {
@@ -62,10 +62,10 @@ export function TreeNew({ collections, onCreated }: { collections: Collection[];
       target = { collectionId: col._id, folderId: null };
       // If the item itself fails now, the next try goes into the collection just made.
       setCreating({ kind: creating!.kind, place: target });
-      useToastStore.getState().addToast('success', 'There was no collection yet, so "My requests" was made for it.', {
+      useToastStore.getState().addToast('success', 'There was no collection yet, so “My requests” was made for it.', {
         label: 'Rename it', testId: 'toast-rename-col',
         run: () => window.dispatchEvent(new CustomEvent('rename-collection', { detail: { id: col._id } })),
-      }, 'Created in "My requests"');
+      }, 'Created in “My requests”');
     }
     const made = creating!.kind === 'request'
       ? await store.createRequest(target.collectionId, name, target.folderId ?? undefined)

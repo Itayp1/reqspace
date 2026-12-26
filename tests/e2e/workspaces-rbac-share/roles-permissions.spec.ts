@@ -197,7 +197,7 @@ test.describe('viewer UI after reload', () => {
     await page.getByTestId('tab-environments').click();
     await page.getByTestId('env-node-J2 Env').click();
     await page.getByTestId(`env-attached-col-${colId}`).click();
-    const dialog = page.getByRole('dialog', { name: 'Edit collection J2 Col' });
+    const dialog = page.getByRole('dialog', { name: 'Settings: J2 Col' });
     await expect(dialog.getByTestId('group-view-only')).toHaveText('View only');
     await expect(dialog.getByTestId('group-edit-save-btn')).toHaveCount(0);
     await dialog.getByTestId('group-edit-auth-tab').click();

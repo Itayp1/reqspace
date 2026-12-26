@@ -550,7 +550,7 @@ test.describe('O — connections (real servers)', () => {
         await page.getByTestId('connection-event-name-input').fill(name);
         await page.getByTestId('connection-message-input').fill('x');
         await page.getByTestId('connection-send-btn').click();
-        await expect(page.getByTestId('connection-field-error')).toContainText(`"${name}" is a reserved`);
+        await expect(page.getByTestId('connection-field-error')).toContainText(`“${name}” is a reserved`);
       }
       await expect(page.getByTestId('connection-msg-sent')).toHaveCount(0);
       await page.getByTestId('connection-listen-input').fill('disconnect');
