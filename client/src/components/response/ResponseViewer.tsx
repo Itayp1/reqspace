@@ -824,20 +824,25 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                 </thead>
                 <tbody>
                   {/* Repeated headers (e.g. several Set-Cookie) arrive as arrays: one row per value. */}
-                  {Object.entries(headers || {})
-                    .flatMap(([k, v]) => (Array.isArray(v) ? v : [v]).map((val, i) => [k, String(val), `${k}#${i}`] as [string, string, string]))
-                    .filter(([k, v]) => k.toLowerCase().includes(headerFilter.toLowerCase()) || v.toLowerCase().includes(headerFilter.toLowerCase()))
-                    .map(([key, value, rowKey]) => (
-                    <tr key={rowKey} className="border-b border-border/60 hover:bg-surface">
-                      <td className="px-4 py-1.5 font-mono text-xs text-text border-r border-border/60 align-top">{key}</td>
-                      <td className="px-4 py-1.5 font-mono text-xs text-text-muted whitespace-pre-wrap break-all">{value}</td>
-                    </tr>
-                  ))}
-                  {(!headers || Object.keys(headers).length === 0) && (
-                    <tr>
-                      <td colSpan={2} className="px-4 py-6 text-center text-text-muted">{headerFilter ? `No headers match “${headerFilter}”.` : 'No headers'}</td>
-                    </tr>
-                  )}
+                  {(() => {
+                    const q = headerFilter.toLowerCase();
+                    const shown = Object.entries(headers || {})
+                      .flatMap(([k, v]) => (Array.isArray(v) ? v : [v]).map((val, i) => [k, String(val), `${k}#${i}`] as [string, string, string]))
+                      .filter(([k, v]) => k.toLowerCase().includes(q) || v.toLowerCase().includes(q));
+                    if (!shown.length) {
+                      return (
+                        <tr>
+                          <td colSpan={2} className="px-4 py-6 text-center text-text-muted">{headerFilter ? `No headers match “${headerFilter}”.` : 'No headers'}</td>
+                        </tr>
+                      );
+                    }
+                    return shown.map(([key, value, rowKey]) => (
+                      <tr key={rowKey} className="border-b border-border/60 hover:bg-surface">
+                        <td className="px-4 py-1.5 font-mono text-xs text-text border-r border-border/60 align-top">{key}</td>
+                        <td className="px-4 py-1.5 font-mono text-xs text-text-muted whitespace-pre-wrap break-all">{value}</td>
+                      </tr>
+                    ));
+                  })()}
                 </tbody>
               </table>
             </div>

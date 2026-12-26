@@ -55,6 +55,7 @@ import { join } from 'node:path';
 import { useCollectionStore } from '../../store/collectionStore';
 import { forRole } from './CollectionExplorer';
 import { CommentsEditor } from '../request/CommentsEditor';
+import { ResponseViewer } from '../response/ResponseViewer';
 import { DocumentationModal } from './DocumentationModal';
 import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
 
@@ -62,6 +63,22 @@ it('[F-v] a viewer keeps the collection and folder settings in the menu, as View
   const items = [{ label: 'New request' }, { label: 'Settings…', menuTestId: 'action-menu-edit-settings' }, { label: 'Export…' }];
   expect(forRole(false, items).map((o) => o.label)).toEqual(['View settings…', 'Export…']);
   expect(forRole(true, items).map((o) => o.label)).toEqual(['New request', 'Settings…', 'Export…']);
+});
+
+describe('[UX-I7] header search', () => {
+  it('says so when no header matches', async () => {
+    const root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => { root.render(<ResponseViewer snapshot={{ id: 's1', response: { status: 200, statusText: 'OK', headers: { 'content-type': 'text/plain' }, body: 'x', responseTime: 1, size: 1 } }} />); });
+    const tab = document.body.querySelector('[data-testid="response-tab-headers"]') as HTMLElement;
+    await act(async () => { tab.click(); });
+    const input = document.body.querySelector('input[aria-label="Search headers"]') as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'zzz');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(document.body.textContent).toContain('No headers match “zzz”.');
+    act(() => root.unmount()); document.body.innerHTML = '';
+  });
 });
 
 describe('[UX-J8] documentation preview', () => {
