@@ -436,6 +436,24 @@ describe('ConfirmModal Enter key', () => {
   it('a non-destructive dialog still confirms on Enter', () => {
     expect(press({ tone: 'primary' })).toHaveBeenCalled();
   });
+  it('[UX-M1] requireText keeps the confirm button off until the text is typed', () => {
+    const onConfirm = vi.fn();
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    act(() => { r.render(<ConfirmModal title="t" message="m" requireText="Acme" onConfirm={onConfirm} onCancel={() => {}} />); });
+    const $ = <T extends HTMLElement>(id: string) => document.body.querySelector(`[data-testid="${id}"]`) as T;
+    const type = (v: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call($('confirm-type-input'), v);
+      $('confirm-type-input').dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    type('Acm');
+    expect($<HTMLButtonElement>('confirm-btn').disabled).toBe(true);
+    type('Acme');
+    act(() => { $<HTMLButtonElement>('confirm-btn').click(); });
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    act(() => r.unmount());
+    div.remove();
+  });
   it('with "Save and close", Enter saves, but not while another button is focused', () => {
     const save = vi.fn();
     press({ saveAction: { label: 'Save', onClick: save } });

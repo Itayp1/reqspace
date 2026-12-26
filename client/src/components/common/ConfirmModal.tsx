@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Info } from 'lucide-react';
 import { ModalOverlay, CONFIRM_Z } from './ModalOverlay';
 
@@ -16,6 +16,8 @@ interface ConfirmModalProps {
   /** false: Enter only presses the focused button (Cancel). Default: true only for 'primary' and saveAction dialogs. */
   enterConfirms?: boolean;
   children?: React.ReactNode;
+  /** The confirm button stays off until exactly this text is typed (for the most destructive actions). */
+  requireText?: string;
   /** A third choice between Cancel and the confirm button (e.g. a conflict's "Load server version"). */
   extraAction?: { label: string; onClick: () => void };
   /** The safe primary choice (e.g. "Save and close"): Enter runs it, and the confirm button becomes the outlined, destructive one. */
@@ -35,6 +37,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   tone = 'danger',
   enterConfirms: enterConfirmsProp,
   children,
+  requireText,
   extraAction,
   saveAction,
   onConfirm,
@@ -48,8 +51,10 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   // A fast double click / double Enter must run the action once, not twice,
   // before the parent has had a chance to unmount the modal.
   const settledRef = useRef(false);
+  const [typed, setTyped] = useState('');
+  const locked = requireText !== undefined && typed.trim() !== requireText.trim();
   const confirmOnce = () => {
-    if (settledRef.current) return;
+    if (settledRef.current || locked) return;
     settledRef.current = true;
     onConfirm();
   };
@@ -105,6 +110,19 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
         </div>
         <p id="confirm-modal-description" className="text-sm text-text-muted mb-6 leading-relaxed">{message}</p>
         {children}
+        {requireText !== undefined && (
+          <label className="block text-sm text-text mb-6 [overflow-wrap:anywhere]">
+            Type <strong>{requireText}</strong> to confirm
+            <input
+              data-testid="confirm-type-input"
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              className="mt-1.5 w-full p-2 text-sm border border-border rounded bg-surface outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            />
+          </label>
+        )}
         <div className="flex gap-3 justify-end max-md:flex-col-reverse">
           {saveAction && (
             <button
@@ -145,7 +163,8 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             <button
               data-testid={confirmTestId}
               onClick={confirmOnce}
-              className={`px-4 py-2 text-sm rounded-lg ${tone === 'danger' ? 'bg-danger hover:opacity-90' : 'bg-primary-strong hover:bg-primary-strong-hover'} text-white font-medium transition-colors max-md:min-h-11`}
+              disabled={locked}
+              className={`disabled:opacity-60 disabled:cursor-not-allowed px-4 py-2 text-sm rounded-lg ${tone === 'danger' ? 'bg-danger hover:opacity-90' : 'bg-primary-strong hover:bg-primary-strong-hover'} text-white font-medium transition-colors max-md:min-h-11`}
             >
               {confirmLabel}
             </button>

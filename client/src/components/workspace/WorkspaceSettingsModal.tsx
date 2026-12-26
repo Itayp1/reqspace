@@ -57,7 +57,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
   const [showDuplicate, setShowDuplicate] = useState(false);
   // Collection access: "Make <name> a limited member?" before a member loses the collections open to everyone.
   const [limitedAsk, setLimitedAsk] = useState<any | null>(null);
-  const [confirmConfig, setConfirmConfig] = useState<{isOpen: boolean; title: string; message: string; confirmLabel?: string; onConfirm: () => void}>({isOpen: false, title: '', message: '', onConfirm: () => {}});
+  const [confirmConfig, setConfirmConfig] = useState<{isOpen: boolean; title: string; message: string; confirmLabel?: string; requireText?: string; onConfirm: () => void}>({isOpen: false, title: '', message: '', onConfirm: () => {}});
 
   useEffect(() => {
     if (activeWorkspace) {
@@ -340,7 +340,9 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                     onClick={() => setConfirmConfig({
                       isOpen: true,
                       title: 'Delete Workspace',
-                      message: 'Are you sure you want to delete this workspace? This action cannot be undone and will delete all collections, requests, and environments within it.',
+                      message: `Delete “${activeWorkspace?.name}”? All its collections, requests and environments are deleted for ${members.length > 1 ? `all ${members.length} members` : 'its members'}. This cannot be undone.`,
+                      confirmLabel: 'Delete workspace',
+                      requireText: activeWorkspace?.name ?? '',
                       onConfirm: () => {
                         setConfirmConfig(prev => ({ ...prev, isOpen: false }));
                         handleDeleteWorkspace();
@@ -541,6 +543,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
           title={confirmConfig.title}
           confirmLabel={confirmConfig.confirmLabel}
           message={confirmConfig.message}
+          requireText={confirmConfig.requireText}
           onConfirm={confirmConfig.onConfirm}
           onCancel={() => setConfirmConfig(prev => ({ ...prev, isOpen: false }))}
         />
