@@ -61,6 +61,9 @@ describe('cookie jar matching (D12.2/D12.3)', () => {
     expect(domainOf('https://api.example.com/', 'com')).toBe('api.example.com');
     expect(domainOf('https://api.example.com/', 'ple.com')).toBe('api.example.com');
     expect(domainOf('https://api.example.com/', 'a.api.example.com')).toBe('api.example.com');
+    for (const d of ['co.uk', 'com.au', 'org.il', 'ac.jp']) expect(domainOf(`https://a.shop.${d}/`, d), d).toBe(`a.shop.${d}`);
+    expect(domainOf('https://a.shop.co.uk/', 'shop.co.uk')).toBe('shop.co.uk');
+    expect(domainOf('https://api.web.de/', 'web.de')).toBe('web.de');
     expect(domainOf('http://10.1.2.3/', '2.3')).toBe('10.1.2.3');
     expect(domainOf('http://localhost:3000/', 'localhost')).toBe('localhost');
     st().deleteAllCookies();
