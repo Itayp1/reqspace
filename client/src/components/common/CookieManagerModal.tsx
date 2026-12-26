@@ -33,6 +33,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
 
   const [newDomainInput, setNewDomainInput] = useState('');
   const [showAddDomain, setShowAddDomain] = useState(false);
+  const [addedId, setAddedId] = useState('');
 
   useEscape(onClose, isOpen);
 
@@ -69,12 +70,13 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
     if (!activeDomain) return;
     addCookie({
       domain: activeDomain,
-      name: 'new_cookie',
-      value: 'value_123',
+      name: '',
+      value: '',
       path: '/',
       httpOnly: false,
       secure: false,
     });
+    setAddedId(useCookieStore.getState().cookies.at(-1)!.id);
   };
 
   // Portal: an ancestor with a transform/filter made `fixed` relative to the sidebar and clipped the dialog on the left.
@@ -252,6 +254,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                             <input
                               type="text"
                               data-testid="cookie-name-input"
+                              autoFocus={cookie.id === addedId}
                               value={cookie.name}
                               onChange={(e) => updateCookie(cookie.id, { name: e.target.value })}
                               aria-label="Cookie name"
@@ -290,8 +293,8 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                               onChange={(e) => updateCookie(cookie.id, { expires: e.target.value || undefined })}
                               aria-label="Cookie expires"
                               className="w-full bg-transparent text-text-muted outline-none border-b border-transparent focus:border-focus font-mono text-xs"
-                              placeholder="Session"
-                              title="ISO date, e.g. 2030-01-01T00:00:00Z. Empty = session cookie"
+                              placeholder="2030-01-01T00:00:00Z"
+                              title="ISO date. Empty = session cookie"
                             />
                           </td>
                           <td className="px-2 py-1.5 text-center">

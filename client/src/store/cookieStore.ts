@@ -80,8 +80,8 @@ export const useCookieStore = create<CookieStore>((set, get) => ({
       const newCookie: CookieItem = {
         id: Date.now().toString(),
         domain: d,
-        name: 'cookie_name',
-        value: 'cookie_value',
+        name: '',
+        value: '',
         path: '/',
         httpOnly: false,
         secure: false,
@@ -193,7 +193,8 @@ export const useCookieStore = create<CookieStore>((set, get) => ({
     try {
       const parsed = new URL(url);
       const hostname = parsed.hostname.toLowerCase();
-      const matching = get().cookies.filter(c =>
+      // A row still waiting for its name is not a cookie yet.
+      const matching = get().cookies.filter(c => c.name &&
         (hostname === c.domain || hostname.endsWith('.' + c.domain))
         && cookiePathMatches(c.path, parsed.pathname)
         && !(c.secure && parsed.protocol !== 'https:')

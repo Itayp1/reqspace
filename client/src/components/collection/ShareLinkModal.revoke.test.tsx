@@ -25,6 +25,8 @@ vi.mock('../../store/toastStore', () => ({
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
+import { CookieManagerModal } from '../common/CookieManagerModal';
+import { useCookieStore } from '../../store/cookieStore';
 import ProfileVariablesEditor from '../environment/ProfileVariablesEditor';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { VariableInput } from '../common/VariableInput';
@@ -1081,6 +1083,28 @@ describe('personal variables editor', () => {
     const leave = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(leave);
     expect(leave.defaultPrevented).toBe(true);
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+// UX-I2: a new cookie is an empty row, not made-up data.
+describe('cookie manager', () => {
+  it('adds an empty row with the cursor in Name, and a nameless cookie is not sent', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    useCookieStore.setState({ cookies: [], selectedDomain: null });
+    useCookieStore.getState().addDomain('mv.example.test');
+    expect(useCookieStore.getState().cookies[0]).toMatchObject({ name: '', value: '' });
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    act(() => root.render(<CookieManagerModal isOpen onClose={() => {}} />));
+    act(() => { document.querySelector<HTMLButtonElement>('[data-testid="cookie-add-btn"]')!.click(); });
+    const names = document.querySelectorAll<HTMLInputElement>('[data-testid="cookie-name-input"]');
+    expect([...names].map((n) => n.value)).toEqual(['', '']);
+    expect(document.activeElement).toBe(names[1]);
+    expect(document.querySelector<HTMLInputElement>('[data-testid="cookie-expires-input"]')!.placeholder).toBe('2030-01-01T00:00:00Z');
+    expect(useCookieStore.getState().getCookiesHeaderForUrl('https://mv.example.test/')).toBe('');
     act(() => root.unmount());
     box.remove();
   });
