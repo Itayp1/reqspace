@@ -233,6 +233,20 @@ describe('Password reset by email (in-process, sendMail mocked)', () => {
     }
   });
 
+  it('[SEC-F-o] guessing the password on the access-token routes is rate limited per user', async () => {
+    await SystemConfigRepository.updateConfig({ server: { rateLimit: { loginMax: 3 } } });
+    const user = await newUser();
+    const cookie = `token=${signToken(String(user.id), 1, 0)}`;
+    const create = (currentPassword: string) => request(server).post('/api/auth/access-tokens').set('Cookie', cookie).send({ name: 't', expiresInDays: 7, currentPassword });
+    for (let i = 0; i < 2; i++) await create('wrong-password').expect(403);
+    await request(server).post(`/api/auth/access-tokens/${randomUUID()}/rotate`).set('Cookie', cookie).send({ expiresInDays: 7, currentPassword: 'wrong-password' }).expect(403);
+    await create('old-password-1').expect(429);
+    // Another user is not affected.
+    const other = await newUser();
+    await request(server).post('/api/auth/access-tokens').set('Cookie', `token=${signToken(String(other.id), 1, 0)}`).send({ name: 't', expiresInDays: 7, currentPassword: 'old-password-1' }).expect(201);
+    await SystemConfigRepository.updateConfig({ server: { rateLimit: { loginMax: 1000 } } });
+  });
+
   it('config reports passwordReset when SMTP and the Public URL are set', async () => {
     expect((await request(server).get('/api/auth/config')).body.passwordReset).toBe(true);
   });

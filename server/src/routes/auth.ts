@@ -37,6 +37,8 @@ function adminLoginDisabled(config: { auth?: { disableAdminLogin?: boolean } } |
 // was previously reachable with unlimited attempts per IP.
 const loginLimiter = rateLimit({ name: 'login', windowMs: 15 * 60 * 1000, max: () => getServerSettings().rateLimit.loginMax, message: 'Too many login attempts — please try again later.' });
 const registerLimiter = rateLimit({ name: 'register', windowMs: 60 * 60 * 1000, max: () => getServerSettings().rateLimit.registerMax, message: 'Too many accounts created from this address — please try again later.' });
+// Creating or regenerating a token checks the account password: guesses are counted per user, as for admin re-authentication.
+const tokenReauthLimiter = rateLimit({ name: 'token-reauth', windowMs: 15 * 60 * 1000, max: () => getServerSettings().rateLimit.loginMax, message: 'Too many attempts — please try again later.', keyBy: (req) => String((req as AuthRequest).user!._id) });
 const resetLimiter = rateLimit({ name: 'reset', windowMs: 60 * 60 * 1000, max: () => getServerSettings().rateLimit.registerMax, message: 'Too many reset requests — please try again later.' });
 
 // R5.5: per-account throttle on FAILED logins, independent of the client IP, so
@@ -445,7 +447,7 @@ async function serverBaseUrl(req: Request): Promise<string> {
   return publicUrlOf(await SystemConfigRepository.getConfig()) || `${proto}://${req.get('host')}`;
 }
 
-router.post('/access-tokens', validate(schemas.createAccessTokenSchema), authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
+router.post('/access-tokens', validate(schemas.createAccessTokenSchema), authenticate, cookieSessionOnly, tokenReauthLimiter, async (req: AuthRequest, res: Response) => {
   const user = req.user!;
   if (!(await tokenReauth(req, res))) return;
   // count and create one at a time per user, so parallel requests cannot pass the limit together
@@ -470,7 +472,7 @@ router.get('/access-tokens', authenticate, cookieSessionOnly, async (req: AuthRe
 });
 
 // Regenerate: a new token with the same name; the old one is revoked in the same transaction. The new value is shown once.
-router.post('/access-tokens/:id/rotate', validate(schemas.rotateAccessTokenSchema), authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
+router.post('/access-tokens/:id/rotate', validate(schemas.rotateAccessTokenSchema), authenticate, cookieSessionOnly, tokenReauthLimiter, async (req: AuthRequest, res: Response) => {
   const user = req.user!;
   if (!(await tokenReauth(req, res, 'Enter your current password'))) return;
   const rotated = await AccessTokenRepository.rotate(String(user._id), req.params.id, req.body.expiresInDays);
