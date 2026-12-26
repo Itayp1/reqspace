@@ -310,7 +310,7 @@ test('QA-31: audit log Resource shows the workspace name, not its id', async ({ 
   expect((await api.put(`/api/workspaces/${id}`, { data: { description: 'touched' } })).ok()).toBeTruthy();
 
   await openAdminTab(page, 'logs');
-  await page.getByTestId('audit-filter-action').fill('workspace.update');
+  await page.getByTestId('audit-filter-action').selectOption('workspace.update');
   await page.getByTestId('audit-filter-apply').click();
   const row = page.getByTestId('audit-log-row').filter({ hasText: name });
   await expect(row.first()).toBeVisible();
@@ -496,4 +496,12 @@ test('QA-115: Manage Permissions dialog explains the roles', async ({ page }) =>
   await page.getByTestId('admin-tab-workspaces').click();
   await page.getByTestId(`admin-manage-permissions-${wsName}`).click();
   await expect(page.getByTestId('admin-perm-role-help')).toContainText(/Viewer.*Editor.*Owner/);
+});
+
+test('[UX-O11] the log filter offers actions by name and the tabs have readable names', async ({ page }) => {
+  await openAdminTab(page, 'logs');
+  await expect(page.getByTestId('admin-tab-logs')).toHaveText('Audit log');
+  await page.getByTestId('audit-filter-action').selectOption({ label: 'Auth login' });
+  await page.getByTestId('audit-filter-apply').click();
+  await expect(page.getByRole('cell', { name: 'auth.login', exact: true }).first()).toBeVisible();
 });

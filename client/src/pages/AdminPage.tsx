@@ -31,6 +31,31 @@ import { matchesShortcut } from '../utils/shortcuts';
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 /** Horizontal scroll box with a right-edge fade while more columns are hidden (UX-207). */
+// The actions the server records, so the log filter needs no memorised codes.
+const AUDIT_ACTIONS = [
+  'admin.cli_recovery', 'admin.config.update', 'admin.export', 'admin.export.secrets', 'admin.export.system',
+  'admin.import', 'admin.import.system', 'admin.secrets.reseal', 'admin.user.create', 'admin.user.delete',
+  'admin.user.promote', 'admin.user.revoke', 'admin.user.suspend', 'admin.user.unsuspend', 'auth.access_token.create',
+  'auth.access_token.revoke', 'auth.access_token.rotate', 'auth.change_password', 'auth.login', 'auth.login_failed',
+  'auth.password_reset', 'auth.password_reset_requested', 'auth.register', 'auth.setup', 'collection.access_change',
+  'collection.create', 'collection.delete', 'collection.environments', 'collection.findReplace', 'collection.fork',
+  'collection.fork_detach', 'collection.import', 'collection.rename', 'collection.update', 'environment.create',
+  'environment.delete', 'environment.global.update', 'environment.update', 'folder.create', 'folder.delete',
+  'folder.move', 'folder.rename', 'folder.update', 'fperror.resolve', 'request.create',
+  'request.delete', 'request.move', 'request.rename', 'request.update', 'share.code-blocked',
+  'share.code_reset', 'share.create', 'share.expire', 'share.revoke', 'share.unlock',
+  'trash.purge', 'trash.restore', 'user.register', 'workspace.delete', 'workspace.duplicate',
+  'workspace.import-local', 'workspace.invite.accept', 'workspace.invite.cancel', 'workspace.invite.decline', 'workspace.invite_link.accept',
+  'workspace.invite_link.create', 'workspace.invite_link.revoke', 'workspace.member.invite', 'workspace.member.leave', 'workspace.member.remove',
+  'workspace.member.role_change', 'workspace.script-host.add', 'workspace.script-host.remove', 'workspace.update',
+];
+const actionLabel = (code: string) => { const words = code.replace(/[._-]+/g, ' '); return words[0].toUpperCase() + words.slice(1); };
+const TAB_LABELS: Record<string, string> = { users: 'Users', workspaces: 'Workspaces', logs: 'Audit log', settings: 'Settings', backup: 'Backup', errors: 'Errors', server: 'Server' };
+const sizeLabel = (bytes: number) => {
+  if (bytes < 1024) return `${bytes} B`;
+  const unit = bytes < 1024 ** 2 ? 1 : bytes < 1024 ** 3 ? 2 : 3;
+  return `${(bytes / 1024 ** unit).toFixed(1)} ${['KB', 'MB', 'GB'][unit - 1]}`;
+};
 function ScrollX({ children }: { children: React.ReactNode }) {
   const fade = useScrollFade();
   return <div {...fade} className="overflow-x-auto">{children}</div>;
@@ -327,7 +352,7 @@ export default function AdminPage() {
       </div>
 
       <Tabs ariaLabel="Admin sections" value={activeTab} onChange={(id) => { if (id !== activeTab) leave(() => setActiveTab(id as any)); }} className="mb-6"
-        items={['users', 'workspaces', 'logs', 'settings', 'backup', 'errors', 'server'].map(tab => ({ id: tab, label: <span className="capitalize">{tab}</span>, testId: `admin-tab-${tab}` }))} />
+        items={['users', 'workspaces', 'logs', 'settings', 'backup', 'errors', 'server'].map(tab => ({ id: tab, label: TAB_LABELS[tab], testId: `admin-tab-${tab}` }))} />
 
       <div className="flex-1 min-w-0 bg-background rounded-lg border border-border shadow-sm overflow-clip flex flex-col">
         {loading && activeTab !== 'users' && (
@@ -542,7 +567,7 @@ export default function AdminPage() {
                     </td>
                     <td className="p-4">{w.owner ? `${(w.owners?.length ? w.owners : [w.owner]).map((o: any) => o.name || o.email).join(', ')}${wsScope === 'personal' ? ' (personal)' : ''}` : '—'}</td>
                     <td className="p-4">{plural(w.members?.length || 0, 'member')}</td>
-                    <td className="p-4 whitespace-nowrap text-text-muted">{plural(w.collectionCount ?? 0, 'collection')} · {plural(w.requestCount ?? 0, 'request')} · {(w.storageBytes ?? 0) < 1024 ? `${w.storageBytes ?? 0} B` : `${((w.storageBytes ?? 0) / 1024).toFixed(1)} KB`}</td>
+                    <td className="p-4 whitespace-nowrap text-text-muted">{plural(w.collectionCount ?? 0, 'collection')} · {plural(w.requestCount ?? 0, 'request')} · {sizeLabel(w.storageBytes ?? 0)}</td>
                     <td className="p-4 text-text-muted">{new Date(w.createdAt).toLocaleDateString()}</td>
                     <td className="p-4">
                       <button
@@ -557,6 +582,7 @@ export default function AdminPage() {
                         onClick={() => {
                           // Opens it in the main app as the current workspace; it is not added to the switcher list.
                           useAuthStore.getState().setActiveWorkspace({ _id: w._id, name: w.name, myRole: 'owner', isPublic: w.isPublic, isPersonal: w.isPersonal });
+                          if (!w.members?.some((m: any) => String(m.userId?._id ?? m.userId) === String(useAuthStore.getState().user?.id))) useToastStore.getState().addToast('info', `Opened “${w.name}” as a super admin. You are not a member; it is not in your workspace list.`);
                           navigate('/');
                         }}
                         className={`ml-4 text-primary-strong dark:text-primary hover:underline text-sm font-semibold whitespace-nowrap ${FOCUS}`}
@@ -587,7 +613,10 @@ export default function AdminPage() {
         {!loading && loadError !== activeTab && activeTab === 'logs' && (
           <div>
             <form className="p-4 border-b border-border flex flex-wrap gap-2 bg-surface" onSubmit={e => { e.preventDefault(); fetchLogs(1); }}>
-              <input data-testid="audit-filter-action" className="p-2 border border-border rounded bg-background text-sm" aria-label="Action" placeholder="Action, e.g. auth.login…" value={logFilters.action} onChange={e => setLogFilters({ ...logFilters, action: e.target.value })} />
+              <select data-testid="audit-filter-action" className="p-2 border border-border rounded bg-background text-sm" aria-label="Action" value={logFilters.action} onChange={e => setLogFilters({ ...logFilters, action: e.target.value })}>
+                <option value="">All actions</option>
+                {AUDIT_ACTIONS.map(code => <option key={code} value={code}>{actionLabel(code)}</option>)}
+              </select>
               <label className="flex items-center gap-1 text-xs text-text-muted">From <input data-testid="audit-filter-from" type="date" aria-label="From date" className="p-2 border border-border rounded bg-background text-sm" value={logFilters.from} onChange={e => setLogFilters({ ...logFilters, from: e.target.value })} /></label>
               <label className="flex items-center gap-1 text-xs text-text-muted">To <input data-testid="audit-filter-to" type="date" aria-label="To date" className="p-2 border border-border rounded bg-background text-sm" value={logFilters.to} onChange={e => setLogFilters({ ...logFilters, to: e.target.value })} /></label>
               <Button type="submit" variant="secondary" data-testid="audit-filter-apply">Filter</Button>
@@ -628,7 +657,7 @@ export default function AdminPage() {
             <div className="p-4 flex items-center justify-between text-sm text-text-muted">
               <span>{logTotal} entries · page {logPage} of {Math.max(1, Math.ceil(logTotal / LOGS_PAGE))}</span>
               <span className="flex gap-2">
-                <Button variant="secondary" size="sm" data-testid="audit-prev" disabled={logPage <= 1} onClick={() => fetchLogs(logPage - 1)}>Prev</Button>
+                <Button variant="secondary" size="sm" data-testid="audit-prev" disabled={logPage <= 1} onClick={() => fetchLogs(logPage - 1)}>Previous</Button>
                 <Button variant="secondary" size="sm" data-testid="audit-next" disabled={logPage * LOGS_PAGE >= logTotal} onClick={() => fetchLogs(logPage + 1)}>Next</Button>
               </span>
             </div>
@@ -676,7 +705,7 @@ export default function AdminPage() {
                         <label htmlFor="admin-smtp-host" className="block text-xs mb-1 text-text-muted">Host</label>
                         <input id="admin-smtp-host" autoComplete="off" data-testid="admin-smtp-host" type="text" value={config.auth.smtp.host || ''} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, host: e.target.value}}})} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="smtp.gmail.com" />
                       </div>
-                      <div className="grid grid-cols-2 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
                           <label htmlFor="admin-smtp-port" className="block text-xs mb-1 text-text-muted">Port</label>
                           <input id="admin-smtp-port" autoComplete="off" data-testid="admin-smtp-port" type="number" value={config.auth.smtp.port || 587} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, port: Number(e.target.value)}}})} className="w-full p-2 border border-border rounded bg-background text-sm" />
@@ -686,7 +715,7 @@ export default function AdminPage() {
                           <input id="admin-smtp-from" autoComplete="off" data-testid="admin-smtp-from" type="text" value={config.auth.smtp.fromAddress || ''} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, fromAddress: e.target.value}}})} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="noreply@reqspace.com" />
                         </div>
                       </div>
-                      <div className="grid grid-cols-2 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
                           <label htmlFor="admin-smtp-user" className="block text-xs mb-1 text-text-muted">User</label>
                           <input id="admin-smtp-user" autoComplete="off" data-testid="admin-smtp-user" type="text" value={config.auth.smtp.user || ''} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, user: e.target.value}}})} className="w-full p-2 border border-border rounded bg-background text-sm" />
@@ -923,7 +952,7 @@ export default function AdminPage() {
                       />
                       <label htmlFor="admin-server-ratelimit-enabled" className="text-sm font-medium">Rate-limit login, registration and public endpoints</label>
                     </div>
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label htmlFor="admin-server-login-max" className="block text-sm font-medium mb-1">Login attempts per 15 min (per IP)</label>
                         <input id="admin-server-login-max" autoComplete="off"
@@ -947,7 +976,7 @@ export default function AdminPage() {
                         />
                       </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       {([
                         ['mutationMax', 'Writes per minute (per IP)', 300, 'admin-server-mutation-max'],
                         ['readMax', 'Reads per minute (per IP)', 2000, 'admin-server-read-max'],
@@ -1000,7 +1029,7 @@ export default function AdminPage() {
                           </div>
                           <p className="text-xs text-text-muted" data-testid="admin-redis-note">Rate limits switch to Redis as soon as you save (back to memory if you disable it or Redis fails). Realtime sync across servers is attached only when the server starts, so it needs a restart to apply. A connection that fails is rejected on save; if Redis is unreachable at startup the server runs without it. REDIS_URL, when set, overrides these settings.</p>
                           {redis.enabled && (
-                            <div className="grid grid-cols-2 gap-2">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                               {field('host', 'Host')}
                               {field('port', 'Port', 'number', true)}
                               {field('username', 'User')}
@@ -1322,7 +1351,7 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
               )}
 
               {workspace && (
-                <div className="border border-border rounded-lg overflow-hidden">
+                <div className="border border-border rounded-lg overflow-x-auto">
                   <table className="w-full text-left text-sm">
                     <thead className="bg-surface border-b border-border">
                       <tr>
