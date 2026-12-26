@@ -31,8 +31,7 @@ import { formatShortcut } from '../../utils/shortcuts';
 import { useTreeKeys, refocusRow, focusNeighbourAfterDelete } from './treeKeys';
 import { runValidation } from '../../validation/run';
 import {
-  ChevronDown, ChevronRight, Folder as FolderIcon, MoreVertical, Plus, FilePlus, Search, X, AlertTriangle, Star, Settings, GitFork, Eye
-} from 'lucide-react';
+  ChevronDown, ChevronRight, Folder as FolderIcon, MoreVertical, Plus, FilePlus, Search, X, AlertTriangle, Star, Settings, GitFork, Eye, ArrowUpDown } from 'lucide-react';
 import { useSampleStore } from '../../store/sampleStore';
 import { SoapOperationPicker, useCollectionSchemas, notInWsdl } from './SoapOperationPicker';
 import { useWsdlRefresh } from './WsdlRefreshDialog';
@@ -1515,12 +1514,14 @@ export const CollectionExplorer: React.FC = () => {
     <>
       <div className="w-full h-full text-sm text-text bg-surface flex flex-col">
         {/* Filter, sort and new collection share one row (the tab strip above already names the panel). */}
-        <div className="px-2 py-1.5 border-b border-border flex items-center gap-1">
+        <div className="@container px-2 py-1.5 border-b border-border flex items-center gap-1">
           <div className="flex flex-1 min-w-0 items-center bg-border rounded px-2 gap-1">
             <Search size={12} className="text-text-muted shrink-0" />
             <TreeFilterInput onChange={setDebouncedFilter} />
           </div>
           <label htmlFor="collection-sort-select" className="sr-only">Sort</label>
+          <span className="relative inline-flex items-center shrink-0 min-w-0">
+          <ArrowUpDown size={12} className="absolute left-1 text-text-muted pointer-events-none" aria-hidden="true" />
           <select
             id="collection-sort-select"
             data-testid="collection-sort-select"
@@ -1528,13 +1529,14 @@ export const CollectionExplorer: React.FC = () => {
             title="Sort collections"
             value={sortMode}
             onChange={(e) => setSortMode(e.target.value as CollectionSort)}
-            className="w-[4.5rem] pointer-coarse:py-2.5 bg-transparent text-xs font-normal text-text-muted hover:text-text cursor-pointer rounded focus:outline-none focus-visible:ring-1 focus-visible:ring-focus"
+            className="w-[7.5rem] min-w-0 pl-4 @max-[239px]:w-6 @max-[239px]:appearance-none @max-[239px]:text-transparent [&>option]:text-text pointer-coarse:py-2.5 bg-transparent text-xs font-normal text-text-muted hover:text-text cursor-pointer rounded focus:outline-none focus-visible:ring-1 focus-visible:ring-focus"
           >
-            <option value="manual">Manual</option>
+            <option value="manual">Default order</option>
             <option value="created">Created</option>
             <option value="updated">Last updated</option>
             <option value="name">Name</option>
           </select>
+          </span>
           {canEdit && <button
             data-testid="new-collection-btn"
             className="p-1 pointer-coarse:p-2.5 rounded hover:bg-hover text-text-muted hover:text-text transition-colors shrink-0"

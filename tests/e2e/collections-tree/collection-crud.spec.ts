@@ -351,6 +351,8 @@ test.describe('Collection menu and sort', () => {
     const sort = page.getByTestId('collection-sort-select');
     expect(await names()).toEqual(['Bravo', 'Alpha', 'Charlie']);
     await expect(sort).toHaveValue('manual');
+    // UX-E5: the box says what order this is.
+    await expect(sort.locator('option:checked')).toHaveText('Default order');
 
     const saved = page.waitForResponse(r => r.url().includes('/auth/settings') && r.request().method() === 'PUT');
     await sort.selectOption('name');
