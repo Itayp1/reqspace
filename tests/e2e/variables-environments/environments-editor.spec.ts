@@ -496,9 +496,11 @@ test.describe('Environment sidebar actions', () => {
     await selectWorkspace(page, { index: 0 });
 
     await createEnv(page, 'From Editor', 'x', 'y');
+    // [UX-H10] the current workspace is not a target, and the toast names what went where.
+    await expect(page.getByTestId('env-copy-target').locator(`option[value="${await activeWorkspaceId(page)}"]`)).toHaveCount(0);
     await page.getByTestId('env-copy-target').selectOption(targetId);
     await page.getByTestId('env-copy-btn').click();
-    await expectToast(page, 'success', 'copied to workspace');
+    await expectToast(page, 'success', `Copied From Editor to ${target}`);
 
     const api = await apiAs(email);
     const envs = await (await api.get(`/api/workspaces/${targetId}/environments`)).json();
@@ -1408,6 +1410,7 @@ test.describe('[COLLECTION-ENV] environments attached to a collection', () => {
 
     // On prod: the hint under the URL offers the default; Switch goes back to it.
     await expect(page.getByTestId('env-mismatch-hint')).toHaveText(/Col runs on dev or staging\. You're on prod\./);
+    await expect(page.getByTestId('env-mismatch-dismiss')).toHaveText("Don't show again"); // [UX-H11]
     await page.getByTestId('env-mismatch-switch').click();
     await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', dev);
     await expect(page.getByTestId('env-mismatch-hint')).toHaveCount(0);
