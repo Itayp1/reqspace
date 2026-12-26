@@ -824,3 +824,17 @@ test('[HISTORY-FILE-413] a send with a 5 MB form-data file is still recorded, wi
     srv.close();
   }
 });
+
+// UX-E8: the confirm names what is deleted, and the control is a switch.
+test('[UX-E8] turning off history asks in plain words', async ({ page }) => {
+  await registerUser(page, 'e8hist');
+  await page.getByTestId('tab-history').click();
+  const toggle = page.getByRole('switch', { name: 'Save request history' });
+  await toggle.click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('Stop saving history?');
+  await expect(dialog).toContainText("This also deletes the history saved so far. It can't be undone.");
+  await expect(dialog.getByTestId('confirm-btn')).toHaveText('Stop and delete');
+  await dialog.getByTestId('confirm-btn').click();
+  await expect(toggle).not.toBeChecked();
+});

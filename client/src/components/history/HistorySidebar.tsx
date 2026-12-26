@@ -6,6 +6,7 @@ import { useRequestStore } from '../../store/requestStore';
 import { Trash2, Save, Search, Clock } from 'lucide-react';
 import api from '../../api/axios';
 import { ConfirmModal } from '../common/ConfirmModal';
+import { Switch } from '../ui/Switch';
 import { customConfirm } from '../../utils/dialog';
 import { SaveRequestModal } from '../request/SaveRequestModal';
 import { useSettingsStore } from '../../store/settingsStore';
@@ -267,14 +268,13 @@ export default function HistorySidebar() {
             <label htmlFor="saveHistoryToggle" className="text-2xs text-text-muted cursor-pointer">
               Save request history
             </label>
-            <input
-              type="checkbox"
+            <Switch
               id="saveHistoryToggle"
               checked={settings?.saveHistory !== false}
               onChange={async (e) => {
                 const checked = e.target.checked;
                 if (!checked) {
-                  if (await customConfirm('Confirm Action', "Disabling this will delete all your previously saved request history. Are you sure you want to proceed?")) {
+                  if (await customConfirm('Stop saving history?', "This also deletes the history saved so far. It can't be undone.", 'Stop and delete')) {
                     updateSettings({ saveHistory: false });
                     try {
                       if (activeWorkspace) await api.delete('/history', { params: { workspaceId: activeWorkspace._id } });
@@ -288,7 +288,6 @@ export default function HistorySidebar() {
                   updateSettings({ saveHistory: true });
                 }
               }}
-              className="cursor-pointer accent-primary"
             />
           </div>
         </div>
