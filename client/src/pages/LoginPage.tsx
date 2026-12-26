@@ -8,6 +8,7 @@ import { AuthShell, authCard } from '../components/common/AuthShell';
 import { apiErrorMessage } from '../utils/apiError';
 import { useAuthStore } from '../store/authStore';
 import OAuthButtons, { enabledOAuthProviders } from '../components/common/OAuthButtons';
+import { OAUTH_LABELS } from '../utils/oauth';
 import SecretsSetup from '../components/common/SecretsSetup';
 import { markSignedIn } from '../utils/localMove';
 import { markFirstSignIn } from '../store/inviteStore';
@@ -162,7 +163,7 @@ export default function LoginPage() {
           <LocalWorkNote kind="login" />
           {config?.adminLoginDisabled && !setupMode && (
             <p role="status" className="text-xs text-text-muted text-center mb-4">
-              {oauthOnly ? 'Password sign-in is turned off for administrators.' : 'Administrator sign-in is disabled. Use a non-admin account.'}
+              {oauthOnly ? `Administrators sign in with ${providers.map((p) => (p === 'custom' && config.customOAuth.name) || OAUTH_LABELS[p]).join(' or ')}. Everyone else can also use a password.` : 'Administrator sign-in is disabled. Use a non-admin account.'}
             </p>
           )}
           {error && <div id="login-error" data-testid="login-error" role="alert" className="bg-danger-subtle text-danger border border-danger p-2 rounded mb-4 text-sm">{error}</div>}

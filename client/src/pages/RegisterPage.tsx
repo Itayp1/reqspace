@@ -99,7 +99,7 @@ export default function RegisterPage() {
             </div>
           ) : (
             <>
-              {error && <div data-testid="register-error" role="alert" className="bg-danger-subtle text-danger border border-danger p-2 rounded mb-4 text-sm">{error}</div>}
+              {error && <div id="register-error" data-testid="register-error" role="alert" className="bg-danger-subtle text-danger border border-danger p-2 rounded mb-4 text-sm">{error}</div>}
               {providers.length > 0 && (
                 <>
                   <OAuthButtons config={config} onError={setError} />
@@ -111,7 +111,8 @@ export default function RegisterPage() {
                 <input
                   id="register-email" name="email" type="email" autoComplete="email" autoFocus={!providers.length} spellCheck={false}
                   data-testid="register-email" value={email} onChange={(e) => setEmail(e.target.value)}
-                  className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus"
+                  aria-invalid={!!error || undefined} aria-describedby={error ? 'register-error' : undefined}
+                  className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus aria-[invalid=true]:border-danger"
                   placeholder="you@example.com" required
                 />
                 <p className="text-xs text-text-muted mt-1">We email you a link. There you choose your name and password.</p>

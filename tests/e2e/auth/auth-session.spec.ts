@@ -513,6 +513,7 @@ test.describe('login password fallback', () => {
     await page.goto('/login');
     await expect(page.getByTestId('oauth-custom')).toBeVisible();
     await expect(page.getByTestId('login-show-password')).toBeVisible();
+    await expect(page.getByTestId('block-signin')).toContainText('Administrators sign in with SSO. Everyone else can also use a password.'); // [UX-B13]
   });
 });
 
