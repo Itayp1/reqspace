@@ -350,10 +350,15 @@ export function requestCountUnder(rootId: string): number {
   return requestIdsUnder(rootId, useCollectionStore.getState()).length;
 }
 
+/** The loaded sub-folders under a folder, at any depth (the folder delete confirm counts them). */
+export function folderCountUnder(rootId: string): number {
+  return subtreeIds(rootId, useCollectionStore.getState().foldersByCollection).length - 1;
+}
+
 /** FOLDER-REQUEST-FOR-GOOD: the part of a folder or request delete confirm after the name. Nothing goes to the recycle bin. */
-export function forGoodDeleteTail(requestCount: number): string {
-  const withRequests = requestCount ? ` with ${requestCount} request${requestCount === 1 ? '' : 's'}` : '';
-  return `${withRequests}? It is deleted for good: it does not go to the recycle bin.`;
+export function forGoodDeleteTail(requestCount: number, folderCount = 0): string {
+  const inside = [[requestCount, 'request'], [folderCount, 'folder']].filter(([n]) => n).map(([n, what]) => `${n} ${what}${n === 1 ? '' : 's'}`).join(' and ');
+  return `${inside && ` with ${inside}`}? It is deleted for good: it does not go to the recycle bin.`;
 }
 
 /** Ids of the loaded requests under a collection or folder, at any depth (read before the store drops them). */

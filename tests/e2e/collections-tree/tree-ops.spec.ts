@@ -1186,3 +1186,23 @@ test('[UX-E4] the favorite request row has the full menu, shows its request in t
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(row).toHaveCount(1);
 });
+
+// UX-E9: collections look different from folders, no chevron that does nothing, and the delete question counts folders.
+test('[UX-E9] tree details: collection icon, filtering, folder delete count', async ({ page }) => {
+  await registerUser(page, 'treee9');
+  await page.getByTestId('tree-new-folder').click();
+  await page.getByTestId('tree-new-input').fill('Outer');
+  await page.getByTestId('tree-new-input').press('Enter');
+  await openNodeMenu(page, 'Outer');
+  await page.getByRole('menuitem', { name: 'New folder' }).click();
+  await page.getByLabel('Folder name').fill('Inner');
+  await page.getByLabel('Folder name').press('Enter');
+  await expect(treeNode(page, 'Inner')).toBeVisible();
+  await expect(page.getByTestId('collection-icon')).toHaveCount(1);
+  await page.getByLabel('Filter requests').fill('Inner');
+  await expect(treeNode(page, 'Outer').locator('svg.lucide-chevron-down, svg.lucide-chevron-right')).toHaveCount(0);
+  await page.getByLabel('Clear filter').click();
+  await openNodeMenu(page, 'Outer');
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await expect(page.getByRole('dialog')).toContainText('with 1 folder?');
+});

@@ -3,7 +3,7 @@ import React, { startTransition, useState, useRef, useEffect, useMemo, useCallba
 import { CopyFollowIcon } from '../share/ShareCopyBar';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { useCollectionStore, findFolder, placePath, treeOpenSaving, unsavedTabsNote, requestCountUnder, forGoodDeleteTail } from '../../store/collectionStore';
+import { useCollectionStore, findFolder, placePath, treeOpenSaving, unsavedTabsNote, requestCountUnder, folderCountUnder, forGoodDeleteTail } from '../../store/collectionStore';
 import type { Collection, Folder, ApiRequest } from '../../store/collectionStore';
 import { useRequestStore } from '../../store/requestStore';
 import type { ActiveRequest } from '../../store/requestStore';
@@ -32,7 +32,7 @@ import { formatShortcut } from '../../utils/shortcuts';
 import { useTreeKeys, refocusRow, focusNeighbourAfterDelete } from './treeKeys';
 import { runValidation } from '../../validation/run';
 import {
-  ChevronDown, ChevronRight, Folder as FolderIcon, MoreVertical, Plus, FilePlus, Search, X, AlertTriangle, Star, Settings, GitFork, Eye, ArrowUpDown } from 'lucide-react';
+  ChevronDown, ChevronRight, Folder as FolderIcon, Library, MoreVertical, Plus, FilePlus, Search, X, AlertTriangle, Star, Settings, GitFork, Eye, ArrowUpDown } from 'lucide-react';
 import { useSampleStore } from '../../store/sampleStore';
 import { SoapOperationPicker, useCollectionSchemas, notInWsdl } from './SoapOperationPicker';
 import { useWsdlRefresh } from './WsdlRefreshDialog';
@@ -701,8 +701,8 @@ const FolderNodeImpl = ({
         }`}
         onClick={(e) => { if (!isRenaming) { e.stopPropagation(); setIsOpen(!isOpenState); } }}
       >
-        <span className="mr-1 text-text-muted shrink-0">
-          {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        <span className="mr-1 w-[13px] text-text-muted shrink-0">
+          {!visibleIds && (isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />)}
         </span>
         <FolderIcon size={13} className="mr-2 text-text shrink-0" />
         {isRenaming ? (
@@ -989,10 +989,10 @@ const CollectionNodeImpl = ({
         }`}
         onClick={(e) => { if (!isRenaming) { e.stopPropagation(); onToggle(); } }}
       >
-        <span className="mr-1 text-text-muted shrink-0">
-          {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        <span className="mr-1 w-[13px] text-text-muted shrink-0">
+          {!visibleIds && (isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />)}
         </span>
-        <FolderIcon size={13} className="mr-2 text-text shrink-0" />
+        <Library size={13} aria-hidden="true" data-testid="collection-icon" className="mr-2 text-text shrink-0" />
         {isRenaming ? (
           <InlineRename
             value={collection.name}
@@ -1358,7 +1358,7 @@ export const CollectionExplorer: React.FC = () => {
         title: 'Delete folder',
         message: useAuthStore.getState().user?.isGuest
           ? <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>" with all its folders and requests? In this browser there is no recycle bin, so this can't be undone.</>
-          : <>Delete “<bdi className="font-semibold text-text">{ev.detail.name}</bdi>”{forGoodDeleteTail(requestCountUnder(ev.detail.id))}{unsavedTabsNote(ev.detail.id, useRequestStore.getState().tabs)}</>,
+          : <>Delete “<bdi className="font-semibold text-text">{ev.detail.name}</bdi>”{forGoodDeleteTail(requestCountUnder(ev.detail.id), folderCountUnder(ev.detail.id))}{unsavedTabsNote(ev.detail.id, useRequestStore.getState().tabs)}</>,
         onConfirm: () => { setConfirmConfig(c => ({ ...c, isOpen: false })); focusNeighbourAfterDelete(ev.detail.id); deleteFolder(ev.detail.id); },
       });
     };
@@ -1594,12 +1594,13 @@ export const CollectionExplorer: React.FC = () => {
           </span>
           {canEdit && <button
             data-testid="new-collection-btn"
-            className="p-1 pointer-coarse:p-2.5 rounded hover:bg-hover text-text-muted hover:text-text transition-colors shrink-0"
+            className="inline-flex items-center gap-0.5 p-1 pointer-coarse:p-2.5 rounded hover:bg-hover text-text-muted hover:text-text transition-colors shrink-0"
             title="New Collection"
             aria-label="New collection"
             onClick={handleCreateCollection}
           >
             <Plus size={16} aria-hidden="true" />
+            <span className="hidden @min-[299px]:inline text-xs">New</span>
           </button>}
         </div>
 
