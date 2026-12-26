@@ -153,7 +153,13 @@ export const useCookieStore = create<CookieStore>((set, get) => ({
         const [k, ...v] = attr.split('=');
         const key = k.toLowerCase();
         const val = v.join('=');
-        if (key === 'domain' && val) domain = val.replace(/^\./, '').toLowerCase();
+        if (key === 'domain' && val) {
+          // Only the responding host or a parent of it, never a single label ("com") or part of an IP address:
+          // any other Domain is ignored, so a server cannot plant a cookie for another site.
+          // shortcut: no public-suffix list, so "co.uk" is still taken; add one if that matters.
+          const d = val.replace(/^\./, '').toLowerCase();
+          if (d.includes('.') && !/^[\d.]+$|^\[/.test(host) && host.endsWith('.' + d)) domain = d;
+        }
         else if (key === 'path' && val) path = val;
         else if (key === 'expires') { if (expires === undefined) expires = new Date(val).toISOString(); }
         else if (key === 'max-age') {

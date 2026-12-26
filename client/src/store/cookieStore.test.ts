@@ -46,6 +46,24 @@ describe('cookie jar matching (D12.2/D12.3)', () => {
     expect(st().cookies).toHaveLength(0);
   });
 
+  it('takes a Domain only when it is the responding host or a parent of it (SEC-M6)', () => {
+    const st = () => useCookieStore.getState();
+    const domainOf = (url: string, domain: string) => {
+      st().deleteAllCookies();
+      st().storeSetCookies(url, `s=1; Domain=${domain}`);
+      return st().cookies[0].domain;
+    };
+    expect(domainOf('https://api.example.com/', '.example.com')).toBe('example.com');
+    expect(domainOf('https://api.example.com/', 'API.example.com')).toBe('api.example.com');
+    expect(domainOf('https://api.example.com/', 'other.com')).toBe('api.example.com');
+    expect(domainOf('https://api.example.com/', 'com')).toBe('api.example.com');
+    expect(domainOf('https://api.example.com/', 'ple.com')).toBe('api.example.com');
+    expect(domainOf('https://api.example.com/', 'a.api.example.com')).toBe('api.example.com');
+    expect(domainOf('http://10.1.2.3/', '2.3')).toBe('10.1.2.3');
+    expect(domainOf('http://localhost:3000/', 'localhost')).toBe('localhost');
+    st().deleteAllCookies();
+  });
+
   it('detects expiry', () => {
     expect(isCookieExpired(undefined)).toBe(false);
     expect(isCookieExpired('2000-01-01')).toBe(true);
