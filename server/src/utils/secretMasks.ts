@@ -28,7 +28,7 @@ export const unmask = <T>(v: T): T | '' => ((v as unknown) === SNAPSHOT_MASK || 
 export const isVar = (v: unknown) => /^\s*(?:(?:bearer|basic|token|apikey|digest)\s+)?\{\{[^}]+\}\}\s*$/i.test(String(v));
 
 const SECRET_NAME = '(?:password|passwd|pwd|secret|client_?secret|token|access_?token|refresh_?token|id_?token|api_?key|binarysecuritytoken|signature)';
-const XML_SECRET = new RegExp(`(<(?:[\\w.-]+:)?${SECRET_NAME}(?:\\s[^<>]*)?>)((?:<!\\[CDATA\\[[\\s\\S]*?\\]\\]>|[^<])+)(</)`, 'gi');
+const XML_SECRET = new RegExp(`(<(?:[\\w.-]+:)?${SECRET_NAME}(?:\\s[^<>]*)?>)((?:<!\\[CDATA\\[(?:(?!\\]\\]>|<!\\[CDATA\\[)[\\s\\S])*\\]\\]>|[^<])+)(</)`, 'gi');
 const JSON_SECRET = new RegExp(`("${SECRET_NAME}"\\s*:\\s*")((?:[^"\\\\]|\\\\.)+)(")`, 'gi');
 // Query and form fields whose value is a credential by its name.
 const SECRET_FIELD = /^(api[-_]?key|access[-_]?token|refresh[-_]?token|id[-_]?token|token|secret|client[-_]?secret|password|passwd|pwd|signature|sig)$/i;
@@ -42,17 +42,18 @@ export function maskSecretText(text: string, mask = SNAPSHOT_MASK): string {
     .replace(SCHEME_CREDENTIAL, (m, scheme, v) => (/^\{\{/.test(v) ? m : `${scheme} ${mask}`));
 }
 const JSON_CREDENTIAL_HEADER = /("(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token)"\s*:\s*")((?:[^"\\]|\\.)+)(")/gi;
-const SCHEME_CREDENTIAL = /(?<=[:"'=]\s*)(Bearer|Basic|Digest)\s+([A-Za-z0-9\-._~+/{}]+=*)/g;
+// The word comes before the look behind: behind first, every position of a long run of spaces scans back over it.
+const SCHEME_CREDENTIAL = /(Bearer|Basic|Digest)(?<=[:"'=]\s*(?:Bearer|Basic|Digest))\s+([A-Za-z0-9\-._~+/{}]+=*)/g;
 
 /** user:password@ in a URL is a credential. */
 export const stripUserinfo = (url: string): string => String(url ?? '').replace(/^([a-z][\w+.-]*:\/\/)[^/?#@]*@/i, '$1');
 
 const decodeSafe = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
 // `&amp;` and the stop at a backslash are for documents: XML text, and a `\"` of the JSON that stores it.
-const maskQuery = (url: string, mask: string): string => url.replace(/([?&](?:amp;)?)([^=&#"'<>\s\\]+)=([^&#"'<>\s\\]*)/g, (m, sep, k, v) => (SECRET_FIELD.test(decodeSafe(k)) && v && !isVar(v) ? `${sep}${k}=${mask}` : m));
+const maskQuery = (url: string, mask: string): string => url.replace(/([?&](?:amp;)?)([^=&?#"'<>\s\\]+)=([^&#"'<>\s\\]*)/g, (m, sep, k, v) => (SECRET_FIELD.test(decodeSafe(k)) && v && !isVar(v) ? `${sep}${k}=${mask}` : m));
 const maskUrl = (url: string, mask: string) => maskQuery(stripUserinfo(url), mask);
 /** URLs written inside a document (a WSDL and its imports): the same two rules. */
-const maskUrlsInText = (text: string) => maskQuery(text.replace(/([a-z][\w+.-]*:\/\/)[^/?#@\s"'<>\\]+@/gi, '$1'), '');
+const maskUrlsInText = (text: string) => maskQuery(text.replace(/(?<![\w+.-])([\w+.-]+:\/\/)[^/?#@\s"'<>\\]+@/gi, '$1'), '');
 
 function maskAuth(auth: any, mask: string): void {
   for (const [type, fields] of Object.entries(AUTH_SECRET_FIELDS)) for (const f of fields) if (auth?.[type]?.[f] && !isVar(auth[type][f])) auth[type][f] = mask;

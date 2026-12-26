@@ -59,7 +59,7 @@ function sanitizeSharedUrl(url: string, fill: Fill = BLANK): string {
 const PLACEHOLDER_RE = /\{\{[^{}]+\}\}/;
 function placeholderOnly(v: unknown): boolean {
   if (typeof v !== 'string' || !PLACEHOLDER_RE.test(v)) return false;
-  return /^[\s:;,/._-]*(?:(?:bearer|basic|token|digest)\s+)?[\s:;,/._-]*$/i.test(v.replace(/\{\{[^{}]+\}\}/g, ''));
+  return /^[\s:;,/._-]*(?:(?:bearer|basic|token|digest)\s+[\s:;,/._-]*)?$/i.test(v.replace(/\{\{[^{}]+\}\}/g, ''));
 }
 const SENSITIVE_HEADER_RE = /auth|token|key|secret|cookie|pass/i;
 

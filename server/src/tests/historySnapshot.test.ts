@@ -1,5 +1,5 @@
 import { sanitizeRequestSnapshot } from '../utils/historySnapshot';
-import { maskSecretText } from '../utils/secretMasks';
+import { maskSecretText, maskRequest, maskRowSecrets } from '../utils/secretMasks';
 
 describe('sanitizeRequestSnapshot', () => {
   it('drops base64 content of form-data files but keeps name and size', () => {
@@ -44,5 +44,24 @@ describe('maskSecretText: credentials echoed in a response body', () => {
     expect(maskSecretText('Authorization: Bearer abc.def-ghi')).not.toContain('abc.def-ghi');
     expect(maskSecretText('"authorization":"Bearer {{token}}"')).toContain('{{token}}');
     expect(maskSecretText('Pick the Basic plan')).toBe('Pick the Basic plan');
+  });
+});
+
+describe('secret masks on hostile text (SEC-M2 follow-up)', () => {
+  it('stays fast on repeated CDATA blocks, open tags and long runs', () => {
+    const texts = [
+      '<password>' + '<![CDATA[]]>'.repeat(400),
+      '<password><![CDATA['.repeat(20000),
+      '<password>'.repeat(50000),
+      ' '.repeat(200000) + 'x',
+    ];
+    const start = Date.now();
+    for (const t of texts) maskSecretText(t);
+    for (const url of ['?'.repeat(200000), 'a'.repeat(200000)]) maskRequest({ url });
+    maskRowSecrets('api_schemas', { files: 'a'.repeat(200000) });
+    expect(Date.now() - start).toBeLessThan(2000);
+    expect(maskSecretText('<password><![CDATA[a]]b]]></password>')).not.toContain('a]]b');
+    expect(maskRequest({ url: 'http://x/?a?token=SECRET' }).url).not.toContain('SECRET');
+    expect(maskRowSecrets('api_schemas', { files: '["1http://u:p@h/x"]' }).files).not.toContain('u:p');
   });
 });
