@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { useCookieStore, cookiePathMatches, isCookieExpired } from './cookieStore';
 import { normalizeRequestUrl } from '../transport';
-import { checkUrl } from '../transport/url';
+import { checkUrl, isAppOrigin } from '../transport/url';
 import { toHeaderSafeValue, getBrowserTransportWarnings } from '../transport/browser';
 import { percentile, validateLoadTestConfig } from '../components/request/LoadTestModal';
 
@@ -72,6 +72,14 @@ describe('cookie jar matching (D12.2/D12.3)', () => {
 });
 
 describe('transport helpers', () => {
+  it('isAppOrigin: tells a connection aimed at the app itself (SEC-L6)', () => {
+    const app = 'https://app.example.com';
+    for (const u of ['https://app.example.com/api/events', 'wss://APP.example.com:443/ws', '/api/events', 'api/events']) expect(isAppOrigin(u, app), u).toBe(true);
+    for (const u of ['https://other.example.com/x', 'ws://app.example.com:9999', 'http://localhost:1/x']) expect(isAppOrigin(u, app), u).toBe(false);
+    expect(isAppOrigin('app.example.com/chat', app, true)).toBe(true);
+    expect(isAppOrigin('other.example.com/chat', app, true)).toBe(false);
+  });
+
   it('checkUrl: flags an invalid host, a bad port, another scheme and a missing scheme before Send', () => {
     const at = (u: string, k?: Parameters<typeof checkUrl>[1]) => { const p = checkUrl(u, k); return p && { level: p.level, kind: p.kind, bad: p.bad }; };
     expect(checkUrl('')).toBeNull();

@@ -10,7 +10,7 @@ import { io, Socket } from 'socket.io-client';
 import { resolveAllVariables } from '../../utils/variables';
 import { VariableInput } from '../common/VariableInput';
 import { AddressWarning, addressBorder, badInField, useAddressCheck } from './AddressWarning';
-import type { AddressKind } from '../../transport/url';
+import { isAppOrigin, type AddressKind } from '../../transport/url';
 
 // Names Socket.IO itself emits/uses; emitting or listening to them collides with the client.
 const RESERVED_EVENTS = ['connect', 'connect_error', 'disconnect', 'error', 'disconnecting', 'newListener', 'removeListener'];
@@ -66,7 +66,7 @@ async function runSse(opts: {
     try {
       const headers: Record<string, string> = { Accept: 'text/event-stream', 'Cache-Control': 'no-cache', ...opts.headers };
       if (lastId) headers['Last-Event-ID'] = lastId;
-      const res = await fetch(opts.url, { headers, signal: opts.signal });
+      const res = await fetch(opts.url, { headers, signal: opts.signal, credentials: 'omit' });
       if (!res.ok) {
         opts.onFatal(`SSE HTTP ${res.status} ${res.statusText}`.trim());
         return;
@@ -255,6 +255,11 @@ export const ConnectionEditor: React.FC = () => {
     // The warning shows at once; the connection still tries (the user may know better).
     address.now();
     const url = resolveAllVariables(rawUrl, activeRequest?.collectionId, undefined, undefined, { url: true });
+    // A WebSocket or Socket.IO connection cannot leave the cookie out, so the app's own address is refused.
+    if (protocol !== 'KAFKA' && isAppOrigin(url, window.location.origin, protocol === 'SOCKETIO')) {
+      addMsg('error', 'This is the address of reqSpace itself; connections to it are not allowed.');
+      return;
+    }
 
     if (protocol === 'WS' && (conn.wsAuthType && conn.wsAuthType !== 'none' || conn.wsVerifySsl === false)) {
       const api = desktop();

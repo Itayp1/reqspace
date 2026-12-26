@@ -176,8 +176,14 @@ test.describe('Connection Tabs', () => {
     await page.getByTestId('connection-protocol-select').selectOption('SSE');
     await expect(page.getByTestId('connection-protocol-select')).toHaveValue('SSE');
 
-    await page.route('**/sse-broken', (route) => route.fulfill({ status: 500, body: 'nope' }));
-    await page.getByTestId('connection-url-input').fill(`${new URL(page.url()).origin}/sse-broken`);
+    // [SEC-L6] The app's own address is refused.
+    await page.getByTestId('connection-url-input').fill(`${new URL(page.url()).origin}/api/auth/me`);
+    await page.getByTestId('connection-connect-btn').click();
+    await expect(page.getByTestId('connection-msg-error').first()).toContainText('address of reqSpace itself');
+    await page.getByTestId('connection-clear-btn').click();
+
+    await page.route('**/sse-broken', (route) => route.fulfill({ status: 500, headers: { 'access-control-allow-origin': '*' }, body: 'nope' }));
+    await page.getByTestId('connection-url-input').fill('http://sse.mock.test/sse-broken');
     await page.getByTestId('connection-connect-btn').click();
     await expect(page.getByTestId('connection-msg-error').first()).toContainText('SSE HTTP 500');
     await expect(page.getByTestId('connection-connect-btn')).toBeVisible();
@@ -232,14 +238,14 @@ test.describe('Connection Tabs', () => {
     await page.route('**/sse-stream', (route) =>
       route.fulfill({
         status: 200,
-        headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' },
+        headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'access-control-allow-origin': '*' },
         body: 'data: first-event\n\ndata: second-event\n\n',
       })
     );
 
     await page.getByTestId('new-connection-btn').click();
     await page.getByTestId('connection-protocol-select').selectOption('SSE');
-    await page.getByTestId('connection-url-input').fill(`${new URL(page.url()).origin}/sse-stream`);
+    await page.getByTestId('connection-url-input').fill('http://sse.mock.test/sse-stream');
     await page.getByTestId('connection-connect-btn').click();
 
     const received = page.getByTestId('connection-msg-received');
