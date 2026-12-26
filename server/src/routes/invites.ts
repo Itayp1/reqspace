@@ -1,6 +1,8 @@
 // My email invites (security plan L13): an invite makes the person a member only after they accept it here.
 import { Router, Response } from 'express';
 import { authenticate, AuthRequest } from '../middleware/auth';
+import { validate } from '../middleware/validate';
+import { z } from 'zod';
 import { WorkspaceRepository, WaitingInvite } from '../repositories/WorkspaceRepository';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { UserRepository } from '../repositories/UserRepository';
@@ -30,7 +32,7 @@ router.get('/', async (req: AuthRequest, res: Response) => {
   }
 });
 
-router.post('/:id/accept', async (req: AuthRequest, res: Response) => {
+router.post('/:id/accept', validate(z.any()), async (req: AuthRequest, res: Response) => {
   try {
     const userId = String(req.user!._id);
     const inv = await answerable(req);
@@ -50,7 +52,7 @@ router.post('/:id/accept', async (req: AuthRequest, res: Response) => {
   }
 });
 
-router.post('/:id/decline', async (req: AuthRequest, res: Response) => {
+router.post('/:id/decline', validate(z.any()), async (req: AuthRequest, res: Response) => {
   try {
     const userId = String(req.user!._id);
     const inv = await answerable(req);
