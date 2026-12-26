@@ -247,6 +247,32 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
     });
   });
 
+  it('SEC-M1 a workspace viewer with Can edit cannot put a secret environment value in a public link', async () => {
+    const viewer = await SqlUser.create({ name: 'Link Viewer', email: 'link-viewer@example.com', passwordHash: 'hash' });
+    await writeWorkspaceMembers(workspace.id, [{ userId: editorUser.id, role: 'editor' }, { userId: viewer.id, role: 'viewer' }]);
+    workspaceRoleCache.clear();
+    const col = await SqlCollection.create({ workspaceId: workspace.id, name: 'Linked', createdBy: editorUser.id, roles: JSON.stringify([{ userId: viewer.id, role: 'editor' }]) });
+    const env = await request(server).post(`/api/workspaces/${workspace.id}/environments`).set('Cookie', `token=${token}`)
+      .send({ name: 'LinkEnv', variables: [{ key: 'pw', currentValue: 'ENVSECRET', initialValue: 'ENVSECRET', type: 'secret', enabled: true }, { key: 'host', currentValue: 'h.test', initialValue: 'h.test', enabled: true }] });
+    expect(env.status).toBe(201);
+    // A link gives a secret value only for a name the requests use.
+    await request(server).post(`/api/collections/${col.id}/requests`).set('Cookie', `token=${token}`).send({ name: 'r', method: 'GET', url: 'http://{{host}}/?q={{pw}}' }).expect(201);
+    // What the link stores. (A link made by a workspace viewer is not served today, so the public view cannot show it.)
+    const stored = async (t: string) => {
+      const link = await request(server).post(`/api/share/collection/${col.id}`).set('Cookie', `token=${t}`).send({
+        expiresInDays: 1, accessCode: { enabled: false },
+        variables: { mode: 'environment', environmentId: env.body._id ?? env.body.id, items: [{ key: 'pw' }, { key: 'host' }], allowSecretKeys: ['pw'] },
+      });
+      expect(link.status).toBe(200);
+      const { SqlSharedLink } = await import('../db/sql-models');
+      return String((await SqlSharedLink.findOne({ where: { shortId: link.body.shortId } }))!.variables);
+    };
+    expect(await stored(token)).toContain('ENVSECRET');
+    const seen = await stored(sign({ sub: viewer.id }, getJwtSecret() as string, { expiresIn: '1h' }));
+    expect(seen).not.toContain('ENVSECRET');
+    expect(seen).toContain('h.test');
+  });
+
   describe('WSDL-EXPORT a collection file carries its WSDL', () => {
     const wsdl = `<?xml version="1.0"?>
 <wsdl:definitions name="PingSvc" targetNamespace="urn:ping" xmlns:tns="urn:ping" xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema">

@@ -630,7 +630,8 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
     return res.status(404).json({ message: 'Collection not found' });
   }
 
-  if (!(await shareManager(req, res, collection)).ok) return;
+  const manager = await shareManager(req, res, collection);
+  if (!manager.ok) return;
 
   const userId = String(req.user!._id);
   const now = new Date();
@@ -654,7 +655,8 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
     if (!env || String(env.workspaceId) !== String(collection.workspaceId)) return res.status(404).json({ message: 'Environment not found' });
   }
   const envByKey = new Map((env?.variables ?? []).filter(v => v.enabled !== false).map(v => [v.key, v]));
-  const allowSecret = new Set(variables?.allowSecretKeys ?? []);
+  // A workspace viewer reads secret values blank (environments.ts), so a link they make cannot carry one.
+  const allowSecret = new Set(manager.workspaceRole === 'viewer' ? [] : variables?.allowSecretKeys ?? []);
   const stored: IShareVar[] = [];
   const secretKeysWithValue: string[] = [];
   const seen = new Set<string>();
