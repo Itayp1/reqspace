@@ -55,6 +55,7 @@ import { join } from 'node:path';
 import { useCollectionStore } from '../../store/collectionStore';
 import { forRole } from './CollectionExplorer';
 import { CommentsEditor } from '../request/CommentsEditor';
+import docsPageJs from '../../utils/docsHtml/page.js?raw';
 import { ResponseViewer } from '../response/ResponseViewer';
 import { DocumentationModal } from './DocumentationModal';
 import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
@@ -78,6 +79,24 @@ describe('[UX-I7] header search', () => {
     });
     expect(document.body.textContent).toContain('No headers match “zzz”.');
     act(() => root.unmount()); document.body.innerHTML = '';
+  });
+});
+
+describe('[F-ee] the downloaded documentation file', () => {
+  it('names the body type as the preview does and lists row descriptions as text', () => {
+    const data = { collection: { name: 'C' }, folders: [], variables: [], requests: [
+      { name: 'F', method: 'POST', url: 'u', folder: null, examples: [], body: { mode: 'urlencoded', urlencoded: [{ key: 'k', value: 'v', description: '<img src=x>what k is' }] } },
+      { name: 'R', method: 'POST', url: 'u', folder: null, examples: [], body: { mode: 'raw', raw: '{}', rawLanguage: 'json' } },
+    ] };
+    document.body.innerHTML = '<div id="app"></div><script type="application/json" id="docs-data"></script>';
+    document.getElementById('docs-data')!.textContent = JSON.stringify(data);
+    new Function(docsPageJs)();
+    const headings = [...document.querySelectorAll('h4')].map((h) => h.textContent);
+    expect(headings).toContain('Body · x-www-form-urlencoded');
+    expect(headings).toContain('Body · JSON');
+    expect([...document.querySelectorAll('td')].map((c) => c.textContent)).toContain('<img src=x>what k is');
+    expect(document.querySelector('#app img')).toBeNull();
+    document.body.innerHTML = '';
   });
 });
 
