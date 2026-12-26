@@ -8,7 +8,7 @@ export function unsavedRowNames<T extends { key: string }>(saved: T[], mine: T[]
     else changed.push(row);
   }
   // A saved row with no counterpart of the same name was deleted (or renamed).
-  const gone = left.some((s) => !changed.some((c) => c.key === s.key));
-  const names = changed.map((r) => (r.key ? `{{${r.key}}}` : 'a row with no name'));
-  return gone ? [...names, 'a deleted row'] : names;
+  const name = (r: T) => (r.key ? `{{${r.key}}}` : 'a row with no name');
+  const gone = left.filter((s) => !changed.some((c) => c.key === s.key));
+  return [...changed.map(name), ...gone.map((r) => `${name(r)} (deleted)`)];
 }

@@ -1128,7 +1128,7 @@ test.describe('[FILE-VARS] file variables in the editor', () => {
 
   test('Add variable > File variable: chosen, saved at once, then mode, rename, disable, replace, download and delete', async ({ page }) => {
     const { wsId } = await open(page, 'fvedit');
-    await expect(page.getByTestId('env-save-help')).toHaveText('Press Save to keep your changes. File variables are saved as soon as you add them.');
+    await expect(page.getByTestId('env-save-help')).toHaveText('File variables are saved as soon as you change them. Text variables are saved with Save.');
 
     // A new File row is empty until a file is chosen; it is never an unsaved change.
     await page.getByTestId('add-env-var-btn').click();
@@ -1288,7 +1288,7 @@ test.describe('[FILE-VARS] file variables in the editor', () => {
     await page.getByTestId('env-node-dev').click();
     const row = page.getByTestId('env-file-row-contract');
     await expect(row).toContainText('contract.xml');
-    await expect(page.getByTestId('env-viewer-note')).toHaveText('You can view and download files. Only editors can add or change them.');
+    await expect(page.getByTestId('env-viewer-note')).toHaveText('You can view variables and download files. Only editors can change them.');
     await expect(row.getByTestId('env-var-mode-ro')).toHaveText('In a text body: as is');
     await expect(row.getByTestId('env-var-download-1')).toBeVisible();
     await expect(row.getByTestId('env-var-replace-1')).toHaveCount(0);

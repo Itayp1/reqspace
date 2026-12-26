@@ -9,6 +9,7 @@ import { useToastStore } from '../../store/toastStore';
 import { useSaveShortcut } from '../../hooks/useSaveShortcut';
 import { useSaveAndClose } from '../../hooks/useSaveAndClose';
 import { useLeaveGuard } from '../../hooks/useLeaveGuard';
+import { unsavedRowNames } from '../../utils/unsavedRows';
 import api from '../../api/axios';
 import { VariableNameInput } from '../common/VariableNameInput';
 import { suggestVariableNames } from '../../utils/variables';
@@ -304,10 +305,7 @@ export function EnvironmentTabEditor() {
   // The text rows that differ from the saved ones, by name, for the "Not saved yet" line.
   const unsavedNames = (() => {
     const text = (rows: EnvironmentVariable[]) => rows.filter((x) => !isFileRow(x) && (x.key || x.initialValue || x.currentValue));
-    const saved = text(env?.variables || []).map((x) => JSON.stringify(x));
-    const mine = text(localVars);
-    const names = mine.filter((x, i) => JSON.stringify(x) !== saved[i]).map((x) => `{{${x.key || '(no name)'}}}`);
-    return mine.length < saved.length ? [...names, '(deleted)'] : names;
+    return unsavedRowNames(text(env?.variables || []), text(localVars), (x, y) => JSON.stringify(x) === JSON.stringify(y));
   })();
   const temps = useFileStore((s) => s.temp);
   const notImported = useNotImported();
@@ -539,11 +537,11 @@ export function EnvironmentTabEditor() {
       </div>
 
       {!canWrite ? (
-        <div data-testid="env-viewer-note" className="flex items-center gap-1.5 -mt-1.5 mb-3 text-[13px] text-text-muted"><Info size={14} aria-hidden="true" className="shrink-0" />You can view and download files. Only editors can add or change them.</div>
+        <div data-testid="env-viewer-note" className="flex items-center gap-1.5 -mt-1.5 mb-3 text-[13px] text-text-muted"><Info size={14} aria-hidden="true" className="shrink-0" />You can view variables and download files. Only editors can change them.</div>
       ) : activeRequest?.isDirty ? (
         <div data-testid="env-unsaved" className="flex flex-wrap items-center gap-2 -mt-1 mb-2.5 text-xs text-warning"><AlertTriangle size={14} aria-hidden="true" className="shrink-0" /><span>Not saved yet{unsavedNames.length ? `: ${unsavedNames.join(', ')}` : ''}. Requests do not use these changes until you Save.</span></div>
       ) : (
-        <div data-testid="env-save-help" className="-mt-1 mb-2.5 text-xs text-text-muted">Press Save to keep your changes. File variables are saved as soon as you add them.</div>
+        <div data-testid="env-save-help" className="-mt-1 mb-2.5 text-xs text-text-muted">File variables are saved as soon as you change them. Text variables are saved with Save.</div>
       )}
       <p data-testid="env-values-help" className="-mt-1 mb-2.5 text-xs text-text-muted">Current value is what requests send. When it is empty, the Initial value is used.</p>
       {canWrite && localVars.some((v: any) => v.scriptOriginal !== undefined) && (
@@ -706,14 +704,17 @@ export function EnvironmentTabEditor() {
       {isGlobal && Object.keys(temps).length > 0 && (
         <div data-testid="env-temp-list" className="mt-4 text-sm">
           <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-text-muted">{TEMP_SCOPE}</div>
+          <p className="mb-1 text-xs text-text-muted">Files you used for now. They are not uploaded and are gone when you close or reload this window.</p>
           {Object.entries(temps).map(([key, t]) => (
             <div key={key} data-testid={`env-temp-${key}`} className="flex flex-wrap items-center gap-2 border-b border-border py-1.5">
               <span className="rounded border border-dashed border-primary px-1.5 py-0.5 font-mono text-xs text-primary-strong dark:text-primary">{`{{${key}}}`}</span>
               <span className="min-w-0 truncate">{t.name}</span>
               <span className="text-xs text-text-muted">{formatFileSize(t.size)}</span>
+              <span className="text-xs text-text-muted">{`Used by ${usedBy(key).length} request${usedBy(key).length === 1 ? '' : 's'}`}</span>
+              {t.size > limits.maxVariableBytes && <span className="text-xs text-warning">{`Over ${limitLabel(limits.maxVariableBytes)}: cannot be a variable`}</span>}
               <span className="ml-auto flex gap-2">
                 {canWrite && t.size <= limits.maxVariableBytes && <button type="button" data-testid={`env-temp-save-${key}`} className="h-7 px-2 rounded border border-border text-xs hover:bg-hover pointer-coarse:min-h-11" onClick={() => keepTemp(key)}>Save as variable…</button>}
-                <button type="button" data-testid={`env-temp-remove-${key}`} className="h-7 px-2 rounded border border-border text-xs hover:bg-hover pointer-coarse:min-h-11" onClick={() => removeTemp(key)}>Remove</button>
+                <button type="button" data-testid={`env-temp-remove-${key}`} className="h-7 px-2 rounded border border-border text-xs hover:bg-hover pointer-coarse:min-h-11" onClick={() => { removeTemp(key); toast('info', 'Requests that use it show it as not set.', undefined, `Removed {{${key}}}`); }}>Remove</button>
               </span>
             </div>
           ))}

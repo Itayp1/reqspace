@@ -45,6 +45,8 @@ vi.mock('../../store/requestStore', () => ({
 }));
 
 import { EnvironmentTabEditor } from './EnvironmentTabEditor';
+import { useFileStore } from '../../store/fileStore';
+import { useToastStore } from '../../store/toastStore';
 
 const variable = (key: string) => ({
   key,
@@ -236,5 +238,32 @@ describe('EnvironmentTabEditor refresh', () => {
     await renderEditor();
     const notes = Array.from(container.querySelectorAll('[data-testid="env-var-twin"]'), (n) => n.textContent);
     expect(notes).toEqual(Array(2).fill('Another variable here is also named {{dup}}. Only the last one is used.'));
+  });
+  it('[UX-H9] the lines under the title: saving, what is unsaved by name, and the viewer', async () => {
+    useEnvironmentStore.setState({ environments: [{ _id: 'env-1', name: 'Dev', isGlobal: false, variables: [variable('a'), variable('b')] }] as any });
+    await renderEditor();
+    const text = (id: string) => container.querySelector(`[data-testid="${id}"]`)!.textContent;
+    expect(text('env-save-help')).toBe('File variables are saved as soon as you change them. Text variables are saved with Save.');
+    // Remove the first row: the second one did not change, so only the deletion is listed.
+    mocks.activeRequest.isDirty = true;
+    await act(async () => { (container.querySelector('[aria-label="Remove variable"]') as HTMLButtonElement).click(); });
+    expect(text('env-unsaved')).toBe('Not saved yet: {{a}} (deleted). Requests do not use these changes until you Save.');
+    mocks.activeRequest.isDirty = false;
+    mocks.myRole = 'viewer';
+    await act(async () => { root.render(<EnvironmentTabEditor />); });
+    expect(text('env-viewer-note')).toBe('You can view variables and download files. Only editors can change them.');
+    mocks.myRole = 'editor';
+  });
+
+  it('[UX-H9] temporary files are explained, and removing one says what happens', async () => {
+    mocks.activeRequest.environmentId = 'global';
+    useFileStore.setState({ temp: { 'temp.big': { file: new Blob(['x']), name: 'big.bin', size: 7 * 1024 * 1024, contentType: 'application/octet-stream', mode: 'base64' } } });
+    await renderEditor();
+    const list = container.querySelector('[data-testid="env-temp-list"]')!;
+    expect(list.textContent).toContain('Files you used for now. They are not uploaded and are gone when you close or reload this window.');
+    expect(list.textContent).toContain('Over 6 MB: cannot be a variable');
+    await act(async () => { (list.querySelector('[data-testid="env-temp-remove-temp.big"]') as HTMLButtonElement).click(); });
+    expect(useToastStore.getState().toasts.map((t) => `${t.title} / ${t.message}`).join('|')).toContain('Removed {{temp.big}} / Requests that use it show it as not set.');
+    useFileStore.setState({ temp: {} });
   });
 });
