@@ -206,7 +206,7 @@ describe('EnvironmentTabEditor refresh', () => {
   it('[R5-ENV-SCRIPT-VALUES] says script values are session-only, and warns before unloading unsaved edits', async () => {
     useEnvironmentStore.setState({ environments: [{ _id: 'env-1', name: 'Dev', isGlobal: false, variables: [{ ...variable('tok'), scriptOriginal: null, scriptValue: 'current' } as any] }] });
     await renderEditor();
-    expect(container.querySelector('[data-testid="env-script-values-note"]')!.textContent).toContain('Persist all');
+    expect(container.querySelector('[data-testid="env-script-values-note"]')!.textContent).toContain('Copy current to initial');
 
     const unload = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
     expect(unload()).toBe(false);

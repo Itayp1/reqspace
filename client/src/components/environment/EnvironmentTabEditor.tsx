@@ -314,7 +314,7 @@ export function EnvironmentTabEditor() {
   const fileCount = localVars.filter((v) => isFileRow(v) && v.file?.sha256).length;
   const storageWarn = limits.usedBytes >= 0.8 * limits.quotaBytes || useFileStore.getState().quotaRefused;
 
-  // Persist all: every set current value becomes the initial value (an empty current value already uses the initial one).
+  // Copy current to initial: every set current value becomes the initial value (an empty current value already uses the initial one).
   const toPersist = localVars.filter(v => !isFileRow(v) && v.currentValue && v.currentValue !== v.initialValue);
   const persistable = toPersist.length;
   const handlePersistAll = async () => {
@@ -322,12 +322,13 @@ export function EnvironmentTabEditor() {
     if (!n) return;
     const names = toPersist.slice(0, 5).map(v => v.key || '(unnamed)');
     if (n > 5) names.push(`+${n - 5} more`);
-    const secrets = toPersist.filter(v => v.isSecret).length;
-    const ok = await customConfirm('Persist all current values',
-      `Copy the current value into the initial value for ${n} variable${n === 1 ? '' : 's'} (${names.join(', ')}${secrets ? `; including ${secrets} secret${secrets === 1 ? '' : 's'}` : ''})? ` +
-      'The initial value is the fallback used when a current value is empty. Both values are saved to the workspace; ' +
-      'secret values stay hidden from viewers. Save the environment to keep the change.',
-      'Persist all');
+    // Every secret is named, even past the first five: its value moves into the shared one.
+    const secrets = toPersist.filter(v => v.isSecret).map(v => v.key || '(unnamed)');
+    const ok = await customConfirm('Copy current to initial?',
+      `The Current value of ${n} variable${n === 1 ? '' : 's'} (${names.join(', ')}) replaces the Initial value` +
+      `${secrets.length ? `, including ${secrets.length} secret${secrets.length === 1 ? '' : 's'} (${secrets.join(', ')})` : ''}. ` +
+      'The Initial value is shared with the workspace. Press Save after that to keep the change.',
+      'Copy');
     if (!ok) return;
     const newVars = localVars.map(v => (!isFileRow(v) && v.currentValue && v.currentValue !== v.initialValue ? { ...v, initialValue: v.currentValue } : v));
     setLocalVars(newVars);
@@ -496,11 +497,11 @@ export function EnvironmentTabEditor() {
             data-testid="env-persist-all-btn"
             onClick={handlePersistAll}
             disabled={!persistable}
-            title={persistable ? 'Copies every Current value into its Initial value. Text variables only; files are not touched.' : 'Nothing to persist: every current value is empty or already equals its initial value.'}
+            title={persistable ? 'Makes every Current value the Initial value too. Files are not touched.' : 'Nothing to copy: every Current value is empty or the same as Initial.'}
             className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 rounded transition text-sm flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <ArrowLeftToLine className="w-4 h-4" aria-hidden="true" />
-            Persist all
+            Copy current to initial
           </button>}
           <button
             data-testid="env-export-btn"
@@ -544,8 +545,9 @@ export function EnvironmentTabEditor() {
       ) : (
         <div data-testid="env-save-help" className="-mt-1 mb-2.5 text-xs text-text-muted">Press Save to keep your changes. File variables are saved as soon as you add them.</div>
       )}
+      <p data-testid="env-values-help" className="-mt-1 mb-2.5 text-xs text-text-muted">Current value is what requests send. When it is empty, the Initial value is used.</p>
       {canWrite && localVars.some((v: any) => v.scriptOriginal !== undefined) && (
-        <div data-testid="env-script-values-note" className="flex items-center gap-1.5 -mt-1 mb-2.5 text-xs text-text-muted"><Info size={14} aria-hidden="true" className="shrink-0" />Values set by scripts last until you reload the page. Use Persist all to keep them.</div>
+        <div data-testid="env-script-values-note" className="flex items-center gap-1.5 -mt-1 mb-2.5 text-xs text-text-muted"><Info size={14} aria-hidden="true" className="shrink-0" />Values set by scripts last until you reload the page. Use Copy current to initial to keep them.</div>
       )}
       <div className="flex-1 overflow-auto border border-border rounded">
         {/* Below lg (the editor pane is narrow) each variable is a small card: name, type and actions on the first line,
