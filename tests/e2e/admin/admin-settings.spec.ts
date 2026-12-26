@@ -132,6 +132,7 @@ test('[PUBLIC-URL-DIRECTORY-SETTINGS] Public URL and Global user search are save
   expect((await save).status()).toBe(200);
   try {
     expect(await found()).toContain(strangerEmail);
+    await expect(page.getByTestId('admin-save-config')).toHaveCount(0); // until then the page asks before leaving
     await page.reload();
     await page.getByTestId('admin-tab-settings').click();
     await expandAdminSections(page);
@@ -289,6 +290,7 @@ test.describe('Admin settings that change the saved config', () => {
     await page.getByTestId('admin-save-config').click();
     expect((await save).status()).toBe(200);
 
+    await expect(page.getByTestId('admin-save-config')).toHaveCount(0); // until then the page asks before leaving
     await page.reload();
     await page.getByTestId('admin-tab-settings').click();
     await expandAdminSections(page);

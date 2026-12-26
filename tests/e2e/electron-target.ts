@@ -65,7 +65,7 @@ async function captureDownloads(page: Page, app: ElectronApplication, dir: strin
   };
 }
 
-function absolutize(page: Page) {
+export function absolutize(page: Page) {
   const goto = page.goto.bind(page);
   (page as any).goto = (url: string, options?: any) => goto(new URL(url, CLIENT_URL).toString(), options);
 
@@ -127,9 +127,15 @@ export function withElectron(base: any): any {
       const userData = makeUserDataDir();
       const app = await launchDesktopApp(userData, desktopTransport, false); // the spec's own goto loads the app
       await use(app);
-      // app.close() can hang on Windows (it then eats the whole test timeout); give it a few seconds, then kill the process.
-      await Promise.race([app.close().catch(() => {}), new Promise((r) => setTimeout(r, 5_000))]);
-      try { app.process().kill(); } catch { /* already gone */ }
+      // A test may end with unsaved edits: answer "Leave" to the app's own question, whose native box would block it for good.
+      // app.close() can also hang on Windows (it then eats the whole test timeout); give it a few seconds, then kill the process.
+      const close = async () => {
+        for (const w of app.windows()) w.on('dialog', () => {}); // main.js answers; Playwright answering too is an error
+        await app.evaluate(({ dialog }) => { dialog.showMessageBoxSync = () => 1; });
+        await app.close();
+      };
+      await Promise.race([close().catch(() => {}), new Promise((r) => setTimeout(r, 5_000))]);
+      try { app.process().kill('SIGKILL'); } catch { /* already gone */ }
       // Windows may still hold files for a moment after the process is gone; retry, and never fail the test over a temp dir.
       try { fs.rmSync(userData, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { /* temp dir, cleaned by the OS later */ }
     },

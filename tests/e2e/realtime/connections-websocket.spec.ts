@@ -272,7 +272,7 @@ test.describe('Connection Tabs', () => {
     await expect(page.getByTestId('connection-kafka-load-lists')).toBeDisabled();
 
     await page.getByTestId('connection-connect-btn').click();
-    await expect(page.getByTestId('connection-msg-error').first()).toContainText('Electron');
+    await expect(page.getByTestId('connection-msg-error').first()).toContainText('desktop app');
     await expect(page.getByTestId('connection-connect-btn')).toBeVisible();
     await expect(page.getByTestId('connection-send-btn')).toBeDisabled();
   });

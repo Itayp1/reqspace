@@ -1,5 +1,5 @@
 import { test, expect, registerApi } from '../fixtures';
-import { startNewRequest, registerUser, apiAs, loginAdminUi } from '../helpers';
+import { startNewRequest, registerUser, apiAs, loginAdminUi, activeWorkspaceId } from '../helpers';
 
 /**
  * Global search (Ctrl+K) had no coverage at all. The modal is built on real
@@ -249,9 +249,11 @@ test('[EXPLORE-R3-SEARCHFOCUS] Ctrl+K from a focused field puts the caret in the
 // UX-E6: opening a result from the admin page goes back to the app.
 test('[UX-E6] a search result opened from /admin shows the request', async ({ page }) => {
   await loginAdminUi(page);
-  const [ws] = await (await page.request.get('/api/workspaces')).json();
+  // The search covers the open workspace; the admin may have others from earlier tests.
+  await expect(page.getByTestId('workspace-select')).toHaveAttribute('data-value', /.+/);
+  const ws = await activeWorkspaceId(page);
   const name = `FromAdmin ${Date.now()}`;
-  const made = await page.request.post(`/api/workspaces/${ws._id}/collections`, { data: { name }, headers: { origin: new URL(page.url()).origin } });
+  const made = await page.request.post(`/api/workspaces/${ws}/collections`, { data: { name }, headers: { origin: new URL(page.url()).origin } });
   expect(made.ok(), await made.text()).toBeTruthy();
   await page.goto('/admin');
   await expect(page.getByTestId('admin-tab-settings')).toBeVisible(); // the shortcut works once the page is up

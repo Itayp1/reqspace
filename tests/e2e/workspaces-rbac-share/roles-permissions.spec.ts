@@ -201,7 +201,7 @@ test.describe('viewer UI after reload', () => {
     await expect(dialog.getByTestId('group-view-only')).toHaveText('View only');
     await expect(dialog.getByTestId('group-edit-save-btn')).toHaveCount(0);
     await dialog.getByTestId('group-edit-auth-tab').click();
-    await expect(dialog.getByTestId('group-auth-editor').locator('fieldset')).toBeDisabled();
+    await expect(dialog.getByTestId('group-auth-editor').locator('fieldset')).toHaveAttribute('disabled', ''); // toBeDisabled ignores a fieldset
     await dialog.getByTestId('group-edit-variables-tab').click();
     await expect(dialog.getByTestId('group-add-var-btn')).toHaveCount(0);
   });

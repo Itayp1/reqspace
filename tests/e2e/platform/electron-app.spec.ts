@@ -6,7 +6,7 @@ import type { AddressInfo } from 'net';
 import { apiAsAdmin, registerUser } from '../helpers';
 import { startMockIdp, enableCustomProvider, disableCustomProvider } from '../mock-idp';
 import fs from 'fs';
-import { launchDesktopApp, makeUserDataDir, electronEnv, MAIN_JS, CLIENT_ORIGIN } from '../electron-target';
+import { absolutize, launchDesktopApp, makeUserDataDir, electronEnv, MAIN_JS, CLIENT_ORIGIN } from '../electron-target';
 
 // Desktop-app behaviour that only exists in Electron (MANUAL_TEST_PLAN T5.4, T7.1, T10.1).
 // These launch their own app, so they only run in the electron project.
@@ -66,6 +66,7 @@ test.describe('Electron desktop app', () => {
       dialog.showMessageBoxSync = ((...args: any[]) => { g.__asked.push(args[args.length - 1].message); return g.__answer; }) as any;
     });
     const asked = () => app.evaluate(() => (global as unknown as { __asked: string[] }).__asked);
+    page.on('dialog', () => {}); // main.js answers; Playwright answering too is an error
     await page.mouse.click(5, 5); // a beforeunload guard counts only after the user touched the page
     await page.evaluate(() => { (window as any).__mark = 1; window.addEventListener('beforeunload', (e) => e.preventDefault()); });
 
@@ -489,6 +490,7 @@ test.describe('Electron desktop app', () => {
     try {
       const page = await app.firstWindow();
       await page.waitForLoadState('domcontentloaded');
+      absolutize(page);
       await registerUser(page, 'conn');
       await page.getByTestId('settings-btn').click();
       await expect(page.getByTestId('connection-row')).toContainText('Self-hosted server');
