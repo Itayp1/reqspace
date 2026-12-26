@@ -13,7 +13,7 @@ interface ConfirmModalProps {
   cancelTestId?: string;
   /** 'primary' for a confirm that destroys nothing. */
   tone?: 'danger' | 'primary';
-  /** false: Enter only presses the focused button (Cancel), for actions that cannot be undone. */
+  /** false: Enter only presses the focused button (Cancel). Default: true only for 'primary' and saveAction dialogs. */
   enterConfirms?: boolean;
   children?: React.ReactNode;
   /** A third choice between Cancel and the confirm button (e.g. a conflict's "Load server version"). */
@@ -33,13 +33,16 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   confirmTestId = 'confirm-btn',
   cancelTestId = 'confirm-cancel-btn',
   tone = 'danger',
-  enterConfirms = true,
+  enterConfirms: enterConfirmsProp,
   children,
   extraAction,
   saveAction,
   onConfirm,
   onCancel,
 }) => {
+  // A destructive dialog opens with Cancel focused, so Enter must not confirm it from there.
+  const enterConfirms = enterConfirmsProp ?? (tone === 'primary' || !!saveAction);
+  const hasSave = !!saveAction;
   const saveBtnRef = useRef<HTMLButtonElement>(null);
   const cancelBtnRef = useRef<HTMLButtonElement>(null);
   // A fast double click / double Enter must run the action once, not twice,
@@ -58,12 +61,13 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   const enterRef = useRef(confirmOnce);
   enterRef.current = saveAction ? saveOnce : confirmOnce;
 
-  // Focus the safe button on open (save, else cancel); Enter confirms, or saves when saving is offered
+  // Focus the safe button on open (save, else cancel); global Enter (when enabled) confirms, or saves when saving is offered
   useEffect(() => {
     (saveBtnRef.current ?? cancelBtnRef.current)?.focus();
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { e.preventDefault(); onCancel(); } // lets an outer useEscape dialog stay open
       else if (e.key === 'Enter' && enterConfirms) {
+        if (hasSave && e.target instanceof HTMLButtonElement && e.target !== saveBtnRef.current) return;
         e.preventDefault();
         e.stopPropagation();
         enterRef.current();
@@ -71,7 +75,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [onCancel, enterConfirms]);
+  }, [onCancel, enterConfirms, hasSave]);
 
   return (
     <ModalOverlay

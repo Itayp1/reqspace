@@ -24,6 +24,7 @@ vi.mock('../../store/toastStore', () => ({
 
 import { ShareLinkModal } from './ShareLinkModal';
 import { GroupEditModal } from './GroupEditModal';
+import { ConfirmModal } from '../common/ConfirmModal';
 import { useCollectionStore } from '../../store/collectionStore';
 
 describe('ShareLinkModal revoke', () => {
@@ -412,6 +413,41 @@ describe('ShareLinkModal revoke', () => {
   it('ACCESS-ONLY-RAISE: the activity line for a collection opened by the migration is readable', async () => {
     const { ACTION_TEXT } = await import('../../utils/auditActions');
     expect(ACTION_TEXT['collection.access.opened']).toBe('opened to the whole workspace (collections can no longer be hidden)');
+  });
+});
+
+// UX-A2: kept here (no vitest file covers ConfirmModal; this one already drives its dialogs).
+describe('ConfirmModal Enter key', () => {
+  const press = (props: Partial<React.ComponentProps<typeof ConfirmModal>>) => {
+    const onConfirm = vi.fn();
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    act(() => { r.render(<ConfirmModal title="t" message="m" onConfirm={onConfirm} onCancel={() => {}} {...props} />); });
+    act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    act(() => r.unmount());
+    div.remove();
+    return onConfirm;
+  };
+
+  it('a destructive dialog leaves Enter to the focused button (Cancel)', () => {
+    expect(press({})).not.toHaveBeenCalled();
+  });
+  it('a non-destructive dialog still confirms on Enter', () => {
+    expect(press({ tone: 'primary' })).toHaveBeenCalled();
+  });
+  it('with "Save and close", Enter saves, but not while another button is focused', () => {
+    const save = vi.fn();
+    press({ saveAction: { label: 'Save', onClick: save } });
+    expect(save).toHaveBeenCalledTimes(1);
+    save.mockClear();
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    act(() => { r.render(<ConfirmModal title="t" message="m" saveAction={{ label: 'Save', onClick: save }} onConfirm={() => {}} onCancel={() => {}} />); });
+    const cancel = div.ownerDocument.querySelector<HTMLButtonElement>('[data-testid="confirm-cancel-btn"]')!;
+    act(() => { cancel.focus(); cancel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    expect(save).not.toHaveBeenCalled();
+    act(() => r.unmount());
+    div.remove();
   });
 });
 
