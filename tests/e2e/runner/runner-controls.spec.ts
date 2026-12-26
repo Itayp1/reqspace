@@ -729,6 +729,7 @@ test('runner asks to create variables that have no record, then runs; a second r
   await expect(dialog).toContainText('segment');
   await page.getByTestId('mv-value-segment').fill('abc');
   await page.getByTestId('mv-save-send').click();
+  await expect(page.getByText('Saved and run', { exact: true })).toBeVisible(); // not "Saved and sent" (UX-H5)
   await expect(dialog).toHaveCount(0);
   const runner = page.getByTestId('collection-runner-modal');
   await expect(runner).toContainText('Passed1');

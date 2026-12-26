@@ -468,7 +468,7 @@ const RequestNodeImpl = ({
       onKeyDown={rowKeys(canEdit, () => useCollectionStore.getState().copyRequest(request._id),
         () => pasteInto(request.collectionId, request.folderId ?? null), () => setIsRenaming(true),
         (x, y) => showContextMenu({ x, y, items: menuOptions(), label: `Actions for ${request.name}` }))}
-      className={`relative flex ${isRenaming ? 'items-center' : 'items-start'} group px-2 py-1.5 rounded cursor-pointer transition-opacity ${FOCUS_RING} ${
+      className={`relative flex ${isRenaming ? 'items-center' : 'items-start pointer-coarse:items-center'} group px-2 py-1.5 rounded cursor-pointer transition-opacity ${FOCUS_RING} ${
         isDragging ? 'opacity-30 bg-border' : ''
       } ${isActive ? 'bg-hover text-text shadow-[inset_2px_0_0_var(--color-primary)]' : 'hover:bg-hover text-text-muted'}`}
       onClick={handleClick}

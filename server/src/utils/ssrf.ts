@@ -148,7 +148,7 @@ export async function isPrivateOrReservedHost(hostname: string): Promise<boolean
 }
 
 export class SsrfBlockedError extends Error {
-  constructor(message = 'Requests to internal/private network addresses are blocked. An admin can allow this in System Settings if this server legitimately needs to reach its own network.') {
+  constructor(message = 'Requests to internal/private network addresses are blocked. An admin can allow this in Super admin dashboard › Settings if this server legitimately needs to reach its own network.') {
     super(message);
     this.name = 'SsrfBlockedError';
   }

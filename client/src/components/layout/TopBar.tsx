@@ -279,7 +279,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
             onClick={() => setShowDownloadModal(true, true)}
             className="max-sm:hidden p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors shrink-0 flex items-center gap-1 text-xs max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-11 pointer-coarse:min-h-11 justify-center"
             title="Download desktop app / browser extension"
-            aria-label="Download desktop app or browser extension"
+            aria-label="Get app: desktop app or browser extension"
             data-testid="get-app-btn"
           >
             <Download className="w-4 h-4" aria-hidden="true" />

@@ -197,11 +197,11 @@ function WorkspaceMissingVariables({ missing, used = [], collectionId, requestNa
     try {
       await saveScope(scope, names.map(n => [n, { scope, envId: activeEnvironmentId || '', value: values[n], secret }] as [string, Row]));
       setBusy(false);
-      useToastStore.getState().addToast('success', `${names.join(', ')} saved to ${scopeLabel(scope)}.`, undefined, 'Saved and sent');
+      useToastStore.getState().addToast('success', `${names.join(', ')} saved to ${scopeLabel(scope)}.`, undefined, verb === 'run' ? 'Saved and run' : 'Saved and sent');
       onCreated();
     } catch {
       setBusy(false);
-      setError(`Couldn't save ${single ? 'this variable' : 'these variables'}. They weren't saved and the ${verb} didn't start. Try again or choose another scope.`);
+      setError(`Could not save there, so the ${verb} did not start. Choose another place.`);
     }
   };
 
@@ -218,7 +218,7 @@ function WorkspaceMissingVariables({ missing, used = [], collectionId, requestNa
 
   return (
     <ModalOverlay>
-      <div role="dialog" aria-modal="true" aria-labelledby="missing-vars-title" aria-describedby="missing-vars-sub" data-testid="missing-vars-dialog"
+      <div role="dialog" aria-modal="true" aria-labelledby="missing-vars-title" aria-describedby={single ? 'missing-vars-sub' : undefined} data-testid="missing-vars-dialog"
         className="bg-background rounded-lg shadow-xl w-full max-w-[720px] max-h-full flex flex-col border border-border">
         <div className="flex items-center justify-between p-4 border-b border-border">
           <div>

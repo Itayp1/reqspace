@@ -1,5 +1,11 @@
 [
   {
+    "version": "1.5.3",
+    "changes": [
+      "No site is allowed until you allow it, localhost included. If you use reqSpace on localhost, allow it once."
+    ]
+  },
+  {
     "version": "1.5.2",
     "changes": [
       "Update available now opens the extension's Chrome Web Store page."
