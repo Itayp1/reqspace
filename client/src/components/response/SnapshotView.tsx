@@ -310,7 +310,7 @@ export function SavedResponsesPanel({ requestId, requestName }: { requestId: str
               <span className={`font-mono text-xs font-semibold w-9 text-right shrink-0 tabular-nums ${statusTone(s)}`}>{s.isSample ? 'SMP' : s.status}</span>
               <span dir="auto" className="flex-1 min-w-0 truncate text-left text-text">{s.name}</span>
               <span className="shrink-0 text-xs tabular-nums text-text-muted" title={fmtDate(s.createdAt)}>{relativeTime(s.createdAt)}</span>
-              <span className="opacity-60 group-hover:opacity-100 pointer-coarse:opacity-100 shrink-0"><ActionMenu options={() => menu(s)} /></span>
+              <span className="opacity-60 group-hover:opacity-100 pointer-coarse:opacity-100 shrink-0"><ActionMenu name={s.name} options={() => menu(s)} /></span>
             </li>
           ))}
         </ul>

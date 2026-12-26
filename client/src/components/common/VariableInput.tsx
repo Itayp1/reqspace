@@ -8,7 +8,7 @@ import { VariablePopover, useFloating } from './VariablePopover';
 import { DYNAMIC_VARS, resolveAllVariables, resolveWithSource, type VarScope } from '../../utils/variables';
 import { useRequestStore } from '../../store/requestStore';
 import { useCollectionStore } from '../../store/collectionStore';
-import { ContextMenu } from './ContextMenu';
+import { Menu } from './Menu';
 
 interface VariableInputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'> {
   value: string;
@@ -368,11 +368,12 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
       )}
 
       {menu && (
-        <ContextMenu
-          x={menu.x}
-          y={menu.y}
+        <Menu
+          at={menu}
+          label="Edit and insert variable"
+          separatorTestId="context-menu-separator"
           onClose={() => setMenu(null)}
-          items={[...editItems, ...[...Array.from(new Set(allVars.map(v => v.key))), ...DYNAMIC_VARS].map((k, i) => ({ label: `Insert ${k}`, onClick: () => addEnv(k), separator: i === 0 }))]}
+          items={[...editItems, ...[...Array.from(new Set(allVars.map(v => v.key))), ...DYNAMIC_VARS].map((k, i) => ({ label: `Insert ${k}`, onClick: () => addEnv(k), separator: i === 0 }))].map((i) => ({ testId: 'context-menu-item', ...i }))}
         />
       )}
 

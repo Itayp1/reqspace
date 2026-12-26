@@ -518,7 +518,7 @@ test.describe('Favorites', () => {
     await openNodeMenu(page, 'Req');
     await page.getByTestId('action-menu-copy').click();
     await openNodeMenu(page, 'Dest');
-    await page.getByRole('menuitem', { name: 'Paste "Req"' }).click();
+    await page.getByRole('menuitem', { name: 'Paste “Req”' }).click();
     await expect(page.getByText('Pasted "Req" into Col › Dest.')).toBeVisible();
     await expect(page.getByTestId('node-Req')).toHaveCount(2);
 
@@ -622,10 +622,10 @@ test.describe('Favorites', () => {
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('node-Renamed copy')).toBeVisible();
     await openNodeMenu(page, 'Payments');
-    await expect(page.getByTestId('action-menu-paste')).toHaveText('Paste "Renamed copy"');
+    await expect(page.getByTestId('action-menu-paste')).toContainText('Paste “Renamed copy”');
     await page.keyboard.press('Escape');
     await openNodeMenu(page, 'Get payment');
-    await expect(page.getByTestId('action-menu-paste-here')).toHaveText('Paste "Renamed copy" here');
+    await expect(page.getByTestId('action-menu-paste-here')).toContainText('Paste “Renamed copy” here');
     await page.keyboard.press('Escape');
     await openNodeMenu(page, 'Refunds');
     await page.getByTestId('action-menu-paste').click();
@@ -678,16 +678,16 @@ test.describe('Favorites', () => {
     await openNodeMenu(page, long);
     await page.getByTestId('action-menu-copy').click();
     await openNodeMenu(page, 'Payments');
-    await expect(page.getByTestId('action-menu-paste')).toHaveAttribute('title', `Paste "${long}"`);
+    await expect(page.getByTestId('action-menu-paste')).toHaveAttribute('title', `Paste “${long}”`);
     await page.keyboard.press('Escape');
     await openNodeMenu(page, 'Get payment');
-    await expect(page.getByTestId('action-menu-paste-here')).toHaveAttribute('title', `Paste "${long}" here`);
+    await expect(page.getByTestId('action-menu-paste-here')).toHaveAttribute('title', `Paste “${long}” here`);
     await page.keyboard.press('Escape');
 
     await openNodeMenu(page, 'Create order');
     await page.getByTestId('action-menu-copy').click();
     await openNodeMenu(page, 'Orders API');
-    await expect(page.getByTestId('action-menu-paste')).toHaveText('Paste "Create order"');
+    await expect(page.getByTestId('action-menu-paste')).toContainText('Paste “Create order”');
     await page.keyboard.press('Escape');
     await openNodeMenu(page, 'Get payment');
     await expect(page.getByTestId('action-menu-paste-here')).toBeVisible();

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
 const mocks = vi.hoisted(() => ({
@@ -28,6 +28,7 @@ import { GroupEditModal } from './GroupEditModal';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { useEscape } from '../../hooks/useEscape';
+import { Menu } from '../common/Menu';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useCollectionStore } from '../../store/collectionStore';
@@ -543,6 +544,46 @@ describe('dialog focus trap', () => {
     const r = createRoot(div);
     act(() => { r.render(<ModalOverlay><div role="dialog"><button>x</button><input data-testid="first-field" /></div></ModalOverlay>); });
     expect(document.activeElement).toBe(document.body.querySelector('[data-testid="first-field"]'));
+    act(() => r.unmount());
+    div.remove();
+  });
+});
+
+// UX-A3: the one menu.
+describe('Menu', () => {
+  it('takes focus, the arrows skip disabled items, Escape gives focus back and leaves the dialog open', () => {
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    const run = vi.fn(), closeDialog = vi.fn(), rowClick = vi.fn();
+    function Host() {
+      useEscape(closeDialog);
+      const [at, setAt] = useState<HTMLElement | null>(null);
+      return (
+        <ModalOverlay><div onClick={rowClick}>
+          <button data-testid="opener" onClick={(e) => { e.stopPropagation(); setAt(e.currentTarget); }}>...</button>
+          {at && <Menu at={at} label="Actions for x" onClose={() => setAt(null)} items={[{ label: 'one', onClick: run }, { label: 'two', onClick: run, disabled: true }, { label: 'three', onClick: run }]} />}
+        </div></ModalOverlay>
+      );
+    }
+    act(() => { r.render(<Host />); });
+    const opener = document.body.querySelector('[data-testid="opener"]') as HTMLButtonElement;
+    const item = () => document.activeElement!.textContent;
+    const key = (k: string) => act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); });
+    act(() => { opener.click(); });
+    expect(item()).toBe('one');
+    key('ArrowDown');
+    expect(item()).toBe('three');
+    key('ArrowDown');
+    expect(item()).toBe('one');
+    key('Escape');
+    expect(document.body.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(closeDialog).not.toHaveBeenCalled();
+    act(() => { opener.click(); });
+    act(() => { (document.activeElement as HTMLElement).click(); });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(rowClick).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(opener);
     act(() => r.unmount());
     div.remove();
   });

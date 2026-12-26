@@ -164,7 +164,7 @@ export default function EnvironmentSidebar() {
                 onContextMenu={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
-                  showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions });
+                  showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions, label: `Actions for ${env.name}` });
                 }}
               >
                 <Layers size={14} className="mr-2 shrink-0 text-text-muted" aria-hidden="true" />
@@ -176,7 +176,7 @@ export default function EnvironmentSidebar() {
                     className="p-1 text-text-muted hover:text-text rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                     onClick={(e) => {
                       e.stopPropagation();
-                      showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions });
+                      showContextMenu({ at: e.currentTarget, items: menuOptions, label: `Actions for ${env.name}` });
                     }}
                   >
                     <MoreVertical size={16} />

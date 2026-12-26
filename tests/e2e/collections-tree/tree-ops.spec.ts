@@ -470,10 +470,10 @@ test('QA-62: collection menu is grouped with separators and Edit is named', asyn
   await node.hover();
   await node.getByTestId('action-menu-btn').click();
 
-  const menu = page.getByRole('menu', { name: 'Item actions menu' });
+  const menu = page.getByRole('menu', { name: 'Actions for Menu Col' });
   await expect(menu.getByRole('separator').first()).toBeVisible();
   expect(await menu.getByRole('separator').count()).toBeGreaterThanOrEqual(3);
-  await expect(menu.getByRole('menuitem', { name: 'Edit Settings' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Settings…' })).toBeVisible();
   await expect(menu.getByRole('menuitem', { name: 'Edit', exact: true })).toHaveCount(0);
 });
 

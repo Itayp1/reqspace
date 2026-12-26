@@ -98,7 +98,7 @@ test('UI-P0-3: mobile has a single header row with a More menu', async ({ page }
   await expect(page.getByTestId('settings-btn')).toBeVisible();
   await expect(page.getByLabel('Manage cookies')).toBeHidden();
   await toolbar.getByRole('button', { name: 'More actions' }).click();
-  await expect(page.getByRole('menuitem', { name: /Manage cookies/ })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /Cookies/ })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: /mode/ })).toBeVisible();
 });
 

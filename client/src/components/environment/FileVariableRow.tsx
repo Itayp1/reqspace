@@ -1,3 +1,4 @@
+import { Menu } from '../common/Menu';
 import { useEscape } from '../../hooks/useEscape';
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { AlertTriangle, Download, File as FileIcon, Info, MoreVertical, RefreshCw, Trash2 } from 'lucide-react';
@@ -69,7 +70,7 @@ export function FileVariableRow({ v, index, canWrite, isGlobal, ui, sameName, na
   const input = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(v.key);
   useEffect(() => setName(v.key), [v.key]);
-  const [menu, setMenu] = useState(false);
+  const [menu, setMenu] = useState<HTMLElement | null>(null);
   const [usedOpen, setUsedOpen] = useState(false);
   const [over, setOver] = useState(false);
   const choose = () => input.current?.click();
@@ -130,19 +131,15 @@ export function FileVariableRow({ v, index, canWrite, isGlobal, ui, sameName, na
                 {saved && <button type="button" data-testid={`env-var-download-${index}`} className={textAction} onClick={onDownload}><Download size={14} aria-hidden="true" /> Download</button>}
               </span>
               <span className="relative shrink-0 lg:hidden">
-                <button type="button" data-testid={`env-var-more-${index}`} title="More" aria-label="More actions" aria-haspopup="menu" aria-expanded={menu} className={`${iconAction} pointer-coarse:min-w-11 pointer-coarse:min-h-11 inline-flex items-center justify-center`} onClick={() => setMenu((m) => !m)}>
+                <button type="button" data-testid={`env-var-more-${index}`} title="Actions" aria-label={`Actions for ${v.key}`} aria-haspopup="menu" aria-expanded={!!menu} className={`${iconAction} pointer-coarse:min-w-11 pointer-coarse:min-h-11 inline-flex items-center justify-center`} onClick={(e) => { const anchor = e.currentTarget; setMenu((m) => (m ? null : anchor)); }}>
                   <MoreVertical size={16} aria-hidden="true" />
                 </button>
                 {menu && (
-                  <div role="menu" data-testid="env-var-more-menu" className="absolute right-0 top-full z-20 min-w-40 rounded border border-border bg-surface-raised shadow-(--shadow-raised) py-1 text-sm" onClick={() => setMenu(false)}>
-                    {([
-                      canWrite && ['Replace file', choose],
-                      saved && ['Download', onDownload],
-                      canWrite && ['Delete variable', onDelete],
-                    ].filter(Boolean) as [string, () => void][]).map(([label, run]) => (
-                      <button key={label} type="button" role="menuitem" className="w-full text-left px-3 min-h-11 hover:bg-hover" onClick={run}>{label}</button>
-                    ))}
-                  </div>
+                  <Menu at={menu} testId="env-var-more-menu" label={`Actions for ${v.key}`} alignRight onClose={() => setMenu(null)} items={[
+                    ...(canWrite ? [{ label: 'Replace file…', onClick: choose }] : []),
+                    ...(saved ? [{ label: 'Download', onClick: onDownload }] : []),
+                    ...(canWrite ? [{ label: 'Delete variable', danger: true, separator: true, onClick: onDelete }] : []),
+                  ]} />
                 )}
               </span>
             </div>

@@ -1307,7 +1307,7 @@ test.describe('[FILE-VARS] file variables in the editor', () => {
     await expect(row.getByTestId('env-var-replace-1')).toBeHidden();
     await row.getByTestId('env-var-more-1').click();
     const menu = page.getByTestId('env-var-more-menu');
-    await expect(menu.getByRole('menuitem')).toHaveText(['Replace file', 'Download', 'Delete variable']);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Replace file…', 'Download', 'Delete variable']);
     await menu.getByRole('menuitem', { name: 'Delete variable' }).click();
     await expect(page.getByText('Delete {{contract}}?')).toBeVisible();
     const box = await row.boundingBox();

@@ -1,5 +1,5 @@
 import { toastError } from '../../utils/apiError';
-import React, { Fragment, startTransition, useState, useRef, useEffect, useMemo, useCallback, createContext, useContext } from 'react';
+import React, { startTransition, useState, useRef, useEffect, useMemo, useCallback, createContext, useContext } from 'react';
 import { CopyFollowIcon } from '../share/ShareCopyBar';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
@@ -26,6 +26,8 @@ import { DocumentationModal } from './DocumentationModal';
 import { ShareLinkModal } from './ShareLinkModal';
 import { ForkModal } from './ForkModal';
 import { useContextMenu } from '../common/ContextMenuProvider';
+import { Menu, type MenuItem } from '../common/Menu';
+import { formatShortcut } from '../../utils/shortcuts';
 import { runValidation } from '../../validation/run';
 import {
   ChevronDown, ChevronRight, Folder as FolderIcon, MoreVertical, Plus, FilePlus, Search, X, AlertTriangle, Star, Settings, GitFork, Eye
@@ -43,8 +45,6 @@ import { canEditCollection, useCanEditCollection } from '../../utils/collectionA
 const outdated = (loaded: { version?: number }, tab: { tabId?: string; version?: number }) =>
   savesInFlight.has(tab.tabId ?? '') || (loaded.version ?? 0) < (tab.version ?? 0);
 
-// The hover "+" on folder rows is hidden on touch, so there the ⋮ menu offers "New Request".
-const isTouch = () => !!window.matchMedia?.('(pointer: coarse)').matches;
 
 // ── Shared Types ──────────────────────────────────────────────────
 
@@ -64,103 +64,42 @@ interface MoveConfig {
 
 // ג”€ג”€ Action Menu ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€
 
-type MenuOpt = { label: string; onClick: () => void; danger?: boolean; separator?: boolean; icon?: React.ReactNode; title?: string; menuTestId?: string };
+type MenuOpt = Omit<MenuItem, 'testId'> & { menuTestId?: string; testId?: string };
 
+/** The ⋮ button of a row and its menu. */
 export const ActionMenu = ({
+  name,
   options: optionsProp,
 }: {
+  /** What the menu acts on: the button and the menu are named "Actions for {name}". */
+  name: string;
   // A function is called only when the menu opens (tree rows build their menus lazily).
   options: MenuOpt[] | (() => MenuOpt[]);
 }) => {
-  const [opened, setOpened] = useState<MenuOpt[]>([]);
-  const options = typeof optionsProp === 'function' ? opened : optionsProp;
-  const [isOpen, setIsOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const popRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ top: number; left: number; maxH: number } | null>(null);
-
-  const toggle = () => {
-    if (!isOpen && menuRef.current) {
-      window.dispatchEvent(new MouseEvent('click')); // one menu at a time: closes the tab menu (the trigger stops its own click)
-      const options = typeof optionsProp === 'function' ? optionsProp() : optionsProp;
-      setOpened(options);
-      // Fixed + portal so the sidebar's overflow cannot clip it and it never fades with the row.
-      const r = menuRef.current.getBoundingClientRect();
-      const h = Math.min(window.innerHeight - 16, options.length * 36 + options.filter(o => o.separator).length * 9 + 8);
-      const top = Math.max(8, Math.min(r.bottom + 4, window.innerHeight - h - 8));
-      setPos({ top, left: Math.max(8, r.right - 192), maxH: window.innerHeight - top - 8 });
-    }
-    setIsOpen(!isOpen);
-  };
-
-  useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (menuRef.current && !menuRef.current.contains(t) && !popRef.current?.contains(t)) setIsOpen(false);
-    };
-    if (isOpen) document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [isOpen]);
-
-  // Close on Escape
-  useEffect(() => {
-    if (!isOpen) return; // one listener per open menu, not one per tree row
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setIsOpen(false);
-        // Return focus to trigger button
-        (menuRef.current?.querySelector('[data-testid="action-menu-btn"]') as HTMLElement)?.focus();
-      }
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen]);
-
+  const [open, setOpen] = useState<{ anchor: HTMLElement; items: MenuItem[] } | null>(null);
+  const label = `Actions for ${name}`;
   return (
-    <div className="relative flex items-center" ref={menuRef} onClick={(e) => e.stopPropagation()}>
+    <div className="flex items-center" onClick={(e) => e.stopPropagation()}>
       <button
+        type="button"
         data-testid="action-menu-btn"
         className="p-1 pointer-coarse:p-2.5 hover:bg-hover rounded text-text-muted hover:text-text cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-        onClick={(e) => { e.stopPropagation(); toggle(); }}
-        aria-label="Item actions"
+        onClick={(e) => {
+          e.stopPropagation();
+          const anchor = e.currentTarget;
+          if (open) { setOpen(null); return; }
+          const options = typeof optionsProp === 'function' ? optionsProp() : optionsProp;
+          setOpen({ anchor, items: options.map((o) => ({ ...o, testId: o.menuTestId ?? `action-menu-${o.label.replace(/…$/, '').replace(/\s+/g, '-').toLowerCase()}` })) });
+        }}
+        aria-label={label}
+        title="Actions"
         aria-haspopup="menu"
-        aria-expanded={isOpen}
+        aria-expanded={!!open}
       >
         <MoreVertical size={14} aria-hidden="true" />
       </button>
-      {isOpen && pos && createPortal(
-        <div
-          ref={popRef}
-          role="menu"
-          aria-label="Item actions menu"
-          style={{ top: pos.top, left: pos.left, maxHeight: pos.maxH }}
-          className="fixed z-[9999] w-48 overflow-y-auto bg-background border border-border rounded-md shadow-xl py-1"
-          onClick={(e) => e.stopPropagation()}
-        >
-          {options.map((opt, idx) => (
-            <Fragment key={idx}>
-            {opt.separator && idx > 0 && <div role="separator" data-testid="action-menu-separator" className="my-1 border-t border-border" />}
-            <button
-              role="menuitem"
-              data-testid={opt.menuTestId ?? `action-menu-${opt.label.replace(/…$/, '').replace(/\s+/g, '-').toLowerCase()}`}
-              title={opt.title}
-              className={`w-full text-left px-3 py-2 text-sm whitespace-nowrap truncate cursor-pointer hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus ${opt.danger ? 'text-danger' : 'text-text'}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                // The menu unmounts: park focus on the trigger so a modal opened by the item hands it back there (UX-213).
-                (menuRef.current?.querySelector('[data-testid="action-menu-btn"]') as HTMLElement | null)?.focus();
-                opt.onClick();
-                setIsOpen(false);
-              }}
-            >
-              {opt.label}{opt.icon}
-            </button>
-            </Fragment>
-          ))}
-        </div>,
-        document.body
-      )}
+      {/* Portalled by Menu, so the sidebar's overflow cannot clip it and it never fades with the row. */}
+      {open && <Menu at={open.anchor} items={open.items} label={label} alignRight separatorTestId="action-menu-separator" onClose={() => setOpen(null)} />}
     </div>
   );
 };
@@ -206,7 +145,7 @@ const InlineCreateRow = ({
 // Actions that write to the workspace; viewers must not be offered them (the
 // server would answer 403 "Requires editor role").
 const EDITOR_ONLY_ACTIONS = new Set([
-  'New Folder', 'Rename', 'Edit settings', 'Duplicate', 'Copy', 'Move to…', 'Delete',
+  'New request', 'New folder', 'Rename', 'Settings…', 'Duplicate', 'Copy', 'Move to…', 'Delete',
   'New SOAP request…', 'Restore request', 'Find and replace…', 'Bulk edit…', 'Duplicate as request', 'Detach from source', 'Refresh WSDL…',
 ]);
 
@@ -278,9 +217,9 @@ const pasteInto = (collectionId: string, folderId: string | null) => {
 const pasteItems = (collectionId: string, folderId: string | null, here = '') => {
   const copied = useCollectionStore.getState().copiedRequest;
   if (!copied) return [];
-  const label = `Paste "${copied.name}"${here}`;
+  const label = `Paste “${copied.name}”${here}`;
   const testId = here ? 'action-menu-paste-here' : 'action-menu-paste';
-  return [{ label, title: label, testId, menuTestId: testId, editorOnly: true, onClick: () => pasteInto(collectionId, folderId) }];
+  return [{ label, kbd: formatShortcut('ctrl+v'), title: label, testId, menuTestId: testId, editorOnly: true, onClick: () => pasteInto(collectionId, folderId) }];
 };
 
 // What is being dragged in the tree (dragover events cannot read the drag data).
@@ -471,12 +410,12 @@ const RequestNodeImpl = ({
   const menuOptions = () => forRole(canEdit, [
     // Favorites are personal (per user, per workspace), so viewers have it too.
     { label: isFavorite ? 'Remove from favorites' : 'Add to favorites', onClick: () => toggleFavoriteWithToast('request', activeWsId, request._id, request.name, isFavorite) },
-    { label: 'Rename', separator: true, onClick: () => setIsRenaming(true) },
+    { label: 'Rename', kbd: 'F2', separator: true, onClick: () => setIsRenaming(true) },
     { label: 'Duplicate', onClick: () => onDuplicate(request._id) },
-    { label: 'Copy', onClick: () => useCollectionStore.getState().copyRequest(request._id) },
+    { label: 'Copy', kbd: formatShortcut('ctrl+c'), onClick: () => useCollectionStore.getState().copyRequest(request._id) },
     ...pasteItems(request.collectionId, request.folderId ?? null, ' here'),
     { label: 'Move to…', onClick: () => onMove(request._id, request.name) },
-    { label: 'Copy to workspace', icon: isGuestUser() ? lockIcon : undefined, onClick: unlessGuest('copyws', () => {
+    { label: 'Copy to workspace…', icon: isGuestUser() ? lockIcon : undefined, onClick: unlessGuest('copyws', () => {
       const event = new CustomEvent('copy-to-workspace', { detail: { type: 'request', id: request._id, name: request.name } });
       window.dispatchEvent(event);
     })},
@@ -520,7 +459,7 @@ const RequestNodeImpl = ({
         const r = e.currentTarget.getBoundingClientRect();
         void dropRequestAt(d, request, e.clientY < r.top + r.height / 2 ? 'before' : 'after');
       }}
-      onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions() }); }}
+      onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions(), label: `Actions for ${request.name}` }); }}
       tabIndex={-1}
       onKeyDown={clipboardKeys(canEdit, () => useCollectionStore.getState().copyRequest(request._id),
         () => pasteInto(request.collectionId, request.folderId ?? null))}
@@ -564,7 +503,7 @@ const RequestNodeImpl = ({
       {!isRenaming && isFavorite && <FavoriteMark name={request.name} onRemove={() => toggleFavorite('request', activeWsId, request._id)} />}
       {!isRenaming && (
         <div className="opacity-60 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 flex items-center shrink-0 self-center">
-          <ActionMenu options={menuOptions} />
+          <ActionMenu name={request.name} options={menuOptions} />
         </div>
       )}
     </div>
@@ -684,22 +623,22 @@ const FolderNodeImpl = ({
   const canBulkEdit = useCanBulkEdit()(useCollectionStore((st) => st.collections.find((c) => c._id === collectionId)));
   useCollectionStore((st) => st.copiedRequest); // the Paste item follows what is copied
   const menuOptions = forRole(canEdit, [
-    ...(isTouch() ? [{ label: 'New Request', onClick: () => { setIsOpen(true); setCreating('request'); } }] : []),
-    { label: 'New Folder', onClick: () => { setIsOpen(true); setCreating('folder'); } },
+    { label: 'New request', onClick: () => { setIsOpen(true); setCreating('request'); } },
+    { label: 'New folder', onClick: () => { setIsOpen(true); setCreating('folder'); } },
     ...pasteItems(collectionId, folder._id).map(o => ({ ...o, onClick: () => { setIsOpen(true); o.onClick(); } })),
     ...(hasSchemas ? [
       { label: 'New SOAP request…', testId: 'context-menu-new-soap-request', onClick: () => openSoapPicker(collectionId, folder._id) },
       { label: 'Refresh WSDL…', testId: 'context-menu-refresh-wsdl', onClick: () => useWsdlRefresh.getState().open(collectionId) },
     ] : []),
-    { label: 'Rename', onClick: () => setIsRenaming(true), separator: true },
-    { label: 'Edit settings', onClick: () => {
+    { label: 'Rename', kbd: 'F2', onClick: () => setIsRenaming(true), separator: true },
+    { label: 'Settings…', menuTestId: 'action-menu-edit-settings', onClick: () => {
       const event = new CustomEvent('edit-group', { detail: { type: 'folder', id: folder._id, name: folder.name } });
       window.dispatchEvent(event);
     }},
     ...(canBulkEdit ? findReplaceItems(collectionId, folder._id) : []),
     { label: 'Duplicate', onClick: () => onDuplicate('folder', folder._id) },
     { label: 'Move to…', onClick: () => window.dispatchEvent(new CustomEvent('move-request', { detail: { id: folder._id, name: folder.name, kind: 'folder' } })) },
-    { label: 'View Documentation', separator: true, onClick: () => {
+    { label: 'View documentation…', separator: true, onClick: () => {
       const name = useCollectionStore.getState().collections.find(c => c._id === collectionId)?.name || '';
       window.dispatchEvent(new CustomEvent('view-documentation', { detail: { id: collectionId, name, folderId: folder._id, folderName: folder.name } }));
     }},
@@ -722,7 +661,7 @@ const FolderNodeImpl = ({
         }}
         onDragEnd={() => { dragged = null; setIsDragging(false); }}
         onDragOver={handleDragOver}
-        onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions }); }}
+        onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions, label: `Actions for ${folder.name}` }); }}
         tabIndex={-1}
         onKeyDown={clipboardKeys(canEdit, null, () => { setIsOpen(true); pasteInto(collectionId, folder._id); })}
         onDragLeave={handleDragLeave}
@@ -764,7 +703,7 @@ const FolderNodeImpl = ({
                 <Plus size={13} aria-hidden="true" />
               </button>
             )}
-            <ActionMenu options={menuOptions} />
+            <ActionMenu name={folder.name} options={menuOptions} />
           </div>
         )}
       </div>
@@ -940,26 +879,26 @@ const CollectionNodeImpl = ({
   const canBulkEdit = useCanBulkEdit()(collection);
   useCollectionStore((st) => st.copiedRequest); // the Paste item follows what is copied
   const menuOptions = forRole(canEdit, [
-    ...(isTouch() ? [{ label: 'New Request', onClick: () => { if (!isOpen) onToggle(); setCreating('request'); } }] : []),
-    { label: 'New Folder', onClick: () => { if (!isOpen) onToggle(); setCreating('folder'); } },
+    { label: 'New request', onClick: () => { if (!isOpen) onToggle(); setCreating('request'); } },
+    { label: 'New folder', onClick: () => { if (!isOpen) onToggle(); setCreating('folder'); } },
     ...pasteItems(collection._id, null).map(o => ({ ...o, onClick: () => { if (!isOpen) onToggle(); o.onClick(); } })),
     ...(hasSchemas ? [
       { label: 'New SOAP request…', testId: 'context-menu-new-soap-request', onClick: () => openSoapPicker(collection._id, null) },
       { label: 'Refresh WSDL…', testId: 'context-menu-refresh-wsdl', onClick: () => useWsdlRefresh.getState().open(collection._id) },
     ] : []),
-    { label: 'Rename', onClick: () => setIsRenaming(true), separator: true },
+    { label: 'Rename', kbd: 'F2', onClick: () => setIsRenaming(true), separator: true },
     { label: isFavorite ? 'Remove from favorites' : 'Add to favorites', onClick: () => toggleFavoriteWithToast('collection', activeWorkspace?._id, collection._id, collection.name, isFavorite) },
-    { label: 'Edit settings', onClick: () => {
+    { label: 'Settings…', menuTestId: 'action-menu-edit-settings', onClick: () => {
       const event = new CustomEvent('edit-group', { detail: { type: 'collection', id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     }},
     ...(canBulkEdit ? findReplaceItems(collection._id, null) : []),
-    { label: 'Duplicate', separatorBefore: true, onClick: () => onDuplicate('collection', collection._id) },
+    { label: 'Duplicate', separator: true, onClick: () => onDuplicate('collection', collection._id) },
     // Smart fork only makes sense from a shared workspace — the server
     // enforces "shared → the fork owner's own personal workspace" (see
     // routes/forks.ts), so offering it from inside the personal workspace
     // itself would just be a menu item that always errors.
-    ...(!activeWorkspace?.isPersonal || isGuest ? [{ label: 'Fork (Auto-sync)', testId: 'cm-fork', icon: isGuest ? lockIcon : undefined, onClick: unlessGuest('fork', () => {
+    ...(!activeWorkspace?.isPersonal || isGuest ? [{ label: 'Save a synced copy…', testId: 'cm-fork', menuTestId: 'action-menu-fork-(auto-sync)', icon: isGuest ? lockIcon : undefined, onClick: unlessGuest('fork', () => {
       // The smart fork (auto-syncing copy — see ForkModal) vs. the plain
       // one-off duplicate above: this was previously only wired up as an
       // event listener with nothing anywhere dispatching it, making the
@@ -969,7 +908,11 @@ const CollectionNodeImpl = ({
     })}] : []),
     // Stops auto-sync for good: the fork keeps everything and becomes a regular collection.
     ...(isFork ? [{ label: 'Detach from source', onClick: () => setAskDetach(true) }] : []),
-    { label: 'Run collection', separator: true, onClick: () => {
+    { label: 'Copy to workspace…', testId: 'cm-copy-ws', icon: isGuest ? lockIcon : undefined, onClick: unlessGuest('copyws', () => {
+      const event = new CustomEvent('copy-to-workspace', { detail: { type: 'collection', id: collection._id, name: collection.name } });
+      window.dispatchEvent(event);
+    })},
+    { label: 'Run collection…', menuTestId: 'action-menu-run-collection', separator: true, onClick: () => {
       const event = new CustomEvent('run-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     }},
@@ -978,15 +921,11 @@ const CollectionNodeImpl = ({
       const event = new CustomEvent('share-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     })}]),
-    { label: 'View Documentation', onClick: () => {
+    { label: 'View documentation…', onClick: () => {
       const event = new CustomEvent('view-documentation', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     }},
-    { label: 'Copy to workspace', testId: 'cm-copy-ws', icon: isGuest ? lockIcon : undefined, separator: true, onClick: unlessGuest('copyws', () => {
-      const event = new CustomEvent('copy-to-workspace', { detail: { type: 'collection', id: collection._id, name: collection.name } });
-      window.dispatchEvent(event);
-    })},
-    { label: 'Export', onClick: () => {
+    { label: 'Export…', menuTestId: 'action-menu-export', onClick: () => {
       const event = new CustomEvent('export-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     }},
@@ -1005,7 +944,7 @@ const CollectionNodeImpl = ({
         data-node-id={collection._id}
         data-open={isOpen}
         onDragOver={handleDragOver}
-          onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions }); }}
+          onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions, label: `Actions for ${collection.name}` }); }}
           tabIndex={-1}
           onKeyDown={clipboardKeys(canEdit, null, () => { if (!isOpen) onToggle(); pasteInto(collection._id, null); })}
           onDragLeave={handleDragLeave}
@@ -1078,7 +1017,7 @@ const CollectionNodeImpl = ({
                 <Plus size={13} aria-hidden="true" />
               </button>
             )}
-            <ActionMenu options={menuOptions} />
+            <ActionMenu name={collection.name} options={menuOptions} />
           </div>
         )}
       </div>
@@ -1263,7 +1202,7 @@ const FavoritesSection = ({ items }: { items: ReturnType<typeof useFavoriteItems
           <span dir="auto" data-testid="favorite-row-collection" className="truncate text-left text-[11px] leading-4 text-text-muted">{colName.get(r.collectionId)}</span>
         </span>
         <span className="self-center opacity-60 group-hover:opacity-100 pointer-coarse:opacity-100 shrink-0">
-          <ActionMenu options={() => [{ label: 'Show in collection', onClick: () => revealCollection(r.collectionId) }, { label: 'Remove from favorites', onClick: () => toggleFavorite('request', wsId, r._id) }]} />
+          <ActionMenu name={r.name} options={() => [{ label: 'Show in collection', onClick: () => revealCollection(r.collectionId) }, { label: 'Remove from favorites', onClick: () => toggleFavorite('request', wsId, r._id) }]} />
         </span>
       </li>
     )),

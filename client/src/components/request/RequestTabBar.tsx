@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useLayoutEffect, useCallback } from 'react';
+import { Menu, type MenuItem } from '../common/Menu';
 import { useShallow } from 'zustand/react/shallow';
 import { useRequestStore, type ActiveRequest } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
@@ -69,27 +70,12 @@ export const RequestTabBar: React.FC = () => {
   const [listOpen, setListOpen] = useState(false);
   const [announce, setAnnounce] = useState('');
   const stripRef = useRef<HTMLDivElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: string; x: number; rawX: number; raf: number } | null>(null);
   // A move the next render should finish: scroll the tab into view, flash it, refocus it if it had focus.
   const pendingMove = useRef<{ id: string; focus: boolean } | null>(null);
 
   const tabEl = (id: string) => stripRef.current?.querySelector<HTMLElement>(`[data-testid="tab-${CSS.escape(id)}"]`) ?? null;
   const tabFocusEl = (id: string) => tabEl(id)?.querySelector<HTMLElement>('[role="tab"]') ?? null;
-
-  useEffect(() => {
-    const handleClickOutside = () => setContextMenu(null);
-    const handleEscape = (e: KeyboardEvent) => { if (e.key === 'Escape') setContextMenu(null); };
-    window.addEventListener('click', handleClickOutside);
-    // Capture phase: any other right-click (e.g. the URL field's menu) closes this one first; a tab's own handler then reopens it.
-    window.addEventListener('contextmenu', handleClickOutside, true);
-    window.addEventListener('keydown', handleEscape);
-    return () => {
-      window.removeEventListener('click', handleClickOutside);
-      window.removeEventListener('contextmenu', handleClickOutside, true);
-      window.removeEventListener('keydown', handleEscape);
-    };
-  }, []);
 
   // On a narrow screen the active tab can sit outside the scrolled strip.
   useEffect(() => {
@@ -319,24 +305,22 @@ export const RequestTabBar: React.FC = () => {
     }
   };
 
-  // Context menu: focus the first enabled item; ↑/↓ move between items.
-  useEffect(() => {
-    if (contextMenu) menuRef.current?.querySelector<HTMLElement>('button:not([disabled])')?.focus();
-  }, [contextMenu]);
-  const handleMenuKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-    e.preventDefault();
-    const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('button:not([disabled])') ?? []);
-    const k = items.indexOf(document.activeElement as HTMLElement);
-    items[(k + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
-  };
-
   const count = tabs.length;
   const level = count >= limit ? 'full' : count >= limit - 2 ? 'near' : 'normal';
   const menuIndex = contextMenu ? tabs.findIndex((t) => t.tabId === contextMenu.tabId) : -1;
   const menuTab = menuIndex >= 0 ? tabs[menuIndex] : undefined;
   const lastIndex = tabs.length - 1;
-  const menuItem = 'w-full flex items-center justify-between gap-6 px-3 py-1.5 text-left hover:bg-surface focus-visible:bg-surface focus-visible:outline-none disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-transparent';
+  const tabItems = (id: string): MenuItem[] => [
+    ...(menuTab?.tabType !== 'environment' ? [{ label: 'Duplicate tab', testId: 'tab-menu-duplicate', onClick: () => duplicateTab(id) }] : []),
+    { label: 'Move left', testId: 'tab-menu-move-left', kbd: formatShortcut(keyLeft), separator: true, disabled: menuIndex === 0, onClick: () => doMove(id, menuIndex - 1) },
+    { label: 'Move right', testId: 'tab-menu-move-right', kbd: formatShortcut(keyRight), disabled: menuIndex === lastIndex, onClick: () => doMove(id, menuIndex + 1) },
+    { label: 'Move to start', testId: 'tab-menu-move-start', disabled: menuIndex === 0, onClick: () => doMove(id, 0) },
+    { label: 'Move to end', testId: 'tab-menu-move-end', disabled: menuIndex === lastIndex, onClick: () => doMove(id, lastIndex) },
+    { label: 'Close tab', testId: 'tab-menu-close', separator: true, onClick: () => { void runCloseAction([id], () => closeTab(id)); } },
+    { label: 'Close other tabs', testId: 'tab-menu-close-others', disabled: tabs.length < 2, onClick: () => { void runCloseAction(tabIdsWhere((i, p) => i !== p, id), () => closeOtherTabs(id)); } },
+    { label: 'Close all to the right', testId: 'tab-menu-close-right', disabled: menuIndex === lastIndex, onClick: () => { void runCloseAction(tabIdsWhere((i, p) => i > p, id), () => closeAllToRight(id)); } },
+    { label: 'Close all to the left', testId: 'tab-menu-close-left', disabled: menuIndex === 0, onClick: () => { void runCloseAction(tabIdsWhere((i, p) => i < p, id), () => closeAllToLeft(id)); } },
+  ];
   const scrollBy = (dir: 1 | -1) => { const el = stripRef.current; if (el) el.scrollBy({ left: dir * el.clientWidth * 0.8, behavior: 'smooth' }); };
   const arrowCls = 'shrink-0 w-6 h-7 inline-flex items-center justify-center rounded text-text-muted hover:not-disabled:bg-border hover:not-disabled:text-text disabled:opacity-40 max-sm:hidden';
   const toolBtn = 'p-1 pointer-coarse:p-2.5 max-sm:p-2.5 text-text-muted hover:text-text hover:bg-border rounded transition-colors';
@@ -499,33 +483,7 @@ export const RequestTabBar: React.FC = () => {
       <div data-testid="tabs-live" aria-live="polite" className="sr-only">{announce}</div>
 
       {contextMenu && menuTab && (
-        <div
-          ref={menuRef}
-          role="menu"
-          aria-label="Tab actions"
-          onKeyDown={handleMenuKeyDown}
-          onClick={(e) => e.stopPropagation()}
-          className="fixed z-50 bg-background border border-border rounded shadow-lg py-1 min-w-[220px] whitespace-nowrap text-sm text-text"
-          style={{ top: Math.min(contextMenu.y, window.innerHeight - 330), left: Math.min(contextMenu.x, window.innerWidth - 240) }}
-        >
-          {menuTab.tabType !== 'environment' && (
-            <button type="button" role="menuitem" data-testid="tab-menu-duplicate" className={menuItem} onClick={() => { const id = contextMenu.tabId; setContextMenu(null); duplicateTab(id); }}>Duplicate Tab</button>
-          )}
-          <div role="separator" className="my-1 border-t border-border" />
-          <button type="button" role="menuitem" data-testid="tab-menu-move-left" className={menuItem} disabled={menuIndex === 0} onClick={() => { setContextMenu(null); doMove(contextMenu.tabId, menuIndex - 1); }}>
-            <span>Move Left</span><kbd className="font-mono text-2xs text-text-muted">{formatShortcut(keyLeft)}</kbd>
-          </button>
-          <button type="button" role="menuitem" data-testid="tab-menu-move-right" className={menuItem} disabled={menuIndex === lastIndex} onClick={() => { setContextMenu(null); doMove(contextMenu.tabId, menuIndex + 1); }}>
-            <span>Move Right</span><kbd className="font-mono text-2xs text-text-muted">{formatShortcut(keyRight)}</kbd>
-          </button>
-          <button type="button" role="menuitem" data-testid="tab-menu-move-start" className={menuItem} disabled={menuIndex === 0} onClick={() => { setContextMenu(null); doMove(contextMenu.tabId, 0); }}>Move to Start</button>
-          <button type="button" role="menuitem" data-testid="tab-menu-move-end" className={menuItem} disabled={menuIndex === lastIndex} onClick={() => { setContextMenu(null); doMove(contextMenu.tabId, lastIndex); }}>Move to End</button>
-          <div role="separator" className="my-1 border-t border-border" />
-          <button type="button" role="menuitem" data-testid="tab-menu-close" className={menuItem} onClick={() => { const id = contextMenu.tabId; void runCloseAction([id], () => closeTab(id)); }}>Close Tab</button>
-          <button type="button" role="menuitem" data-testid="tab-menu-close-others" className={menuItem} disabled={tabs.length < 2} onClick={() => { const id = contextMenu.tabId; void runCloseAction(tabIdsWhere((i, p) => i !== p, id), () => closeOtherTabs(id)); }}>Close Other Tabs</button>
-          <button type="button" role="menuitem" data-testid="tab-menu-close-right" className={menuItem} disabled={menuIndex === lastIndex} onClick={() => { const id = contextMenu.tabId; void runCloseAction(tabIdsWhere((i, p) => i > p, id), () => closeAllToRight(id)); }}>Close All to the Right</button>
-          <button type="button" role="menuitem" data-testid="tab-menu-close-left" className={menuItem} disabled={menuIndex === 0} onClick={() => { const id = contextMenu.tabId; void runCloseAction(tabIdsWhere((i, p) => i < p, id), () => closeAllToLeft(id)); }}>Close All to the Left</button>
-        </div>
+        <Menu key={`${contextMenu.tabId},${contextMenu.x},${contextMenu.y}`} at={contextMenu} label="Tab actions" onClose={() => setContextMenu(null)} items={tabItems(contextMenu.tabId)} />
       )}
     </div>
   );
