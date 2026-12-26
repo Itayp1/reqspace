@@ -837,3 +837,23 @@ test('[UX-G8] find and replace has its own name and is in the phone More menu', 
   await page.getByTestId('url-more-find-replace').click();
   await expect(page.getByTestId('find-replace-dialog')).toBeVisible();
 });
+
+test('[UX-J9] bulk auth: a password is dots until shown', async ({ page }) => {
+  await registerUser(page, 'frpass');
+  await createCollectionUi(page, 'FrCol');
+  await startNewRequest(page, 'FrCol');
+  await page.getByTestId('prompt-input').fill('FrReq');
+  await page.getByTestId('prompt-input').press('Enter');
+  await treeNode(page, 'FrReq').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId('url-more-btn').click();
+  await page.getByTestId('url-more-find-replace').click();
+  await page.getByTestId('fr-tab-bulk').click();
+  await page.getByTestId('bulk-pick-auth').click();
+  await page.getByLabel('Set auth to').selectOption('basic');
+  const password = page.getByRole('textbox', { name: 'Password' }).or(page.locator('input[aria-label="Password"]'));
+  await expect(password.first()).toHaveAttribute('type', 'password');
+  await page.getByRole('button', { name: 'Show password' }).click();
+  await expect(password.first()).toHaveAttribute('type', 'text');
+});
+

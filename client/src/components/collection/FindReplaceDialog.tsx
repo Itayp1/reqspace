@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { useNavigate } from 'react-router-dom';
-import { ChevronDown, ChevronRight, Pencil, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Pencil, Search, X, Eye, EyeOff } from 'lucide-react';
 import api from '../../api/axios';
 import { useAuthStore } from '../../store/authStore';
 import { useRequestStore, type RequestAuth } from '../../store/requestStore';
@@ -181,6 +181,22 @@ function Segmented<T extends string>({ label, value, options, onChange }: { labe
           <button key={id} type="button" aria-pressed={value === id} onClick={() => onChange(id)}
             className={`px-3 py-1.5 text-sm border-r border-border last:border-r-0 ${value === id ? 'bg-primary-strong text-white' : 'hover:bg-hover'}`}>{text}</button>
         ))}
+      </div>
+    </div>
+  );
+}
+
+/** A credential field: dots until the eye is pressed, with the same {{variable}} help as the request's Auth tab (UX-J9). */
+function SecretField({ label, value, placeholder, onChange }: { label: string; value: string; placeholder: string; onChange: (v: string) => void }) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="flex flex-col gap-1 flex-1 min-w-48">
+      <span className="text-xs text-text-muted" aria-hidden="true">{label}</span>
+      <div className="flex items-center gap-1">
+        <VariableInput aria-label={label} mono type={show ? 'text' : 'password'} autoComplete="new-password" value={value} onChange={onChange} placeholder={placeholder} className="flex-1 min-w-0 border border-border rounded bg-background" />
+        <IconButton onClick={() => setShow((s) => !s)} title={show ? 'Hide value' : 'Show value'} aria-label={show ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`} className="text-text-muted">
+          {show ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+        </IconButton>
       </div>
     </div>
   );
@@ -498,20 +514,20 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
                   </Labelled>
                   {form.authType === 'bearer' && (
                     <>
-                      <Labelled label="Token"><input value={form.token} placeholder="{{token}}" onChange={(e) => set({ token: e.target.value })} className={`${inputClass} font-mono`} /></Labelled>
+                      <SecretField label="Token" value={form.token} placeholder="{{token}}" onChange={(token) => set({ token })} />
                       <Labelled label="Prefix" className="w-28"><input value={form.prefix} onChange={(e) => set({ prefix: e.target.value })} className={inputClass} /></Labelled>
                     </>
                   )}
                   {form.authType === 'basic' && (
                     <>
                       <Labelled label="Username"><input value={form.username} placeholder="{{user}}" onChange={(e) => set({ username: e.target.value })} className={`${inputClass} font-mono`} /></Labelled>
-                      <Labelled label="Password"><input value={form.password} placeholder="{{pass}}" autoComplete="off" onChange={(e) => set({ password: e.target.value })} className={`${inputClass} font-mono`} /></Labelled>
+                      <SecretField label="Password" value={form.password} placeholder="{{pass}}" onChange={(password) => set({ password })} />
                     </>
                   )}
                   {form.authType === 'apikey' && (
                     <>
                       <Labelled label="Key"><input value={form.apiKey} placeholder="X-API-Key" onChange={(e) => set({ apiKey: e.target.value })} className={`${inputClass} font-mono`} /></Labelled>
-                      <Labelled label="Value"><input value={form.apiValue} placeholder="{{apiKey}}" onChange={(e) => set({ apiValue: e.target.value })} className={`${inputClass} font-mono`} /></Labelled>
+                      <SecretField label="Value" value={form.apiValue} placeholder="{{apiKey}}" onChange={(apiValue) => set({ apiValue })} />
                       <Labelled label="Add to" className="w-36">
                         <Select value={form.apiIn} onChange={(e) => set({ apiIn: e.target.value as 'header' | 'query' })}>
                           <option value="header">Header</option><option value="query">Query Params</option>
