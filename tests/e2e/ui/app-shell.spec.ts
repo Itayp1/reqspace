@@ -1310,3 +1310,10 @@ test('[UX-D1] the status bar says when the browser is offline', async ({ page, c
   await context.setOffline(false);
   await expect(page.getByTestId('connection-status')).toHaveText('Online');
 });
+
+// UX-D2: at the width the sidebar opens with, Import and Recycle bin are named, not icon-only.
+test('[UX-D2] the default sidebar names Import and Recycle bin', async ({ page }) => {
+  await registerUser(page, 'sidelabels');
+  await expect(page.getByTestId('import-btn').getByText('Import')).toBeVisible();
+  await expect(page.getByTestId('recycle-bin-btn').getByText('Recycle bin')).toBeVisible();
+});

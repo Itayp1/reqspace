@@ -26,12 +26,15 @@ function ConnectionStatus() {
   );
 }
 
+// Import and Recycle bin carry their names from 320 px. 256 was the old default, saved for everyone who never resized.
+const storedSidebarWidth = (saved: string | null) => (!saved || saved === '256' ? 320 : Number(saved) || 320);
+
 export default function MainLayout() {
   const { isOpen, toggleIsOpen, logs } = useConsoleStore();
   const onAdminPage = useLocation().pathname.startsWith('/admin');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('sidebarCollapsed') === '1');
-  const [width, setWidth] = useState(() => Number(localStorage.getItem('sidebarWidth')) || 256);
+  const [width, setWidth] = useState(() => storedSidebarWidth(localStorage.getItem('sidebarWidth')));
   // Tablet widths (768 to 999 px): the sidebar is an overlay, like on a phone. 1000 px and up keeps the inline sidebar.
   const [narrow, setNarrow] = useState(() => window.matchMedia?.('(min-width: 768px) and (max-width: 999px)').matches ?? false);
   useEffect(() => {
