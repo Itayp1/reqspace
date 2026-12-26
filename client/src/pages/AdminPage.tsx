@@ -1155,8 +1155,8 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
     }
   };
 
-  const handleRemove = async (userId: string) => {
-    if (!(await customConfirm('Confirm Action', 'Remove member from workspace?'))) return;
+  const handleRemove = async ({ _id: userId, name, email }: { _id: string; name?: string; email?: string }) => {
+    if (!(await customConfirm('Remove member', <>Remove <bdi className="font-semibold text-text">{name || 'this member'}</bdi>{email ? ` (${email})` : ''} from <bdi className="font-semibold text-text">{workspace?.name}</bdi>? They lose access to its collections and environments.</>, 'Remove'))) return;
     try {
       await api.delete(`/workspaces/${workspaceId}/members/${userId}`);
       fetchWorkspace();
@@ -1211,8 +1211,6 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
                 </div>
                 <div>
                   <label className="block text-xs font-semibold mb-1">Role</label>
-                  {/* The server only knows viewer / editor / owner; the old
-                      runner / tester / admin options were always rejected. */}
                   <Listbox
                     data-testid="admin-perm-invite-role"
                     aria-label="Role"
@@ -1225,7 +1223,7 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
                 <Button type="submit" data-testid="admin-perm-add-btn" disabled={!picked && !EMAIL_RE.test(email.trim())}>Add member</Button>
               </form>
               <p data-testid="admin-perm-role-help" className="-mt-3 text-xs text-text-muted">
-                <strong>Viewer</strong> can read. <strong>Editor</strong> can also change requests and collections. <strong>Owner</strong> can also manage members and delete the workspace. A workspace always keeps at least one Owner.
+                <strong>Viewer</strong> can read. <strong>Limited</strong> sees only the collections shared with them. <strong>Editor</strong> can also change requests and collections. <strong>Owner</strong> can also manage members and delete the workspace. A workspace always keeps at least one Owner.
               </p>
 
               {(notice || workspace?.invites?.length > 0) && (
@@ -1270,14 +1268,12 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
                               onChange={(e) => handleChangeRole(m.userId?._id, e.target.value)}
                               className="bg-background border border-border rounded px-2 py-1 text-xs"
                             >
-                              <option value="viewer">Viewer</option>
-                              <option value="editor">Editor</option>
-                              <option value="owner">Owner</option>
+                              {ROLE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                             </select>
                           </td>
                           <td className="p-3">
                             {m.role !== 'owner' && (
-                              <button onClick={() => handleRemove(m.userId?._id)} aria-label={`Remove ${m.userId?.name || 'member'}`} title="Remove member" className={`p-1 text-text-muted hover:text-danger rounded ${FOCUS}`}>
+                              <button onClick={() => handleRemove(m.userId ?? {})} aria-label={`Remove ${m.userId?.name || 'member'}`} title="Remove member" className={`p-1 text-text-muted hover:text-danger rounded ${FOCUS}`}>
                                 <Trash2 className="w-4 h-4" aria-hidden="true" />
                               </button>
                             )}

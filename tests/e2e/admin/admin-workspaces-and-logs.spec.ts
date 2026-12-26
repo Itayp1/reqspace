@@ -94,7 +94,12 @@ test('the Workspaces tab renders and Manage Permissions adds, re-roles and remov
   const mine = await (await check.get('/api/workspaces')).json();
   expect(mine.find((w: any) => w._id === ws._id)?.myRole).toBe('viewer');
 
+  // [UX-O2] Limited is offered and shown; the remove dialog says who and from where.
+  await memberRow.locator('select').selectOption('limited');
+  await expect(memberRow.locator('select')).toHaveValue('limited');
   await memberRow.getByRole('button').click();
+  await expect(page.getByRole('alertdialog')).toContainText(`Remove Managed WS ${ts} (${EMAIL}) from ${wsName}? They lose access to its collections and environments.`);
+  await expect(page.getByTestId('confirm-btn')).toHaveText('Remove');
   await page.getByTestId('confirm-btn').click();
   await expect(memberRow).toHaveCount(0);
   const after = await (await check.get('/api/workspaces')).json();
