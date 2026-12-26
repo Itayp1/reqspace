@@ -1,3 +1,5 @@
+import { useEscape } from '../../hooks/useEscape';
+import { ModalOverlay } from '../common/ModalOverlay';
 import { SCRIPT_ERROR_TEST } from '../../utils/runReport';
 import type React from 'react';
 import { withoutFileContent } from '../../utils/historySnapshot';
@@ -60,21 +62,22 @@ import { useExtensionStore } from '../../store/extensionStore';
 import { canEditCollection, useCanEditCollection, saveDeniedText } from '../../utils/collectionAccess';
 
 function ViewerForkModal({ onClose, onCopy, text }: { onClose: () => void, onCopy: () => void, text: string }) {
+  useEscape(onClose);
   return (
-    <div className="fixed inset-0 bg-(--color-overlay) flex items-center justify-center z-50">
-      <div data-testid="viewer-fork-modal" className="bg-background text-text rounded-lg shadow-xl w-[400px] max-w-[95vw] border border-border flex flex-col overflow-hidden">
+    <ModalOverlay data-testid="viewer-fork-modal" role="dialog" aria-modal="true" aria-labelledby="viewer-fork-title">
+      <div className="bg-background text-text rounded-lg shadow-xl w-[400px] max-w-[95vw] border border-border flex flex-col overflow-hidden">
         <div className="p-4 border-b border-border bg-surface">
-          <h2 className="text-lg font-bold text-text">Permission Denied</h2>
+          <h2 id="viewer-fork-title" className="text-lg font-bold text-text">You can only view this request</h2>
         </div>
         <div className="p-4 text-sm text-text-muted">
           <p>{text}</p>
         </div>
         <div className="p-4 border-t border-border bg-surface flex justify-end gap-2">
-          <button data-testid="viewer-fork-cancel" onClick={onClose} className="px-4 py-2 text-sm font-medium text-text-muted hover:text-text">Cancel</button>
+          <button data-testid="viewer-fork-cancel" onClick={onClose} className="px-4 py-2 text-sm font-medium text-text-muted hover:text-text rounded">Cancel</button>
           <button data-testid="viewer-fork-copy" onClick={onCopy} className="px-4 py-2 text-sm font-medium bg-primary-strong text-white rounded hover:bg-primary-strong-hover">Copy to my workspace</button>
         </div>
       </div>
-    </div>
+    </ModalOverlay>
   );
 }
 

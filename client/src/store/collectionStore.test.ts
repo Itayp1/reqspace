@@ -330,7 +330,7 @@ describe('R4-DENY-TEXT: why Save is refused names the real reason', () => {
     expect(saveDeniedText('editor', 'Payroll')).toBe('You can only view “Payroll”. Copy this request to a collection you can edit?');
     expect(saveDeniedText('limited', 'Payroll')).toBe('You can only view “Payroll”. Copy this request to a collection you can edit?');
     expect(saveDeniedText('editor', 'Payroll', 'Payroll')).toBe('You no longer have access to “Payroll”. Copy this request to a collection you can edit?');
-    expect(saveDeniedText('viewer', 'Payroll')).toMatch(/^You do not have permission to edit this workspace/);
+    expect(saveDeniedText('viewer', 'Payroll')).toBe('You can only view this workspace. Copy this request to your own workspace?');
   });
 });
 

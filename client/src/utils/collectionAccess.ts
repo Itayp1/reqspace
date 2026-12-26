@@ -43,6 +43,6 @@ export const quotedName = (name?: string) => (!name || name === NAMELESS_COLLECT
 
 export function saveDeniedText(workspaceRole: string | undefined, collectionName?: string, lostAccess?: string): string {
   if (lostAccess) return `You no longer have access to ${quotedName(lostAccess)}. Copy this request to a collection you can edit?`;
-  if (workspaceRole === 'viewer' || !collectionName) return 'You do not have permission to edit this workspace. Would you like to copy this request to your personal workspace?';
+  if (workspaceRole === 'viewer' || !collectionName) return 'You can only view this workspace. Copy this request to your own workspace?';
   return `You can only view “${collectionName}”. Copy this request to a collection you can edit?`;
 }
