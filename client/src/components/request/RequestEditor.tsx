@@ -37,7 +37,6 @@ const TABS = [
   'Tests',
   'Description',
   'Comments',
-  'Settings',
 ] as const;
 
 type TabType = typeof TABS[number];
@@ -169,7 +168,6 @@ export function RequestEditor() {
   const [activeTab, setActiveTab] = useState<TabType>('Params');
   // Description: Write / Preview, remembered per tab while it stays open (re-render on a switch).
   const [, setDescModeTick] = useState(0);
-  const globalSettings = useSettingsStore((s) => s.settings);
   const isGuest = useIsGuest();
   // Collection access: the access on this request's collection (a workspace viewer may have Can edit on it, and back).
   const canEditWorkspace = useCanEditCollection(activeRequest?.collectionId) && !activeRequest?.lostAccess;
@@ -355,39 +353,6 @@ export function RequestEditor() {
             />
           </div>
         )}
-
-        {activeTab === 'Settings' && (() => {
-          const rs = activeRequest.settings || {};
-          const set = (patch: Record<string, unknown>) => updateActiveRequest({ settings: { ...rs, ...patch } as any });
-          const clear = (key: string) => { const next: any = { ...rs }; delete next[key]; updateActiveRequest({ settings: next }); };
-          const boolRow = (key: 'validateResponse', label: string) => {
-            const value = (rs as any)[key];
-            const global = globalSettings.validateResponses === true;
-            return (
-              <div className="flex items-center gap-3 text-sm">
-                <label htmlFor={`req-setting-${key}`} className="w-56 text-text">{label}</label>
-                <select
-                  id={`req-setting-${key}`}
-                  data-testid={`req-setting-${key}`}
-                  aria-label={label}
-                  value={typeof value === 'boolean' ? String(value) : 'default'}
-                  onChange={(e) => (e.target.value === 'default' ? clear(key) : set({ [key]: e.target.value === 'true' }))}
-                  className="border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-focus"
-                >
-                  <option value="default">Use global setting ({global ? 'on' : 'off'})</option>
-                  <option value="true">On</option>
-                  <option value="false">Off</option>
-                </select>
-              </div>
-            );
-          };
-          return (
-            <div className="flex flex-col gap-3" data-testid="req-settings-panel">
-              <p className="text-sm text-text-muted">Redirects, SSL verification, URL encoding, timeout and proxy are set once in the global settings.</p>
-              {rs.schema && boolRow('validateResponse', 'Validate responses against the WSDL')}
-            </div>
-          );
-        })()}
 
         {activeTab === 'Comments' && (
           <div className="flex-1 overflow-y-auto">

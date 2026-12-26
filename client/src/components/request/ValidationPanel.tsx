@@ -5,7 +5,35 @@ import { runValidation } from '../../validation/run';
 import { revealLine } from '../../validation/editorBridge';
 import { formatShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { useSettingsStore } from '../../store/settingsStore';
+import { useRequestStore } from '../../store/requestStore';
 import type { ValidationIssue } from '../../validation';
+
+/** The request's own "validate every response": it follows the global setting until set here (UX-G7). */
+export function ValidateResponsesSelect() {
+  const activeRequest = useRequestStore((s) => s.activeRequest);
+  const global = useSettingsStore((s) => s.settings.validateResponses === true);
+  if (!activeRequest) return null;
+  const settings = activeRequest.settings || {};
+  const change = (value: string) => {
+    const next = { ...settings };
+    if (value === 'default') delete next.validateResponse;
+    else next.validateResponse = value === 'true';
+    useRequestStore.getState().updateActiveRequest({ settings: next });
+  };
+  return (
+    <label className="inline-flex items-center gap-1 text-xs text-text-muted font-normal whitespace-nowrap" title="Validate every response of this request against the WSDL">
+      Validate responses
+      <select data-testid="req-setting-validateResponse" aria-label="Validate responses against the WSDL"
+        value={typeof settings.validateResponse === 'boolean' ? String(settings.validateResponse) : 'default'}
+        onChange={(e) => change(e.target.value)}
+        className="h-7 max-w-full border border-border rounded px-1 text-xs bg-background text-text focus-visible:ring-2 focus-visible:ring-focus">
+        <option value="default">Use global setting ({global ? 'on' : 'off'})</option>
+        <option value="true">On</option>
+        <option value="false">Off</option>
+      </select>
+    </label>
+  );
+}
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const SEV = {
@@ -19,12 +47,12 @@ interface PanelCtx { onRerun: () => void; shortcut: 'validate' | 'validateRespon
 function Head({ Icon, cls, title, meta, spin, onClose, ctx }: { Icon: typeof CircleX; cls: string; title: string; meta?: string; spin?: boolean; onClose: () => void; ctx: PanelCtx }) {
   const sc = formatShortcut(useSettingsStore((s) => s.settings.shortcuts?.[ctx.shortcut]) || DEFAULT_SHORTCUTS[ctx.shortcut]);
   return (
-    <div className="flex items-center gap-2 pl-2.5 pr-1.5 py-1.5 border-b border-border bg-surface rounded-t-md">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pl-2.5 pr-1.5 py-1.5 border-b border-border bg-surface rounded-t-md">
       <span data-testid="validation-summary" role="status" tabIndex={-1} className={`flex items-center gap-1.5 text-[13px] font-semibold outline-offset-2 ${cls}`}>
         <Icon size={16} aria-hidden="true" className={spin ? 'animate-spin' : ''} /><span className="text-text">{title}</span>
       </span>
       {meta && <span className="text-xs text-text-muted truncate min-w-0">{meta}</span>}
-      <span className="ml-auto flex gap-0.5 items-center">
+      <span className="ml-auto flex flex-wrap justify-end gap-0.5 items-center">
         {ctx.extra}
         <button type="button" data-testid="validation-rerun" aria-label="Validate again" title={`Validate again (${sc})`} onClick={ctx.onRerun}
           className="w-7 h-7 inline-flex items-center justify-center rounded text-text-muted hover:bg-hover hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"><RotateCw size={14} aria-hidden="true" /></button>

@@ -21,8 +21,8 @@ import { CookieManagerModal } from '../common/CookieManagerModal';
 import { formatXml, soapFaultSummary } from '../../validation/soap';
 import { useValidationStore, responseChipOf } from '../../validation/store';
 import { responseEditor } from '../../validation/editorBridge';
-import { runResponseValidation, autoValidates } from '../../validation/run';
-import { ValidationPanel } from '../request/ValidationPanel';
+import { runResponseValidation } from '../../validation/run';
+import { ValidationPanel, ValidateResponsesSelect } from '../request/ValidationPanel';
 import { useSampleStore, sampleAsResponse } from '../../store/sampleStore';
 import { SnapshotDialog } from './SnapshotDialog';
 import { SavedResponsesPanel } from './SnapshotView';
@@ -419,7 +419,6 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
     return () => window.removeEventListener('keydown', onKey, { capture: true });
   });
   const chip = responseChipOf(validation);
-  const autoOn = autoValidates(activeRequest as any);
 
   if (isLoading) return <SendingPane tabId={store.activeTabId ?? ''} />;
 
@@ -939,11 +938,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
         <ValidationPanel tabId={vKey} kind="response" currentBody={activeResponse.isBase64 ? '' : activeResponse.body ?? ''}
           onRerun={() => validate('button')} onJump={jump}
           headerExtra={!snapshot && !sample && activeRequest ? (
-            <label className="inline-flex items-center gap-1 mr-2 text-xs text-text-muted" title="Validate every response of this request">
-              <input type="checkbox" data-testid="response-validate-auto" checked={autoOn}
-                onChange={(e) => store.updateActiveRequest({ settings: { ...(activeRequest.settings || {}), validateResponse: e.target.checked } } as any)} />
-              Auto
-            </label>
+            <ValidateResponsesSelect />
           ) : undefined} />
       )}
 

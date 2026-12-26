@@ -173,12 +173,11 @@ test('QA-15: Ctrl+Enter in the URL bar sends exactly once', async ({ page }) => 
 test.describe('per-request settings', () => {
   const uniq = (p: string) => `${p}_${Date.now()}_${Math.floor(Math.random() * 1e5)}`;
 
-  test('the request Settings tab has no per-request redirect, SSL, encode or timeout overrides', async ({ page }) => {
+  test('[UX-G7] there is no request Settings tab', async ({ page }) => {
     await registerUser(page, 'p25');
     await page.getByTestId('new-tab-btn').click();
-    await page.getByTestId('req-tab-settings').click();
-    await expect(page.getByTestId('req-settings-panel')).toBeVisible();
-    for (const k of ['followRedirects', 'verifySsl', 'encodeUrl', 'timeout']) await expect(page.getByTestId(`req-setting-${k}`)).toHaveCount(0);
+    await expect(page.getByTestId('req-tab-params')).toBeVisible();
+    await expect(page.getByTestId('req-tab-settings')).toHaveCount(0);
   });
 });
 

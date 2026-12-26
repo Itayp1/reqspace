@@ -14,7 +14,7 @@ import { useToastStore } from '../../store/toastStore';
 import { setupVariableCompletion } from '../../utils/monacoVariables';
 import { useSettingsStore } from '../../store/settingsStore';
 import { formatShortcut, matchesShortcut, DEFAULT_SHORTCUTS, NOT_SET } from '../../utils/shortcuts';
-import { ValidationPanel } from './ValidationPanel';
+import { ValidationPanel, ValidateResponsesSelect } from './ValidationPanel';
 import { useValidationStore, chipOf } from '../../validation/store';
 import { runValidation } from '../../validation/run';
 import { getValidationSet, findOperation, operationLabel, severalServices as manyServices } from '../../validation';
@@ -280,6 +280,8 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
                 </>
               );
             })()}
+
+            {!controlled && linked && <ValidateResponsesSelect />}
 
             {(body.rawLanguage === 'json' || !body.rawLanguage) && (
               <button

@@ -25,6 +25,8 @@ vi.mock('../../store/toastStore', () => ({
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
+import { ValidateResponsesSelect } from '../request/ValidationPanel';
+import { useRequestStore } from '../../store/requestStore';
 import { describeNetworkError } from '../request/UrlBar';
 import { storedSidebarWidth } from '../../utils/sidebarWidth';
 import { useExtensionStore } from '../../store/extensionStore';
@@ -948,5 +950,27 @@ describe('network error text', () => {
     const text = describeNetworkError('https://api.example.com/x');
     expect(text).toContain('turn off "Verify SSL" in Global Settings');
     expect(text).not.toContain('request Settings');
+  });
+});
+
+// UX-G7: the per-request validation setting keeps all three values in its new home.
+describe('validate responses control', () => {
+  it('shows the global value, and can go back to it', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const req = { tabId: 't', settings: { schema: { id: 's', operation: 'o' }, validateResponse: true } } as any;
+    useRequestStore.setState({ activeRequest: req, activeTabId: 't', tabs: [req] });
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    act(() => root.render(<ValidateResponsesSelect />));
+    const select = box.querySelector('select')!;
+    expect(select.value).toBe('true');
+    expect([...select.options].map((o) => o.text)).toEqual(['Use global setting (off)', 'On', 'Off']);
+    act(() => { select.value = 'default'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect('validateResponse' in useRequestStore.getState().activeRequest!.settings!).toBe(false);
+    act(() => { select.value = 'false'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(useRequestStore.getState().activeRequest!.settings!.validateResponse).toBe(false);
+    act(() => root.unmount());
+    box.remove();
   });
 });

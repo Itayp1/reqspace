@@ -825,8 +825,12 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
 
   test('auto-validate: with the request setting on, every response is checked without a toast', async ({ page }) => {
     await open(page, () => ({ body: OK }));
-    await page.getByTestId('req-tab-settings').click();
-    await page.getByTestId('req-setting-validateResponse').selectOption('true');
+    // UX-G7: next to the request's Validate button, before the first Send, with all three values.
+    await page.getByTestId('req-tab-body').click();
+    const auto = page.getByTestId('req-setting-validateResponse');
+    await expect(auto).toHaveValue('default');
+    await expect(auto.locator('option:checked')).toHaveText('Use global setting (off)');
+    await auto.selectOption('true');
     await send(page);
     await expect(chip(page)).toHaveText('Valid', { timeout: 30000 });
     await expect(page.getByTestId('toast-success').filter({ hasText: 'Valid response' })).toHaveCount(0);
