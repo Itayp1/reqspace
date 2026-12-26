@@ -7,8 +7,9 @@ async function fakeCollectionRole(page: Page, role: string) {
     if (route.request().method() !== 'GET') return route.fallback();
     const headers = { ...route.request().headers() };
     delete headers['if-none-match'];
-    const res = await route.fetch({ headers });
-    const body = await res.json();
+    const res = await route.fetch({ headers }).catch(() => null);
+    const body = await res?.json().catch(() => null);
+    if (!res || !body) return; // the test ended while the tree was loading: nobody waits for it
     const mark = (list: any) => (Array.isArray(list) ? list.map((c: any) => ({ ...c, myRole: role })) : list);
     await route.fulfill({ response: res, json: Array.isArray(body) ? mark(body) : { ...body, collections: mark(body.collections) } });
   });

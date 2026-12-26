@@ -1557,13 +1557,16 @@ test.describe('database down while loading the tree', () => {
 });
 
 // UX-E2: the typed name stays when the server refuses the create.
-test('[UX-E2] a failed create keeps the name in the row and says why', async ({ page }) => {
-  await registerUser(page, 'e2row');
-  await page.route('**/api/workspaces/*/collections', (r) => (r.request().method() === 'POST'
-    ? r.fulfill({ status: 400, contentType: 'application/json', body: '{"message":"Name is not allowed."}' }) : r.fallback()));
-  await page.getByTestId('new-collection-empty-btn').click();
-  await page.getByTestId('prompt-input').fill('Kept name');
-  await page.getByTestId('prompt-input').press('Enter');
-  await expect(page.getByTestId('inline-create-error')).toHaveText('Could not create it. Name is not allowed.');
-  await expect(page.getByTestId('prompt-input')).toHaveValue('Kept name');
+test.describe('refused create', () => {
+  test.use({ allowFpErrors: [/status code 400/] }); // the refusal below is the point of the test
+  test('[UX-E2] a failed create keeps the name in the row and says why', async ({ page }) => {
+    await registerUser(page, 'e2row');
+    await page.route('**/api/workspaces/*/collections', (r) => (r.request().method() === 'POST'
+      ? r.fulfill({ status: 400, contentType: 'application/json', body: '{"message":"Name is not allowed."}' }) : r.fallback()));
+    await page.getByTestId('new-collection-empty-btn').click();
+    await page.getByTestId('prompt-input').fill('Kept name');
+    await page.getByTestId('prompt-input').press('Enter');
+    await expect(page.getByTestId('inline-create-error')).toHaveText('Could not create it. Name is not allowed.');
+    await expect(page.getByTestId('prompt-input')).toHaveValue('Kept name');
+  });
 });
