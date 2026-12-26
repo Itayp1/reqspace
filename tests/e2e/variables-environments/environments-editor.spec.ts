@@ -737,15 +737,16 @@ test.describe('ENV-PERSIST-ALL: Persist all current values', () => {
       ev('usesInitial', 'keep', ''),
     ]);
     const btn = page.getByTestId('env-persist-all-btn');
-    await expect(btn).toHaveAttribute('title', 'Copies every Current value into its Initial value. Text variables only; files are not touched.');
+    await expect(btn).toHaveAttribute('title', 'Makes every Current value the Initial value too. Files are not touched.');
+    // UX-H7: which value is sent is written on the page.
+    await expect(page.getByTestId('env-values-help')).toHaveText('Current value is what requests send. When it is empty, the Initial value is used.');
     await expect(btn).toBeEnabled();
 
     // Cancel changes nothing.
     await btn.click();
     await expect(page.locator('#confirm-modal-description')).toHaveText(
-      'Copy the current value into the initial value for 3 variables (a, sec, off; including 1 secret)? ' +
-      'The initial value is the fallback used when a current value is empty. Both values are saved to the workspace; ' +
-      'secret values stay hidden from viewers. Save the environment to keep the change.');
+      'The Current value of 3 variables (a, sec, off) replaces the Initial value, including 1 secret (sec). ' +
+      'The Initial value is shared with the workspace. Press Save after that to keep the change.');
     await page.getByTestId('confirm-cancel-btn').click();
     await expect(page.getByTestId('env-var-initial-0')).toHaveValue('i1');
     await expect(page.getByTestId('env-save-btn')).toBeDisabled();
@@ -777,7 +778,7 @@ test.describe('ENV-PERSIST-ALL: Persist all current values', () => {
     await registerUser(page, 'persistsame');
     await seedEnv(page, [ev('a', 'v', 'v'), ev('b', 'w', '')]);
     await expect(page.getByTestId('env-persist-all-btn')).toBeDisabled();
-    await expect(page.getByTestId('env-persist-all-btn')).toHaveAttribute('title', 'Nothing to persist: every current value is empty or already equals its initial value.');
+    await expect(page.getByTestId('env-persist-all-btn')).toHaveAttribute('title', 'Nothing to copy: every Current value is empty or the same as Initial.');
   });
 
   test('the confirm lists at most 5 names, then "+k more"', async ({ page }) => {
@@ -1127,7 +1128,7 @@ test.describe('[FILE-VARS] file variables in the editor', () => {
 
   test('Add variable > File variable: chosen, saved at once, then mode, rename, disable, replace, download and delete', async ({ page }) => {
     const { wsId } = await open(page, 'fvedit');
-    await expect(page.getByTestId('env-save-help')).toHaveText('Press Save to keep your changes. File variables are saved as soon as you add them.');
+    await expect(page.getByTestId('env-save-help')).toHaveText('File variables are saved as soon as you change them. Text variables are saved with Save.');
 
     // A new File row is empty until a file is chosen; it is never an unsaved change.
     await page.getByTestId('add-env-var-btn').click();
@@ -1287,7 +1288,7 @@ test.describe('[FILE-VARS] file variables in the editor', () => {
     await page.getByTestId('env-node-dev').click();
     const row = page.getByTestId('env-file-row-contract');
     await expect(row).toContainText('contract.xml');
-    await expect(page.getByTestId('env-viewer-note')).toHaveText('You can view and download files. Only editors can add or change them.');
+    await expect(page.getByTestId('env-viewer-note')).toHaveText('You can view variables and download files. Only editors can change them.');
     await expect(row.getByTestId('env-var-mode-ro')).toHaveText('In a text body: as is');
     await expect(row.getByTestId('env-var-download-1')).toBeVisible();
     await expect(row.getByTestId('env-var-replace-1')).toHaveCount(0);
@@ -1316,7 +1317,7 @@ test.describe('[FILE-VARS] file variables in the editor', () => {
   });
 });
 
-test('UI-ENV-TOOLBAR: the environment toolbar reads Save, Persist all, Export, then Copy', async ({ page }) => {
+test('UI-ENV-TOOLBAR: the environment toolbar reads Save, Copy current to initial, Export, then Copy', async ({ page }) => {
   await scene(page, {}, [envVar('a', '1')]);
   // A second workspace, so "Copy to workspace" is offered.
   expect((await page.request.post('/api/workspaces', { data: { name: 'Second' } })).ok()).toBeTruthy();

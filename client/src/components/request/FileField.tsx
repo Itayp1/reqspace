@@ -450,7 +450,7 @@ export function FileCell({ index, name, fileRef, body, onFile, onVar, onRemove, 
             {!touchOnly() && <span className="text-text-muted truncate @max-[480px]:hidden">or drop it here</span>}
             {a.menu === 'choose' && choose}
           </div>
-        ) : null
+        ) : <span data-testid={`kv-file-${index}-none`} className="text-text-muted">No file</span>
       ) : (
         <>
           <div className="relative flex items-center gap-1.5 min-w-0">
@@ -564,7 +564,7 @@ export function BinaryBodyField({ body, headerType, onChange }: {
             </span>
             <span className="text-xs text-text-muted px-2">{`Files up to ${limitLabel(limits.maxFileBytes)} are saved with the request. Bigger files are sent, but not saved.`}</span>
           </div>
-        ) : null
+        ) : <p data-testid="body-binary-none" className="text-sm text-text-muted">No file</p>
       ) : (
         <div data-testid="body-binary-card" className={`flex flex-col gap-2 rounded-md border p-3 text-xs ${over ? 'border-primary border-dashed' : 'border-border'}`}>
           {over && <span className="text-sm">Drop to attach the file</span>}

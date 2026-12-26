@@ -388,7 +388,7 @@ test.describe('realtime access changes', () => {
     expect((await owner.put(`/api/collections/${col}/access/people`, { data: { userId: memberId, role: 'viewer' } })).ok()).toBeTruthy();
     await expect(mpage.getByTestId('toast-info').filter({ hasText: 'You can now only view “Partner Col”' }).first()).toBeVisible({ timeout: 8000 });
     await expect(mpage.getByTestId('request-save-btn')).toHaveCount(0);
-    await expect(mpage.getByTestId('crumb-view-only')).toBeVisible();
+    await expect(mpage.getByTestId('view-only-note')).toBeVisible();
     await expect(mpage.getByTestId(`col-viewonly-${col}`)).toBeVisible();
     await mctx.close();
   });

@@ -25,6 +25,17 @@ vi.mock('../../store/toastStore', () => ({
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
+import { TreeNew } from './TreeNew';
+import { isUnsavedTab } from '../../utils/collectionAccess';
+import { useAuthStore } from '../../store/authStore';
+import { CookieManagerModal } from '../common/CookieManagerModal';
+import { useCookieStore } from '../../store/cookieStore';
+import ProfileVariablesEditor from '../environment/ProfileVariablesEditor';
+import { useEnvironmentStore } from '../../store/environmentStore';
+import { VariableInput } from '../common/VariableInput';
+import GlobalSearchModal from '../common/GlobalSearchModal';
+import { MemoryRouter } from 'react-router-dom';
+import { InlineCreateRow } from '../common/InlineNameInput';
 import { ValidateResponsesSelect } from '../request/ValidationPanel';
 import { useRequestStore } from '../../store/requestStore';
 import { describeNetworkError } from '../request/UrlBar';
@@ -42,7 +53,6 @@ import { Listbox } from '../ui/Listbox';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useCollectionStore } from '../../store/collectionStore';
-import { useAuthStore } from '../../store/authStore';
 import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
 
 describe('[UX-M2] [UX-M5] [UX-M6] Workspace settings', () => {
@@ -1111,5 +1121,197 @@ describe('validate responses control', () => {
     expect(useRequestStore.getState().activeRequest!.settings!.validateResponse).toBe(false);
     act(() => root.unmount());
     box.remove();
+  });
+});
+
+// UX-E2: a failed create keeps the typed name and says why.
+describe('inline create row', () => {
+  it('stays with the name when the create fails, and closes when it works', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    const create = vi.fn().mockRejectedValueOnce({ response: { data: { message: 'Name is too long' } } }).mockResolvedValue({});
+    const done = vi.fn();
+    act(() => root.render(<InlineCreateRow icon={null} label="Folder name" onCreate={create} onDone={done} />));
+    const input = box.querySelector('input')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Mine');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const enter = () => act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    await enter();
+    expect(done).not.toHaveBeenCalled();
+    expect(input.value).toBe('Mine');
+    expect(box.querySelector('[role="alert"]')?.textContent).toBe('Could not create it. Name is too long');
+    await enter();
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(done).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+// UX-E6: Enter works without pressing an arrow first.
+describe('global search', () => {
+  it('selects the first result as soon as there is one', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    useCollectionStore.setState({ collections: [{ _id: 'c1', name: 'Alpha' }] as any });
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    act(() => root.render(<MemoryRouter><GlobalSearchModal onClose={() => {}} /></MemoryRouter>));
+    const input = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Alp');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(document.querySelector('[role="option"]')!.getAttribute('aria-selected')).toBe('true');
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+// UX-H3: the {{ suggestions are a list a screen reader can follow.
+describe('variable suggestions', () => {
+  it('are a listbox of options under the heading Variables', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    const Host = () => { const [v, setV] = useState(''); return <VariableInput value={v} onChange={setV} />; };
+    act(() => root.render(<Host />));
+    const input = box.querySelector('input')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '{{');
+      input.selectionStart = input.selectionEnd = 2;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const list = box.querySelector('[role="listbox"]')!;
+    expect(list.getAttribute('aria-label')).toBe('Variable suggestions');
+    expect(list.textContent).toContain('Variables');
+    expect(list.textContent).not.toContain('Environment Variables');
+    const options = list.querySelectorAll('[role="option"]');
+    expect(options.length).toBeGreaterThan(0);
+    expect(input.getAttribute('aria-controls')).toBe(list.id);
+    expect(input.getAttribute('aria-expanded')).toBe('true');
+    expect(input.getAttribute('aria-activedescendant')).toBe(options[0].id);
+    expect(options[0].getAttribute('aria-selected')).toBe('true');
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+// UX-H6: personal variables say they are not saved, like an environment does.
+describe('personal variables editor', () => {
+  it('marks the tab and names the unsaved rows until Save', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const tab = { tabId: 'pv', tabType: 'environment', environmentId: 'profile-variables', name: 'Personal', isDirty: false, params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' } } as any;
+    useRequestStore.setState({ activeRequest: tab, activeTabId: 'pv', tabs: [tab] });
+    useEnvironmentStore.setState({ userProfileVariables: [{ key: 'phone', value: '1', enabled: true }] as any });
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    act(() => root.render(<ProfileVariablesEditor />));
+    expect(box.querySelector('[data-testid="env-unsaved"]')).toBeNull();
+    act(() => {
+      const value = box.querySelector<HTMLInputElement>('input[aria-label="Value"]')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(value, '2');
+      value.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(box.querySelector('[data-testid="env-unsaved"]')!.textContent).toBe('Not saved yet: {{phone}}. Requests do not use these changes until you Save.');
+    expect(useRequestStore.getState().activeRequest!.isDirty).toBe(true);
+    const leave = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(leave);
+    expect(leave.defaultPrevented).toBe(true);
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+// UX-I2: a new cookie is an empty row, not made-up data.
+describe('cookie manager', () => {
+  it('adds an empty row with the cursor in Name, and a nameless cookie is not sent', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    useCookieStore.setState({ cookies: [], selectedDomain: null });
+    useCookieStore.getState().addDomain('mv.example.test');
+    expect(useCookieStore.getState().cookies[0]).toMatchObject({ name: '', value: '' });
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    act(() => root.render(<CookieManagerModal isOpen onClose={() => {}} />));
+    act(() => { document.querySelector<HTMLButtonElement>('[data-testid="cookie-add-btn"]')!.click(); });
+    const names = document.querySelectorAll<HTMLInputElement>('[data-testid="cookie-name-input"]');
+    expect([...names].map((n) => n.value)).toEqual(['', '']);
+    expect(document.activeElement).toBe(names[1]);
+    expect(document.querySelector<HTMLInputElement>('[data-testid="cookie-expires-input"]')!.placeholder).toBe('2030-01-01T00:00:00Z');
+    expect(useCookieStore.getState().getCookiesHeaderForUrl('https://mv.example.test/')).toBe('');
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+// UX-G5: a viewer changes what they like; nothing is saved. Only changes MADE as a known viewer may be dropped.
+describe('view-only request', () => {
+  const clean = { tabId: 'vo', _id: 'r1', collectionId: 'col-vo', tabType: 'request', name: 'R', method: 'GET', url: 'http://x.test', params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' }, isDirty: false } as any;
+  const as = (ws: string, myRole: string, collectionRole?: string) => {
+    useAuthStore.setState({ activeWorkspace: { _id: ws, name: ws, myRole } as any, user: { id: 'u' } as any });
+    useCollectionStore.setState({ collections: collectionRole ? [{ _id: 'col-vo', name: 'C', myRole: collectionRole }] as any : [] });
+  };
+  const open = () => useRequestStore.setState({ tabs: [{ ...clean }], activeTabId: 'vo', activeRequest: { ...clean } });
+  const type = () => { useRequestStore.getState().updateActiveRequest({ url: 'http://x.test/mine' }); return useRequestStore.getState().tabs[0]; };
+  const stored = (tab: any) => (useRequestStore.persist.getOptions().partialize!({ tabs: [tab], activeTabId: 'vo' } as any) as any).tabs[0];
+
+  it('drops what a known viewer typed, and says nothing is unsaved', () => {
+    as('w-v', 'viewer', 'viewer'); open();
+    const tab = type();
+    expect(isUnsavedTab(tab)).toBe(false);
+    expect(stored(tab)).toMatchObject({ dropLocalEdits: true, isDirty: false });
+    // Given edit rights, the work counts again.
+    useCollectionStore.setState({ collections: [{ _id: 'col-vo', name: 'C', myRole: 'editor' }] as any });
+    const now = useRequestStore.getState().tabs[0];
+    expect(isUnsavedTab(now)).toBe(true);
+    expect(stored(now).dropLocalEdits).toBeUndefined();
+  });
+  it("[F-r a] keeps an editor's work when they switch to a workspace where they only view", () => {
+    as('w-a', 'editor', 'editor'); open();
+    const tab = type();
+    as('w-b', 'viewer');
+    expect(stored(tab).dropLocalEdits).toBeUndefined();
+    expect(stored(tab).url).toBe('http://x.test/mine');
+  });
+  it('[F-r b] keeps work typed before the collections are loaded', () => {
+    as('w-c', 'viewer'); open();
+    const tab = type();
+    expect(stored(tab).dropLocalEdits).toBeUndefined();
+    expect(isUnsavedTab(tab)).toBe(true);
+  });
+  it('[F-r c] keeps the work of an editor who is changed to viewer, and still warns', () => {
+    as('w-d', 'editor', 'editor'); open();
+    type();
+    useCollectionStore.setState({ collections: [{ _id: 'col-vo', name: 'C', myRole: 'viewer' }] as any });
+    const tab = useRequestStore.getState().tabs[0];
+    expect(stored(tab).dropLocalEdits).toBeUndefined();
+    expect(isUnsavedTab(tab)).toBe(true);
+  });
+});
+
+describe('tree: New request / New folder (UX-E3)', () => {
+  const show = async (myRole: string, collections: any[]) => {
+    useAuthStore.setState({ activeWorkspace: { _id: 'w-tn', name: 'W', myRole } as any, user: { id: 'u' } as any });
+    useCollectionStore.setState({ collections, foldersByCollection: {} });
+    useRequestStore.setState({ activeRequest: null as any });
+    const div = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(div);
+    await act(async () => root.render(<TreeNew collections={collections} onCreated={() => {}} />));
+    const text = div.textContent ?? '';
+    const names = [...div.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'));
+    act(() => root.unmount()); div.remove();
+    return { text, names };
+  };
+  it('names the place, offers a new collection when there is none, and shows viewers nothing', async () => {
+    expect((await show('owner', [{ _id: 'c1', name: 'Orders' }])).names).toEqual(['New request in Orders', 'New folder in Orders', 'New items go into Orders. Change']);
+    expect((await show('editor', [])).text).toContain('a new collection "My requests"');
+    expect((await show('viewer', [{ _id: 'c1', name: 'Orders', myRole: 'viewer' }])).text).toBe('');
   });
 });

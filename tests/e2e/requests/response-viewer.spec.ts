@@ -202,7 +202,20 @@ test('[I2.4] JSON Path filter supports recursive ($..id) and wildcard ($.a.b[*])
   await expect(page.getByTestId('response-status')).toContainText('200');
 
   const viewer = page.getByTestId('response-body-viewer');
-  const filter = page.getByPlaceholder('Filter JSON...');
+  const filter = page.getByPlaceholder('Filter JSON, e.g. data.items[0].name');
+
+  // UX-I3: a JSON body has nothing to preview.
+  const preview = page.getByRole('button', { name: 'preview', exact: true });
+  await expect(preview).toBeDisabled();
+  await expect(preview).toHaveAttribute('title', 'Preview works for HTML, images and PDF.');
+
+  // UX-I4: a bad path is said beside the filter; the body stays.
+  await filter.fill('$[');
+  await expect(page.getByTestId('json-filter-message')).toContainText('Invalid JSON path');
+  await expect(viewer).toContainText('NOPE_VALUE');
+  await filter.fill('$.nothing');
+  await expect(page.getByTestId('json-filter-message')).toHaveText('No match for path "$.nothing"');
+  await expect(viewer).toContainText('NOPE_VALUE');
 
   await filter.fill('$..id');
   await expect(viewer).toContainText('ID_DEEP');

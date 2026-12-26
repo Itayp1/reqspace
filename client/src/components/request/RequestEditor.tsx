@@ -5,10 +5,10 @@ import { useFindReplace, useCanBulkEdit, type FrOpen } from '../collection/FindR
 import { formatShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { Tabs } from '../ui/Tabs';
 import { Button } from '../ui/Button';
-import { Plus, DownloadCloud, Info } from 'lucide-react';
+import { Plus, DownloadCloud, Info, Eye } from 'lucide-react';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { replayHistoryItem, splitUrl, relTime } from '../history/HistorySidebar';
-import { useRequestStore } from '../../store/requestStore';
+import { useRequestStore, freshFields } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
 import { isOwnVersion } from '../../utils/clientSession';
 import { useConflictBanner, savedByLabel, serverFields } from '../../store/conflictStore';
@@ -173,6 +173,17 @@ export function RequestEditor() {
   const canEditWorkspace = useCanEditCollection(activeRequest?.collectionId) && !activeRequest?.lostAccess;
   // EXPLORE-R3-VIEWER-SCRATCH: an unsaved tab is not in the workspace, so a viewer edits and sends it freely.
   const canEdit = canEditWorkspace || (!!activeRequest && !activeRequest._id);
+  // A viewer's changes end with the page: after a reload the tab takes the stored request again (UX-G5).
+  const dropId = activeRequest?.dropLocalEdits ? activeRequest._id : undefined;
+  const dropTab = activeRequest?.tabId;
+  useEffect(() => {
+    if (!dropId || !dropTab) return;
+    api.get(`/requests/${dropId}`).then((res) => {
+      const rs = useRequestStore.getState();
+      rs.updateTab(dropTab, { dropLocalEdits: undefined });
+      rs.takeServerVersion(dropTab, freshFields(res.data));
+    }).catch(() => {}); // offline: the tab keeps what it has
+  }, [dropId, dropTab]);
   // The tree's "Validate against WSDL" and the phone menu open the Body tab first.
   useEffect(() => {
     const h = (e: Event) => { const t = (e as CustomEvent).detail; if ((TABS as readonly string[]).includes(t)) setActiveTab(t); };
@@ -224,9 +235,9 @@ export function RequestEditor() {
     <div className="flex flex-col h-full bg-background">
       <UrlBar />
       <EnvMismatchHint />
-      {!canEdit && (
-        <div data-testid="view-only-note" className="px-4 py-1 text-xs bg-warning-subtle text-warning border-b border-warning/30">
-          View only: you can send this request and comment, but changes are not saved.
+      {!canEdit && activeTab !== 'Comments' && (
+        <div data-testid="view-only-note" className="flex items-center gap-1.5 px-4 py-1 text-xs bg-warning-subtle text-warning border-b border-warning/30">
+          <Eye size={12} aria-hidden="true" className="shrink-0" /> View only: your changes are not saved.
         </div>
       )}
 
@@ -253,8 +264,7 @@ export function RequestEditor() {
       </div>
 
       {/* Tab Content */}
-      {/* shortcut: <fieldset disabled> covers native inputs only, not the script code editors; Comments stays usable for viewers */}
-      <fieldset disabled={!canEdit && activeTab !== 'Comments'} className="flex-1 min-w-0 min-h-0 overflow-y-auto p-4 bg-background">
+      <div className="flex-1 min-w-0 min-h-0 overflow-y-auto p-4 bg-background">
         {activeTab === 'Params' && (
           <div className="h-full">
             <KeyValueEditor
@@ -359,7 +369,7 @@ export function RequestEditor() {
             {isGuest ? <div className="p-4"><LockPanel feature="comments" /></div> : <CommentsEditor />}
           </div>
         )}
-      </fieldset>
+      </div>
     </div>
   );
 }

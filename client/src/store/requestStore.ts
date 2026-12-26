@@ -7,6 +7,8 @@ import { useAuthStore } from './authStore';
 import type { OversizedResponse } from '../transport/types';
 import { getMaxOpenTabs } from './settingsStore';
 import { useToastStore } from './toastStore';
+import { isViewerEdit, loadedRole } from '../utils/collectionAccess';
+import { useCollectionStore } from './collectionStore';
 export interface KeyValueItem {
   key: string;
   value: string;
@@ -77,6 +79,10 @@ export interface ActiveRequest {
   isDirty?: boolean;
   /** Collection access: the collection this tab came from was taken away (its name); kept only for unsaved changes, no Save. */
   lostAccess?: string;
+  /** Set only in storage: a viewer's changes, which the next load replaces with the stored request (UX-G5). */
+  dropLocalEdits?: boolean;
+  /** The unsaved changes were made by a known viewer of the collection (UX-G5). */
+  viewerEdit?: boolean;
   /** R5-STALE-BANNER-DELETED: someone else deleted this request while the tab had unsaved changes. */
   deletedRemotely?: boolean;
   // Connection tabs only (WS / Socket.IO / SSE): settings that must survive a refresh.
@@ -297,6 +303,27 @@ const withCurrentSync = (snap: ActiveRequest, cur: ActiveRequest, saved?: string
   return { ...r, isDirty: saved === undefined || fingerprint(r) !== saved };
 };
 
+// The tab body a request update adopts when the tab has no local edits.
+export const freshFields = (r: any) => ({
+  name: r.name,
+  method: r.method,
+  url: r.url,
+  params: r.params ?? [],
+  headers: r.headers ?? [],
+  auth: r.auth,
+  body: r.body,
+  settings: r.settings ?? {},
+  preRequestScript: r.preRequestScript ?? '',
+  testScript: r.testScript ?? '',
+  description: r.description,
+  updatedAt: r.updatedAt,
+  version: r.version,
+  updatedBy: r.updatedBy ?? null,
+  updatedBySession: r.updatedBySession ?? null,
+  isConflicted: false,
+  isDirty: false,
+});
+
 // SEC-4: never let credentials sit in localStorage. Auth secrets (bearer
 // token, basic password, apikey value, oauth2 secrets) and
 // sensitive header values are stripped before every persist — only the auth
@@ -322,6 +349,11 @@ function stripSecrets(tab: ActiveRequest): ActiveRequest {
 const OPEN_TABS_SECRETS_BASE = 'open-tabs-secrets';
 
 interface TabSecrets { auth?: RequestAuth; headers?: { key: string; value: string }[] }
+
+/** A tab as it is written to storage. A viewer's changes are not to outlive the page. */
+const forStorage = (t: ActiveRequest) => (isViewerEdit(t)
+  ? { ...stripSecrets(t), isDirty: false, viewerEdit: undefined, dropLocalEdits: true }
+  : stripSecrets(t));
 
 function readOpenTabsSecrets(): Record<string, TabSecrets> {
   try {
@@ -810,7 +842,7 @@ export const useRequestStore = create<RequestStore>()(
         ...persisted,
         tabs: (persisted?.tabs ?? []).map(stripSecrets),
       }),
-      partialize: (state) => ({ tabs: state.tabs.map(stripSecrets), activeTabId: state.activeTabId }),
+      partialize: (state) => ({ tabs: state.tabs.map(forStorage), activeTabId: state.activeTabId }),
       onRehydrateStorage: () => (state) => {
         if (state && state.tabs) {
           const saved = readOpenTabsSecrets();
@@ -824,6 +856,29 @@ export const useRequestStore = create<RequestStore>()(
     }
   )
 );
+
+/** Sets the viewer mark when a tab goes from clean to dirty under a known viewer; clears it when the tab is clean
+ *  again or the person may edit. An unknown role changes nothing, so the work is kept. */
+function markViewerEdits(before: ActiveRequest[]) {
+  const { tabs, activeRequest } = useRequestStore.getState();
+  let changed = false;
+  const next = tabs.map((t) => {
+    if (!t._id || t.tabType === 'environment' || t.tabType === 'snapshot') return t;
+    const role = t.isDirty ? loadedRole(t.collectionId) : undefined;
+    let mark = t.viewerEdit;
+    if (!t.isDirty || role === 'editor' || role === 'owner') mark = undefined;
+    else if (role && before.some((p) => p.tabId === t.tabId && !p.isDirty)) mark = true;
+    if (mark === t.viewerEdit) return t;
+    changed = true;
+    return { ...t, viewerEdit: mark };
+  });
+  if (!changed) return;
+  const mine = next.find((t) => t.tabId === activeRequest?.tabId);
+  useRequestStore.setState({ tabs: next, activeRequest: activeRequest && mine ? { ...activeRequest, viewerEdit: mine.viewerEdit } : activeRequest });
+}
+useRequestStore.subscribe((state, prev) => { if (state.tabs !== prev.tabs) markViewerEdits(prev.tabs); });
+// A change of role (a grant, the tree arriving) can only lift the mark: the tabs did not change.
+useCollectionStore.subscribe?.((state, prev) => { if (state.collections !== prev.collections) markViewerEdits([]); });
 
 let lastSecretTabs: ActiveRequest[] | null = null;
 useRequestStore.subscribe((state) => {
@@ -843,7 +898,7 @@ function persistParked() {
     const key = scopedKey(PARKED_KEY_BASE);
     if (!key) return;
     const out: Record<string, Parked> = {};
-    parkedTabs.forEach((v, id) => { out[id] = { tabs: v.tabs.map(stripSecrets), activeTabId: v.activeTabId }; });
+    parkedTabs.forEach((v, id) => { out[id] = { tabs: v.tabs.map(forStorage), activeTabId: v.activeTabId }; });
     localStorage.setItem(key, JSON.stringify(out));
   } catch { /* storage unavailable: the parked sets stay in memory only */ }
 }

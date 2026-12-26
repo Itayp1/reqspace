@@ -11,10 +11,9 @@ import ImportModal from '../collection/ImportModal';
 import RecycleBinModal from '../workspace/RecycleBinModal';
 import EnvironmentSidebar from '../environment/EnvironmentSidebar';
 import api, { beginSignOut } from '../../api/axios';
-import { InlineNameInput } from '../common/InlineNameInput';
+import { InlineCreateRow } from '../common/InlineNameInput';
 import { WorkspacePicker } from '../common/WorkspacePicker';
 import { JoinWithLinkModal } from '../workspace/JoinWithLinkModal';
-import { useToastStore } from '../../store/toastStore';
 import { useInviteStore } from '../../store/inviteStore';
 import { Tabs } from '../ui/Tabs';
 import { Button, IconButton } from '../ui/Button';
@@ -141,15 +140,10 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   };
 
   const handleCreateWorkspace = async (name: string) => {
-    try {
-      const res = await api.post('/workspaces', { name });
-      const newWs = { ...res.data, myRole: 'owner' };
-      useAuthStore.getState().setWorkspaces([...useAuthStore.getState().workspaces, newWs]);
-      setActiveWorkspace(newWs);
-    } catch (err) {
-      console.error('Failed to create workspace', err);
-      useToastStore.getState().addToast('error', 'Failed to create workspace');
-    }
+    const res = await api.post('/workspaces', { name });
+    const newWs = { ...res.data, myRole: 'owner' };
+    useAuthStore.getState().setWorkspaces([...useAuthStore.getState().workspaces, newWs]);
+    setActiveWorkspace(newWs);
   };
 
   return (
@@ -225,18 +219,12 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         />
       )}
       {creatingWs && (
-        <div className="px-2 py-1.5 border-b border-border flex items-center">
-          <InlineNameInput
-            testId="prompt-input"
-            label="Workspace name"
-            placeholder="Workspace name"
-            onCancel={() => setCreatingWs(false)}
-            onSave={(name) => { setCreatingWs(false); void handleCreateWorkspace(name); }}
-          />
+        <div className="px-2 py-1.5 border-b border-border">
+          <InlineCreateRow icon={null} label="Workspace name" onCreate={handleCreateWorkspace} onDone={() => setCreatingWs(false)} />
         </div>
       )}
 
-      <Tabs ariaLabel="Sidebar panels" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} triggerClassName="flex-auto justify-center text-xs px-1.5!"
+      <Tabs ariaLabel="Sidebar panels" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} className="@container" triggerClassName="flex-auto justify-center text-xs px-1.5! @max-[230px]:px-0! @max-[230px]:text-2xs!"
         items={[
           { id: 'collections', domId: 'tab-collections', controls: 'panel-collections', testId: 'tab-collections', label: 'Collections' },
           { id: 'environments', domId: 'tab-environments', controls: 'panel-environments', testId: 'tab-environments', label: <span title="Edit Globals and environments">Environments</span> },

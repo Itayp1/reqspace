@@ -1,3 +1,4 @@
+import { useNavigate, useLocation } from 'react-router-dom';
 import { useEscape } from '../../hooks/useEscape';
 import { useState, useEffect, useRef } from 'react';
 import { ModalOverlay } from './ModalOverlay';
@@ -20,7 +21,11 @@ interface GlobalSearchModalProps {
 
 export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
   const [query, setQuery] = useState('');
-  const [activeIndex, setActiveIndex] = useState(-1);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const navigate = useNavigate();
+  const onAdmin = useLocation().pathname.startsWith('/admin');
+  // A result opens in the app, so leave the admin page first (UX-E6).
+  const leaveAdmin = () => { if (onAdmin) navigate('/'); };
   const { collections, openCollectionIds, toggleCollectionOpen } = useCollectionStore();
   const { folders, requests } = useLoadedTree();
   const setActiveRequest = useRequestStore(s => s.setActiveRequest);
@@ -94,6 +99,7 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
   const results = [...found, ...actions];
 
   const pick = (item: any) => {
+    leaveAdmin();
     if (item.type === 'request') handleOpenRequest(item._id);
     else if (item.type === 'action') {
       onClose();
@@ -102,8 +108,8 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
   };
 
   useEffect(() => {
-    // Reset active index when results change
-    setActiveIndex(-1);
+    // The first result is ready for Enter.
+    setActiveIndex(0);
   }, [query]);
 
   useEscape(onClose);
@@ -168,7 +174,7 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
             role="combobox"
             aria-expanded={results.length > 0}
             aria-controls={resultsId}
-            aria-activedescendant={activeIndex >= 0 ? `search-result-${activeIndex}` : undefined}
+            aria-activedescendant={activeIndex < results.length ? `search-result-${activeIndex}` : undefined}
             aria-autocomplete="list"
             aria-label="Search collections, folders, requests, or URLs"
             value={query}

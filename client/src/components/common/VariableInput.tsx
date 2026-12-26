@@ -1,6 +1,6 @@
 import { copyText } from '../../utils/clipboard';
 import { CopyButton } from './CopyButton';
-import React, { useState, useRef, useLayoutEffect, useEffect } from 'react';
+import React, { useId, useState, useRef, useLayoutEffect, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useAuthStore } from '../../store/authStore';
@@ -290,6 +290,9 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
   const unresolvedNames = Array.from(value.matchAll(/\{\{([^{}]+)\}\}/g), (m) => m[1])
     .filter((n) => !allVars.some((v) => v.key === n) && !DYNAMIC_VARS.includes(n));
   const wrapped = !!multilineOnFocus && focused && overflowing;
+  const listId = useId();
+  const listOpen = showSuggestions && filteredVars.length > 0;
+  const activeOption = Math.min(selectedIdx, filteredVars.length - 1);
   // type="password": the dots are the input's own; the highlighted copy of the text must not be drawn over them.
   const masked = props.type === 'password';
   const Field: any = multilineOnFocus ? 'textarea' : 'input';
@@ -305,7 +308,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
       </div>
       
       {multilineOnFocus && (
-        <span ref={measureRef} aria-hidden className="absolute invisible whitespace-pre text-sm ${mono ? 'font-mono' : 'font-sans'} pointer-events-none">{value}</span>
+        <span ref={measureRef} aria-hidden className={`absolute invisible whitespace-pre text-sm ${mono ? 'font-mono' : 'font-sans'} pointer-events-none`}>{value}</span>
       )}
 
       <Field
@@ -313,6 +316,8 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
         title={unresolvedNames.length ? `Undefined variable: ${unresolvedNames.join(', ')}. Select an environment or define it.` : undefined}
         {...(multilineOnFocus ? { rows: wrapped ? 2 : 1, wrap: wrapped ? 'soft' : 'off' } : { type: 'text' })}
         value={value}
+        // Only while the list shows: the field stays a plain textbox otherwise.
+        {...(listOpen ? { 'aria-autocomplete': 'list' as const, 'aria-expanded': true, 'aria-controls': listId, 'aria-activedescendant': `${listId}-${activeOption}` } : {})}
         onChange={(e: React.ChangeEvent<any>) => { hideHover(); handleChange(e); }}
         onMouseMove={handleMouseMove}
         onMouseLeave={hideHover}
@@ -379,14 +384,17 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
         />
       )}
 
-      {showSuggestions && filteredVars.length > 0 && (
-        <div className="absolute left-0 top-full mt-1 z-50 bg-background border border-border rounded-lg shadow-2xl w-64 max-h-52 overflow-y-auto py-1 text-xs select-none font-sans">
-          <div className="px-2.5 py-1 text-2xs uppercase font-semibold text-text-muted bg-surface">
-            Environment Variables
+      {listOpen && (
+        <div id={listId} role="listbox" aria-label="Variable suggestions" className="absolute left-0 top-full mt-1 z-50 bg-background border border-border rounded-lg shadow-2xl w-64 max-h-52 overflow-y-auto py-1 text-xs select-none font-sans">
+          <div role="presentation" className="px-2.5 py-1 text-2xs uppercase font-semibold text-text-muted bg-surface">
+            Variables
           </div>
           {filteredVars.map((v, idx) => (
             <div
               key={v}
+              id={`${listId}-${idx}`}
+              role="option"
+              aria-selected={idx === activeOption}
               onMouseDown={(e) => { e.preventDefault(); insertVariable(v); }}
               className={`${idx === selectedIdx ? 'bg-surface ' : ''}px-3 py-1.5 hover:bg-surface cursor-pointer flex items-center justify-between text-primary-strong dark:text-primary font-mono`}
             >

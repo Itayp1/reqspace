@@ -944,6 +944,25 @@ test.describe('missing-variable modal UX', () => {
   });
 });
 
+// UX-H4: it says what "Send without it" will do, and another environment asks again.
+test('[UX-H4] skipped variables are announced, and asked again after the environment changes', async ({ page }) => {
+  const email = await registerUser(page, 'h4skip');
+  const wsId = await activeWorkspaceId(page);
+  const api = await apiAs(email);
+  await api.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Other', variables: [] } });
+  await api.dispose();
+  await page.reload();
+  await page.route('https://mv.example.test/**', (route) => route.fulfill({ status: 200, body: 'ok' }));
+  await page.getByTestId('new-tab-btn').click();
+  await page.getByTestId('request-url-input').fill('https://mv.example.test/{{apiKey}}');
+  await page.getByTestId('request-send-btn').click();
+  await page.getByRole('button', { name: 'Send without it' }).click();
+  await expect(page.getByText('reqSpace will not ask about apiKey again until you reload.')).toBeVisible();
+  await pickOption(page, 'env-select', 'Other');
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('missing-vars-dialog')).toBeVisible();
+});
+
 test('[NESTED-VARS] an undefined variable used only inside another variable\'s value asks for it on send', async ({ page }) => {
   await mockServer(page);
   await scene(page, { url: 'https://mock.test/{{Urlpop}}' }, [envVar('Urlpop', 'p/{{gwx}}/endpoint')]);

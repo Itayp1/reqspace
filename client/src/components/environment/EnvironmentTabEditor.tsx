@@ -8,6 +8,8 @@ import { Lock, Eye, EyeOff, Trash2, Download, Save, Plus, ArrowLeftToLine, Alert
 import { useToastStore } from '../../store/toastStore';
 import { useSaveShortcut } from '../../hooks/useSaveShortcut';
 import { useSaveAndClose } from '../../hooks/useSaveAndClose';
+import { useLeaveGuard } from '../../hooks/useLeaveGuard';
+import { unsavedRowNames } from '../../utils/unsavedRows';
 import api from '../../api/axios';
 import { VariableNameInput } from '../common/VariableNameInput';
 import { suggestVariableNames } from '../../utils/variables';
@@ -111,15 +113,7 @@ export function EnvironmentTabEditor() {
     // reload) refreshes the buffer; keystrokes only touch localVars.
   }, [envId, env?.variables, env?.name]);
 
-  // Closing or reloading the page with unsaved edits asks first (the browser shows its own text).
-  // Not in the desktop app: it shows no dialog, so a cancelled unload would silently block closing or reloading.
-  const isDirtyNow = !!activeRequest?.isDirty;
-  useEffect(() => {
-    if (!isDirtyNow || (window as any).electron || /\bElectron\//.test(navigator.userAgent)) return;
-    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [isDirtyNow]);
+  useLeaveGuard(!!activeRequest?.isDirty);
 
   // Dirty = differs from the saved env; a blank row or a reverted edit is not a change.
   const markDirty = (vars: EnvironmentVariable[], nm: string) => {
@@ -311,17 +305,14 @@ export function EnvironmentTabEditor() {
   // The text rows that differ from the saved ones, by name, for the "Not saved yet" line.
   const unsavedNames = (() => {
     const text = (rows: EnvironmentVariable[]) => rows.filter((x) => !isFileRow(x) && (x.key || x.initialValue || x.currentValue));
-    const saved = text(env?.variables || []).map((x) => JSON.stringify(x));
-    const mine = text(localVars);
-    const names = mine.filter((x, i) => JSON.stringify(x) !== saved[i]).map((x) => `{{${x.key || '(no name)'}}}`);
-    return mine.length < saved.length ? [...names, '(deleted)'] : names;
+    return unsavedRowNames(text(env?.variables || []), text(localVars), (x, y) => JSON.stringify(x) === JSON.stringify(y));
   })();
   const temps = useFileStore((s) => s.temp);
   const notImported = useNotImported();
   const fileCount = localVars.filter((v) => isFileRow(v) && v.file?.sha256).length;
   const storageWarn = limits.usedBytes >= 0.8 * limits.quotaBytes || useFileStore.getState().quotaRefused;
 
-  // Persist all: every set current value becomes the initial value (an empty current value already uses the initial one).
+  // Copy current to initial: every set current value becomes the initial value (an empty current value already uses the initial one).
   const toPersist = localVars.filter(v => !isFileRow(v) && v.currentValue && v.currentValue !== v.initialValue);
   const persistable = toPersist.length;
   const handlePersistAll = async () => {
@@ -329,12 +320,13 @@ export function EnvironmentTabEditor() {
     if (!n) return;
     const names = toPersist.slice(0, 5).map(v => v.key || '(unnamed)');
     if (n > 5) names.push(`+${n - 5} more`);
-    const secrets = toPersist.filter(v => v.isSecret).length;
-    const ok = await customConfirm('Persist all current values',
-      `Copy the current value into the initial value for ${n} variable${n === 1 ? '' : 's'} (${names.join(', ')}${secrets ? `; including ${secrets} secret${secrets === 1 ? '' : 's'}` : ''})? ` +
-      'The initial value is the fallback used when a current value is empty. Both values are saved to the workspace; ' +
-      'secret values stay hidden from viewers. Save the environment to keep the change.',
-      'Persist all');
+    // Every secret is named, even past the first five: its value moves into the shared one.
+    const secrets = toPersist.filter(v => v.isSecret).map(v => v.key || '(unnamed)');
+    const ok = await customConfirm('Copy current to initial?',
+      `The Current value of ${n} variable${n === 1 ? '' : 's'} (${names.join(', ')}) replaces the Initial value` +
+      `${secrets.length ? `, including ${secrets.length} secret${secrets.length === 1 ? '' : 's'} (${secrets.join(', ')})` : ''}. ` +
+      'The Initial value is shared with the workspace. Press Save after that to keep the change.',
+      'Copy');
     if (!ok) return;
     const newVars = localVars.map(v => (!isFileRow(v) && v.currentValue && v.currentValue !== v.initialValue ? { ...v, initialValue: v.currentValue } : v));
     setLocalVars(newVars);
@@ -503,11 +495,11 @@ export function EnvironmentTabEditor() {
             data-testid="env-persist-all-btn"
             onClick={handlePersistAll}
             disabled={!persistable}
-            title={persistable ? 'Copies every Current value into its Initial value. Text variables only; files are not touched.' : 'Nothing to persist: every current value is empty or already equals its initial value.'}
+            title={persistable ? 'Makes every Current value the Initial value too. Files are not touched.' : 'Nothing to copy: every Current value is empty or the same as Initial.'}
             className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 rounded transition text-sm flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <ArrowLeftToLine className="w-4 h-4" aria-hidden="true" />
-            Persist all
+            Copy current to initial
           </button>}
           <button
             data-testid="env-export-btn"
@@ -545,14 +537,15 @@ export function EnvironmentTabEditor() {
       </div>
 
       {!canWrite ? (
-        <div data-testid="env-viewer-note" className="flex items-center gap-1.5 -mt-1.5 mb-3 text-[13px] text-text-muted"><Info size={14} aria-hidden="true" className="shrink-0" />You can view and download files. Only editors can add or change them.</div>
+        <div data-testid="env-viewer-note" className="flex items-center gap-1.5 -mt-1.5 mb-3 text-[13px] text-text-muted"><Info size={14} aria-hidden="true" className="shrink-0" />You can view variables and download files. Only editors can change them.</div>
       ) : activeRequest?.isDirty ? (
         <div data-testid="env-unsaved" className="flex flex-wrap items-center gap-2 -mt-1 mb-2.5 text-xs text-warning"><AlertTriangle size={14} aria-hidden="true" className="shrink-0" /><span>Not saved yet{unsavedNames.length ? `: ${unsavedNames.join(', ')}` : ''}. Requests do not use these changes until you Save.</span></div>
       ) : (
-        <div data-testid="env-save-help" className="-mt-1 mb-2.5 text-xs text-text-muted">Press Save to keep your changes. File variables are saved as soon as you add them.</div>
+        <div data-testid="env-save-help" className="-mt-1 mb-2.5 text-xs text-text-muted">File variables are saved as soon as you change them. Text variables are saved with Save.</div>
       )}
+      <p data-testid="env-values-help" className="-mt-1 mb-2.5 text-xs text-text-muted">Current value is what requests send. When it is empty, the Initial value is used.</p>
       {canWrite && localVars.some((v: any) => v.scriptOriginal !== undefined) && (
-        <div data-testid="env-script-values-note" className="flex items-center gap-1.5 -mt-1 mb-2.5 text-xs text-text-muted"><Info size={14} aria-hidden="true" className="shrink-0" />Values set by scripts last until you reload the page. Use Persist all to keep them.</div>
+        <div data-testid="env-script-values-note" className="flex items-center gap-1.5 -mt-1 mb-2.5 text-xs text-text-muted"><Info size={14} aria-hidden="true" className="shrink-0" />Values set by scripts last until you reload the page. Use Copy current to initial to keep them.</div>
       )}
       <div className="flex-1 overflow-auto border border-border rounded">
         {/* Below lg (the editor pane is narrow) each variable is a small card: name, type and actions on the first line,
@@ -655,6 +648,12 @@ export function EnvironmentTabEditor() {
                     </button>}
                   </td>
                 </tr>
+                {!!v.key && localVars.filter((x) => x.key === v.key).length > 1 && (
+                  <tr className="border-b border-border max-lg:block">
+                    <td className="max-lg:hidden"></td>
+                    <td colSpan={5} data-testid="env-var-twin" className="max-lg:block px-2 py-1.5 text-xs text-warning">{`Another variable here is also named {{${v.key}}}. Only the last one is used.`}</td>
+                  </tr>
+                )}
                 {longBytes > 0 && (
                   <tr className="border-b border-border max-lg:block">
                     <td className="max-lg:hidden"></td>
@@ -705,14 +704,17 @@ export function EnvironmentTabEditor() {
       {isGlobal && Object.keys(temps).length > 0 && (
         <div data-testid="env-temp-list" className="mt-4 text-sm">
           <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-text-muted">{TEMP_SCOPE}</div>
+          <p className="mb-1 text-xs text-text-muted">Files you used for now. They are not uploaded and are gone when you close or reload this window.</p>
           {Object.entries(temps).map(([key, t]) => (
             <div key={key} data-testid={`env-temp-${key}`} className="flex flex-wrap items-center gap-2 border-b border-border py-1.5">
               <span className="rounded border border-dashed border-primary px-1.5 py-0.5 font-mono text-xs text-primary-strong dark:text-primary">{`{{${key}}}`}</span>
               <span className="min-w-0 truncate">{t.name}</span>
               <span className="text-xs text-text-muted">{formatFileSize(t.size)}</span>
+              <span className="text-xs text-text-muted">{`Used by ${usedBy(key).length} request${usedBy(key).length === 1 ? '' : 's'}`}</span>
+              {t.size > limits.maxVariableBytes && <span className="text-xs text-warning">{`Over ${limitLabel(limits.maxVariableBytes)}: cannot be a variable`}</span>}
               <span className="ml-auto flex gap-2">
                 {canWrite && t.size <= limits.maxVariableBytes && <button type="button" data-testid={`env-temp-save-${key}`} className="h-7 px-2 rounded border border-border text-xs hover:bg-hover pointer-coarse:min-h-11" onClick={() => keepTemp(key)}>Save as variable…</button>}
-                <button type="button" data-testid={`env-temp-remove-${key}`} className="h-7 px-2 rounded border border-border text-xs hover:bg-hover pointer-coarse:min-h-11" onClick={() => removeTemp(key)}>Remove</button>
+                <button type="button" data-testid={`env-temp-remove-${key}`} className="h-7 px-2 rounded border border-border text-xs hover:bg-hover pointer-coarse:min-h-11" onClick={() => { removeTemp(key); toast('info', 'Requests that use it show it as not set.', undefined, `Removed {{${key}}}`); }}>Remove</button>
               </span>
             </div>
           ))}

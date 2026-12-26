@@ -12,6 +12,7 @@ import { scriptHostRefused } from '../../utils/scripts';
 import { VariableInput } from '../common/VariableInput';
 import { AddressWarning, addressBorder, badInField, useAddressCheck } from './AddressWarning';
 import { isAppOrigin, type AddressKind } from '../../transport/url';
+import { useCanEditCollection } from '../../utils/collectionAccess';
 
 type ConnField = 'topic' | 'partition' | 'auth' | 'listen' | 'message' | 'event' | 'headers';
 
@@ -489,6 +490,9 @@ export const ConnectionEditor: React.FC = () => {
     };
   }, []);
 
+  // A viewer may connect and send from a stored connection, but not save it (UX-G5).
+  const canEditHere = useCanEditCollection(activeRequest?.collectionId);
+  const viewOnly = !!activeRequest?._id && !canEditHere;
   // Save the connection (type, URL, headers, settings, draft message) as a request in the tree.
   const saveConnection = async (): Promise<boolean> => {
     if (!activeRequest) return false;
@@ -556,9 +560,11 @@ export const ConnectionEditor: React.FC = () => {
             <Play size={14} aria-hidden="true" /> Connect
           </button>
         )}
-        <button data-testid="request-save-btn" onClick={saveConnection} title="Save connection to a collection" className="h-[38px] flex items-center gap-1 px-3 py-1 border border-border text-text rounded text-sm hover:bg-surface">
-          <Save size={14} aria-hidden="true" /> Save
-        </button>
+        {!viewOnly && (
+          <button data-testid="request-save-btn" onClick={saveConnection} title="Save connection to a collection" className="h-[38px] flex items-center gap-1 px-3 py-1 border border-border text-text rounded text-sm hover:bg-surface">
+            <Save size={14} aria-hidden="true" /> Save
+          </button>
+        )}
       </div>
       <AddressWarning problem={address.problem} id={`url-warning-${activeRequest?.tabId}`} raw={rawUrl} />
       {saveOpen && <SaveRequestModal

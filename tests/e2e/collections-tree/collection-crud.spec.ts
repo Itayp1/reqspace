@@ -351,6 +351,8 @@ test.describe('Collection menu and sort', () => {
     const sort = page.getByTestId('collection-sort-select');
     expect(await names()).toEqual(['Bravo', 'Alpha', 'Charlie']);
     await expect(sort).toHaveValue('manual');
+    // UX-E5: the box says what order this is.
+    await expect(sort.locator('option:checked')).toHaveText('Default order');
 
     const saved = page.waitForResponse(r => r.url().includes('/auth/settings') && r.request().method() === 'PUT');
     await sort.selectOption('name');
@@ -1551,4 +1553,16 @@ test.describe('database down while loading the tree', () => {
     await expect(page.getByTestId('db-error')).toBeVisible();
     await expect(page.getByText('No collections yet')).toHaveCount(0);
   });
+});
+
+// UX-E2: the typed name stays when the server refuses the create.
+test('[UX-E2] a failed create keeps the name in the row and says why', async ({ page }) => {
+  await registerUser(page, 'e2row');
+  await page.route('**/api/workspaces/*/collections', (r) => (r.request().method() === 'POST'
+    ? r.fulfill({ status: 400, contentType: 'application/json', body: '{"message":"Name is not allowed."}' }) : r.fallback()));
+  await page.getByTestId('new-collection-empty-btn').click();
+  await page.getByTestId('prompt-input').fill('Kept name');
+  await page.getByTestId('prompt-input').press('Enter');
+  await expect(page.getByTestId('inline-create-error')).toHaveText('Could not create it. Name is not allowed.');
+  await expect(page.getByTestId('prompt-input')).toHaveValue('Kept name');
 });

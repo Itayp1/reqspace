@@ -17,11 +17,11 @@ import { useConflictBanner, savedByLabel, serverFields, savesInFlight } from '..
 import { confirmDiscardEdits } from '../../utils/dialog';
 import { useCollectionStore, useLoadedTree, type Folder } from '../../store/collectionStore';
 import { useFindReplace, useCanBulkEdit } from '../collection/FindReplaceDialog';
-import { revealState } from '../collection/CollectionExplorer';
+import { revealState, removeFavorite } from '../collection/CollectionExplorer';
 import { useConsoleStore } from '../../store/consoleStore';
 import { useCookieStore } from '../../store/cookieStore';
 import { useSettingsStore, useFavoriteIds, toggleFavorite } from '../../store/settingsStore';
-import { Save, Play, Code2, Cookie, Activity, Loader2, ChevronDown, MoreHorizontal, FileCheck2, Star, Replace, Eye, FileText, Plus } from 'lucide-react';
+import { Save, Play, Code2, Cookie, Activity, Loader2, ChevronDown, MoreHorizontal, FileCheck2, Star, Replace,FileText, Plus } from 'lucide-react';
 import { descriptionSummary } from '../../utils/markdown';
 import { openRequestDescription, DESCRIPTION_TOO_LONG } from '../common/Description';
 import { VariableInput } from '../common/VariableInput';
@@ -59,7 +59,7 @@ import { findMissingVariables, type MissingVariable } from '../../utils/missingV
 import { MissingVariablesModal } from '../collection/MissingVariablesModal';
 import { isExtensionInstalled, getExtensionTransportWarnings } from '../../transport/extension';
 import { useExtensionStore } from '../../store/extensionStore';
-import { canEditCollection, useCanEditCollection, saveDeniedText } from '../../utils/collectionAccess';
+import { canEditCollection, useCanEditCollection, saveDeniedText, isUnsavedTab } from '../../utils/collectionAccess';
 
 function ViewerForkModal({ onClose, onCopy, text }: { onClose: () => void, onCopy: () => void, text: string }) {
   useEscape(onClose);
@@ -82,6 +82,8 @@ function ViewerForkModal({ onClose, onCopy, text }: { onClose: () => void, onCop
 }
 
 const IGNORED_MISSING = new Set<string>();
+// Another environment may define them, or need them: ask again.
+useEnvironmentStore.subscribe((s, prev) => { if (s.activeEnvironmentId !== prev.activeEnvironmentId) IGNORED_MISSING.clear(); });
 const SHOWN_TRANSPORT_WARNINGS = new Set<string>();
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'];
@@ -732,6 +734,7 @@ export function UrlBar() {
   if (!activeRequest) return null;
 
   const handleTitleDoubleClick = () => {
+    if (activeRequest._id && !canEditActive) return; // a viewer cannot rename
     setTitleDraft(activeRequest.name);
     setIsRenamingTitle(true);
   };
@@ -743,7 +746,8 @@ export function UrlBar() {
     setIsRenamingTitle(false);
   };
 
-  const isUnsaved = !activeRequest.collectionId || isDirty;
+  const viewOnly = !!activeRequest._id && !canEditActive && !activeRequest.lostAccess;
+  const isUnsaved = !activeRequest.collectionId || isUnsavedTab(activeRequest);
   const crumbs: { id: string; name: string; kind: 'collection' | 'folder' }[] = [];
   if (activeRequest.collectionId) {
     const col = crumbCollections.find(c => c._id === activeRequest.collectionId);
@@ -785,11 +789,6 @@ export function UrlBar() {
             </ol>
           </nav>
         )}
-        {crumbs.length > 0 && !canEditActive && !activeRequest.lostAccess && (
-          <span data-testid="crumb-view-only" className="inline-flex items-center gap-1 text-xs text-text-muted shrink-0" title="View only: you can open and send, not change">
-            <Eye size={12} aria-hidden="true" /> View only
-          </span>
-        )}
         {crumbs.length === 0 && !activeRequest.collectionId && (
           <span data-testid="request-breadcrumb-draft" className="text-sm text-text-muted shrink-0">Not saved to a collection /</span>
         )}
@@ -818,7 +817,7 @@ export function UrlBar() {
             onDoubleClick={handleTitleDoubleClick}
             onClick={(e) => { if (e.detail === 0) handleTitleDoubleClick(); }} /* Enter / Space; a mouse needs two clicks */
             onKeyDown={(e) => { if (e.key === 'F2') { e.preventDefault(); handleTitleDoubleClick(); } }}
-            title="Rename: double-click, Enter or F2"
+            title={viewOnly ? undefined : 'Rename: double-click, Enter or F2'}
           >
             {activeRequest.name}
             {isUnsaved && <span className="text-warning ml-0.5">●</span>}
@@ -845,7 +844,7 @@ export function UrlBar() {
         {canFavorite && (
           <button type="button" data-testid="request-favorite-btn" aria-pressed={isFavorite}
             title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
-            onClick={() => toggleFavorite('request', favWsId, activeRequest._id!)}
+            onClick={() => (isFavorite ? removeFavorite('request', favWsId, activeRequest._id!, activeRequest.name) : toggleFavorite('request', favWsId, activeRequest._id!))}
             className={`ml-auto shrink-0 inline-flex items-center gap-1 px-2 h-7 pointer-coarse:h-8 rounded text-xs hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus ${isFavorite ? 'text-text' : 'text-text-muted hover:text-text'}`}>
             <Star size={14} aria-hidden="true" className={isFavorite ? 'fill-current text-warning' : ''} />
             Favorite
@@ -875,7 +874,6 @@ export function UrlBar() {
               aria-label="Request URL"
               multilineOnFocus
               mono
-              readOnly={!!activeRequest._id && !canEditActive}
               value={activeRequest.url}
               onChange={(val) => handleUrlChange(val)}
               onPaste={handleUrlPaste}
@@ -1000,7 +998,12 @@ export function UrlBar() {
           collectionId={activeRequest.collectionId || ''}
           requestName={activeRequest.name}
           onCreated={() => { setMissing(null); doSend(); }}
-          onRunAnyway={() => { missing.forEach(m => IGNORED_MISSING.add(m.name)); setMissing(null); doSend(); }}
+          onRunAnyway={() => {
+            missing.forEach(m => IGNORED_MISSING.add(m.name));
+            useToastStore.getState().addToast('info', `reqSpace will not ask about ${missing.map(m => m.name).join(', ')} again until you reload.`);
+            setMissing(null);
+            doSend();
+          }}
           onCancel={() => setMissing(null)}
         />
       )}

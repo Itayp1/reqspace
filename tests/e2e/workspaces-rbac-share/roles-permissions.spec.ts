@@ -109,7 +109,7 @@ test.describe('viewer UI after reload', () => {
   test.use({ allowFpErrors: [/AbortError/] });
 
   // QA-47: a viewer saw an editable request editor with no hint that it is read-only.
-  test('a viewer gets a read-only URL bar and a "View only" note', async ({ page }) => {
+  test('a viewer may change a request, nothing is saved, and one line says so (UX-G5)', async ({ page }) => {
     await registerUser(page, 'qa47');
     await createCollectionUi(page, 'QA47 Col');
     await addViaMenu(page, 'QA47 Col', 'new-request', 'QA47 Req');
@@ -125,8 +125,17 @@ test.describe('viewer UI after reload', () => {
     await expandNode(page, 'QA47 Col');
     await page.getByTestId('node-QA47 Req').click();
 
-    await expect(page.getByTestId('view-only-note')).toBeVisible();
-    await expect(page.getByTestId('request-url-input')).toHaveAttribute('readonly', '');
+    await expect(page.getByTestId('view-only-note')).toHaveText('View only: your changes are not saved.');
+    await expect(page.getByTestId('crumb-view-only')).toHaveCount(0);
+    const url = page.getByTestId('request-url-input');
+    const before = await url.inputValue();
+    await url.fill('https://viewer.example.test/mine');
+    await page.getByTestId('method-select').selectOption('PATCH');
+    await expect(page.getByTestId('request-save-btn')).toHaveCount(0);
+    await expect(page.getByTestId('unsaved-label')).toHaveCount(0);
+    await page.reload();
+    await expect(url).toHaveValue(before);
+    await expect(page.getByTestId('method-select')).toHaveValue('GET');
   });
 
   // EXPLORE-R3-VIEWER-SCRATCH: a viewer's new (unsaved) request tab had a read-only URL box, so the ad-hoc request the

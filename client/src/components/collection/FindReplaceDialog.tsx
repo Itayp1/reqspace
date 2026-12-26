@@ -403,10 +403,10 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
           </h2>
           <IconButton aria-label="Close" variant="ghost" size="sm" onClick={requestClose}><X size={16} aria-hidden="true" /></IconButton>
         </div>
-        <Tabs ariaLabel="Find and replace or bulk edit" value={mode} onChange={(id) => setMode(id as 'text' | 'bulk')} className="px-4"
+        <Tabs ariaLabel="Find and replace mode" value={mode} onChange={(id) => setMode(id as 'text' | 'bulk')} className="px-4"
           items={[
             { id: 'text', label: 'Find and replace text', icon: <Search size={14} aria-hidden="true" />, testId: 'fr-tab-find' },
-            { id: 'bulk', label: 'Bulk edit (set, add, remove)', icon: <Pencil size={14} aria-hidden="true" />, testId: 'fr-tab-bulk' },
+            { id: 'bulk', label: 'Find and replace fields (set, add, remove)', icon: <Pencil size={14} aria-hidden="true" />, testId: 'fr-tab-bulk' },
           ]} />
 
         {mode === 'bulk' && !target ? (

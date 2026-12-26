@@ -814,7 +814,12 @@ test.describe('Find and replace', () => {
     const { root, nested, stored } = await seed(page);
     const dialog = page.getByTestId('find-replace-dialog');
     for (const node of ['FRCol', 'FRFolder']) {
+      // UX-F-t: the dialog is "Find and replace" everywhere.
+      await page.getByTestId(`node-${node}`).click({ button: 'right' });
+      await expect(page.getByTestId('context-menu-bulk-edit')).toHaveText('Find and replace: set, add or remove…');
+      await page.keyboard.press('Escape');
       await menu(page, node, 'bulk-edit');
+      await expect(dialog.getByTestId('fr-tab-bulk')).toHaveText('Find and replace fields (set, add, remove)');
       await expect(dialog.getByTestId('bulk-pick-headers')).toBeVisible();
       await page.keyboard.press('Escape'); // empty form: closes at once
       await expect(dialog).toHaveCount(0);
@@ -1131,4 +1136,53 @@ test.describe('a failed move says so (UX-A9)', () => {
     await expect(toast).toContainText('Could not move “Mover”');
     await expect(toast).toContainText('Database is busy');
   });
+});
+
+// UX-E3: a visible "New request / New folder" at the end of the tree (tree-new-item-prototype.html, option C).
+test('[UX-E3] the buttons at the end of the tree create into the chosen place', async ({ page }) => {
+  await registerUser(page, 'treenew');
+  const area = page.getByTestId('tree-new');
+  await expect(area.getByTestId('tree-new-caption')).toHaveText('a new collection "My requests"');
+  await area.getByTestId('tree-new-folder').click();
+  await page.getByTestId('tree-new-input').fill('Payments');
+  await page.getByTestId('tree-new-input').press('Enter');
+  await expect(treeNode(page, 'Payments')).toBeVisible();
+  // The new folder is the place now.
+  await expect(area.getByTestId('tree-new-caption')).toHaveText('My requests › Payments');
+  await area.getByTestId('tree-new-request').click();
+  await page.getByTestId('tree-new-input').fill('Charge');
+  await page.getByTestId('tree-new-input').press('Enter');
+  await expect(treeNode(page, 'Charge')).toBeVisible();
+  await area.getByTestId('tree-new-where').click();
+  await page.getByRole('menuitemradio', { name: 'My requests' }).click();
+  await expect(area.getByTestId('tree-new-caption')).toHaveText('My requests');
+});
+
+// UX-E4: the quick list row has the request's menu; every removal offers Undo; "Show in collection" reaches the request.
+test('[UX-E4] the favorite request row has the full menu, shows its request in the tree, and removal can be undone', async ({ page }) => {
+  await registerUser(page, 'favmenu');
+  await createCollectionUi(page, 'Fav Col');
+  await addViaMenu(page, 'Fav Col', 'new-folder', 'Deep');
+  await treeNode(page, 'Deep').click();
+  await startNewRequest(page, 'Deep');
+  await page.getByTestId('prompt-input').fill('Starred');
+  await page.getByTestId('prompt-input').press('Enter');
+  await openNodeMenu(page, 'Starred');
+  await page.getByTestId('action-menu-add-to-favorites').click();
+  await expect(page.getByTestId('node-container').filter({ hasText: 'Starred' })).toHaveAttribute('data-flash', 'true');
+  await treeNode(page, 'Fav Col').click(); // collapse
+
+  const row = page.getByTestId('favorite-row');
+  await row.click({ button: 'right' });
+  for (const item of ['Show in collection', 'Remove from favorites', 'Rename', 'Duplicate', 'Delete']) {
+    await expect(page.getByRole('menuitem', { name: item })).toBeVisible();
+  }
+  await page.getByRole('menuitem', { name: 'Show in collection' }).click();
+  await expect(treeNode(page, 'Starred')).toBeVisible();
+
+  await row.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Remove from favorites' }).click();
+  await expect(row).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(row).toHaveCount(1);
 });
