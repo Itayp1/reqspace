@@ -57,6 +57,8 @@ test.describe('RBAC Roles', () => {
     // User A invites User B as Viewer
     await pageA.getByTestId('workspace-settings-btn').click();
     await pageA.getByTestId('workspace-members-tab').click();
+    // [SEC-M3] Where the Viewer role is given.
+    await expect(pageA.getByTestId('members-access-note')).toContainText('Viewers can see passwords and tokens saved in requests. Keep secrets in secret variables.');
     await pageA.getByTestId('user-autocomplete-input').fill(userBEmail);
     await pickOption(pageA, 'workspace-invite-role', { value: 'viewer' });
     await pageA.getByTestId('workspace-invite-btn').click();
@@ -474,7 +476,7 @@ test.describe('Viewer demotion and tree menu', () => {
 
 test.describe('[SCRIPT-HOSTS] viewer', () => {
 test.use({ allowFpErrors: [/(POST|DELETE) \/api\/workspaces\/.+\/script-hosts.* responded 403/] });
-test('[SCRIPT-HOSTS] a viewer sees the allowed hosts read-only and the server refuses their changes; editor and admin can change them', async ({ page }) => {
+test('[SCRIPT-HOSTS] a viewer sees the allowed hosts read-only and the server refuses their changes; only owner and admin can add, an editor can remove', async ({ page }) => {
   const viewerEmail = await registerUser(page, 'hosts_viewer', 'Hosts Viewer');
   const owner = await makeUser('hosts_owner');
   const editor = await makeUser('hosts_editor');
@@ -496,7 +498,8 @@ test('[SCRIPT-HOSTS] a viewer sees the allowed hosts read-only and the server re
 
   expect((await page.request.post(`/api/workspaces/${wsId}/script-hosts`, { data: { host: 'viewer-added.test' } })).status()).toBe(403);
   expect((await page.request.delete(`/api/workspaces/${wsId}/script-hosts/${hostId}`)).status()).toBe(403);
-  expect((await editor.ctx.post(`/api/workspaces/${wsId}/script-hosts`, { data: { host: 'editor-added.test' } })).status()).toBe(201);
+  expect((await editor.ctx.post(`/api/workspaces/${wsId}/script-hosts`, { data: { host: 'editor-added.test' } })).status()).toBe(403);
+  expect((await editor.ctx.delete(`/api/workspaces/${wsId}/script-hosts/${hostId}`)).status()).toBe(200);
   const admin = await apiAsAdmin();
   expect((await admin.post(`/api/workspaces/${wsId}/script-hosts`, { data: { host: 'admin-added.test' } })).status()).toBe(201);
 });
@@ -525,6 +528,7 @@ test.describe('[COLLECTION-ACCESS] per-collection access', () => {
     await expect(page.getByTestId('share-tab-people')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('share-general')).toHaveCount(0);
     await expect(page.getByTestId('share-general-listed')).toHaveCount(0);
+    await expect(page.getByTestId('share-viewer-note')).toHaveText('Viewers can see passwords and tokens saved in requests. Keep secrets in secret variables.'); // [SEC-M3]
     // An editor already edits everything: typing their name says so and adds nothing.
     await page.getByTestId('share-add-input').fill(avi.email);
     await page.getByTestId('share-add-btn').click();

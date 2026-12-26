@@ -1015,7 +1015,7 @@ describe('E2E Share - SEC-0.6', () => {
     const id = created.shortId;
 
     const gate = await (await fetch(`${BASE_URL}/api/share/${id}`)).json() as any;
-    expect(gate).toEqual({ requiresCode: true, locked: false, attemptsLeft: 3, attemptsUsed: 0, maxAttempts: 3 });
+    expect(gate).toEqual({ requiresCode: true, locked: false, attemptsLeft: 3, attemptsUsed: 0, maxAttempts: 3, collectionName: 'Share Test Col', sharedBy: expect.any(String) });
 
     const w1 = await unlock(id, '000000x');
     expect(w1.status).toBe(401);
@@ -1066,7 +1066,7 @@ describe('E2E Share - SEC-0.6', () => {
     expect((await unlock(l.shortId, 'wrong2')).status).toBe(401);
     expect((await unlock(l.shortId, l.accessCode)).status).toBe(200);
     // Two typos, then a right code: the next fresh visitor sees a clean slate and gets 3 tries again.
-    expect(await (await fetch(`${BASE_URL}/api/share/${l.shortId}`)).json()).toEqual({ requiresCode: true, locked: false, attemptsLeft: 3, attemptsUsed: 0, maxAttempts: 3 });
+    expect(await (await fetch(`${BASE_URL}/api/share/${l.shortId}`)).json()).toEqual({ requiresCode: true, locked: false, attemptsLeft: 3, attemptsUsed: 0, maxAttempts: 3, collectionName: 'Share Test Col', sharedBy: expect.any(String) });
     expect((await unlock(l.shortId, 'wrong3')).status).toBe(401);
     expect((await unlock(l.shortId, 'wrong4')).status).toBe(401);
     expect((await unlock(l.shortId, 'wrong5')).status).toBe(429);

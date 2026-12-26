@@ -13,6 +13,8 @@ describe('sandbox worker', () => {
   beforeAll(async () => {
     (globalThis as any).self = globalThis;
     (globalThis as any).postMessage = (m: any) => posted.push(m);
+    // A notification's icon is fetched with the user's cookie: the sandbox must not keep it.
+    (globalThis as any).Notification = class {};
     await import('./worker');
   });
 
@@ -102,10 +104,10 @@ describe('sandbox worker', () => {
     expect(r.testResults).toEqual([{ name: 't', passed: true }]);
   });
   it('gives scripts no network access (fetch, XHR, WebSocket, importScripts) even through globalThis', async () => {
-    const r = await run(`console.log(typeof fetch, typeof self.fetch, typeof globalThis.fetch, typeof XMLHttpRequest, typeof WebSocket, typeof importScripts);`);
+    const r = await run(`console.log(typeof fetch, typeof self.fetch, typeof globalThis.fetch, typeof XMLHttpRequest, typeof WebSocket, typeof importScripts, typeof self.Notification);`);
     expect(r.type).toBe('result');
     // The bare fetch is the scripts' own (sent by the host, see [SCRIPT-NET]); the worker's is gone.
-    expect(r.consoleLines[0].args).toEqual(['function', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined']);
+    expect(r.consoleLines[0].args).toEqual(['function', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined']);
   });
 
   const SOAP = `<?xml version="1.0" encoding="UTF-8"?>

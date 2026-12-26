@@ -47,3 +47,14 @@ export function varsForServer(vars: any[]): any[] {
     return scriptOriginal === null ? [] : [scriptOriginal];
   });
 }
+
+/** Is the row's value in force one a script wrote (not saved, not the user's)? A hand edit or a reload ends that. */
+export const isScriptValue = (v: any): boolean =>
+  v.scriptOriginal !== undefined && !!v.currentValue && String(v.currentValue) === v.scriptValue && v.currentValue !== v.scriptOriginal?.currentValue;
+
+/** Undoes what a script wrote on a list: `before` is the list from before it ran. Rows reloaded meanwhile stay. */
+export function undoScriptWrites(before: any[], now: any[]): any[] {
+  if (now === before) return now;
+  const reloaded = (b: any) => now.find((v) => v.key === b.key && v !== b && v.scriptOriginal === undefined);
+  return [...before.map((b) => reloaded(b) ?? b), ...now.filter((v) => v.scriptOriginal === undefined && !before.some((b) => b.key === v.key))];
+}

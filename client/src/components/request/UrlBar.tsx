@@ -39,14 +39,16 @@ import { notSent } from '../../utils/notSent';
 import { usedVariableNames, hostPort } from '../../utils/missingVariables';
 import { useFileStore } from '../../store/fileStore';
 import { openSaveTemps } from './SaveTempsDialog';
-import { bodyWithoutFiles } from '../../utils/historySnapshot';
+import { bodyWithoutFiles, typedBody } from '../../utils/historySnapshot';
 import { waitForUploads } from '../../store/fileStore';
 import { buildUrlWithParams, parseUrlParams, paramsForUrl } from '../../utils/urlParams';
 import { prepareRequest, scriptChain, scriptRequest } from '../../utils/prepareRequest';
 import { appRequestContext } from '../../utils/appRequestContext';
-import { variableLookup } from '../../utils/variables';
+import { variableLookup, resolveAllVariables } from '../../utils/variables';
 import { folderChainClosestFirst } from '../../utils/requestAuth';
-import { runPreRequestScript, runTestScript, diffRequestMods } from '../../utils/scripts';
+import { runPreRequestScript, runTestScript, diffRequestMods, hostFromScript, beforeScriptWrites } from '../../utils/scripts';
+import { scriptHostChangeBlocked } from '../../utils/scriptHost';
+import { askScriptHost } from '../../store/scriptHostStore';
 import { toRequestPayload } from '../../utils/requestPayload';
 import { useToastStore } from '../../store/toastStore';
 import { notifyHistoryUpdated } from '../../utils/historySync';
@@ -318,6 +320,10 @@ export function UrlBar() {
 
       // 1. Run combined Pre-request script
       const origRequest = scriptRequest(activeRequest);
+      // The request's own address, before its script could change it or a variable in it.
+      const ownUrl = resolveAllVariables(activeRequest.url || '', colId, undefined, localVariables, { url: true, onWarn: () => {} });
+      const fromScript = hostFromScript(activeRequest.url || '', colId, localVariables);
+      const undoScript = beforeScriptWrites(colId, localVariables);
       const preResult = await runPreRequestScript(scripts.preRequest, colId, undefined, localVariables, origRequest, abortController.signal);
       // EXPLORE-R3-PRESCRIPT: like Postman, a pre-request script that fails stops the send (the runner already fails the row).
       const preError = preResult?.testResults?.find((t: any) => t.name === SCRIPT_ERROR_TEST && !t.passed);
@@ -331,12 +337,16 @@ export function UrlBar() {
       const mods = diffRequestMods(origRequest, preResult?.requestMods);
       const { payload, baseUrl, wire } = await prepareRequest(activeRequest, appRequestContext(colId, { collection, folders: allFolders, mods, scriptHeaders: preResult }, { localVariables }));
       sentUrl = baseUrl;
+      const hostBlocked = scripts.preRequest || fromScript ? await scriptHostChangeBlocked(ownUrl, payload.url, askScriptHost, fromScript) : null;
+      if (hostBlocked) undoScript();
+      if (abortController.signal.aborted) throw Object.assign(new Error('canceled'), { name: 'CanceledError' });
+      if (hostBlocked) throw Object.assign(new Error(hostBlocked), { code: 'PRE_SCRIPT' });
       const checkedUrl = activeRequest.url;
       setSentProblems((p) => ({ ...p, [tabId]: { url: checkedUrl, problem: sentAddressProblem(baseUrl, 'HTTP', colId) } }));
       const { method: reqMethod, url: finalUrl, headers: reqHeaders, body: requestBody } = payload as typeof payload & { headers: Record<string, string> };
 
       // name/rawUrl: restoring or saving from History must give back the {{variable}} form, not the resolved URL.
-      sentSnapshot = { method: reqMethod, url: finalUrl, rawUrl: activeRequest.url, name: activeRequest.name, requestId: activeRequest._id, headers: reqHeaders, body: requestBody };
+      sentSnapshot = { method: reqMethod, url: finalUrl, rawUrl: activeRequest.url, name: activeRequest.name, requestId: activeRequest._id, headers: reqHeaders, body: requestBody, rawBody: mods?.body === undefined ? typedBody(activeRequest.body) : undefined };
       const { sendRequest, getTransport, BrowserTransport, ExtensionTransport, getBrowserTransportWarnings } = await import('../../transport');
       const reqPayload = { ...payload, signal: abortController.signal };
       

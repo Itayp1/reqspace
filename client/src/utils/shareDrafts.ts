@@ -124,6 +124,14 @@ const shareTokenKey = (shortId: string) => `reqspace.share.${shortId}.token`;
 export function rememberShareAccess(shortId: string, token: string) {
   try { sessionStorage.setItem(shareTokenKey(shortId), token); localStorage.setItem(shareTokenKey(shortId), token); } catch { /* private mode */ }
 }
+/** Drops every remembered access code token (sign-out). */
+export function forgetShareAccess() {
+  try {
+    for (const store of [sessionStorage, localStorage]) {
+      for (const k of Object.keys(store)) if (/^reqspace\.share\..+\.token$/.test(k)) store.removeItem(k);
+    }
+  } catch { /* private mode */ }
+}
 /** This tab's token for a link, else the one this browser remembers. */
 export function shareAccessToken(shortId: string): string | null {
   try { return sessionStorage.getItem(shareTokenKey(shortId)) ?? localStorage.getItem(shareTokenKey(shortId)); } catch { return null; }

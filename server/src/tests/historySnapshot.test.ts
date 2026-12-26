@@ -1,5 +1,5 @@
 import { sanitizeRequestSnapshot } from '../utils/historySnapshot';
-import { maskSecretText } from '../utils/secretMasks';
+import { maskHistorySnapshot, maskSecretText, maskRequest, maskRowSecrets } from '../utils/secretMasks';
 
 describe('sanitizeRequestSnapshot', () => {
   it('drops base64 content of form-data files but keeps name and size', () => {
@@ -44,5 +44,50 @@ describe('maskSecretText: credentials echoed in a response body', () => {
     expect(maskSecretText('Authorization: Bearer abc.def-ghi')).not.toContain('abc.def-ghi');
     expect(maskSecretText('"authorization":"Bearer {{token}}"')).toContain('{{token}}');
     expect(maskSecretText('Pick the Basic plan')).toBe('Pick the Basic plan');
+  });
+});
+
+describe('secret masks on hostile text (SEC-M2 follow-up)', () => {
+  it('stays fast on repeated CDATA blocks, open tags and long runs', () => {
+    const texts = [
+      '<password>' + '<![CDATA[]]>'.repeat(400),
+      '<password><![CDATA['.repeat(20000),
+      '<password>'.repeat(50000),
+      ' '.repeat(200000) + 'x',
+    ];
+    const start = Date.now();
+    for (const t of texts) maskSecretText(t);
+    for (const url of ['?'.repeat(200000), 'a'.repeat(200000)]) maskRequest({ url });
+    maskRowSecrets('api_schemas', { files: 'a'.repeat(200000) });
+    expect(Date.now() - start).toBeLessThan(2000);
+    expect(maskSecretText('<password><![CDATA[a]]b]]></password>')).not.toContain('a]]b');
+    expect(maskRequest({ url: 'http://x/?a?token=SECRET' }).url).not.toContain('SECRET');
+    expect(maskRowSecrets('api_schemas', { files: '["1http://u:p@h/x"]' }).files).not.toContain('u:p');
+  });
+});
+
+describe('maskHistorySnapshot: credentials in the URL and body of a History entry (SEC-L12)', () => {
+  const mask = '••••••';
+
+  it('masks literal credentials, shows the mask, and leaves headers to their sealing', () => {
+    const out: any = maskHistorySnapshot({
+      url: 'https://u:PWSECRET@x.test/a?access_token=URLSECRET&q=1', rawUrl: 'https://x.test/a?api_key=RAWSECRET',
+      headers: { authorization: 'Bearer kept' }, body: '{"password":"BODYSECRET","name":"n"}',
+    });
+    expect(JSON.stringify(out)).not.toMatch(/SECRET/);
+    expect(out.url).toBe(`https://${mask}@x.test/a?access_token=${mask}&q=1`);
+    expect(out.body).toBe(`{"password":"${mask}","name":"n"}`);
+    expect(out.headers.authorization).toBe('Bearer kept');
+    expect((maskHistorySnapshot({ body: 'user=dana&password=FORMSECRET' }) as any).body).toBe(`user=dana&password=${mask}`);
+    expect((maskHistorySnapshot({ body: { _isFormData: true, items: [{ key: 'token', value: 'FDSECRET' }, { key: 'a', value: 'b' }] } }) as any).body.items)
+      .toEqual([{ key: 'token', value: mask }, { key: 'a', value: 'b' }]);
+    expect((maskHistorySnapshot({ body: 'plain text' }) as any).body).toBe('plain text');
+  });
+
+  it('keeps the typed body when the sent one held a credential, so {{variables}} still work on re-send', () => {
+    const out: any = maskHistorySnapshot({ rawUrl: 'https://{{u}}:{{p}}@x.test/?token={{t}}', body: '{"password":"resolved","id":"7"}', rawBody: '{"password":"{{pw}}","id":"{{id}}"}' });
+    expect(out).toEqual({ rawUrl: 'https://{{u}}:{{p}}@x.test/?token={{t}}', body: '{"password":"{{pw}}","id":"{{id}}"}' });
+    // Nothing to hide: the resolved body stays.
+    expect(maskHistorySnapshot({ body: '{"id":"7"}', rawBody: '{"id":"{{id}}"}' })).toEqual({ body: '{"id":"7"}' });
   });
 });

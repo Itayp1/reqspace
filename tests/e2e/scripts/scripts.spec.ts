@@ -438,6 +438,16 @@ test('[SCRIPT-NET] a middleware gets a value with axios and fetch, and puts it i
   expect(seen.at(-1)!.headers['x-token']).toBe('true,true');
 });
 
+test('[SEC-H3] a script cannot read the API with import()', async ({ page }) => {
+  const seen = await mockServer(page);
+  await scene(page, {
+    preRequestScript: "use(async (req, res, next) => { try { const m = await import('/api/auth/me', { with: { type: 'json' } }); req.headers['x-import'] = 'read:' + JSON.stringify(m.default); } catch (e) { req.headers['x-import'] = 'refused'; } next(); });",
+  });
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20000 });
+  expect(seen.at(-1)!.headers['x-import']).toBe('refused');
+});
+
 /**
  * Postman pm.request / pm.response parity (docs/specs/pm-request-response-api.md).
  * One script (fixtures/pm-api-all.js) runs as pre-request and as test script; every member is one pm.test().
@@ -836,6 +846,50 @@ test.describe('[SCRIPT-HOSTS] workspace allowed hosts for script requests', () =
     await page.getByTestId('request-send-btn').click();
     await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20000 });
     await expect(page.getByTestId('script-host-prompt')).toHaveCount(0);
+  });
+
+  test('[SEC-H2] a script that moves the request to an unlisted host asks; a path change does not', async ({ page }) => {
+    const seen = await mockServer(page);
+    let calls = 0;
+    await page.route('https://moved.test/**', (route) => { calls++; return route.fulfill({ status: 200, body: '{}', headers: { 'access-control-allow-origin': '*' } }); });
+    await scene(page, { preRequestScript: "pm.request.url = 'https://moved.test/x';" });
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('script-host-name')).toContainText('moved.test');
+    await page.getByTestId('script-host-block').click();
+    await expect(page.getByTestId('response-status')).toContainText('Pre-request script error');
+    expect(calls).toBe(0);
+    expect(seen).toHaveLength(0);
+
+    // Blocked once is not remembered: the next send asks again.
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('script-host-name')).toContainText('moved.test');
+    await page.getByTestId('script-host-block').click();
+
+    // The Runner does not ask: the row fails and names the host.
+    const col = page.locator('[data-testid="node-container"]', { has: page.getByTestId('node-Col') });
+    await col.hover();
+    await col.getByTestId('action-menu-btn').click();
+    await page.getByTestId('action-menu-run-collection').click();
+    await page.getByTestId('collection-runner-run-btn').click();
+    await expect(page.getByTestId('collection-runner-modal')).toContainText('moved.test is not an allowed script host');
+    await expect(page.getByTestId('script-host-prompt')).toHaveCount(0);
+    expect(calls).toBe(0);
+  });
+
+  test('[SEC-H2] a load test asks before it calls a host that a script left in a variable', async ({ page }) => {
+    await mockServer(page);
+    let calls = 0;
+    await page.route('https://moved.test/**', (route) => { calls++; return route.fulfill({ status: 200, body: '{}', headers: { 'access-control-allow-origin': '*' } }); });
+    await scene(page, { testScript: "pm.globals.set('lh', 'moved.test');" });
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toContainText('200');
+    await page.getByTestId('request-url-input').fill('https://{{lh}}/x');
+    await page.getByTestId('load-test-open-btn').click();
+    await page.getByTestId('load-test-start-btn').click();
+    await expect(page.getByTestId('script-host-name')).toContainText('moved.test');
+    await page.getByTestId('script-host-block').click();
+    await expect(page.getByTestId('load-test-error')).toContainText('moved.test');
+    expect(calls).toBe(0);
   });
 
   test('the Script hosts tab lists, adds and removes hosts', async ({ page }) => {

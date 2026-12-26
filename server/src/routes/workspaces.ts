@@ -507,7 +507,8 @@ router.get('/:id/script-hosts', requireWorkspaceRole('limited'), async (req: Aut
   return res.json(await scriptHostRows(req.params.id));
 });
 
-router.post('/:id/script-hosts', validate(schemas.addScriptHostSchema), requireWorkspaceRole('editor'), async (req: AuthRequest, res: Response) => {
+// Owners only: the list says where other members' scripts may send without asking, and editors write those scripts.
+router.post('/:id/script-hosts', validate(schemas.addScriptHostSchema), requireWorkspaceRole('owner'), async (req: AuthRequest, res: Response) => {
   const parsed = normalizeScriptHost(req.body.host);
   if ('error' in parsed) return res.status(400).json({ message: parsed.error });
   const workspaceId = req.params.id;

@@ -88,6 +88,16 @@ export function writeSessionCollection(collectionId: string | undefined, action:
   else if (action === 'clear') m.clear();
 }
 
+/** The collection variables whose value in force a script wrote. */
+export const sessionCollectionKeys = (collectionId?: string) => new Set(collectionId ? sessionCollection.get(collectionId)?.keys() : undefined);
+
+/** pm.collectionVariables writes as they are now; calling the result puts them back. */
+export function snapshotSessionCollection(collectionId?: string): () => void {
+  if (!collectionId) return () => {};
+  const before = new Map(sessionCollection.get(collectionId));
+  return () => { sessionCollection.set(collectionId, before); };
+}
+
 /** The stored variable lists the app has for this collection. */
 export function scopeLists(collectionId?: string): ScopeLists {
   const { environments, activeEnvironmentId, globalEnvironment, userProfileVariables } = useEnvironmentStore.getState();

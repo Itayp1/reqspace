@@ -512,6 +512,30 @@ describe('share link access code', () => {
     }
   }, 120_000);
 
+  it('[SEC-L1] wrong codes from many addresses slow the link down with Retry-After, and never lock it', async () => {
+    const owner = await SqlUser.create({ name: 'Sharer8', email: 'sharer8@example.com', passwordHash: 'hash' });
+    const ws = await SqlWorkspace.create({ name: 'Shared WS8', ownerId: owner.id });
+    await writeWorkspaceMembers(ws.id, [{ userId: owner.id, role: 'owner' }]);
+    const col = await CollectionRepository.create({ workspaceId: ws.id, name: 'Shared8', createdBy: owner.id });
+    const cookie = `token=${sign({ sub: owner.id }, getJwtSecret() as string, { expiresIn: '1h' })}`;
+    const created = await request(server).post(`/api/share/collection/${col._id}`).set('Cookie', cookie).send({ expiresInDays: 1, accessCode: { code: 'right-code-8' } });
+    const unlock = (code: string, ip: string) => request(server).post(`/api/share/${created.body.shortId}/unlock`).set('X-Forwarded-For', ip).send({ code });
+    const previousTrust = app.get('trust proxy');
+    app.set('trust proxy', true);
+    try {
+      for (let i = 0; i < 30; i++) expect((await unlock('wrong-code-8', `10.88.0.${i}`)).status).toBe(401);
+      expect((await unlock('wrong-code-8', '10.88.1.1')).status).toBe(401); // takes this second's check
+      const slowed = await unlock('right-code-8', '10.88.1.2');
+      expect(slowed.status).toBe(429);
+      expect(slowed.headers['retry-after']).toBe('1');
+      expect(slowed.body.message).toContain('Try again in 1 second.');
+      await new Promise((r) => setTimeout(r, 1100));
+      expect((await unlock('right-code-8', '10.88.1.2')).status).toBe(200);
+    } finally {
+      app.set('trust proxy', previousTrust);
+    }
+  }, 60_000);
+
   it('[R5-SHARE-SECRET-PAYLOAD] a shared secret no request uses is not sent to the page; a used one still is', async () => {
     const owner = await SqlUser.create({ name: 'Sharer3', email: 'sharer3@example.com', passwordHash: 'hash' });
     const ws = await SqlWorkspace.create({ name: 'Shared WS3', ownerId: owner.id });

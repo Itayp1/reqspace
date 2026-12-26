@@ -3,7 +3,10 @@ import api from '../api/axios';
 import { dexieStore } from '../localBackend/db';
 import { buildImportPayload, countLocal, deleteLocalData, type LocalCounts } from '../localBackend/backup';
 import { forgetDismissals } from '../localBackend/storage';
-import { guestModeAllowed } from './guestMode';
+import { guestModeAllowed, isGuestUser } from './guestMode';
+import { db } from '../db';
+import { useCookieStore } from '../store/cookieStore';
+import { forgetShareAccess } from './shareDrafts';
 import { notifyHistoryUpdated } from './historySync';
 import { useAuthStore } from '../store/authStore';
 import { useCollectionStore } from '../store/collectionStore';
@@ -143,11 +146,20 @@ export async function deleteLocalWork() {
   useToastStore.getState().addToast('success', 'This browser no longer has any reqSpace work.', undefined, 'Local data deleted');
 }
 
+/** Sign-out leaves no secrets on a shared computer. Drafts and open tabs stay under the user's own key; a guest's work is all theirs. */
+export async function forgetSecretsOnSignOut() {
+  if (isGuestUser()) return;
+  useCookieStore.getState().deleteAllCookies();
+  forgetShareAccess();
+  await db.environments.clear().catch(() => {});
+}
+
 /**
  * Where a sign-out goes: back to the local workspace when the server has guest mode on (the page then opens as a guest),
  * else the sign-in page as before. The toast on arrival is left in sessionStorage (shown by showLocalFlash).
  */
 export async function signOutDestination(): Promise<string> {
+  await forgetSecretsOnSignOut();
   try {
     const { data } = await api.get('/auth/config');
     if (data?.guestMode && data?.mode === 'login' && guestModeAllowed()) { session.set(FLASH, 'signed-out'); return '/'; }

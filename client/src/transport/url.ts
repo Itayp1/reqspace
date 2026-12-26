@@ -127,3 +127,14 @@ export function checkUrl(resolved: string, kind: AddressKind = 'HTTP'): UrlProbl
   if (bad !== null || !parses) return { level: 'error', kind: 'invalid', bad: bad || undefined, message: `This is not a valid address: ${url}.` };
   return hint;
 }
+
+/** Whether a live connection points at the app itself, where the browser would attach the signed-in session.
+ * `bareHost`: a URL with no scheme starts with a host (Socket.IO), else it is relative to the page (fetch, WebSocket). */
+export function isAppOrigin(url: string, appOrigin: string, bareHost = false): boolean {
+  try {
+    const app = new URL(appOrigin);
+    return new URL(bareHost && !/^(\/|[a-z][\w+.-]*:\/\/)/i.test(url) ? `//${url}` : url, app).host === app.host;
+  } catch {
+    return false;
+  }
+}

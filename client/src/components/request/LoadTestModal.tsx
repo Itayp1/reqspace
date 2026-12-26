@@ -1,5 +1,6 @@
 import { useEscape } from '../../hooks/useEscape';
 import { fileProblem } from '../../utils/fileBody';
+import { scriptHostRefused } from '../../utils/scripts';
 import { prepareRequest } from '../../utils/prepareRequest';
 import { appRequestContext } from '../../utils/appRequestContext';
 import React, { useState } from 'react';
@@ -83,6 +84,10 @@ export function LoadTestModal({ onClose }: Props) {
     if (error) return;
     const fileWhy = fileProblem(activeRequest?.body);
     if (fileWhy !== null) { setConfigError(fileWhy); return; }
+    // Asked once, before the run starts.
+    const resolved = async () => (await (await buildIterationRequest(activeRequest)).wire()).url;
+    const refused = await scriptHostRefused(activeRequest.url || '', resolved, activeRequest.collectionId).catch((e: any) => String(e?.message || e));
+    if (refused) { setConfigError(refused); return; }
     setIsRunning(true);
     setAskStop(false);
     setProgress(0);

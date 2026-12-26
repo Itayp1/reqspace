@@ -9,7 +9,7 @@ import { sealValue } from '../utils/fieldSecrets';
 import { EnvironmentRepository, type IEnvironmentRecord } from '../repositories/EnvironmentRepository';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { getUserWorkspaceRole, canSave } from '../middleware/rbac';
-import { atLeast, canReadEnvironment, effectiveRole, emitCollection, emitEnvironment, emitToCollection, forClient, roleOnCollection } from '../utils/collectionAccess';
+import { type AccessCollection, atLeast, canReadEnvironment, effectiveRole, emitCollection, emitEnvironment, emitToCollection, forClient, roleOnCollection } from '../utils/collectionAccess';
 import { UserRepository } from '../repositories/UserRepository';
 import { RequestRepository, type IRequestRecord } from '../repositories/RequestRepository';
 import { CollectionRepository } from '../repositories/CollectionRepository';
@@ -17,7 +17,7 @@ import { FolderRepository } from '../repositories/FolderRepository';
 import { SnapshotRepository, maskResponseHeaders, maskRequest, maskSecretText, type ISnapshotSummary, type ISnapshotRecord } from '../repositories/SnapshotRepository';
 import { emitToWorkspace } from '../socketUtils';
 import { logAudit } from '../repositories/AuditLogRepository';
-import { rateLimit } from '../middleware/rateLimit';
+import { counters, rateLimit } from '../middleware/rateLimit';
 import { getJwtSecret } from '../utils/secrets';
 import { getServerSettings } from '../repositories/SystemConfigRepository';
 
@@ -59,7 +59,7 @@ function sanitizeSharedUrl(url: string, fill: Fill = BLANK): string {
 const PLACEHOLDER_RE = /\{\{[^{}]+\}\}/;
 function placeholderOnly(v: unknown): boolean {
   if (typeof v !== 'string' || !PLACEHOLDER_RE.test(v)) return false;
-  return /^[\s:;,/._-]*(?:(?:bearer|basic|token|digest)\s+)?[\s:;,/._-]*$/i.test(v.replace(/\{\{[^{}]+\}\}/g, ''));
+  return /^[\s:;,/._-]*(?:(?:bearer|basic|token|digest)\s+[\s:;,/._-]*)?$/i.test(v.replace(/\{\{[^{}]+\}\}/g, ''));
 }
 const SENSITIVE_HEADER_RE = /auth|token|key|secret|cookie|pass/i;
 
@@ -107,12 +107,27 @@ function blankSecretJson(node: any, fill: Fill = BLANK, parent = 'value'): any {
   return node;
 }
 
+// A body that is not only JSON can still spell out a credential (XML, SOAP headers, plain text, a form line).
+const FORM_LINE_RE = /^[\w.%+~-]+=[^&\s<>]*(&[\w.%+~-]+=[^&\s<>]*)*$/;
+function safeText(text: string, fill: Fill = BLANK): string {
+  if (FORM_LINE_RE.test(text)) return sanitizeSharedUrl('?' + text, fill).slice(1);
+  return maskSecretText(text, fill('value'));
+}
+
+function safeVariables(text: string, fill: Fill): string {
+  try {
+    const parsed = JSON.parse(text);
+    const clean = blankSecretJson(parsed, fill);
+    return JSON.stringify(clean) === JSON.stringify(parsed) ? text : JSON.stringify(clean, null, 2);
+  } catch { return safeText(text, fill); }
+}
+
 function safeBody(body: any, fill: Fill = BLANK) {
   if (!body || typeof body !== 'object' || !body.mode || body.mode === 'none' || body.mode === 'binary') return { mode: 'none' };
   const out: Record<string, unknown> = { mode: body.mode };
   if (typeof body.raw === 'string') {
     let raw = body.raw;
-    try { raw = JSON.stringify(blankSecretJson(JSON.parse(raw), fill), null, 2); } catch { /* not JSON: shared as written */ }
+    try { raw = JSON.stringify(blankSecretJson(JSON.parse(raw), fill), null, 2); } catch { raw = safeText(raw, fill); }
     out.raw = raw;
   }
   if (body.rawLanguage) out.rawLanguage = body.rawLanguage;
@@ -124,7 +139,7 @@ function safeBody(body: any, fill: Fill = BLANK) {
       ? [{ key: i.key, enabled: true, type: 'file', ...(typeof i.var === 'string' ? { var: i.var } : {}), ...(typeof i.size === 'number' ? { size: i.size } : {}) }]
       : safeItems([i], SENSITIVE_QUERY_RE, fill)));
   }
-  if (body.graphql && typeof body.graphql === 'object') out.graphql = { query: String(body.graphql.query ?? ''), variables: String(body.graphql.variables ?? '') };
+  if (body.graphql && typeof body.graphql === 'object') out.graphql = { query: String(body.graphql.query ?? ''), variables: safeVariables(String(body.graphql.variables ?? ''), fill) };
   return out;
 }
 
@@ -201,12 +216,14 @@ async function creatorName(link: SqlSharedLink): Promise<string | null> {
 const GONE = 'Link not found or expired';
 
 /** A link stops working when the person who made it can no longer edit the collection's workspace (removed, demoted, deleted). */
-async function creatorStillEditor(link: SqlSharedLink, workspaceId: string): Promise<boolean> {
+async function creatorStillEditor(link: SqlSharedLink, collection: AccessCollection): Promise<boolean> {
   const creator = await UserRepository.findById(String(link.createdBy)).catch(() => null);
   if (!creator) return false;
   if (creator.isSuperAdmin) return true;
-  const role = await getUserWorkspaceRole(String(link.createdBy), workspaceId);
-  return role === 'owner' || role === 'editor';
+  const role = await getUserWorkspaceRole(String(link.createdBy), String(collection.workspaceId));
+  if (role === 'owner' || role === 'editor') return true;
+  // Same rule as shareManager: a Can edit grant counts, except for a limited member.
+  return role !== 'limited' && atLeast(effectiveRole(String(link.createdBy), role, collection), 'editor');
 }
 
 /** The live link for a short id, or null for unknown, expired and creator-lost-access links alike. */
@@ -216,7 +233,7 @@ async function findLiveLink(shortId: string) {
   if (!link || (link.expiresAt && link.expiresAt < new Date())) return null;
   const collection = await SqlCollection.findByPk(link.collectionId, { raw: true });
   if (!collection) return null;
-  if (!(await creatorStillEditor(link, String(collection.workspaceId)))) return null;
+  if (!(await creatorStillEditor(link, collection as any))) return null;
   return { link, collection };
 }
 
@@ -274,7 +291,7 @@ router.get('/mine', authenticate, async (req: AuthRequest, res: Response) => {
     if (!cols.has(l.collectionId)) cols.set(l.collectionId, await SqlCollection.findByPk(l.collectionId, { raw: true }));
     if (!wss.has(l.workspaceId)) wss.set(l.workspaceId, await SqlWorkspace.findByPk(l.workspaceId, { attributes: ['id', 'name'], raw: true }));
     const col = cols.get(l.collectionId);
-    const inactive = !col || !(await creatorStillEditor(l, String(col.workspaceId)));
+    const inactive = !col || !(await creatorStillEditor(l, col));
     // Restricted out of the collection (or set to Can view): the link is no longer theirs to manage, so not listed.
     if (!inactive && !atLeast(await roleOnCollection(req.user, col), 'editor')) continue;
     out.push(linkRow(l, {
@@ -294,39 +311,28 @@ router.get('/mine', authenticate, async (req: AuthRequest, res: Response) => {
 const MAX_CODE_ATTEMPTS = 3;
 
 /**
- * Wrong access codes count per visitor, never per link: one holder of the URL must not be able to lock every partner
+ * Wrong access codes block per visitor, never per link: one holder of the URL must not be able to lock every partner
  * out (R4-LINK-LOCK). A visitor is the IP (per link): the browser's x-share-client header is chosen by the client, so it
  * is not trusted (R5-SHARE-CODE-BYPASS). After MAX_CODE_ATTEMPTS misses the IP waits a minute, doubling on every
- * further round (at most an hour). In memory: per server process.
+ * further round (at most an hour).
+ *
+ * Many addresses together are slowed per link: after LINK_FREE_FAILS wrong codes in an hour the link checks one code
+ * per interval, 1 s growing to LINK_MAX_GAP_MS. Never a lock: it ends with the hour, and entered codes keep working.
+ *
+ * Counts live in `counters`: Redis when configured, else this process.
  */
 const BLOCK_BASE_MS = 60_000;
 const BLOCK_MAX_MS = 60 * 60_000;
-interface CodeGuard { fails: number; rounds: number; until: number }
-const codeGuards = new Map<string, CodeGuard>();
-const visitorKey = (linkId: unknown, req: Request) => `${linkId}|ip:${req.ip ?? 'unknown'}`;
-function guard(key: string): CodeGuard {
-  let g = codeGuards.get(key);
-  if (!g) {
-    if (codeGuards.size > 50_000) codeGuards.delete(codeGuards.keys().next().value as string);
-    codeGuards.set(key, g = { fails: 0, rounds: 0, until: 0 });
-  }
-  return g;
-}
-/** Milliseconds this visitor must still wait before trying a code; 0 = may try. */
-function codeBlockedMs(linkId: unknown, req: Request): number {
-  return Math.max(0, (codeGuards.get(visitorKey(linkId, req))?.until ?? 0) - Date.now());
-}
-function noteWrongCode(linkId: unknown, req: Request) {
-  const g = guard(visitorKey(linkId, req));
-  if (++g.fails >= MAX_CODE_ATTEMPTS) {
-    g.until = Date.now() + Math.min(BLOCK_BASE_MS * 2 ** g.rounds, BLOCK_MAX_MS);
-    g.rounds++;
-    g.fails = 0;
-  }
-}
-function visitorFails(linkId: unknown, req: Request): number {
-  return codeGuards.get(visitorKey(linkId, req))?.fails ?? 0;
-}
+const GUARD_TTL_MS = 24 * 60 * 60_000;
+const LINK_FREE_FAILS = 30;
+const LINK_WINDOW_MS = 60 * 60_000;
+const LINK_MAX_GAP_MS = 10_000;
+const epochKey = (linkId: unknown) => `code-epoch:${linkId}`;
+const codeKeys = async (linkId: unknown, req: Request) => {
+  // The owner lifts every visitor's wait by moving the link to a new epoch; older keys expire before the epoch does.
+  const v = `${linkId}|${await counters.get(epochKey(linkId))}|ip:${req.ip ?? 'unknown'}`;
+  return { fails: `code-fails:${v}`, block: `code-block:${v}`, rounds: `code-rounds:${v}`, link: `code-link:${linkId}`, gap: `code-gap:${linkId}` };
+};
 const TOKEN_MAX_MS = 12 * 60 * 60 * 1000;
 
 function hashCode(code: string): string {
@@ -369,9 +375,10 @@ function codeSatisfied(link: SqlSharedLink, req: Request): boolean {
   return accessTokenValid(link, req.get('x-share-token'));
 }
 /** The code gate as this visitor sees it: their own tries, and how long they must wait after too many wrong codes. */
-function codeState(link: SqlSharedLink, req: Request) {
-  const used = Math.min(MAX_CODE_ATTEMPTS, visitorFails(link.id, req));
-  const waitMs = codeBlockedMs(link.id, req);
+async function codeState(link: SqlSharedLink, req: Request) {
+  const k = await codeKeys(link.id, req);
+  const used = Math.min(MAX_CODE_ATTEMPTS, await counters.get(k.fails));
+  const waitMs = await counters.ttl(k.block);
   return {
     requiresCode: !!link.codeHash,
     locked: false,
@@ -523,7 +530,7 @@ router.get('/:shortId', shareGetLimiter, shareLinkLimiter, async (req: Request, 
   const { link, collection } = found;
   // Without the code, the page learns only that one is needed (and whether the link is locked), never the collection.
   // R5-SHARE-GATE: the gate says whose collection it is (its name and, when the creator shows theirs, who shared it), nothing more.
-  if (!codeSatisfied(link, req)) return res.json({ ...codeState(link, req), collectionName: collection.name, sharedBy: link.showName === false ? null : await creatorName(link) });
+  if (!codeSatisfied(link, req)) return res.json({ ...(await codeState(link, req)), collectionName: collection.name, sharedBy: link.showName === false ? null : await creatorName(link) });
 
   const view = await buildPublicView(link, collection);
   noteAccess(link.id);
@@ -538,15 +545,36 @@ router.post('/:shortId/unlock', shareGetLimiter, shareLinkLimiter, validate(sche
   if (!found) return res.status(404).json({ message: GONE });
   const { link } = found;
   if (!link.codeHash) return res.json({ requiresCode: false });
-  // Checked and counted with no await in between: a burst from one visitor gets MAX_CODE_ATTEMPTS codes checked.
-  const waitMs = codeBlockedMs(link.id, req);
-  if (waitMs) return res.status(429).json({ message: waitMessage(Math.ceil(waitMs / 1000)), ...codeState(link, req) });
+  const k = await codeKeys(link.id, req);
+  const refuse = async (waitMs: number, message = waitMessage(Math.ceil(waitMs / 1000))) =>
+    res.status(429).set('Retry-After', String(Math.ceil(waitMs / 1000))).json({ message, ...(await codeState(link, req)), blocked: true, retryAfterSec: Math.ceil(waitMs / 1000) });
+  const blockedMs = await counters.ttl(k.block);
+  if (blockedMs) return refuse(blockedMs);
+  // The try is counted before the code is checked, so a burst gets no more checks than one after another.
+  const linkFails = await counters.incr(k.link, LINK_WINDOW_MS);
+  if (linkFails > LINK_FREE_FAILS) {
+    const gap = Math.min(1000 * 2 ** Math.floor((linkFails - LINK_FREE_FAILS - 1) / LINK_FREE_FAILS), LINK_MAX_GAP_MS);
+    if (!(await counters.take(k.gap, gap))) {
+      await counters.decr(k.link);
+      const waitMs = (await counters.ttl(k.gap)) || gap;
+      const sec = Math.ceil(waitMs / 1000);
+      return refuse(waitMs, `Many wrong codes were tried on this link. Try again in ${sec} second${sec === 1 ? '' : 's'}.`);
+    }
+  }
+  const tries = await counters.incr(k.fails, GUARD_TTL_MS);
+  const lateBlockMs = await counters.ttl(k.block);
+  if (lateBlockMs || tries > MAX_CODE_ATTEMPTS) return refuse(lateBlockMs || BLOCK_BASE_MS);
   if (codeMatches(String(req.body.code), link.codeHash)) {
-    codeGuards.delete(visitorKey(link.id, req));
+    await counters.del(k.fails, k.block, k.rounds);
+    await counters.decr(k.link);
     return res.json({ token: signAccessToken(link), expiresAt: link.expiresAt });
   }
-  noteWrongCode(link.id, req);
-  const state = codeState(link, req);
+  if (tries >= MAX_CODE_ATTEMPTS) {
+    const rounds = await counters.incr(k.rounds, GUARD_TTL_MS);
+    await counters.take(k.block, Math.min(BLOCK_BASE_MS * 2 ** (rounds - 1), BLOCK_MAX_MS));
+    await counters.del(k.fails);
+  }
+  const state = await codeState(link, req);
   // The owner's count of wrong codes (all visitors); it never locks the link.
   const column = SqlSharedLink.sequelize!.getQueryInterface().quoteIdentifier('codeAttempts');
   await SqlSharedLink.update({ codeAttempts: literal(`${column} + 1`) as unknown as number }, { where: { id: link.id } }).catch(() => {});
@@ -630,7 +658,8 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
     return res.status(404).json({ message: 'Collection not found' });
   }
 
-  if (!(await shareManager(req, res, collection)).ok) return;
+  const manager = await shareManager(req, res, collection);
+  if (!manager.ok) return;
 
   const userId = String(req.user!._id);
   const now = new Date();
@@ -654,7 +683,8 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
     if (!env || String(env.workspaceId) !== String(collection.workspaceId)) return res.status(404).json({ message: 'Environment not found' });
   }
   const envByKey = new Map((env?.variables ?? []).filter(v => v.enabled !== false).map(v => [v.key, v]));
-  const allowSecret = new Set(variables?.allowSecretKeys ?? []);
+  // A workspace viewer reads secret values blank (environments.ts), so a link they make cannot carry one.
+  const allowSecret = new Set(manager.workspaceRole === 'viewer' ? [] : variables?.allowSecretKeys ?? []);
   const stored: IShareVar[] = [];
   const secretKeysWithValue: string[] = [];
   const seen = new Set<string>();
@@ -772,7 +802,7 @@ router.get('/collection/:id/links', authenticate, async (req: AuthRequest, res: 
     const id = String(l.createdBy);
     if (!creators.has(id)) {
       const u = await UserRepository.findById(id).catch(() => null);
-      creators.set(id, { name: u ? ((u as any).name || u.email || null) : null, active: await creatorStillEditor(l, String(collection.workspaceId)) });
+      creators.set(id, { name: u ? ((u as any).name || u.email || null) : null, active: await creatorStillEditor(l, collection as any) });
     }
     const c = creators.get(id)!;
     out.push(linkRow(l, {
@@ -957,16 +987,17 @@ router.post('/:shortId/reset', authenticate, validate(schemas.resetShareSchema),
   if (!(await mayManageLink(req.user, link))) return res.status(403).json({ message: manageRefusal(req.user, link, 'manage') });
   const base = { targetType: 'Workspace', targetId: String(link.workspaceId), ip: req.ip, details: { linkId: link.id, collectionId: String(link.collectionId) } };
   // Both lift every visitor's wait on this link.
-  for (const k of codeGuards.keys()) if (k.startsWith(link.id + '|')) codeGuards.delete(k);
+  await counters.incr(epochKey(link.id), GUARD_TTL_MS);
+  await counters.del(`code-link:${link.id}`, `code-gap:${link.id}`);
   if (req.body.action === 'unlock') {
     await link.update({ codeAttempts: 0, lockedAt: null });
     logAudit(String(req.user!._id), 'share.unlock', base).catch(() => {});
-    return res.json({ ...codeState(link, req) });
+    return res.json({ ...(await codeState(link, req)) });
   }
   const code = req.body.code ?? randomCode();
   await link.update({ codeHash: hashCode(code), codeAttempts: 0, lockedAt: null });
   logAudit(String(req.user!._id), 'share.code_reset', base).catch(() => {});
-  return res.json({ accessCode: code, ...codeState(link, req) });
+  return res.json({ accessCode: code, ...(await codeState(link, req)) });
 });
 
 router.delete('/:shortId', authenticate, async (req: AuthRequest, res: Response) => {

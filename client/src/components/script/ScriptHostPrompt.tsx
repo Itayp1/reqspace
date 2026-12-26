@@ -27,7 +27,8 @@ export function ScriptHostPrompt() {
   if (!q) return null;
   const guest = !!user?.isGuest;
   const canApprove = guest || (!!role && ['editor', 'owner'].includes(role)) || !!user?.isSuperAdmin;
-  const canAlways = canApprove && !guest;
+  // The list itself is the owner's: an editor gets Allow once only.
+  const canAlways = !guest && (role === 'owner' || !!user?.isSuperAdmin);
   return (
     <ModalOverlay z="z-[300]">
       <EscapeBlock onEscape={() => answer(q.host, false, false)} />
@@ -39,7 +40,7 @@ export function ScriptHostPrompt() {
           {q.private && <p role="note" data-testid="script-host-private-warning" className="text-xs bg-danger-subtle border border-danger/30 text-danger rounded p-2"><b>This is a private address</b> (your own computer or local network). A script that calls it can read internal services and send what it finds somewhere else. Allow it only if you trust everyone who can edit this script.</p>}
           {count > 1 && <p data-testid="script-host-count" className="text-xs text-text-muted">{count} requests to this host are waiting. Your answer applies to all of them.</p>}
           {guest && <p data-testid="script-host-guest-note" className="text-xs text-text-muted">Guest mode has no workspace list, so nothing is saved. The script will ask again next time.</p>}
-          {!canApprove && <p data-testid="script-host-viewer-note" className="text-xs text-text-muted">Only editors and owners can allow a host. Ask one of them to add it to the list.</p>}
+          {!canApprove && <p data-testid="script-host-viewer-note" className="text-xs text-text-muted">Only editors and owners can allow a host. Ask an owner to add it to the list.</p>}
           <p data-testid="script-host-countdown" className="text-xs text-text-muted">Blocks automatically in <b data-testid="script-host-seconds">{left}</b> s</p>
         </div>
         <div className="flex flex-wrap justify-end gap-2 p-4 border-t border-border">

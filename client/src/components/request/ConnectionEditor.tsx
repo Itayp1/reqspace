@@ -8,9 +8,10 @@ import { useToastStore } from '../../store/toastStore';
 import api from '../../api/axios';
 import { io, Socket } from 'socket.io-client';
 import { resolveAllVariables } from '../../utils/variables';
+import { scriptHostRefused } from '../../utils/scripts';
 import { VariableInput } from '../common/VariableInput';
 import { AddressWarning, addressBorder, badInField, useAddressCheck } from './AddressWarning';
-import type { AddressKind } from '../../transport/url';
+import { isAppOrigin, type AddressKind } from '../../transport/url';
 
 // Names Socket.IO itself emits/uses; emitting or listening to them collides with the client.
 const RESERVED_EVENTS = ['connect', 'connect_error', 'disconnect', 'error', 'disconnecting', 'newListener', 'removeListener'];
@@ -66,7 +67,7 @@ async function runSse(opts: {
     try {
       const headers: Record<string, string> = { Accept: 'text/event-stream', 'Cache-Control': 'no-cache', ...opts.headers };
       if (lastId) headers['Last-Event-ID'] = lastId;
-      const res = await fetch(opts.url, { headers, signal: opts.signal });
+      const res = await fetch(opts.url, { headers, signal: opts.signal, credentials: 'omit' });
       if (!res.ok) {
         opts.onFatal(`SSE HTTP ${res.status} ${res.statusText}`.trim());
         return;
@@ -245,16 +246,25 @@ export const ConnectionEditor: React.FC = () => {
   const loadKafkaLists = async () => {
     const api = desktop();
     if (!api) return;
+    const refused = await scriptHostRefused(rawUrl, () => kafkaCfg().brokers, activeRequest?.collectionId);
+    if (refused) { addMsg('error', refused); return; }
     const r = await api.kafkaList(kafkaCfg());
     if (r.ok) { setKafkaLists(r.data); addMsg('info', `Loaded ${r.data.topics.length} topics, ${r.data.groups.length} groups`); }
     else addMsg('error', `Could not list topics: ${r.error}`);
   };
 
-  const connect = () => {
+  const connect = async () => {
     if (connected) return;
     // The warning shows at once; the connection still tries (the user may know better).
     address.now();
     const url = resolveAllVariables(rawUrl, activeRequest?.collectionId, undefined, undefined, { url: true });
+    // A WebSocket or Socket.IO connection cannot leave the cookie out, so the app's own address is refused.
+    if (protocol !== 'KAFKA' && isAppOrigin(url, window.location.origin, protocol === 'SOCKETIO')) {
+      addMsg('error', 'This is the address of reqSpace itself; connections to it are not allowed.');
+      return;
+    }
+    const refused = await scriptHostRefused(rawUrl, () => (protocol === 'KAFKA' ? kafkaCfg().brokers : url), activeRequest?.collectionId);
+    if (refused) { addMsg('error', refused); return; }
 
     if (protocol === 'WS' && (conn.wsAuthType && conn.wsAuthType !== 'none' || conn.wsVerifySsl === false)) {
       const api = desktop();

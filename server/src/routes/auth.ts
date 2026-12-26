@@ -12,7 +12,7 @@ import { AccessTokenRepository, MAX_ACTIVE_TOKENS_PER_USER, neverExpires } from 
 import { zipFiles } from '../utils/zipDir';
 import { agentSkillTemplate } from '../utils/agentSkill';
 import { logAudit } from '../repositories/AuditLogRepository';
-import { rateLimit } from '../middleware/rateLimit';
+import { counters, rateLimit } from '../middleware/rateLimit';
 import { noteRouteError } from '../utils/errorReporter';
 import { getJwtSecret } from '../utils/secrets';
 import { smtpReady, sendMail, signupMail, resetMail, ssoSignInMail, passwordChangedMail } from '../utils/mailer';
@@ -43,7 +43,6 @@ const resetLimiter = rateLimit({ name: 'reset', windowMs: 60 * 60 * 1000, max: (
 // rotating source addresses (spoofed X-Forwarded-For, botnets) can't brute-force one account.
 const FAILED_LOGIN_MAX = 20;
 const FAILED_LOGIN_WINDOW_MS = 15 * 60 * 1000;
-const failedLogins = new Map<string, { count: number; resetAt: number }>();
 function loginKey(email: unknown) { return String(email ?? '').trim().toLowerCase(); }
 // SEC16: a device that logged in before gets its own counter, so a stranger's failures
 // for the same email can't lock it out. The cookie is an HMAC, so it can't be forged.
@@ -60,18 +59,10 @@ function isKnownDevice(req: Request, key: string): boolean {
   const a = Buffer.from(given), b = Buffer.from(expected);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
-function loginBlocked(key: string) {
-  const f = failedLogins.get(key);
-  if (f && f.resetAt <= Date.now()) { failedLogins.delete(key); return false; }
-  return !!f && f.count >= FAILED_LOGIN_MAX;
-}
-function noteLoginFailure(key: string) {
-  const now = Date.now();
-  const f = failedLogins.get(key);
-  if (!f || f.resetAt <= now) failedLogins.set(key, { count: 1, resetAt: now + FAILED_LOGIN_WINDOW_MS });
-  else f.count++;
-  if (failedLogins.size > 10000) for (const [k, v] of failedLogins) if (v.resetAt <= now) failedLogins.delete(k);
-}
+// Counted in `counters`: Redis when configured (shared by every instance), else this process.
+const failKey = (key: string) => `login-fail:${key}`;
+const loginBlocked = async (key: string) => (await counters.get(failKey(key))) >= FAILED_LOGIN_MAX;
+const noteLoginFailure = (key: string) => counters.incr(failKey(key), FAILED_LOGIN_WINDOW_MS);
 
 // ── Email-first registration ────────────────────────────────────────────────
 // 1. POST /register/request   the visitor enters an email; a link is mailed (always answers 202).
@@ -155,17 +146,8 @@ router.post('/register/complete', validate(schemas.completeRegistrationSchema), 
 // The link is a signed one-hour token tied to the user's current password hash and tokenVersion: it works once,
 // and any password change or sign-out-everywhere voids it. Nothing is stored for it.
 const RESET_MAIL_MAX = 3;
-const resetMails = new Map<string, { count: number; resetAt: number }>();
-/** At most RESET_MAIL_MAX mails per address per hour (in memory, like failedLogins). */
-function resetMailAllowed(email: string): boolean {
-  const now = Date.now();
-  const f = resetMails.get(email);
-  if (!f || f.resetAt <= now) resetMails.set(email, { count: 1, resetAt: now + 60 * 60 * 1000 });
-  else if (f.count >= RESET_MAIL_MAX) return false;
-  else f.count++;
-  if (resetMails.size > 10000) for (const [k, v] of resetMails) if (v.resetAt <= now) resetMails.delete(k);
-  return true;
-}
+/** At most RESET_MAIL_MAX mails per address per hour. */
+const resetMailAllowed = async (email: string) => (await counters.incr(`reset-mail:${email}`, 60 * 60 * 1000)) <= RESET_MAIL_MAX;
 
 const passwordFingerprint = (hash: string | null | undefined) => crypto.createHash('sha256').update(hash || '').digest('hex').slice(0, 16);
 
@@ -196,7 +178,7 @@ router.post('/password/forgot', validate(schemas.forgotPasswordSchema), resetLim
     const email = String(req.body.email).toLowerCase();
     const user = await UserRepository.findByEmail(email);
     await logAudit((user?._id ?? '') as any, 'auth.password_reset_requested', { ip: req.ip, details: { email, found: !!user } });
-    if (!user || user.status !== 'active' || !resetMailAllowed(email)) return;
+    if (!user || user.status !== 'active' || !(await resetMailAllowed(email))) return;
     let mail;
     if (user.passwordHash) {
       if (user.isSuperAdmin && adminLoginDisabled(config)) return;
@@ -226,6 +208,8 @@ router.post('/password/reset', validate(schemas.resetPasswordSchema), resetLimit
   const passwordHash = await bcrypt.hash(req.body.password, BCRYPT_ROUNDS);
   await UserRepository.update(id, { passwordHash, mustChangePassword: false, tokenVersion: (user.tokenVersion ?? 0) + 1 } as any);
   await AccessTokenRepository.revokeAllForUser(id, 'password_reset');
+  // The mailbox is proven and the old password gone: a stranger's failed tries no longer keep the owner out.
+  await counters.del(failKey(loginKey(user.email)));
   disconnectUserSockets(id);
   await logAudit(id, 'auth.password_reset', { ip: req.ip });
   const origin = publicUrlOf(config);
@@ -246,7 +230,7 @@ router.post('/login', validate(schemas.loginSchema), loginLimiter, async (req: R
 
   const lk = loginKey(email);
   const fk = isKnownDevice(req, lk) ? 'device:' + lk : lk;
-  if (loginBlocked(fk)) {
+  if (await loginBlocked(fk)) {
     return res.status(429).json({ message: 'Too many login attempts — please try again later.' });
   }
 
@@ -254,17 +238,17 @@ router.post('/login', validate(schemas.loginSchema), loginLimiter, async (req: R
   if (!user || !user.passwordHash) {
     // Same work as a real check, so the response time does not tell whether the account exists.
     await bcrypt.compare(password, DUMMY_HASH);
-    noteLoginFailure(fk);
+    await noteLoginFailure(fk);
     return res.status(401).json({ message: 'Invalid credentials' });
   }
 
   const valid = await bcrypt.compare(password, user.passwordHash);
   if (!valid) {
-    noteLoginFailure(fk);
+    await noteLoginFailure(fk);
     await logAudit(user._id as any, 'auth.login_failed', { ip: req.ip, details: { reason: 'bad_password' } });
     return res.status(401).json({ message: 'Invalid credentials' });
   }
-  failedLogins.delete(fk);
+  await counters.del(failKey(fk));
 
   // Only someone who knows the password learns the account is suspended.
   if (user.status !== 'active') {

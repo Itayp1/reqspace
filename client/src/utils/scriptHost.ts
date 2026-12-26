@@ -3,12 +3,78 @@
  * (a Web Worker in the app, a separate process in the command-line runner), serves pm.sendRequest and
  * applies what the script wrote. No stores or DOM.
  */
-import { collectionWrites, scopeValues, type ScopeLists } from './varScopes';
-import { writtenVariables } from './scriptVarWrites';
+import { collectionWrites, resolveText, scopeValues, varMap, type ScopeLists } from './varScopes';
+import { isScriptValue, writtenVariables } from './scriptVarWrites';
 import { isLinkLocalUrl, LINK_LOCAL_BLOCKED } from './linkLocal';
 import { hostOfUrl } from './scriptHosts';
 
 export const hostBlockedMessage = (url: string) => `Blocked: ${hostOfUrl(url) ?? url} is not in this workspace's Script allowed hosts`;
+
+/** The URL a transport would reach: with no scheme it reads as http, and `//host` names a host, as in a browser. */
+function targetUrl(url: string): string {
+  const s = url.replace(/[\t\n\r]/g, '').trim();
+  return /^https?:/i.test(s) ? s : `http://${s.replace(/^[/\\]+/, '')}`;
+}
+
+const mark = (v: unknown) => `\u0001${v}\u0002`;
+
+/**
+ * Does a variable a script wrote take part in this URL's host or port? (In the path, query or elsewhere it does not
+ * count.) `lists` and `localVariables` are as they are before the request's own pre-request script; `session` names
+ * the collection variables that hold a script's value.
+ */
+export function scriptSetHost(url: string, lists: ScopeLists, localVariables: Map<string, string>, iterationData?: Record<string, any>, session?: Set<string>): boolean {
+  const rows = (list?: any[]) => list?.map((v) => (isScriptValue(v) ? { ...v, currentValue: mark(v.currentValue) } : v));
+  const marked = (m: Map<string, string>) => [...m].map(([k, v]) => [k, mark(v)] as const);
+  const locals = new Map(marked(localVariables));
+  for (const [k, v] of marked(collectionWrites(localVariables))) collectionWrites(locals).set(k, v);
+  const collection = lists.collection?.map((v) => (session?.has(v.key) ? { ...v, value: mark(v.value) } : v));
+  const scopes = scopeValues({ ...lists, environment: rows(lists.environment), global: rows(lists.global), collection }, locals);
+  const text = resolveText(url, varMap(scopes, iterationData, locals), { onWarn: () => {} });
+  let depth = 0;
+  let plain = '';
+  const fromScript: boolean[] = [];
+  for (const c of text) {
+    if (c === '\u0001') depth++;
+    else if (c === '\u0002') depth--;
+    else { plain += c; for (let i = 0; i < c.length; i++) fromScript.push(depth > 0); }
+  }
+  // http:x is a URL with a host; any other scheme counts only with its slashes, else "h:9092" would lose its host.
+  const [, scheme = '', authority] = /^(\s*(?:https?:|[a-z][\w+.-]*:(?=[/\\]{2})))?([/\\]*[^/?#\\]*)/i.exec(plain)!;
+  return fromScript.slice(scheme.length, scheme.length + authority.length).some(Boolean);
+}
+
+/** The run's local variables as they are now; calling the result puts them back. */
+export function snapshotLocals(localVariables: Map<string, string>): () => void {
+  const maps = [localVariables, collectionWrites(localVariables)].map((m) => [m, [...m]] as const);
+  return () => maps.forEach(([m, rows]) => { m.clear(); rows.forEach(([k, v]) => m.set(k, v)); });
+}
+
+/**
+ * A script may not choose the request's host on its own: that host passes the same check as pm.sendRequest.
+ * `ownUrl` is the request's URL resolved before its pre-request script ran; `fromScript` says a script-written
+ * variable is part of that host (scriptSetHost), so it is not the user's own. Returns why nothing is sent, or null.
+ */
+export async function scriptHostChangeBlocked(ownUrl: string, sentUrl: string, allowed: (url: string) => Promise<boolean>, fromScript = false): Promise<string | null> {
+  const url = targetUrl(sentUrl);
+  const host = hostOfUrl(url);
+  if (!host || (!fromScript && host === hostOfUrl(targetUrl(ownUrl)))) return null;
+  return (await allowed(url)) ? null : `Nothing was sent: a script set the request's host to ${host}, which is not in this workspace's Script allowed hosts.`;
+}
+
+/**
+ * The same check for a connection with no pre-request script (live connections, load test) whose host holds a
+ * script value. `address` is the resolved URL, or a comma-separated Kafka broker list.
+ */
+export async function connectionHostBlocked(address: string, allowed: (url: string) => Promise<boolean>): Promise<string | null> {
+  const [, scheme = '', rest] = /^\s*(?:([a-z][\w+.-]*):\/\/)?([\s\S]*)$/i.exec(address)!;
+  const http = /^(https|wss)$/i.test(scheme) ? 'https://' : 'http://';
+  for (const part of /^(https?|wss?)$/i.test(scheme) ? [rest] : rest.split(',')) {
+    const why = await scriptHostChangeBlocked('', http + part.trim(), allowed, true);
+    if (why) return why;
+  }
+  return null;
+}
 
 /** What pm.request is built from. bodyDef/auth are the stored definitions (urlencoded, form-data, bearer...). */
 export type SandboxRequest = { url: string; method: string; headers: Record<string, string>; body?: any; id?: string; name?: string; bodyDef?: any; auth?: any };
