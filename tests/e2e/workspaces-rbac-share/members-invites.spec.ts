@@ -1344,6 +1344,8 @@ test.describe('workspace invites wait for an answer: the invited person', () => 
     await page.evaluate(() => sessionStorage.setItem('reqspace-invite-page', '1'));
     await page.reload();
     await expect(page.getByTestId('invite-title')).toContainText(`invited you to join ${wsName} as Editor`);
+    // A second Enter from the sign-in form must not answer the invite: the heading has the focus, no button does.
+    await expect(page.getByTestId('invite-title')).toBeFocused();
     await page.getByTestId('invite-later').click();
     await expect(page.getByTestId('invite-bar')).toBeVisible();
     await page.reload();

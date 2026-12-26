@@ -79,6 +79,9 @@ export function InvitesDialog() {
   );
 }
 
+// The heading, not a button: a second Enter from the sign-in form must not answer an invite.
+const focusHeading = (el: HTMLHeadingElement | null) => el?.focus();
+
 function InvitesPage({ onLater }: { onLater: () => void }) {
   const { invites, busy, accept, decline } = useInviteStore();
   const one = invites.length === 1 ? invites[0] : null;
@@ -92,14 +95,14 @@ function InvitesPage({ onLater }: { onLater: () => void }) {
     <AuthShell>
       <div data-testid="invite-page" className={`${authCard} flex flex-col gap-3 text-center`}>
         {one ? <>
-          <h1 data-testid="invite-title" className="text-xl font-bold text-balance break-words"><By inv={one} /> invited you to join <Ws inv={one} /> as {cap(one.role)}</h1>
+          <h1 data-testid="invite-title" tabIndex={-1} ref={focusHeading} className="text-xl font-bold text-balance break-words outline-none"><By inv={one} /> invited you to join <Ws inv={one} /> as {cap(one.role)}</h1>
           <p className="text-sm text-text-muted break-all">{one.invitedByEmail}</p>
           <p className="text-sm text-text-muted">{WHAT[one.role]}</p>
           <p className="text-xs text-text-muted">{WHY}</p>
-          <Button size="lg" autoFocus data-testid="invite-accept" disabled={!!busy} onClick={() => void take(one)}>{busy ? 'Accepting…' : 'Accept'}</Button>
+          <Button size="lg" data-testid="invite-accept" disabled={!!busy} onClick={() => void take(one)}>{busy ? 'Accepting…' : 'Accept'}</Button>
           <Button size="lg" variant="secondary" data-testid="invite-decline" disabled={!!busy} onClick={() => void decline(one)}>Decline</Button>
         </> : <>
-          <h1 data-testid="invite-title" className="text-xl font-bold">You have {invites.length} workspace invites</h1>
+          <h1 data-testid="invite-title" tabIndex={-1} ref={focusHeading} className="text-xl font-bold outline-none">You have {invites.length} workspace invites</h1>
           {invites.map((i) => <InviteCard key={i.id} inv={i} />)}
           <p className="text-xs text-text-muted">{WHY}</p>
         </>}
