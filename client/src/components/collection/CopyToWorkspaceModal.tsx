@@ -4,6 +4,7 @@ import { ModalOverlay } from '../common/ModalOverlay';
 import { useAuthStore } from '../../store/authStore';
 import { useCollectionStore, uniqueName } from '../../store/collectionStore';
 import api from '../../api/axios';
+import { X } from 'lucide-react';
 import { useToastStore } from '../../store/toastStore';
 import { toRequestPayload } from '../../utils/requestPayload';
 
@@ -46,6 +47,16 @@ export function CopyToWorkspaceModal({ type, sourceId, sourceName, onClose }: Pr
 
   useEscape(isLoading ? undefined : onClose);
 
+  const viewOnly = (w: { myRole?: string }) => ['viewer', 'limited'].includes(w.myRole || '');
+  /** Says where the copy went, with a way there when that is not the open workspace. */
+  const copied = () => {
+    const target = workspaces.find(w => w._id === selectedWorkspaceId);
+    useToastStore.getState().addToast('success', `Copied “${sourceName}” to ${target?.name ?? 'the workspace'}`,
+      target && target._id !== activeWorkspace?._id
+        ? { label: 'Open workspace', testId: 'toast-open-workspace', run: () => useAuthStore.getState().setActiveWorkspace(target) }
+        : undefined);
+  };
+
   const handleCopy = async () => {
     setIsLoading(true);
     setError('');
@@ -58,7 +69,6 @@ export function CopyToWorkspaceModal({ type, sourceId, sourceName, onClose }: Pr
           const { useEnvironmentStore } = await import('../../store/environmentStore');
           useEnvironmentStore.getState().applyEnvironmentUpserted(copied);
         }
-        useToastStore.getState().addToast('success', `Copied "${sourceName}"`);
       } else {
         let targetCollectionId = selectedCollectionId;
         if (!targetCollectionId) {
@@ -86,6 +96,7 @@ export function CopyToWorkspaceModal({ type, sourceId, sourceName, onClose }: Pr
           useCollectionStore.getState().loadWorkspace(selectedWorkspaceId);
         }
       }
+      copied();
       onClose();
     } catch (err: any) {
       const message = err.response?.data?.message || err.message || 'Failed to copy item';
@@ -100,7 +111,10 @@ export function CopyToWorkspaceModal({ type, sourceId, sourceName, onClose }: Pr
   return (
     <ModalOverlay data-testid="copy-to-workspace-modal" role="dialog" aria-modal="true" aria-label={`Copy ${type}`}>
       <div className="bg-surface rounded-lg shadow-xl w-full max-w-[400px] border border-border flex flex-col overflow-hidden">
-        <div className="p-4 border-b border-border bg-surface">
+        <div className="relative p-4 pr-12 border-b border-border bg-surface">
+          <button type="button" aria-label="Close" title="Close" onClick={onClose} disabled={isLoading} className="absolute right-3 top-3 p-1 pointer-coarse:p-3 rounded text-text-muted hover:text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">
+            <X size={18} aria-hidden="true" />
+          </button>
           <h2 className="text-lg font-bold text-text">Copy {type === 'collection' ? 'Collection' : type === 'environment' ? 'Environment' : 'Request'} to Workspace</h2>
           <p className="text-xs text-text-muted mt-1 truncate">Copying: {sourceName}</p>
         </div>
@@ -118,7 +132,7 @@ export function CopyToWorkspaceModal({ type, sourceId, sourceName, onClose }: Pr
               className="w-full p-2 text-sm border border-border rounded bg-surface text-text outline-none focus:border-focus"
             >
               {workspaces.map(ws => (
-                <option key={ws._id} value={ws._id}>{ws.name}</option>
+                <option key={ws._id} value={ws._id} disabled={viewOnly(ws)}>{ws.name}{viewOnly(ws) ? ' (view only)' : ''}</option>
               ))}
             </select>
           </div>

@@ -473,7 +473,7 @@ test.describe('Environment sidebar actions', () => {
     await envMenu(page, 'Portable', 'Copy to Workspace');
     await page.getByTestId('copy-target-workspace-select').selectOption(targetId);
     await page.getByTestId('copy-submit-btn').click();
-    await expectToast(page, 'success', 'Copied "Portable"');
+    await expectToast(page, 'success', /Copied “Portable” to /);
 
     const api = await apiAs(email);
     const envs = await (await api.get(`/api/workspaces/${targetId}/environments`)).json();
