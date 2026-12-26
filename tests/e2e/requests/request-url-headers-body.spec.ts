@@ -146,6 +146,26 @@ test.describe('URL, headers and body of a sent request', () => {
     await expect(page.getByTestId('kv-key-0')).toHaveValue('limit');
   });
 
+  test('[UX-G1] Bulk edit keeps descriptions, and is off while there are File rows', async ({ page }) => {
+    await registerUser(page, 'bulkdesc');
+    await page.getByTestId('create-request-btn').click();
+    await page.getByTestId('req-tab-headers').click();
+    await page.getByTestId('kv-key-0').fill('X-One');
+    await page.getByLabel('Description, row 1').fill('the first one');
+    await page.getByRole('button', { name: 'Bulk edit', exact: true }).click();
+    const bulk = page.getByLabel('Bulk edit, one key:value per line');
+    await bulk.fill('X-On:1'); // a half-typed key, then the full one again
+    await bulk.fill('X-One:1');
+    await page.getByRole('button', { name: 'Key-value edit' }).click();
+    await expect(page.getByLabel('Description, row 1')).toHaveValue('the first one');
+
+    await page.getByTestId('req-tab-body').click();
+    await page.getByTestId('body-mode-form-data').check();
+    await page.getByLabel('Type, row 1').selectOption('file');
+    await expect(page.getByRole('button', { name: 'Bulk edit', exact: true })).toBeDisabled();
+    await expect(page.getByTestId('bulk-edit-blocked')).toBeVisible();
+  });
+
   test('[D1.3] a #fragment is not leaked into the last query-param value', async ({ page }) => {
     await newRequestPage(page);
     await setUrl(page, `${base()}/echo?flag&empty=&eq=x=y#section`);

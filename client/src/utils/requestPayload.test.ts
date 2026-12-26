@@ -1,6 +1,6 @@
 import { sha256Js } from './sha256';
 import { describe, it, expect, vi } from 'vitest';
-import { cleanSettings, cleanBody, toRequestPayload } from './requestPayload';
+import { cleanSettings, cleanBody, toRequestPayload, parseBulkRows } from './requestPayload';
 import { renderDescription, markdownToHtml, descriptionSummary } from './markdown';
 import { prepareRequest, type PrepareContext } from './prepareRequest';
 import api from '../api/axios';
@@ -15,6 +15,22 @@ import { cutSampleIssues, dropUnmappedLines, scanElements, checkSoap, buildXsdDo
 import { chipOf } from '../validation/store';
 import { insertInBody, setBodyEditor } from './bodyInsert';
 import { useRequestStore } from '../store/requestStore';
+
+describe('parseBulkRows (UX-G1)', () => {
+  const rows = [
+    { key: 'a', value: '1', description: 'first a', enabled: true },
+    { key: 'a', value: '2', description: 'second a', enabled: true },
+    { key: 'b', value: '3', description: 'bee', type: 'text' as const, enabled: true },
+  ];
+  it('keeps the description and type of each row, duplicated keys in order', () => {
+    expect(parseBulkRows('a:1\n// a:changed\nb:3\nc: 4 ', rows)).toEqual([
+      rows[0],
+      { ...rows[1], value: 'changed', enabled: false },
+      rows[2],
+      { key: 'c', value: '4', enabled: true },
+    ]);
+  });
+});
 
 describe('cleanSettings', () => {
   it('saves connection passwords and tokens with the request', () => {
