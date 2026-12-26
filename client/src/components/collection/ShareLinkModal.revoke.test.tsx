@@ -26,6 +26,7 @@ vi.mock('../../store/toastStore', () => ({
 
 import { ShareLinkModal } from './ShareLinkModal';
 import { TreeNew } from './TreeNew';
+import { AuthShell } from '../common/AuthShell';
 import { ScriptHostPrompt } from '../script/ScriptHostPrompt';
 import { useScriptHostStore } from '../../store/scriptHostStore';
 import { ExtensionDownloadModal } from '../common/ExtensionDownloadModal';
@@ -1441,5 +1442,17 @@ describe('URL box on a phone', () => {
     act(() => root.unmount());
     wide.mockRestore();
     document.body.innerHTML = '';
+  });
+});
+
+describe('[UX-A15] a page that swaps state', () => {
+  it('moves the focus to the new heading, not on the first one', async () => {
+    const div = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(div);
+    await act(async () => root.render(<AuthShell title="Forgot your password?"><p>Form</p></AuthShell>));
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => root.render(<AuthShell title="Check your inbox"><p>Sent</p></AuthShell>));
+    expect(document.activeElement?.textContent).toBe('Check your inbox');
+    act(() => root.unmount()); document.body.innerHTML = '';
   });
 });

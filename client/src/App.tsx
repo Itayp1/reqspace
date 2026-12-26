@@ -168,7 +168,7 @@ function App() {
 
   if (loading) {
     return (
-      <div className="flex h-screen items-center justify-center flex-col gap-4 bg-background text-text-muted font-sans">
+      <div role="status" className="flex h-screen items-center justify-center flex-col gap-4 bg-background text-text-muted font-sans">
         <div className="w-10 h-10 border-3 border-border border-t-primary rounded-full animate-spin" />
         <span>Loading...</span>
       </div>

@@ -719,7 +719,7 @@ export const ConnectionEditor: React.FC = () => {
           <span data-testid="connection-unread-count">Unread: {unread}</span>
           <button data-testid="connection-mark-all-read" type="button" className="text-primary-strong dark:text-primary hover:underline pointer-coarse:min-h-8 max-sm:min-h-8 pointer-coarse:px-2 max-sm:px-2 disabled:text-text-muted disabled:dark:text-text-muted disabled:no-underline disabled:cursor-default" disabled={unread === 0} onClick={() => setRead(messages.filter(m => m.type === 'received' && !m.read).map(m => m.id), true)}>Mark all read</button>
         </div>
-        <div data-testid="connection-message-log"className="flex-1 overflow-y-auto border border-border rounded p-2 mb-4 bg-surface font-mono text-sm flex flex-col gap-1">
+        <div data-testid="connection-message-log" role="log" aria-label="Messages" className="flex-1 overflow-y-auto border border-border rounded p-2 mb-4 bg-surface font-mono text-sm flex flex-col gap-1">
           {messages.length === 0 ? (
             <div className="text-text-muted text-center mt-4 font-sans">No messages yet. Connect to start.</div>
           ) : (

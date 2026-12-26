@@ -76,7 +76,7 @@ export default function ResetPasswordPage() {
   }
   if (state === 'done') {
     return shell('reset-done', 'Password changed', <>
-      <p data-testid="reset-done-text" className="mb-2">You can now sign in with your new password.</p>
+      <p role="status" data-testid="reset-done-text" className="mb-2">You can now sign in with your new password.</p>
       <p className="text-sm text-text-muted mb-4">For your safety, you were signed out on your other devices.</p>
       <button type="button" data-testid="reset-signin" onClick={() => navigate(`/login?email=${encodeURIComponent(email)}`)} className={primary}>Sign in</button>
     </>);

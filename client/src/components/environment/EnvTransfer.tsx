@@ -219,7 +219,7 @@ export function EnvTransferHost() {
     const percent = view.total ? Math.round((view.bytes / view.total) * 100) : 100;
     return shell('import-dialog', `Import "${view.name}"`,
       <>
-        <div data-testid="import-progress" className="text-sm">{`Uploading files: ${view.i} of ${view.n} (${sizeLabel(view.bytes)} of ${sizeLabel(view.total)})`}</div>
+        <div role="status" data-testid="import-progress" className="text-sm">{`Uploading files: ${view.i} of ${view.n} (${sizeLabel(view.bytes)} of ${sizeLabel(view.total)})`}</div>
         <div role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} className="my-2 h-1.5 rounded bg-border overflow-hidden"><div className="h-full bg-primary" style={{ width: `${percent}%` }} /></div>
         <div className="text-xs text-text-muted">Nothing is created until all files are in.</div>
       </>,
@@ -228,7 +228,7 @@ export function EnvTransferHost() {
   const open = () => { show(null); useRequestStore.getState().openEnvironmentTab(view.scopeId, view.isGlobal ? 'Globals' : view.name); };
   return shell('import-dialog', `Imported ${view.label}`,
     <>
-      <p data-testid="import-summary" className="text-sm">{`${view.variables} variable${view.variables === 1 ? '' : 's'}, ${view.files} file${view.files === 1 ? '' : 's'} (${sizeLabel(view.size)}).${view.isGlobal ? ' Variables with the same name were replaced.' : ''}`}</p>
+      <p role="status" data-testid="import-summary" className="text-sm">{`${view.variables} variable${view.variables === 1 ? '' : 's'}, ${view.files} file${view.files === 1 ? '' : 's'} (${sizeLabel(view.size)}).${view.isGlobal ? ' Variables with the same name were replaced.' : ''}`}</p>
       {view.notes.length > 0 && (
         <div data-testid="import-notes" className="mt-2 flex flex-col gap-1 rounded border border-warning bg-warning-subtle text-warning px-2 py-1.5 text-xs">
           {view.notes.map((t) => <span key={t}>{t}</span>)}

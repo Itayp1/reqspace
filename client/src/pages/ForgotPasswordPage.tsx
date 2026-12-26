@@ -45,7 +45,7 @@ export default function ForgotPasswordPage() {
     return (
       <AuthShell title="Check your inbox">
         <div data-testid="reset-sent" className={authCard}>
-          <p data-testid="reset-sent-text" className="mb-3">If <b dir="auto">{email.trim()}</b> has a reqSpace account with a password, a link to reset it is on its way. It works for one hour.</p>
+          <p role="status" data-testid="reset-sent-text" className="mb-3">If <b dir="auto">{email.trim()}</b> has a reqSpace account with a password, a link to reset it is on its way. It works for one hour.</p>
           <p className="text-sm text-text-muted mb-3">Didn't get it? Check your spam folder, or send it again.</p>
           {resent
             ? <p role="status" data-testid="reset-resent" className="text-sm text-text-muted">Sent again. Wait a few minutes before asking for another.</p>

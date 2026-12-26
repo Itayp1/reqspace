@@ -781,7 +781,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         )}
 
         {!isRunning && (stopped || rerunRows) && results.length > 0 && (
-          <p data-testid="collection-runner-summary" className="px-3 py-1.5 text-xs text-text border-b border-border">
+          <p role="status" data-testid="collection-runner-summary" className="px-3 py-1.5 text-xs text-text border-b border-border">
             {stopped && (noExtension ? 'Stopped: the browser extension is needed to send these requests.' : `Stopped after ${completedCount} of ${results.length} · ${results.length - completedCount} not run`)}
             {stopped && rerunRows && ' · '}
             {rerunRows && (() => {

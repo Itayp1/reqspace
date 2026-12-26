@@ -230,6 +230,8 @@ export function LoadTestModal({ onClose }: Props) {
               <span data-testid="load-test-p95">p95: {results.p95Time || 0} ms</span>
               <span data-testid="load-test-rps">RPS: {results.rps || 0}</span>
               <span data-testid="load-test-total">Total: {results.total}</span>
+              {/* Said once, when the run is over: the numbers above change too often to announce. */}
+              <span role="status" data-testid="load-test-announce" className="sr-only">{!isRunning && results.total > 0 ? `Load test finished: ${results.success} succeeded, ${results.failed} failed.` : ''}</span>
             </div>
           </div>
           

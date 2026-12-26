@@ -54,6 +54,7 @@ test.describe('Connection Tabs', () => {
     await page.getByTestId('connection-url-input').fill('ws://localhost:9999/echo');
 
     await expect(page.getByTestId('connection-message-log')).toContainText('No messages yet');
+    await expect(page.getByTestId('connection-message-log')).toHaveAttribute('role', 'log'); // UX-A15
     await page.getByTestId('connection-connect-btn').click();
 
     await expect(page.getByTestId('connection-msg-info').first()).toContainText('Connected to WebSocket');
