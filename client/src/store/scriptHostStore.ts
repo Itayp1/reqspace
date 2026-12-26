@@ -3,7 +3,7 @@ import api from '../api/axios';
 import { useAuthStore } from './authStore';
 import { useConsoleStore } from './consoleStore';
 import { hostAllowed, hostOfUrl, isPrivateHost } from '../utils/scriptHosts';
-import type { ScriptAsker } from '../utils/scriptHost';
+import { blockedHostMessage, type ScriptAsker } from '../utils/scriptHost';
 
 export interface ScriptHostRow { id: string; host: string; source: 'manual' | 'approved' | 'migrated'; addedBy: { id: string; name: string } | null; addedAt: string }
 export type HostAsker = ScriptAsker & { collectionName?: string };
@@ -78,7 +78,7 @@ export function askScriptHost(url: string, who?: ScriptAsker & { collectionName?
   if (hostAllowed(hosts.map((h) => h.host), host)) return Promise.resolve(true);
   if (!prompts) {
     blockedCalls.push({ host, phase: who?.phase });
-    useConsoleStore.getState().addLog({ type: 'error', message: `Blocked: ${host} is not in this workspace's Script allowed hosts. The runner does not ask: a workspace owner can add it in Workspace settings > Script hosts.` });
+    useConsoleStore.getState().addLog({ type: 'error', message: `${blockedHostMessage(host)}. The runner does not ask: a workspace owner can add it in Workspace settings > Script hosts.` });
     return Promise.resolve(false);
   }
   return new Promise<boolean>((resolve) => {

@@ -837,7 +837,7 @@ test.describe('[SCRIPT-HOSTS] workspace allowed hosts for script requests', () =
     await expect(dlg).toBeHidden();
     await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20000 });
     expect(calls).toBe(0);
-    await expect(page.getByTestId('script-error-message')).toHaveText("Blocked: new-host.test is not in this workspace's Script allowed hosts");
+    await expect(page.getByTestId('script-error-message')).toHaveText("Blocked: new-host.test is not in this workspace's Script hosts list");
     await page.getByRole('tab', { name: /Pre-request Script/ }).click();
     await page.getByTestId('script-hosts-link').click();
     await expect(page.getByTestId('script-host-row').filter({ hasText: 'mock.test' })).toBeVisible();

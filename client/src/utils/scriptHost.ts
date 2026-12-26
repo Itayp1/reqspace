@@ -8,7 +8,8 @@ import { isScriptValue, writtenVariables } from './scriptVarWrites';
 import { isLinkLocalUrl, LINK_LOCAL_BLOCKED } from './linkLocal';
 import { hostOfUrl } from './scriptHosts';
 
-export const hostBlockedMessage = (url: string) => `Blocked: ${hostOfUrl(url) ?? url} is not in this workspace's Script hosts list`;
+export const blockedHostMessage = (host: string) => `Blocked: ${host} is not in this workspace's Script hosts list`;
+export const hostBlockedMessage = (url: string) => blockedHostMessage(hostOfUrl(url) ?? url);
 
 /** The URL a transport would reach: with no scheme it reads as http, and `//host` names a host, as in a browser. */
 function targetUrl(url: string): string {

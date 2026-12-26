@@ -1,3 +1,4 @@
+import { blockedHostMessage } from '../../utils/scriptHost';
 import { useScriptHostStore } from '../../store/scriptHostStore';
 import { useAuthStore } from '../../store/authStore';
 
@@ -18,14 +19,14 @@ export function ScriptBlockedNote({ tabId }: { tabId?: string }) {
       {blocked.map((b) => (
         <div key={`${b.phase} ${b.host}`}>
           <b className="text-danger">{b.phase === 'test' ? 'Tests' : 'Pre-request Script'} error</b>
-          <span data-testid="script-error-message" className="block font-mono break-all">Blocked: {b.host} is not in this workspace's Script allowed hosts</span>
+          <span data-testid="script-error-message" className="block font-mono break-all">{blockedHostMessage(b.host)}</span>
           {b.timedOut && <span className="block">No one answered within 60 seconds, so it was blocked.</span>}
         </div>
       ))}
       <p className="text-text-muted">
         {!canApprove ? 'Ask an editor or owner of this workspace to allow it.'
           : user?.isGuest ? 'To let scripts call it, Send again and allow it.'
-          : <>To let scripts call it, Send again and allow it, or open <button type="button" className={LINK} onClick={openScriptHosts}>Script allowed hosts</button>.</>}
+          : <>To let scripts call it, Send again and allow it, or open <button type="button" className={LINK} onClick={openScriptHosts}>Script hosts</button>.</>}
       </p>
     </div>
   );
@@ -37,7 +38,7 @@ export function ScriptHostsHint() {
   if (guest) return null;
   return (
     <p className="shrink-0 text-xs text-text-muted">
-      Scripts can only call hosts on this workspace's list. <button type="button" data-testid="script-hosts-link" className={LINK} onClick={openScriptHosts}>See allowed hosts</button>
+      Scripts can only call hosts on this workspace's list. <button type="button" data-testid="script-hosts-link" className={LINK} onClick={openScriptHosts}>See Script hosts</button>
     </p>
   );
 }
@@ -52,8 +53,8 @@ export function RunnerBlockedNote({ results, isRunning, onOpenList }: { results:
   return (
     <p data-testid="runner-blocked-note" className="shrink-0 px-3 py-2 border-b border-border bg-warning-subtle text-xs break-words">
       The Runner can't stop to ask, so scripts could not call {hosts.join(', ')}.{' '}
-      {owner ? 'If you trust them, add them to Script allowed hosts and run again.' : 'Ask an owner to add them to Script allowed hosts, then run again.'}{' '}
-      <button type="button" data-testid="runner-open-script-hosts" className={LINK} onClick={onOpenList}>Open Script allowed hosts</button>
+      {owner ? 'If you trust them, add them to Script hosts and run again.' : 'Ask an owner to add them to Script hosts, then run again.'}{' '}
+      <button type="button" data-testid="runner-open-script-hosts" className={LINK} onClick={onOpenList}>Open Script hosts</button>
     </p>
   );
 }

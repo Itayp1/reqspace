@@ -78,7 +78,7 @@ export function ScriptHostPrompt() {
           <p data-testid="script-host-countdown" className="text-xs text-text-muted">Blocks automatically in <b data-testid="script-host-seconds">{left}</b> s</p>
         </div>
         <div className="flex flex-wrap justify-end gap-2 p-4 border-t border-border max-md:flex-col-reverse max-md:flex-nowrap max-md:[&>button]:w-full max-md:[&>button]:h-11">
-          {canAlways && <Button variant="secondary" data-testid="script-host-allow-always" title={`Adds ${q.host} to this workspace's Script allowed hosts`} onClick={() => answer(q.host, true, true)}>Always allow in this workspace</Button>}
+          {canAlways && <Button variant="secondary" data-testid="script-host-allow-always" title={`Adds ${q.host} to this workspace's Script hosts`} onClick={() => answer(q.host, true, true)}>Always allow in this workspace</Button>}
           {canApprove && <Button variant="secondary" data-testid="script-host-allow-once" onClick={() => answer(q.host, true, false)}>Allow once</Button>}
           <Button autoFocus data-testid="script-host-block" onClick={() => answer(q.host, false, false)}>Block</Button>
         </div>
