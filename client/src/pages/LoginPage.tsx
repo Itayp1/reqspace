@@ -2,6 +2,7 @@ import { takeReturnTo } from '../utils/returnTo';
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import api from '../api/axios';
+import { AuthShell, authCard } from '../components/common/AuthShell';
 import { apiErrorMessage } from '../utils/apiError';
 import { useAuthStore } from '../store/authStore';
 import OAuthButtons, { enabledOAuthProviders } from '../components/common/OAuthButtons';
@@ -139,15 +140,8 @@ export default function LoginPage() {
   const blockLine = 'text-sm text-text-muted mt-1 mb-3';
 
   return (
-    <div className="flex min-h-screen justify-center bg-surface px-4 py-10 overflow-auto">
-      <main className="w-full max-w-[440px]" data-testid="login-page">
-        <SecretsSetup />
-        <div className="flex flex-col items-center mb-5">
-          <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-14 w-14 rounded-xl object-cover border border-border shadow-sm mb-3" />
-          <h1 data-testid="login-title" className="text-2xl font-bold text-center text-balance">{setupMode ? 'Create the admin account' : selfHost ? `Sign in to ${selfHost}` : 'Welcome to reqSpace'}</h1>
-        </div>
-
-        <section aria-labelledby="blk-signin" data-testid="block-signin" className="bg-background p-6 rounded-lg shadow-md border border-border">
+    <AuthShell testid="login-page" top={<SecretsSetup />} titleTestId="login-title" title={setupMode ? 'Create the admin account' : selfHost ? `Sign in to ${selfHost}` : 'Welcome to reqSpace'}>
+        <section aria-labelledby="blk-signin" data-testid="block-signin" className={authCard}>
           {!setupMode && <h2 id="blk-signin" className={blockTitle}>Sign in to your account</h2>}
           {!setupMode && <p className={blockLine}>{selfHost ? `Use your account on this server. Your work is stored on ${selfHost}.` : 'Your work is saved in your account, on all your devices, and you can share it with your team.'}</p>}
           <LocalWorkNote kind="login" />
@@ -308,7 +302,6 @@ export default function LoginPage() {
             )}
           </section>
         )}
-      </main>
-    </div>
+    </AuthShell>
   );
 }

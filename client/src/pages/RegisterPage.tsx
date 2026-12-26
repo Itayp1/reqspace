@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api/axios';
+import { AuthShell, authCard } from '../components/common/AuthShell';
 import { apiErrorMessage } from '../utils/apiError';
 import OAuthButtons from '../components/common/OAuthButtons';
 import { LocalWorkNote, ContinueWithoutAccount } from '../components/common/LocalMove';
@@ -42,27 +43,19 @@ export default function RegisterPage() {
 
   if (config && !config.emailRegistration) {
     return (
-      <div className="flex h-screen items-center justify-center bg-surface">
-        <div className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border text-center">
-          <div className="flex flex-col items-center mb-6">
-            <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />
-            <h1 className="text-2xl font-bold text-center text-balance">Registration disabled</h1>
-          </div>
+      <AuthShell title="Registration disabled">
+        <div className={`${authCard} text-center`}>
           <p className="text-text-muted mb-6">Accounts are created by sign-in with a provider or by an emailed link, and neither is set up here. Please contact the administrator.</p>
           <Link to="/login" className="inline-block py-2 text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded">Back to login</Link>
         </div>
-      </div>
+      </AuthShell>
     );
   }
 
   if (config?.emailRegistration) {
     return (
-      <div className="flex h-screen items-center justify-center bg-surface">
-        <form onSubmit={requestLink} noValidate className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border">
-          <div className="flex flex-col items-center mb-6">
-            <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />
-            <h1 className="text-2xl font-bold text-center text-balance">{sentTo ? 'Check your email' : 'Create your account'}</h1>
-          </div>
+      <AuthShell title={sentTo ? 'Check your email' : 'Create your account'}>
+        <form onSubmit={requestLink} noValidate className={authCard}>
           {!sentTo && <LocalWorkNote kind="register" />}
           {sentTo ? (
             <div data-testid="register-sent" role="status">
@@ -100,7 +93,7 @@ export default function RegisterPage() {
           </div>
           <ContinueWithoutAccount enabled={!!config?.guestMode} />
         </form>
-      </div>
+      </AuthShell>
     );
   }
 

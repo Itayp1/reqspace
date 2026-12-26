@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import api from '../api/axios';
+import { AuthShell, authCard } from '../components/common/AuthShell';
 import { useAuthStore } from '../store/authStore';
 import { OAUTH_LABELS, type OAuthProvider } from '../utils/oauth';
 import { markSignedIn } from '../utils/localMove';
@@ -60,25 +61,21 @@ export default function OAuthCallbackPage() {
 
   if (error) {
     return (
-      <div className="flex h-screen items-center justify-center bg-surface">
-        <div className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border text-center">
-          <div className="flex flex-col items-center mb-4">
-            <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />
-            <h1 className="text-2xl font-bold text-balance">OAuth Error</h1>
-          </div>
+      <AuthShell title="OAuth Error">
+        <div className={`${authCard} text-center`}>
           <p role="alert" className="text-text-muted mb-6 break-words">{error}</p>
           <Link to="/login" className="inline-block py-2 text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded">Back to login</Link>
         </div>
-      </div>
+      </AuthShell>
     );
   }
 
   return (
-    <div className="flex h-screen items-center justify-center bg-surface">
-      <div className="flex flex-col items-center gap-4 text-text-muted">
-        <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-primary"></div>
+    <AuthShell>
+      <div role="status" className="flex flex-col items-center gap-4 text-text-muted">
+        <div className="animate-spin motion-reduce:animate-none rounded-full h-10 w-10 border-t-2 border-b-2 border-primary"></div>
         <span>Authenticating with {label}…</span>
       </div>
-    </div>
+    </AuthShell>
   );
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import api from '../api/axios';
+import { AuthShell, authCard } from '../components/common/AuthShell';
 import { apiErrorMessage } from '../utils/apiError';
 import { enabledOAuthProviders } from '../components/common/OAuthButtons';
 
@@ -39,13 +40,10 @@ export default function ForgotPasswordPage() {
   };
 
   const back = <button type="button" data-testid="reset-back" onClick={() => navigate('/login')} className="w-full mt-2 p-2 text-sm text-text-muted hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded">Back to sign in</button>;
-  const logo = <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />;
-
   if (sent) {
     return (
-      <div className="flex h-screen items-center justify-center bg-surface">
-        <div data-testid="reset-sent" className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border">
-          <div className="flex flex-col items-center mb-4">{logo}<h1 className="text-2xl font-bold text-center text-balance">Check your inbox</h1></div>
+      <AuthShell title="Check your inbox">
+        <div data-testid="reset-sent" className={authCard}>
           <p data-testid="reset-sent-text" className="mb-3">If <b dir="auto">{email.trim()}</b> has a reqSpace account with a password, a link to reset it is on its way. It works for one hour.</p>
           <p className="text-sm text-text-muted mb-3">Didn't get it? Check your spam folder, or send it again.</p>
           {resent
@@ -54,14 +52,13 @@ export default function ForgotPasswordPage() {
           {error && <div data-testid="reset-error" role="alert" className="bg-danger-subtle text-danger border border-danger p-2 rounded mt-3 text-sm">{error}</div>}
           {back}
         </div>
-      </div>
+      </AuthShell>
     );
   }
 
   return (
-    <div className="flex h-screen items-center justify-center bg-surface">
-      <form data-testid="reset-request" noValidate onSubmit={(e) => { e.preventDefault(); void send(); }} className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border">
-        <div className="flex flex-col items-center mb-4">{logo}<h1 className="text-2xl font-bold text-center text-balance">Reset your password</h1></div>
+    <AuthShell title="Reset your password">
+      <form data-testid="reset-request" noValidate onSubmit={(e) => { e.preventDefault(); void send(); }} className={authCard}>
         <p className="text-sm text-text-muted mb-3">Enter the email you sign in with. We'll send you a link to choose a new password.</p>
         {googleHint && <p data-testid="reset-google-hint" className="text-sm text-text-muted mb-3">Signed up with Google? You have no password: go back and choose Continue with Google.</p>}
         {error && <div id="reset-error" data-testid="reset-error" role="alert" className="bg-danger-subtle text-danger border border-danger p-2 rounded mb-4 text-sm">{error}</div>}
@@ -76,6 +73,6 @@ export default function ForgotPasswordPage() {
         </button>
         {back}
       </form>
-    </div>
+    </AuthShell>
   );
 }

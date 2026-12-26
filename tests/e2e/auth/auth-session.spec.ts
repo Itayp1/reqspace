@@ -386,6 +386,18 @@ test.describe('signed-out forms', () => {
     await expect(page.getByTestId('login-no-signup-hint')).toHaveCount(0);
   });
 
+  // UX-B5: one frame for every page before the app; in a short window its top is reachable, not cut off.
+  test('the entry pages scroll in a short window instead of cutting off', async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 320 });
+    for (const path of ['/login', '/forgot-password', '/reset-password?token=bad', '/register/complete?token=bad']) {
+      await page.goto(path);
+      const logo = page.getByAltText('reqSpace Logo');
+      await expect(logo).toBeVisible();
+      await logo.scrollIntoViewIfNeeded();
+      expect((await logo.boundingBox())!.y, path).toBeGreaterThanOrEqual(0);
+    }
+  });
+
   test('login error banner has a dark variant', async ({ page }) => {
     await page.goto('/login');
     await page.getByTestId('login-submit').click();
