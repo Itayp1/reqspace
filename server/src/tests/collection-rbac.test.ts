@@ -257,20 +257,34 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
     expect(env.status).toBe(201);
     // A link gives a secret value only for a name the requests use.
     await request(server).post(`/api/collections/${col.id}/requests`).set('Cookie', `token=${token}`).send({ name: 'r', method: 'GET', url: 'http://{{host}}/?q={{pw}}' }).expect(201);
-    // What the link stores. (A link made by a workspace viewer is not served today, so the public view cannot show it.)
-    const stored = async (t: string) => {
+    const links: string[] = [];
+    const shared = async (t: string) => {
       const link = await request(server).post(`/api/share/collection/${col.id}`).set('Cookie', `token=${t}`).send({
         expiresInDays: 1, accessCode: { enabled: false },
         variables: { mode: 'environment', environmentId: env.body._id ?? env.body.id, items: [{ key: 'pw' }, { key: 'host' }], allowSecretKeys: ['pw'] },
       });
       expect(link.status).toBe(200);
-      const { SqlSharedLink } = await import('../db/sql-models');
-      return String((await SqlSharedLink.findOne({ where: { shortId: link.body.shortId } }))!.variables);
+      links.push(link.body.shortId);
+      const page = await request(server).get(`/api/share/${link.body.shortId}`);
+      expect(page.status).toBe(200);
+      return JSON.stringify(page.body);
     };
-    expect(await stored(token)).toContain('ENVSECRET');
-    const seen = await stored(sign({ sub: viewer.id }, getJwtSecret() as string, { expiresIn: '1h' }));
+    expect(await shared(token)).toContain('ENVSECRET');
+    const seen = await shared(sign({ sub: viewer.id }, getJwtSecret() as string, { expiresIn: '1h' }));
     expect(seen).not.toContain('ENVSECRET');
     expect(seen).toContain('h.test');
+    // The viewer's link lives only while they can edit the collection: not as a limited member, not without the grant.
+    const opens = async () => (await request(server).get(`/api/share/${links[1]}`)).status;
+    const as = async (role: 'viewer' | 'limited') => {
+      await writeWorkspaceMembers(workspace.id, [{ userId: editorUser.id, role: 'editor' }, { userId: viewer.id, role }]);
+      workspaceRoleCache.clear();
+    };
+    await as('limited');
+    expect(await opens()).toBe(404);
+    await as('viewer');
+    expect(await opens()).toBe(200);
+    await col.update({ roles: '[]' });
+    expect(await opens()).toBe(404);
   });
 
   it('SEC-M2 a public link shows no credential written in an XML, GraphQL or text body; {{variables}} stay', async () => {

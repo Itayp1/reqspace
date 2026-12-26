@@ -9,7 +9,7 @@ import { sealValue } from '../utils/fieldSecrets';
 import { EnvironmentRepository, type IEnvironmentRecord } from '../repositories/EnvironmentRepository';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { getUserWorkspaceRole, canSave } from '../middleware/rbac';
-import { atLeast, canReadEnvironment, effectiveRole, emitCollection, emitEnvironment, emitToCollection, forClient, roleOnCollection } from '../utils/collectionAccess';
+import { type AccessCollection, atLeast, canReadEnvironment, effectiveRole, emitCollection, emitEnvironment, emitToCollection, forClient, roleOnCollection } from '../utils/collectionAccess';
 import { UserRepository } from '../repositories/UserRepository';
 import { RequestRepository, type IRequestRecord } from '../repositories/RequestRepository';
 import { CollectionRepository } from '../repositories/CollectionRepository';
@@ -216,12 +216,14 @@ async function creatorName(link: SqlSharedLink): Promise<string | null> {
 const GONE = 'Link not found or expired';
 
 /** A link stops working when the person who made it can no longer edit the collection's workspace (removed, demoted, deleted). */
-async function creatorStillEditor(link: SqlSharedLink, workspaceId: string): Promise<boolean> {
+async function creatorStillEditor(link: SqlSharedLink, collection: AccessCollection): Promise<boolean> {
   const creator = await UserRepository.findById(String(link.createdBy)).catch(() => null);
   if (!creator) return false;
   if (creator.isSuperAdmin) return true;
-  const role = await getUserWorkspaceRole(String(link.createdBy), workspaceId);
-  return role === 'owner' || role === 'editor';
+  const role = await getUserWorkspaceRole(String(link.createdBy), String(collection.workspaceId));
+  if (role === 'owner' || role === 'editor') return true;
+  // Same rule as shareManager: a Can edit grant counts, except for a limited member.
+  return role !== 'limited' && atLeast(effectiveRole(String(link.createdBy), role, collection), 'editor');
 }
 
 /** The live link for a short id, or null for unknown, expired and creator-lost-access links alike. */
@@ -231,7 +233,7 @@ async function findLiveLink(shortId: string) {
   if (!link || (link.expiresAt && link.expiresAt < new Date())) return null;
   const collection = await SqlCollection.findByPk(link.collectionId, { raw: true });
   if (!collection) return null;
-  if (!(await creatorStillEditor(link, String(collection.workspaceId)))) return null;
+  if (!(await creatorStillEditor(link, collection as any))) return null;
   return { link, collection };
 }
 
@@ -289,7 +291,7 @@ router.get('/mine', authenticate, async (req: AuthRequest, res: Response) => {
     if (!cols.has(l.collectionId)) cols.set(l.collectionId, await SqlCollection.findByPk(l.collectionId, { raw: true }));
     if (!wss.has(l.workspaceId)) wss.set(l.workspaceId, await SqlWorkspace.findByPk(l.workspaceId, { attributes: ['id', 'name'], raw: true }));
     const col = cols.get(l.collectionId);
-    const inactive = !col || !(await creatorStillEditor(l, String(col.workspaceId)));
+    const inactive = !col || !(await creatorStillEditor(l, col));
     // Restricted out of the collection (or set to Can view): the link is no longer theirs to manage, so not listed.
     if (!inactive && !atLeast(await roleOnCollection(req.user, col), 'editor')) continue;
     out.push(linkRow(l, {
@@ -789,7 +791,7 @@ router.get('/collection/:id/links', authenticate, async (req: AuthRequest, res: 
     const id = String(l.createdBy);
     if (!creators.has(id)) {
       const u = await UserRepository.findById(id).catch(() => null);
-      creators.set(id, { name: u ? ((u as any).name || u.email || null) : null, active: await creatorStillEditor(l, String(collection.workspaceId)) });
+      creators.set(id, { name: u ? ((u as any).name || u.email || null) : null, active: await creatorStillEditor(l, collection as any) });
     }
     const c = creators.get(id)!;
     out.push(linkRow(l, {
