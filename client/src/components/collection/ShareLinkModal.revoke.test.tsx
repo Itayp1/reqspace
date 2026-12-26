@@ -1382,3 +1382,27 @@ describe('Script host prompt', () => {
     document.body.innerHTML = '';
   });
 });
+
+describe('URL box on a phone', () => {
+  it('[UX-F-x] keeps its height until the press that took the focus is over', async () => {
+    const wide = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1000);
+    const div = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(div);
+    const other = document.body.appendChild(document.createElement('button'));
+    await act(async () => root.render(<VariableInput multilineOnFocus value="https://api.test/a-long-address" onChange={() => {}} />));
+    const box = div.querySelector('textarea')!;
+    await act(async () => { box.focus(); });
+    expect(box.rows).toBe(2);
+    await act(async () => { other.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); box.blur(); });
+    expect(box.rows).toBe(2);
+    await act(async () => { other.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); await new Promise((r) => setTimeout(r, 0)); });
+    expect(box.rows).toBe(1);
+    // Keyboard: nothing is being pressed, so it collapses at once.
+    await act(async () => { box.focus(); });
+    await act(async () => { box.blur(); });
+    expect(box.rows).toBe(1);
+    act(() => root.unmount());
+    wide.mockRestore();
+    document.body.innerHTML = '';
+  });
+});

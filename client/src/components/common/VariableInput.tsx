@@ -25,6 +25,23 @@ interface VariableInputProps extends Omit<React.InputHTMLAttributes<HTMLInputEle
   badPart?: string;
 }
 
+/**
+ * Is the mouse button down? A tap sends mousedown, mouseup and click to whatever is under the finger at each step, so
+ * a field that shrinks on blur must wait: the button below it would move away and get no click (UX-F-x).
+ */
+let pressed = false;
+if (typeof document !== 'undefined') {
+  document.addEventListener('mousedown', () => { pressed = true; }, true);
+  for (const type of ['mouseup', 'dragend', 'contextmenu']) document.addEventListener(type, () => { pressed = false; }, true);
+}
+/** Runs `then` once the current press and its click are over; at once when nothing is pressed. */
+function afterPress(then: () => void) {
+  if (!pressed) return then();
+  const types = ['mouseup', 'dragend', 'contextmenu'];
+  const done = () => { types.forEach((t) => document.removeEventListener(t, done)); setTimeout(then, 0); };
+  types.forEach((t) => document.addEventListener(t, done));
+}
+
 export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, onEnter, multilineOnFocus, mono, className, style, strongUndefined, badPart, onBlur, ...props }) => {
   const { environments, activeEnvironmentId, globalEnvironment, userProfileVariables } = useEnvironmentStore();
   const canWrite = ['editor', 'owner'].includes(useAuthStore(s => s.activeWorkspace?.myRole) || '');
@@ -328,7 +345,12 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
         onScroll={syncScroll}
         onSelect={syncScrollSoon}
         onFocus={() => { setFocused(true); syncScrollSoon(); }}
-        onBlur={(e: React.FocusEvent<any>) => { setFocused(false); syncScrollSoon(); onBlur?.(e); }}
+        onBlur={(e: React.FocusEvent<any>) => {
+          // Only a field that changes height waits; one that was focused again meanwhile stays open.
+          if (multilineOnFocus) afterPress(() => { if (document.activeElement !== inputRef.current) { setFocused(false); syncScrollSoon(); } });
+          else setFocused(false);
+          syncScrollSoon(); onBlur?.(e);
+        }}
         className={`relative z-10 bg-transparent ${masked ? 'text-text' : 'text-transparent'} caret-text outline-none w-full px-4 py-2 text-sm ${mono ? 'font-mono' : 'font-sans'} placeholder-text-muted focus:placeholder-transparent ${multilineOnFocus ? 'resize-none leading-5 block' : ''} ${wrapped ? 'break-all' : ''}`}
         {...props}
         style={{ ...style }}
