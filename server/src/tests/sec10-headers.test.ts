@@ -10,6 +10,7 @@ const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'reqspace-dist-'));
 fs.mkdirSync(path.join(dist, 'assets'));
 fs.writeFileSync(path.join(dist, 'assets', 'index-abc123.js'), '');
 fs.writeFileSync(path.join(dist, 'assets', 'worker-abc123.js'), '');
+for (const f of ['handlebars.min.js', 'visualizer.js']) fs.writeFileSync(path.join(dist, f), '');
 // The CSP hashes the inline script of this file at boot.
 fs.copyFileSync(path.resolve(__dirname, '../../../client/index.html'), path.join(dist, 'index.html'));
 process.env.CLIENT_DIST_PATH = dist;
@@ -39,6 +40,15 @@ describe('SEC-10: CSP and HSTS headers', () => {
   it('[SEC-L5] limits base, form targets and who may frame the app to itself', async () => {
     const csp = (await request(server).get('/api/health')).headers['content-security-policy'];
     for (const d of ["base-uri 'self'", "form-action 'self'", "frame-ancestors 'self'"]) expect(csp.split(';').map((s: string) => s.trim())).toContain(d);
+  });
+
+  it('[SEC-L8] lets the sandboxed visualizer frame load its two scripts, and nothing else cross-origin', async () => {
+    for (const f of ['/handlebars.min.js', '/visualizer.js']) {
+      const res = await request(server).get(f);
+      expect(res.status).toBe(200);
+      expect(res.headers['cross-origin-resource-policy']).toBe('cross-origin');
+    }
+    expect((await request(server).get('/api/health')).headers['cross-origin-resource-policy']).toBe('same-origin');
   });
 
   it('allows the inline theme script by hash, with no blanket unsafe-inline for scripts (RT-CSP)', async () => {

@@ -289,6 +289,12 @@ app.use((req, res, next) => {
   const https = req.secure || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
   return (isProd && mode !== 'off' && (https || mode === 'on') ? helmetHttps : helmetPlain)(req, res, next);
 });
+// The visualizer frame is sandboxed (no origin of its own), so the same-origin resource policy would refuse it
+// its two public scripts.
+app.get(['/handlebars.min.js', '/visualizer.js'], (_req, res, next) => {
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  next();
+});
 // PERF-6: gzip API responses. The tree/list endpoints are the ones this
 // actually matters for — JSON compresses well, and text-heavy request
 // bodies/scripts are exactly what make those payloads large.

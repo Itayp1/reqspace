@@ -31,6 +31,7 @@ import { useCollectionSchemas, notInWsdl } from '../collection/SoapOperationPick
 import { DEFAULT_SHORTCUTS, matchesShortcut } from '../../utils/shortcuts';
 import type { ResponseData } from '../../store/requestStore';
 import type { ValidationIssue } from '../../validation/soap';
+import { visualizerDoc } from '../../utils/visualizerDoc';
 
 const CHIP_TONE: Record<string, string> = {
   success: 'bg-success-subtle text-success', danger: 'bg-danger-subtle text-danger', warning: 'bg-warning-subtle text-warning',
@@ -926,29 +927,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
               className="w-full h-full border-none"
               title="visualizer"
               sandbox="allow-scripts"
-              srcDoc={`
-                <!DOCTYPE html>
-                <html>
-                <head>
-                  <meta charset="utf-8">
-                  <script src="/handlebars.min.js"></script>
-                  <style>body { font-family: sans-serif; padding: 10px; margin: 0; }</style>
-                </head>
-                <body>
-                  <div id="root"></div>
-                  <script>
-                    try {
-                      var templateStr = ${JSON.stringify(activeResponse.visualizerData.template).replace(/</g, '\\u003c')};
-                      var data = ${JSON.stringify(activeResponse.visualizerData.data || {}).replace(/</g, '\\u003c')};
-                      var template = Handlebars.compile(templateStr);
-                      document.getElementById('root').innerHTML = template(data);
-                    } catch (e) {
-                      document.getElementById('root').innerHTML = '<div style="color:red; font-family:monospace;">Visualizer Error: ' + e.message + '</div>';
-                    }
-                  </script>
-                </body>
-                </html>
-              `}
+              srcDoc={visualizerDoc(activeResponse.visualizerData.template, activeResponse.visualizerData.data, window.location.origin)}
             />
           </div>
         )}
