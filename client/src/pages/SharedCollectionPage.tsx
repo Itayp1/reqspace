@@ -925,7 +925,6 @@ export default function SharedCollectionPage() {
                 })}
               </div>
             </div>
-            {servers.some(x => x.live) && <p data-testid="share-server-legend" className="text-xs text-text-muted">Live: a request that can change data asks before it is sent there.</p>}
             {chosen === 'other' ? (
               <label className="flex flex-wrap items-center gap-2">
                 <span>Address</span>
