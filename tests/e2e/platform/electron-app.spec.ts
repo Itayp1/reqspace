@@ -621,9 +621,9 @@ test.describe('Electron desktop app', () => {
     const other = await stubServer();
     const checked = (items: { label: string; checked: boolean }[]) => items.filter((i) => i.checked).map((i) => i.label);
     const cases: [object, string, boolean][] = [
-      [{ mode: 'remote', url: hosted.url }, 'Sign in / Register…', false],
+      [{ mode: 'remote', url: hosted.url }, 'reqSpace online…', false],
       [{ mode: 'remote', url: other.url }, 'Self-hosted server…', false],
-      [{ mode: 'local', offline: true }, 'Continue offline…', true],
+      [{ mode: 'local', offline: true }, 'Offline…', true],
     ];
     try {
       for (const [config, current, dbEnabled] of cases) {
@@ -632,7 +632,7 @@ test.describe('Electron desktop app', () => {
         try {
           await (await app.firstWindow()).waitForLoadState('domcontentloaded');
           const items = await fileMenu(app);
-          expect(items.slice(0, 4).map((i) => i.label)).toEqual(['Connection', 'Sign in / Register…', 'Continue offline…', 'Self-hosted server…']);
+          expect(items.slice(0, 4).map((i) => i.label)).toEqual(['Connection', 'reqSpace online…', 'Offline…', 'Self-hosted server…']);
           expect(checked(items)).toEqual([current]);
           expect(items.find((i) => i.label === 'Database location…')!.enabled).toBe(dbEnabled);
         } finally { await app.close(); }

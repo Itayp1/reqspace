@@ -477,7 +477,7 @@ ipcMain.handle('reqspace:default-db-dir', () => defaultDbDir());
 async function changeDbFolder() {
   const cfg = readConfig();
   if (!cfg || cfg.mode !== 'local') {
-    dialog.showMessageBox(mainWindow, { type: 'info', message: 'The database folder only applies to Local mode.' });
+    dialog.showMessageBox(mainWindow, { type: 'info', message: 'The database folder only applies to Offline.' });
     return;
   }
   const picked = await dialog.showOpenDialog(mainWindow, {
@@ -512,7 +512,7 @@ async function changeDbFolder() {
 }
 
 // The three connections of the start screen. The hosted one is the config whose address is HOSTED_URL.
-const CONNECTIONS = { hosted: 'Sign in / Register', offline: 'Continue offline', self: 'Self-hosted' };
+const SWITCH_TO = { hosted: 'reqSpace online', offline: 'offline', self: 'a self-hosted server' };
 const currentConnection = (cfg) => connectionOf(cfg, HOSTED_URL);
 
 // Switching does not move any data: each connection has its own. Tell the user before it happens.
@@ -527,13 +527,8 @@ function confirmSwitch(to, cfg) {
     buttons: ['Cancel', 'Restart'],
     defaultId: 0,
     cancelId: 0,
-    message: `Switch to ${CONNECTIONS[to]}?`,
-    detail: `reqSpace restarts and shows the start screen. ${where}Nothing is copied.\n\n`
-      + 'Your data is not moved automatically between connections. '
-      + 'To keep what you have built, first export all your workspaces (and collections) here, '
-      + 'then switch and import them in the other one. '
-      + 'Offline data stays on this computer and comes back when you switch back.\n\n'
-      + 'Tip: export a workspace from the Admin page, or a single collection from its menu in the sidebar.',
+    message: `Switch to ${SWITCH_TO[to]}?`,
+    detail: `reqSpace restarts and shows the start screen. ${where}Nothing is copied.`,
   });
   return choice === 1;
 }
@@ -627,8 +622,8 @@ function buildMenu() {
       label: 'File',
       submenu: [
         { label: 'Connection', enabled: false },
-        choice('hosted', 'Sign in / Register…'),
-        choice('offline', 'Continue offline…'),
+        choice('hosted', 'reqSpace online…'),
+        choice('offline', 'Offline…'),
         choice('self', 'Self-hosted server…'),
         { type: 'separator' },
         { label: 'Database location…', enabled: cur === 'offline', click: changeDbFolder },
