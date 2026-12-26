@@ -877,26 +877,23 @@ test.describe('Import / Export', () => {
     const importPath = path + '_import.json';
     fs.writeFileSync(importPath, JSON.stringify(dumpData));
 
-    // Import Data. The confirmation is a custom in-app modal (ConfirmModal),
-    // not a native dialog — it opens only after the file's been read, and
-    // the POST only fires once the user confirms it.
+    // [UX-O8] one dialog says what is here and asks once: add (preselected) or replace.
     await page.getByTestId('import-data-input').setInputFiles(importPath);
-    await expect(page.locator('#confirm-modal-description')).toContainText('This will import the dumped collections and environments');
-
-    // The workspace already has data, so the server asks for an explicit
-    // choice: add alongside (append) or replace (overwrite).
+    const dialog = page.getByTestId('ws-import-dialog');
+    await expect(dialog).toContainText(/This workspace already has 1 collection/);
+    await expect(page.getByTestId('ws-import-append')).toBeChecked();
+    await page.getByTestId('ws-import-overwrite').check();
+    await expect(page.getByTestId('ws-import-go')).toHaveText('Delete and import');
+    await page.getByTestId('ws-import-append').check();
     const importResponse = page.waitForResponse(resp =>
       resp.url().includes('/api/admin/import/') && resp.url().includes('mode=append') && resp.request().method() === 'POST'
     );
-    await page.getByTestId('confirm-btn').click();
-    await expect(page.locator('#confirm-modal-description')).toContainText('already has');
-    await page.getByTestId('confirm-btn').click();
+    await page.getByTestId('ws-import-go').click();
     const response = await importResponse;
     expect(response.status()).toBe(200);
-    
-    // Wait for toast
-    await expect(page.locator('text=Import successful! Reloading…')).toBeVisible();
-    
+
+    await expect(page.getByText(/Imported into/)).toBeVisible();
+
     // Give it a moment to reload
     await page.waitForTimeout(2000);
     
