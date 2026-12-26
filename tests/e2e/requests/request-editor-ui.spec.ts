@@ -833,6 +833,8 @@ test('[UX-G8] find and replace has its own name and is in the phone More menu', 
   await page.getByTestId('req-tab-headers').click();
   await expect(page.getByTestId('bulk-edit-link')).toHaveText('Find and replace headers in FrCol…');
   await page.setViewportSize({ width: 390, height: 844 });
+  // UX-F-y: in a narrow editor the link is an icon, so the tab strip is not pushed out.
+  expect((await page.getByTestId('bulk-edit-link').boundingBox())!.width).toBeLessThan(60);
   await page.getByTestId('url-more-btn').click();
   await page.getByTestId('url-more-find-replace').click();
   await expect(page.getByTestId('find-replace-dialog')).toBeVisible();
