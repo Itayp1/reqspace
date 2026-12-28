@@ -635,8 +635,8 @@ describe('desktop start screen', () => {
 
   it('only an installed Windows copy updates itself', () => {
     const uninstaller = join('app', 'Uninstall reqSpace.exe');
-    expect(startScreen.updatesItself('win32', 'app', (f: string) => f === uninstaller)).toBe(true);
-    expect(startScreen.updatesItself('win32', 'unzipped', (f: string) => f === uninstaller)).toBe(false);
-    expect(startScreen.updatesItself('darwin', 'app', () => false)).toBe(true);
+    expect(startScreen.updatesItself('win32', join('app', 'reqSpace.exe'), (f: string) => f === uninstaller)).toBe(true);
+    expect(startScreen.updatesItself('win32', join('unzipped', 'reqSpace.exe'), (f: string) => f === uninstaller)).toBe(false);
+    expect(startScreen.updatesItself('darwin', join('app', 'reqSpace'), () => true)).toBe(false);
   });
 });

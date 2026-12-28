@@ -33,9 +33,9 @@ const startFailedQuery = (detail) => ({ fail: /^No free port/.test(detail) ? 'po
 const dbDirCandidates = ({ configDir, exeDir, downloads, desktop }) => [...new Set([configDir, exeDir, path.dirname(exeDir), downloads, desktop].filter(Boolean))];
 
 /**
- * Only an installed copy may update itself on Windows: the update IS the installer, so an unzipped copy would get a second,
- * installed one beside it. The installer leaves its uninstaller next to the exe. macOS replaces the app in place.
+ * Only an installed Windows copy can update itself: the update IS the installer, so an unzipped copy would get a second,
+ * installed one beside it. The installer leaves its uninstaller next to the exe. macOS refuses to update an unsigned app.
  */
-const updatesItself = (platform, exeDir, exists) => platform !== 'win32' || exists(path.join(exeDir, 'Uninstall reqSpace.exe'));
+const updatesItself = (platform, exe, exists) => platform === 'win32' && exists(path.join(path.dirname(exe), `Uninstall ${path.basename(exe)}`));
 
 module.exports = { dbDirCandidates, updatesItself, unreachableQuery, connectionOf, connectionInfo, startFailedQuery };
