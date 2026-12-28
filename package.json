@@ -57,7 +57,6 @@
       "artifactName": "reqSpace-Windows.${ext}",
       "target": [
         "nsis",
-        "portable",
         "zip"
       ]
     },
@@ -76,9 +75,6 @@
       "oneClick": true,
       "perMachine": false,
       "artifactName": "reqSpace-Setup.exe"
-    },
-    "portable": {
-      "artifactName": "reqSpace-Portable.exe"
     },
     "publish": {
       "provider": "github",

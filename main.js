@@ -4,7 +4,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const { fileURLToPath } = require('url');
-const { unreachableQuery, connectionOf, connectionInfo, startFailedQuery } = require('./electron/startScreen');
+const { dbDirCandidates, updatesItself, unreachableQuery, connectionOf, connectionInfo, startFailedQuery } = require('./electron/startScreen');
 
 let mainWindow;
 // Port of the embedded server: the one it used last time when free, else 3005, 3006, ... (see freePort).
@@ -207,8 +207,9 @@ function defaultDbDir() {
 
 function resolveDbDir(cfg) {
   if (cfg && cfg.dbDir) return cfg.dbDir;
-  if (fs.existsSync(path.join(configDir, DB_FILE_NAME))) return configDir;
-  return defaultDbDir();
+  const found = dbDirCandidates({ configDir, exeDir: exeDir(), downloads: app.getPath('downloads'), desktop: app.getPath('desktop') })
+    .find((dir) => fs.existsSync(path.join(dir, DB_FILE_NAME)) && (dir === configDir || isWritableDir(dir)));
+  return found || configDir;
 }
 
 function writeConfig(cfg) {
@@ -278,6 +279,8 @@ async function startLocalServer(onReady) {
   if (port !== saved) writeConfig({ ...(readConfig() || {}), localPort: port });
   const dbDir = resolveDbDir(readConfig());
   const sqliteDbPath = path.join(dbDir, DB_FILE_NAME);
+  // A database found outside the data folder is remembered: the next version may run from another folder and not find it.
+  if (dbDir !== configDir && !(readConfig() || {}).dbDir) writeConfig({ ...(readConfig() || {}), dbDir });
   const keys = loadServerKeys(dbDir);
   const serverEntry = path.join(process.resourcesPath, 'server', 'dist', 'index.js');
 
@@ -777,8 +780,8 @@ ipcMain.handle('reqspace:kafka-list', wrap((cfg) => conns.kafkaList(cfg)));
 app.whenReady().then(() => {
   attachOfflineSecret(require('electron').session.defaultSession);
   buildMenu(); createWindow();
-  // Packaged builds only; downloads a new GitHub Release in the background and installs it on quit.
-  if (app.isPackaged) require('electron-updater').autoUpdater.checkForUpdatesAndNotify().catch(() => {});
+  // Installed builds only; downloads a new GitHub Release in the background and installs it on quit.
+  if (app.isPackaged && updatesItself(process.platform, path.dirname(app.getPath('exe')), fs.existsSync)) require('electron-updater').autoUpdater.checkForUpdatesAndNotify().catch(() => {});
 });
 
 app.on('window-all-closed', () => {

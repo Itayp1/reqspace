@@ -1,4 +1,5 @@
 // What the start screen (setup.html) is told. No Electron imports, so it is unit-tested under plain Node.
+const path = require('path');
 const host = (url) => { try { return new URL(url).host; } catch { return ''; } };
 
 /** A saved server that did not load: the page names it and offers to try again. */
@@ -25,4 +26,16 @@ function connectionInfo(cfg, hostedUrl, dbDir) {
 /** The local server did not start: the plain cause the page shows first, and the raw text for Details and Copy. */
 const startFailedQuery = (detail) => ({ fail: /^No free port/.test(detail) ? 'port' : 'stopped', raw: String(detail) });
 
-module.exports = { unreachableQuery, connectionOf, connectionInfo, startFailedQuery };
+/**
+ * Where to look for an existing database when the config names no folder, in order. The older portable exe kept it beside
+ * itself; a zip copy runs from its own folder, so also look around it and where such an exe usually sat.
+ */
+const dbDirCandidates = ({ configDir, exeDir, downloads, desktop }) => [...new Set([configDir, exeDir, path.dirname(exeDir), downloads, desktop].filter(Boolean))];
+
+/**
+ * Only an installed copy may update itself on Windows: the update IS the installer, so an unzipped copy would get a second,
+ * installed one beside it. The installer leaves its uninstaller next to the exe. macOS replaces the app in place.
+ */
+const updatesItself = (platform, exeDir, exists) => platform !== 'win32' || exists(path.join(exeDir, 'Uninstall reqSpace.exe'));
+
+module.exports = { dbDirCandidates, updatesItself, unreachableQuery, connectionOf, connectionInfo, startFailedQuery };
