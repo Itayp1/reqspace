@@ -36,21 +36,14 @@
       "loading.html",
       "build/icon.png"
     ],
+    "beforePack": "scripts/bundle-server-desktop.js",
     "extraResources": [
       {
-        "from": "server/dist",
-        "to": "server/dist"
+        "from": "server/dist-desktop",
+        "to": "server"
       },
       {
-        "from": "server/assets",
-        "to": "server/assets"
-      },
-      {
-        "from": "server/package.json",
-        "to": "server/package.json"
-      },
-      {
-        "from": "server/node_modules",
+        "from": "server/dist-desktop/node_modules",
         "to": "server/node_modules"
       },
       {
@@ -60,9 +53,11 @@
     ],
     "win": {
       "requestedExecutionLevel": "asInvoker",
+      "artifactName": "reqSpace-Windows.${ext}",
       "target": [
         "nsis",
-        "portable"
+        "portable",
+        "zip"
       ]
     },
     "mac": {

@@ -301,6 +301,8 @@ async function startLocalServer(onReady) {
       NODE_ENV: 'production',
       CLIENT_DIST_PATH: path.join(process.resourcesPath, 'client', 'dist'),
       DB_STORAGE_PATH: sqliteDbPath,
+      // Always the SQLite file: a DB_CONNECTION_STRING set on this computer for another program must not redirect it.
+      DB_CONNECTION_STRING: '',
       JWT_SECRET: keys.jwtSecret,
       CERT_ENCRYPTION_KEY: keys.certKey,
       REQSPACE_OFFLINE_SECRET: OFFLINE_SECRET,
