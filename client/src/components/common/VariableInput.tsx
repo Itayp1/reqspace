@@ -1,4 +1,6 @@
-import React, { useState, useRef, useLayoutEffect, useEffect } from 'react';
+import { copyText } from '../../utils/clipboard';
+import { CopyButton } from './CopyButton';
+import React, { useId, useState, useRef, useLayoutEffect, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useAuthStore } from '../../store/authStore';
@@ -6,7 +8,7 @@ import { VariablePopover, useFloating } from './VariablePopover';
 import { DYNAMIC_VARS, resolveAllVariables, resolveWithSource, type VarScope } from '../../utils/variables';
 import { useRequestStore } from '../../store/requestStore';
 import { useCollectionStore } from '../../store/collectionStore';
-import { ContextMenu } from './ContextMenu';
+import { Menu } from './Menu';
 
 interface VariableInputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'> {
   value: string;
@@ -21,6 +23,26 @@ interface VariableInputProps extends Omit<React.InputHTMLAttributes<HTMLInputEle
   strongUndefined?: boolean;
   /** Address fields: the part the address check found wrong (host, port, scheme), underlined in the text. */
   badPart?: string;
+}
+
+/**
+ * Is the mouse button down? A tap sends mousedown, mouseup and click to whatever is under the finger at each step, so
+ * a field that shrinks on blur must wait: the button below it would move away and get no click (UX-F-x).
+ */
+const RELEASES = ['mouseup', 'dragend', 'contextmenu', 'pointercancel'];
+let pressed = false;
+if (typeof document !== 'undefined') {
+  document.addEventListener('mousedown', () => { pressed = true; }, true);
+  for (const type of RELEASES) document.addEventListener(type, () => { pressed = false; }, true);
+  // Released outside the window: no mouseup comes. A lost window, or a move with no button down, says it is over.
+  window.addEventListener('blur', () => { pressed = false; });
+  document.addEventListener('mousemove', (e) => { if (!e.buttons) pressed = false; }, true);
+}
+/** Runs `then` once the current press and its click are over; at once when nothing is pressed. */
+function afterPress(then: () => void) {
+  if (!pressed) return then();
+  const done = () => { RELEASES.forEach((t) => document.removeEventListener(t, done)); setTimeout(then, 0); };
+  RELEASES.forEach((t) => document.addEventListener(t, done));
 }
 
 export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, onEnter, multilineOnFocus, mono, className, style, strongUndefined, badPart, onBlur, ...props }) => {
@@ -123,7 +145,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
   const [hoverAt, setHoverAt] = useState<DOMRect | null>(null);
   const tip = useFloating(hoverVar ? hoverAt : null, [hoverVar]);
   const hoverEnvName = activeEnv?.name || 'environment';
-  const scopeLabel = (s: VarScope) => (s === 'environment' ? `Environment ${hoverEnvName}` : s === 'profile' ? 'Profile' : s === 'collection' ? 'Collection' : 'Global');
+  const scopeLabel = (s: VarScope) => (s === 'environment' ? `Environment ${hoverEnvName}` : s === 'profile' ? 'Personal' : s === 'collection' ? 'Collection' : 'Global');
 
   // Parse text to highlight {{var}}
   const renderHighlighted = () => {
@@ -256,7 +278,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
   };
   const copySelection = async (cut: boolean) => {
     const [s, end] = range();
-    try { await navigator.clipboard.writeText(value.slice(s, end)); } catch { return; }
+    if (!(await copyText(value.slice(s, end)))) return;
     if (cut) replaceRange('', s, end);
   };
   const editItems = [
@@ -270,6 +292,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
   // Determine if caret is inside a variable to show its value
   let activeVarVal = null;
   let activeVarName = null;
+  let activeVarSecret = false;
   const beforeCursor = value.slice(0, cursorPos);
   const afterCursor = value.slice(cursorPos);
   const openMatch = beforeCursor.match(/\{\{([^{}]*)$/);
@@ -280,12 +303,18 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
     if (winner) {
       activeVarName = varName;
       activeVarVal = winner.value;
+      activeVarSecret = !!winner.secret;
     }
   }
 
   const unresolvedNames = Array.from(value.matchAll(/\{\{([^{}]+)\}\}/g), (m) => m[1])
     .filter((n) => !allVars.some((v) => v.key === n) && !DYNAMIC_VARS.includes(n));
   const wrapped = !!multilineOnFocus && focused && overflowing;
+  const listId = useId();
+  const listOpen = showSuggestions && filteredVars.length > 0;
+  const activeOption = Math.min(selectedIdx, filteredVars.length - 1);
+  // type="password": the dots are the input's own; the highlighted copy of the text must not be drawn over them.
+  const masked = props.type === 'password';
   const Field: any = multilineOnFocus ? 'textarea' : 'input';
 
   return (
@@ -295,11 +324,11 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
         className={`absolute inset-0 px-4 py-2 pointer-events-none ${mono ? 'font-mono' : 'font-sans'} text-sm overflow-hidden ${multilineOnFocus ? 'leading-5' : ''} ${wrapped ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'}`}
         style={{ padding: style?.padding, paddingLeft: style?.paddingLeft, paddingRight: style?.paddingRight, paddingTop: style?.paddingTop, paddingBottom: style?.paddingBottom }}
       >
-        {renderHighlighted()}
+        {!masked && renderHighlighted()}
       </div>
       
       {multilineOnFocus && (
-        <span ref={measureRef} aria-hidden className="absolute invisible whitespace-pre text-sm ${mono ? 'font-mono' : 'font-sans'} pointer-events-none">{value}</span>
+        <span ref={measureRef} aria-hidden className={`absolute invisible whitespace-pre text-sm ${mono ? 'font-mono' : 'font-sans'} pointer-events-none`}>{value}</span>
       )}
 
       <Field
@@ -307,6 +336,8 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
         title={unresolvedNames.length ? `Undefined variable: ${unresolvedNames.join(', ')}. Select an environment or define it.` : undefined}
         {...(multilineOnFocus ? { rows: wrapped ? 2 : 1, wrap: wrapped ? 'soft' : 'off' } : { type: 'text' })}
         value={value}
+        // Only while the list shows: the field stays a plain textbox otherwise.
+        {...(listOpen ? { 'aria-autocomplete': 'list' as const, 'aria-expanded': true, 'aria-controls': listId, 'aria-activedescendant': `${listId}-${activeOption}` } : {})}
         onChange={(e: React.ChangeEvent<any>) => { hideHover(); handleChange(e); }}
         onMouseMove={handleMouseMove}
         onMouseLeave={hideHover}
@@ -317,8 +348,13 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
         onScroll={syncScroll}
         onSelect={syncScrollSoon}
         onFocus={() => { setFocused(true); syncScrollSoon(); }}
-        onBlur={(e: React.FocusEvent<any>) => { setFocused(false); syncScrollSoon(); onBlur?.(e); }}
-        className={`relative z-10 bg-transparent text-transparent caret-text outline-none w-full px-4 py-2 text-sm ${mono ? 'font-mono' : 'font-sans'} placeholder-text-muted focus:placeholder-transparent ${multilineOnFocus ? 'resize-none leading-5 block' : ''} ${wrapped ? 'break-all' : ''}`}
+        onBlur={(e: React.FocusEvent<any>) => {
+          // Only a field that changes height waits; one that was focused again meanwhile stays open.
+          if (multilineOnFocus) afterPress(() => { if (document.activeElement !== inputRef.current) { setFocused(false); syncScrollSoon(); } });
+          else setFocused(false);
+          syncScrollSoon(); onBlur?.(e);
+        }}
+        className={`relative z-10 bg-transparent ${masked ? 'text-text' : 'text-transparent'} caret-text outline-none w-full px-4 py-2 text-sm ${mono ? 'font-mono' : 'font-sans'} placeholder-text-muted focus:placeholder-transparent ${multilineOnFocus ? 'resize-none leading-5 block' : ''} ${wrapped ? 'break-all' : ''}`}
         {...props}
         style={{ ...style }}
       />
@@ -353,34 +389,37 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
       {activeVarVal !== null && activeVarName !== null && !popoverVar && (
         <div className="absolute left-0 bottom-full mb-1 z-50 bg-background text-text border border-border rounded-lg shadow-2xl px-3 py-2 text-xs font-mono max-w-sm break-all flex flex-col gap-1">
           <div className="text-2xs uppercase font-semibold text-text-muted">Value of {activeVarName}</div>
-          <div className="text-text">{activeVarVal}</div>
-          <button 
+          {/* Masked like the hover tooltip; Copy still gives the value. */}
+          <div className="text-text">{activeVarSecret ? '••••' : activeVarVal}</div>
+          <CopyButton
+            text={activeVarVal}
+            label="Copy to clipboard"
             className="text-2xs text-primary-strong dark:text-primary hover:underline self-start mt-1 cursor-pointer"
-            onClick={(e) => { e.preventDefault(); navigator.clipboard.writeText(activeVarVal as string); }}
-            onMouseDown={(e) => e.preventDefault()}
-          >
-            Copy to clipboard
-          </button>
+          />
         </div>
       )}
 
       {menu && (
-        <ContextMenu
-          x={menu.x}
-          y={menu.y}
+        <Menu
+          at={menu}
+          label="Edit and insert variable"
+          separatorTestId="context-menu-separator"
           onClose={() => setMenu(null)}
-          items={[...editItems, ...[...Array.from(new Set(allVars.map(v => v.key))), ...DYNAMIC_VARS].map((k, i) => ({ label: `Insert ${k}`, onClick: () => addEnv(k), separator: i === 0 }))]}
+          items={[...editItems, ...[...Array.from(new Set(allVars.map(v => v.key))), ...DYNAMIC_VARS].map((k, i) => ({ label: `Insert ${k}`, onClick: () => addEnv(k), separator: i === 0 }))].map((i) => ({ testId: 'context-menu-item', ...i }))}
         />
       )}
 
-      {showSuggestions && filteredVars.length > 0 && (
-        <div className="absolute left-0 top-full mt-1 z-50 bg-background border border-border rounded-lg shadow-2xl w-64 max-h-52 overflow-y-auto py-1 text-xs select-none font-sans">
-          <div className="px-2.5 py-1 text-2xs uppercase font-semibold text-text-muted bg-surface">
-            Environment Variables
+      {listOpen && (
+        <div id={listId} role="listbox" aria-label="Variable suggestions" className="absolute left-0 top-full mt-1 z-50 bg-background border border-border rounded-lg shadow-2xl w-64 max-h-52 overflow-y-auto py-1 text-xs select-none font-sans">
+          <div role="presentation" className="px-2.5 py-1 text-2xs uppercase font-semibold text-text-muted bg-surface">
+            Variables
           </div>
           {filteredVars.map((v, idx) => (
             <div
               key={v}
+              id={`${listId}-${idx}`}
+              role="option"
+              aria-selected={idx === activeOption}
               onMouseDown={(e) => { e.preventDefault(); insertVariable(v); }}
               className={`${idx === selectedIdx ? 'bg-surface ' : ''}px-3 py-1.5 hover:bg-surface cursor-pointer flex items-center justify-between text-primary-strong dark:text-primary font-mono`}
             >

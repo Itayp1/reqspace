@@ -1,3 +1,4 @@
+import { copyText } from '../../utils/clipboard';
 import { useEffect, useState } from 'react';
 import { Copy, Lock } from 'lucide-react';
 import api from '../../api/axios';
@@ -30,7 +31,7 @@ export interface ShareLinkInfo {
   workspaceName?: string | null;
 }
 
-const btn = 'whitespace-nowrap text-sm text-text-muted hover:text-text px-2 py-1 pointer-coarse:min-h-11 pointer-coarse:px-3 rounded focus-visible:ring-2 focus-visible:ring-primary';
+const btn = 'whitespace-nowrap text-sm text-text-muted hover:text-text px-2 py-1 pointer-coarse:min-h-11 pointer-coarse:px-3 rounded focus-visible:ring-2 focus-visible:ring-focus';
 
 /** Revoke (confirmed), Copy, and for a locked link Unlock / New code. A 404 on revoke means it is already gone, so it counts as done. */
 function LinkActions({ l, prefix, onChanged, collectionName }: { l: ShareLinkInfo; prefix: string; onChanged: () => void; collectionName?: string }) {
@@ -69,10 +70,10 @@ function LinkActions({ l, prefix, onChanged, collectionName }: { l: ShareLinkInf
       </>}
       {!l.locked && l.hasCode && l.canRevoke && <button type="button" data-testid={`${prefix}-new-code`} aria-label={`New code for link ${name}`} onClick={() => reset('new-code')} className={btn}>New code</button>}
       {l.canRevoke && <button type="button" data-testid={`${prefix}-revoke`} aria-label={`Revoke link ${name}`} onClick={() => setConfirming(true)} className={btn + ' hover:text-delete'}>Revoke</button>}
-      {newCode && <span role="status" data-testid={`${prefix}-new-code-value`} className="basis-full w-0 min-w-full whitespace-normal text-xs">New code: <span className="font-mono font-semibold">{newCode}</span> (shown once). The old code no longer works.</span>}
+      {newCode && <span role="status" data-testid={`${prefix}-new-code-value`} className="basis-full w-0 min-w-full whitespace-normal text-xs">New code: <span className="font-mono font-semibold">{newCode}</span> (shown once). The old code no longer works. <button type="button" data-testid={`${prefix}-copy-code`} onClick={async () => { if (await copyText(newCode)) toast('success', 'Code copied'); }} className="underline rounded pointer-coarse:min-h-11 focus-visible:ring-2 focus-visible:ring-focus">Copy code</button></span>}
       {unlocked && <span role="status" data-testid={`${prefix}-unlocked-note`} className="basis-full w-0 min-w-full whitespace-normal text-xs">Unlocked. The current code works again; 3 tries.</span>}
       {confirming && (
-        <ConfirmModal title={`Revoke “${l.label || l.collectionName || collectionName || 'this link'}”?`} message={<>{l.label ? <>The link “<bdi className="font-semibold text-text">{l.label}</bdi>” for </> : 'The link for '}“<bdi className="font-semibold text-text">{l.collectionName || collectionName || 'this collection'}</bdi>” (expires {when(l.expiresAt)}, ending …{l.shortId.slice(-6)}) stops working at once for everyone who has it. Values stored with it are deleted. Forks people already made are not affected. This can't be undone.</>} confirmLabel="Revoke link" onConfirm={revoke} onCancel={() => setConfirming(false)} />
+        <ConfirmModal title={`Revoke “${l.label || l.collectionName || collectionName || 'this link'}”?`} message={<>{l.label ? <>The link “<bdi className="font-semibold text-text">{l.label}</bdi>” for </> : 'The link for '}“<bdi className="font-semibold text-text">{l.collectionName || collectionName || 'this collection'}</bdi>” (expires {when(l.expiresAt)}, ending …{l.shortId.slice(-6)}) stops working at once for everyone who has it. Values stored with it are deleted. Copies people already saved are not affected. This can't be undone.</>} confirmLabel="Revoke link" onConfirm={revoke} onCancel={() => setConfirming(false)} />
       )}
     </div>
   );
@@ -126,7 +127,7 @@ export function ShareLinksTable({ links, prefix, onChanged, showCollection, coll
             </span>
             <span className="shrink-0"><Status l={l} /></span>
           </div>
-          {sub(l) && <div className="text-xs text-text-muted truncate">{sub(l)}</div>}
+          {sub(l) && <div className="text-xs text-text-muted truncate" dir="auto">{sub(l)}</div>}
           <div className="text-xs text-text-muted">{l.createdAt ? <span data-testid="share-link-created">Created {when(l.createdAt)} · </span> : null}Expires {when(l.expiresAt)}{l.environmentName ? <span data-testid="share-link-env"> · {l.environmentName}</span> : null} · {vars(l)} · last opened <span title={l.lastAccessedAt ? new Date(l.lastAccessedAt).toLocaleString() : undefined}>{ago(l.lastAccessedAt)}</span>
             {!!l.failedAttempts && <span data-testid="share-link-wrong-codes" title="Each visitor who enters 3 wrong codes waits before trying again; the link keeps working for everyone else."> · {l.failedAttempts} wrong code{l.failedAttempts === 1 ? '' : 's'} tried</span>}</div>
           <LinkActions l={l} prefix={prefix} onChanged={onChanged} collectionName={collectionName} />
@@ -145,7 +146,8 @@ export function MySharedLinksTab() {
   return (
     <div>
       <p className="text-sm text-text-muted mb-3">Public links you created, in all workspaces. Values stored with a link are never shown here.</p>
-      {loadError && <p role="alert" className="text-xs text-delete mb-2">Could not load your shared links. Close and reopen settings to retry.</p>}
+      {loadError && <p role="alert" className="text-xs text-delete mb-2">Could not load your public links.<button type="button" data-testid="my-share-links-retry" onClick={() => void load()} className="underline ml-2 pointer-coarse:min-h-11 rounded text-text focus-visible:ring-2 focus-visible:ring-focus">Try again</button></p>}
+      {!links && !loadError && <p className="text-sm text-text-muted text-center py-6">Loading…</p>}
       {links && links.length === 0 && !loadError && <p data-testid="my-share-links-empty" className="text-sm text-text-muted text-center py-6">You have no active public links.</p>}
       {links && links.length > 0 && <ShareLinksTable links={[...links].sort((a, b) => Number(!!b.locked) - Number(!!a.locked))} prefix="my-share-link" onChanged={load} showCollection />}
     </div>

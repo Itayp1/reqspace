@@ -39,7 +39,7 @@ const MaskedValue: React.FC<{ name: string; value: string }> = ({ name, value })
         data-testid="doc-reveal-btn"
         aria-label={shown ? 'Hide value' : 'Reveal value'}
         onClick={() => setShown(v => !v)}
-        className="text-text-muted hover:text-text outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded"
+        className="hit text-text-muted hover:text-text outline-none focus-visible:ring-2 focus-visible:ring-focus rounded"
       >
         {shown ? <EyeOff size={12} /> : <Eye size={12} />}
       </button>
@@ -84,6 +84,8 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
   useEffect(() => {
     if (folderIds) folderIds.split(',').forEach(id => loadFolderChildren(collectionId, id));
   }, [collectionId, folderIds, loadFolderChildren]);
+  // Until everything arrived this is not an empty collection (UX-J8).
+  const loading = useCollectionStore(s => [s.foldersByCollection[collectionId], s.requestsByFolder[collectionId], ...folderIds.split(',').map(id => s.requestsByFolder[id])].includes('loading' as never));
   const collection = collections.find(c => c._id === collectionId);
   const canEdit = useCanEditCollection(collectionId);
   // An editor sees where a collection or folder has no description, with a way to write one (Edit settings > Description).
@@ -95,7 +97,7 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
         No description yet.
         <button type="button" data-testid={`docs-add-${id}`}
           onClick={() => { onClose(); window.dispatchEvent(new CustomEvent('edit-group', { detail: { type: kind, id, name, tab: 'description' } })); }}
-          className="text-primary-strong dark:text-primary hover:underline rounded outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+          className="hit text-primary-strong dark:text-primary hover:underline rounded outline-none focus-visible:ring-2 focus-visible:ring-focus">
           Add a description
         </button>
       </div>
@@ -141,7 +143,7 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
             request.method === 'PUT' ? 'text-put' :
             request.method === 'DELETE' ? 'text-delete' : 'text-text-muted'
           }`}>{request.method || 'GET'}</span>
-          {request.name}
+          <bdi>{request.name}</bdi>
         </h3>
         <Description text={request.description} testId="doc-request-description" className="mb-3" />
 
@@ -154,7 +156,8 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
 
         {request.body && request.body.mode !== 'none' && (
           <div className="mb-4">
-            <h4 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Body ({request.body.mode})</h4>
+            <h4 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Body · {request.body.mode === 'raw' ? ({ json: 'JSON', xml: 'XML', html: 'HTML', javascript: 'JavaScript', text: 'Text' } as Record<string, string>)[request.body.rawLanguage || 'json'] ?? 'raw'
+              : request.body.mode === 'urlencoded' ? 'x-www-form-urlencoded' : request.body.mode === 'graphql' ? 'GraphQL' : request.body.mode}</h4>
             
             {request.body.mode === 'raw' && request.body.raw && (
               <pre className="bg-surface border border-border p-3 rounded text-xs font-mono text-text overflow-x-auto">
@@ -165,13 +168,14 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
             {request.body.mode === 'form-data' && request.body.formData && request.body.formData.filter((i: any) => i.enabled && i.key).length > 0 && (
               <table className="w-full text-sm text-left">
                 <thead className="text-xs text-text-muted bg-surface">
-                  <tr><th className="px-3 py-2">Key</th><th className="px-3 py-2">Value</th></tr>
+                  <tr><th className="px-3 py-2">Key</th><th className="px-3 py-2">Value</th><th className="px-3 py-2">Description</th></tr>
                 </thead>
                 <tbody className="divide-y divide-border text-text">
                   {request.body.formData.filter((i: any) => i.enabled && i.key).map((item: any, i: number) => (
                     <tr key={i}>
                       <td className="px-3 py-2 font-mono text-xs">{item.key}</td>
                       <td className="px-3 py-2 font-mono text-xs">{item.type === 'file' ? '(File)' : <MaskedValue name={item.key} value={item.value} />}</td>
+                      <td className="px-3 py-2 text-text-muted">{item.description || ''}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -181,13 +185,14 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
             {request.body.mode === 'urlencoded' && request.body.urlencoded && request.body.urlencoded.filter((i: any) => i.enabled && i.key).length > 0 && (
               <table className="w-full text-sm text-left">
                 <thead className="text-xs text-text-muted bg-surface">
-                  <tr><th className="px-3 py-2">Key</th><th className="px-3 py-2">Value</th></tr>
+                  <tr><th className="px-3 py-2">Key</th><th className="px-3 py-2">Value</th><th className="px-3 py-2">Description</th></tr>
                 </thead>
                 <tbody className="divide-y divide-border text-text">
                   {request.body.urlencoded.filter((i: any) => i.enabled && i.key).map((item: any, i: number) => (
                     <tr key={i}>
                       <td className="px-3 py-2 font-mono text-xs">{item.key}</td>
                       <td className="px-3 py-2 font-mono text-xs"><MaskedValue name={item.key} value={item.value} /></td>
+                      <td className="px-3 py-2 text-text-muted">{item.description || ''}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -210,7 +215,7 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
       <div key={folderId} data-testid={`doc-folder-${folder.name}`} className={`mb-10 ${level > 0 ? 'ml-3 sm:ml-6 border-l border-border pl-3 sm:pl-4' : ''}`}>
         <h2 className="text-lg font-semibold text-text mb-4 pb-2 border-b border-border flex items-center gap-2 min-w-0 break-words">
           <FolderIcon size={18} className="text-text-muted shrink-0" aria-hidden="true" />
-          {folder.name}
+          <bdi>{folder.name}</bdi>
         </h2>
         <GroupDescription kind="folder" id={folder._id} name={folder.name} text={(folder as { description?: string }).description} testId="doc-folder-description" className="-mt-2 mb-4" />
         {childFolders.map(f => renderFolderDocs(f._id, level + 1))}
@@ -239,7 +244,7 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
             <BookOpen className="text-text-muted shrink-0" size={18} aria-hidden="true" />
             <span className="truncate" title={title}>{title} Documentation</span>
           </h2>
-          <button data-testid="documentation-close-btn" aria-label="Close" onClick={onClose} className="p-1 pointer-coarse:p-2 rounded text-text-muted hover:text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+          <button data-testid="documentation-close-btn" aria-label="Close" onClick={onClose} className="hit rounded text-text-muted hover:text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus">
             <X size={18} aria-hidden="true" />
           </button>
         </div>
@@ -251,10 +256,10 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
             data-testid="docs-env-select"
             value={envId}
             onChange={e => setEnvId(e.target.value)}
-            className="bg-background border border-border rounded px-2 py-1 text-xs text-text outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="bg-background border border-border rounded px-2 py-1 text-xs text-text outline-none focus-visible:ring-2 focus-visible:ring-focus"
           >
             <option value="">No environment</option>
-            {environments.map(e => <option key={e._id} value={e._id}>{e.name}</option>)}
+            {environments.map(e => <option key={e._id} value={e._id} dir="auto">{e.name}</option>)}
           </select>
           <span className="text-text-muted basis-full sm:basis-auto order-last sm:order-none" data-testid="docs-download-note">
             The file leaves out secret variables, auth, credential headers, card numbers and secret-looking values in URLs and bodies (this preview still shows them).
@@ -266,11 +271,11 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
           )}
           <div className="flex items-center gap-2 ml-auto">
             {onShare && (
-              <button type="button" data-testid="docs-share-link-btn" onClick={onShare} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-border text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
-                <Link2 size={14} aria-hidden="true" /> Share link…
+              <button type="button" data-testid="docs-share-link-btn" onClick={onShare} className="pointer-coarse:min-h-11 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-border text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-focus">
+                <Link2 size={14} aria-hidden="true" /> Public link…
               </button>
             )}
-            <button type="button" data-testid="docs-download-html-btn" onClick={download} disabled={downloading} title="One HTML file people can open in a browser, read and try the requests, without reqspace" className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-primary-strong hover:bg-primary-strong-hover text-white disabled:opacity-60 outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+            <button type="button" data-testid="docs-download-html-btn" onClick={download} disabled={downloading} title="One HTML file people can open in a browser, read and try the requests, without reqspace" className="pointer-coarse:min-h-11 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-primary-strong hover:bg-primary-strong-hover text-white disabled:opacity-60 outline-none focus-visible:ring-2 focus-visible:ring-focus">
               <Download size={14} aria-hidden="true" /> {downloading ? 'Preparing…' : 'Download HTML'}
             </button>
           </div>
@@ -283,7 +288,8 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
             {rootFolders.map(f => renderFolderDocs(f._id, 0))}
             {rootRequests.map(r => renderRequestDocs(r, 0))}
             
-            {rootFolders.length === 0 && rootRequests.length === 0 && (
+            {loading && <div role="status" className="text-center text-text-muted text-sm mt-6">Loading…</div>}
+            {!loading && rootFolders.length === 0 && rootRequests.length === 0 && (
               <div className="text-center text-text-muted text-sm mt-20">
                 This {folderId ? 'folder' : 'collection'} is empty. Add a request or folder to it and the documentation appears here.
               </div>

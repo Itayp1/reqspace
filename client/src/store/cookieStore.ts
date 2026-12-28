@@ -21,6 +21,8 @@ interface CookieStore {
   addCookie: (cookie: Omit<CookieItem, 'id'>) => void;
   updateCookie: (id: string, updates: Partial<CookieItem>) => void;
   deleteCookie: (id: string) => void;
+  /** Puts deleted cookies back (the Undo of a delete). */
+  restoreCookies: (removed: CookieItem[]) => void;
   getCookiesForDomain: (domain: string) => CookieItem[];
   getCookiesHeaderForUrl: (url: string) => string;
   deleteAllCookies: () => void;
@@ -78,8 +80,8 @@ export const useCookieStore = create<CookieStore>((set, get) => ({
       const newCookie: CookieItem = {
         id: Date.now().toString(),
         domain: d,
-        name: 'cookie_name',
-        value: 'cookie_value',
+        name: '',
+        value: '',
         path: '/',
         httpOnly: false,
         secure: false,
@@ -124,6 +126,13 @@ export const useCookieStore = create<CookieStore>((set, get) => ({
     set({ cookies: updated });
   },
 
+  restoreCookies: (removed) => {
+    const have = new Set(get().cookies.map(c => c.id));
+    const updated = [...get().cookies, ...removed.filter(c => !have.has(c.id))];
+    saveCookies(updated);
+    set({ cookies: updated, selectedDomain: removed[0]?.domain ?? get().selectedDomain });
+  },
+
   getCookiesForDomain: (domain) => {
     const target = domain.toLowerCase();
     return get().cookies.filter(c => target.endsWith(c.domain) || c.domain.endsWith(target));
@@ -153,7 +162,14 @@ export const useCookieStore = create<CookieStore>((set, get) => ({
         const [k, ...v] = attr.split('=');
         const key = k.toLowerCase();
         const val = v.join('=');
-        if (key === 'domain' && val) domain = val.replace(/^\./, '').toLowerCase();
+        if (key === 'domain' && val) {
+          // Only the responding host or a parent of it, never a single label ("com") or part of an IP address:
+          // any other Domain is ignored, so a server cannot plant a cookie for another site.
+          // shortcut: no public-suffix list. The common registries (co.uk, com.au ...) are refused by name; others
+          // (and hosted domains such as github.io) are still taken. Add the list if that matters.
+          const d = val.replace(/^\./, '').toLowerCase();
+          if (d.includes('.') && !/^(co|com|org|net|gov|edu|ac)\.[a-z]{2}$/.test(d) && !/^[\d.]+$|^\[/.test(host) && host.endsWith('.' + d)) domain = d;
+        }
         else if (key === 'path' && val) path = val;
         else if (key === 'expires') { if (expires === undefined) expires = new Date(val).toISOString(); }
         else if (key === 'max-age') {
@@ -177,7 +193,8 @@ export const useCookieStore = create<CookieStore>((set, get) => ({
     try {
       const parsed = new URL(url);
       const hostname = parsed.hostname.toLowerCase();
-      const matching = get().cookies.filter(c =>
+      // A row still waiting for its name is not a cookie yet.
+      const matching = get().cookies.filter(c => c.name &&
         (hostname === c.domain || hostname.endsWith('.' + c.domain))
         && cookiePathMatches(c.path, parsed.pathname)
         && !(c.secure && parsed.protocol !== 'https:')

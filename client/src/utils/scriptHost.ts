@@ -3,12 +3,79 @@
  * (a Web Worker in the app, a separate process in the command-line runner), serves pm.sendRequest and
  * applies what the script wrote. No stores or DOM.
  */
-import { collectionWrites, scopeValues, type ScopeLists } from './varScopes';
-import { writtenVariables } from './scriptVarWrites';
+import { collectionWrites, resolveText, scopeValues, varMap, type ScopeLists } from './varScopes';
+import { isScriptValue, writtenVariables } from './scriptVarWrites';
 import { isLinkLocalUrl, LINK_LOCAL_BLOCKED } from './linkLocal';
 import { hostOfUrl } from './scriptHosts';
 
-export const hostBlockedMessage = (url: string) => `Blocked: ${hostOfUrl(url) ?? url} is not in this workspace's Script allowed hosts`;
+export const blockedHostMessage = (host: string) => `Blocked: ${host} is not in this workspace's Script hosts list`;
+export const hostBlockedMessage = (url: string) => blockedHostMessage(hostOfUrl(url) ?? url);
+
+/** The URL a transport would reach: with no scheme it reads as http, and `//host` names a host, as in a browser. */
+function targetUrl(url: string): string {
+  const s = url.replace(/[\t\n\r]/g, '').trim();
+  return /^https?:/i.test(s) ? s : `http://${s.replace(/^[/\\]+/, '')}`;
+}
+
+const mark = (v: unknown) => `\u0001${v}\u0002`;
+
+/**
+ * Does a variable a script wrote take part in this URL's host or port? (In the path, query or elsewhere it does not
+ * count.) `lists` and `localVariables` are as they are before the request's own pre-request script; `session` names
+ * the collection variables that hold a script's value.
+ */
+export function scriptSetHost(url: string, lists: ScopeLists, localVariables: Map<string, string>, iterationData?: Record<string, any>, session?: Set<string>): boolean {
+  const rows = (list?: any[]) => list?.map((v) => (isScriptValue(v) ? { ...v, currentValue: mark(v.currentValue) } : v));
+  const marked = (m: Map<string, string>) => [...m].map(([k, v]) => [k, mark(v)] as const);
+  const locals = new Map(marked(localVariables));
+  for (const [k, v] of marked(collectionWrites(localVariables))) collectionWrites(locals).set(k, v);
+  const collection = lists.collection?.map((v) => (session?.has(v.key) ? { ...v, value: mark(v.value) } : v));
+  const scopes = scopeValues({ ...lists, environment: rows(lists.environment), global: rows(lists.global), collection }, locals);
+  const text = resolveText(url, varMap(scopes, iterationData, locals), { onWarn: () => {} });
+  let depth = 0;
+  let plain = '';
+  const fromScript: boolean[] = [];
+  for (const c of text) {
+    if (c === '\u0001') depth++;
+    else if (c === '\u0002') depth--;
+    else { plain += c; for (let i = 0; i < c.length; i++) fromScript.push(depth > 0); }
+  }
+  // http:x is a URL with a host; any other scheme counts only with its slashes, else "h:9092" would lose its host.
+  const [, scheme = '', authority] = /^(\s*(?:https?:|[a-z][\w+.-]*:(?=[/\\]{2})))?([/\\]*[^/?#\\]*)/i.exec(plain)!;
+  return fromScript.slice(scheme.length, scheme.length + authority.length).some(Boolean);
+}
+
+/** The run's local variables as they are now; calling the result puts them back. */
+export function snapshotLocals(localVariables: Map<string, string>): () => void {
+  const maps = [localVariables, collectionWrites(localVariables)].map((m) => [m, [...m]] as const);
+  return () => maps.forEach(([m, rows]) => { m.clear(); rows.forEach(([k, v]) => m.set(k, v)); });
+}
+
+/**
+ * A script may not choose the request's host on its own: that host passes the same check as pm.sendRequest.
+ * `ownUrl` is the request's URL resolved before its pre-request script ran; `fromScript` says a script-written
+ * variable is part of that host (scriptSetHost), so it is not the user's own. Returns why nothing is sent, or null.
+ */
+export async function scriptHostChangeBlocked(ownUrl: string, sentUrl: string, allowed: (url: string) => Promise<boolean>, fromScript = false): Promise<string | null> {
+  const url = targetUrl(sentUrl);
+  const host = hostOfUrl(url);
+  if (!host || (!fromScript && host === hostOfUrl(targetUrl(ownUrl)))) return null;
+  return (await allowed(url)) ? null : `Nothing was sent: a script set the request's host to ${host}, which is not in this workspace's Script hosts list.`;
+}
+
+/**
+ * The same check for a connection with no pre-request script (live connections, load test) whose host holds a
+ * script value. `address` is the resolved URL, or a comma-separated Kafka broker list.
+ */
+export async function connectionHostBlocked(address: string, allowed: (url: string) => Promise<boolean>): Promise<string | null> {
+  const [, scheme = '', rest] = /^\s*(?:([a-z][\w+.-]*):\/\/)?([\s\S]*)$/i.exec(address)!;
+  const http = /^(https|wss)$/i.test(scheme) ? 'https://' : 'http://';
+  for (const part of /^(https?|wss?)$/i.test(scheme) ? [rest] : rest.split(',')) {
+    const why = await scriptHostChangeBlocked('', http + part.trim(), allowed, true);
+    if (why) return why;
+  }
+  return null;
+}
 
 /** What pm.request is built from. bodyDef/auth are the stored definitions (urlencoded, form-data, bearer...). */
 export type SandboxRequest = { url: string; method: string; headers: Record<string, string>; body?: any; id?: string; name?: string; bodyDef?: any; auth?: any };
@@ -31,13 +98,31 @@ export interface ScriptWorker {
   onerror: ((e: any) => void) | null;
 }
 
+/**
+ * Which script asks to call a host, and the variable names it read, secrets first. The script's own worker reports
+ * them, so the list cannot be taken as complete. `more`: names beyond the cap.
+ */
+export interface ScriptAsker { phase: 'pre-request' | 'test'; requestName?: string; reads: { name: string; secret: boolean }[]; more?: number }
+
+const MAX_READS = 200;
+const MAX_READ_NAME = 100;
+function reportedReads(given: unknown, scopes: ScopeLists): Pick<ScriptAsker, 'reads' | 'more'> {
+  const secret = new Set(Object.values(scopes).flatMap((list) => (list || []).filter((v: any) => v.type === 'secret' || v.isSecret).map((v: any) => v.key)));
+  const names = [...new Set((Array.isArray(given) ? given : []).filter((r): r is string => typeof r === 'string'))];
+  names.sort((a, b) => Number(secret.has(b)) - Number(secret.has(a)));
+  return {
+    reads: names.slice(0, MAX_READS).map((name) => ({ name: name.slice(0, MAX_READ_NAME), secret: secret.has(name) })),
+    ...(names.length > MAX_READS ? { more: names.length - MAX_READS } : {}),
+  };
+}
+
 export interface ScriptHost {
   createWorker: () => ScriptWorker;
   /** Performs a pm.sendRequest. */
   send: (request: any) => Promise<any>;
   log: (level: string, message: string) => void;
   /** Asks whether a script may call this URL (workspace allowed hosts). Absent: no check. false: blocked. */
-  checkHost?: (url: string) => Promise<boolean>;
+  checkHost?: (url: string, who?: ScriptAsker) => Promise<boolean>;
   /** The list the check uses; the transport (desktop, CLI) re-checks it on every redirect. */
   allowedHosts?: () => string[];
   /** The stored scopes the script reads. */
@@ -122,7 +207,7 @@ export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'te
     };
     const fail = (error: string) => {
       stop();
-      resolve({ testResults: [{ name: 'Script Execution', passed: false, error }] });
+      resolve({ testResults: [{ name: 'Script execution', passed: false, error }] });
     };
     const cancel = () => fail('Canceled');
     const armTimeout = () => {
@@ -211,7 +296,10 @@ export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'te
         // blockLinkLocal: the desktop transport checks the address again after DNS and on every redirect.
         const go = () => host.send({ ...payload, ...(host.allowedHosts ? { allowedHosts: [...host.allowedHosts(), hostOfUrl(String(payload.url))!] } : {}), timeout: SCRIPT_REQUEST_TIMEOUT_MS, blockLinkLocal: true, signal });
         new Promise((send) => send(host.checkHost
-          ? host.checkHost(String(payload.url)).then((ok) => { if (!ok) throw new Error(hostBlockedMessage(String(payload.url))); return go(); })
+          ? host.checkHost(String(payload.url), {
+              phase, requestName: options.request?.name,
+              ...reportedReads(msg.reads, host.scopes()),
+            }).then((ok) => { if (!ok) throw new Error(hostBlockedMessage(String(payload.url))); return go(); })
           : go()))
           .finally(settled)
           .then((res: any) => {

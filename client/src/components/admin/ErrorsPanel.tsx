@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import api from '../../api/axios';
 import { customConfirm } from '../../utils/dialog';
 import { useToastStore } from '../../store/toastStore';
@@ -53,10 +53,16 @@ export function ErrorsPanel() {
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
   const [openFingerprint, setOpenFingerprint] = useState<string | null>(null);
-  const [occurrences, setOccurrences] = useState<ErrorOccurrence[]>([]);
+  // null while loading.
+  const [occurrences, setOccurrences] = useState<ErrorOccurrence[] | 'failed' | null>(null);
+  const [listFailed, setListFailed] = useState(false);
 
+  // Filters change quickly: only the newest question's answer is shown.
+  const asked = useRef(0);
   const fetchGroups = async (active: Filters, offset: number) => {
+    const seq = ++asked.current;
     setLoading(true);
+    setListFailed(false);
     try {
       const res = await api.get('/admin/errors', {
         params: {
@@ -70,12 +76,15 @@ export function ErrorsPanel() {
           offset,
         },
       });
+      if (seq !== asked.current) return;
       setGroups((prev) => (offset === 0 ? res.data.groups : [...prev, ...res.data.groups]));
       setHasMore(res.data.hasMore);
     } catch {
-      addToast('error', 'Could not load errors');
+      if (seq !== asked.current) return;
+      if (offset === 0) { setGroups([]); setListFailed(true); }
+      else addToast('error', 'Could not load errors');
     } finally {
-      setLoading(false);
+      if (seq === asked.current) setLoading(false);
     }
   };
 
@@ -93,19 +102,19 @@ export function ErrorsPanel() {
       return;
     }
     setOpenFingerprint(fingerprint);
-    setOccurrences([]);
+    setOccurrences(null);
     try {
       const res = await api.get(`/admin/errors/${fingerprint}`);
       setOccurrences(res.data.items);
     } catch {
-      addToast('error', 'Could not load occurrences');
+      setOccurrences('failed');
     }
   };
 
-  const markFixed = async (group: ErrorGroup) => {
+  const removeGroup = async (group: ErrorGroup) => {
     const confirmed = await customConfirm(
-      'Mark as fixed',
-      `Remove all ${group.count} occurrence(s) of this error?`,
+      'Remove error',
+      `Remove this error and its ${group.count} occurrence${group.count === 1 ? '' : 's'}? It comes back if it happens again.`,
       'Remove',
     );
     if (!confirmed) return;
@@ -189,7 +198,15 @@ export function ErrorsPanel() {
         </button>
       </div>
 
-      {!loading && groups.length === 0 && (
+      {listFailed && (
+        <div role="alert" data-testid="errors-load-failed" className="p-8 text-center text-text-muted">
+          <p className="mb-3">Could not load the errors.</p>
+          <button type="button" className="rounded border border-border px-4 py-2 text-sm hover:bg-hover" onClick={() => void fetchGroups(filters, 0)}>Try again</button>
+        </div>
+      )}
+      {loading && groups.length === 0 && <p role="status" className="p-8 text-center text-text-muted">Loading…</p>}
+
+      {!loading && !listFailed && groups.length === 0 && (
         <p className="p-8 text-center text-text-muted">{filters.q || filters.source || filters.kind || filters.from || filters.to ? 'No errors match these filters.' : 'No errors recorded.'}</p>
       )}
 
@@ -218,19 +235,21 @@ export function ErrorsPanel() {
                     <td className="p-4 font-mono text-xs max-w-[200px] truncate" title={g.route ?? undefined}>{g.route ?? ''}</td>
                     <td className="p-4 font-bold tabular-nums">{g.count}</td>
                     <td className="p-4 whitespace-nowrap">
-                      <button data-testid="error-details-btn" className="mr-3 text-text-muted hover:text-text hover:underline rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" onClick={() => toggleDetails(g.fingerprint)}>
+                      <button data-testid="error-details-btn" className="mr-3 text-text-muted hover:text-text hover:underline rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus" onClick={() => toggleDetails(g.fingerprint)}>
                         {openFingerprint === g.fingerprint ? 'Hide' : 'Details'}
                       </button>
-                      <button data-testid="error-fixed-btn" className="text-text-muted hover:text-text hover:underline rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" onClick={() => markFixed(g)}>
-                        Fixed
+                      <button data-testid="error-fixed-btn" className="text-text-muted hover:text-text hover:underline rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus" onClick={() => removeGroup(g)}>
+                        Remove
                       </button>
                     </td>
                   </tr>
                   {openFingerprint === g.fingerprint && (
                     <tr className="border-b border-border bg-surface">
                       <td colSpan={7} className="p-4">
-                        {occurrences.length === 0 && <p className="text-text-muted">Loading…</p>}
-                        {occurrences.map((o) => (
+                        {occurrences === null && <p role="status" className="text-text-muted">Loading…</p>}
+                        {occurrences === 'failed' && <p role="alert" data-testid="error-details-failed" className="text-danger">Could not load the details. Close them and open them again to retry.</p>}
+                        {Array.isArray(occurrences) && occurrences.length === 0 && <p data-testid="error-details-empty" className="text-text-muted">No occurrences are kept for this error.</p>}
+                        {Array.isArray(occurrences) && occurrences.map((o) => (
                           <div key={o.id} data-testid="error-occurrence" className="mb-4 space-y-1 text-xs">
                             <div className="text-text-muted">
                               {new Date(o.createdAt).toLocaleString()}

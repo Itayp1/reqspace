@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '../fixtures';
-import { startNewRequest, registerUser, createCollectionUi, addViaMenu, openNodeMenu, selectWorkspace, expectWorkspaceListed, openNewWorkspace, apiAs, expectToast, treeNode, expandNode, openEmailForm } from '../helpers';
+import { startNewRequest, registerUser, createCollectionUi, addViaMenu, openNodeMenu, selectWorkspace, expectWorkspaceListed, openNewWorkspace, apiAs, expectToast, treeNode, expandNode, openEmailForm, acceptInvites } from '../helpers';
 import { makeUser, makeWorkspace } from './invite-helpers';
 
 /**
@@ -56,7 +56,9 @@ test.describe('Shared page, viewer fork, fork options', () => {
     await expect(anonPage.getByTestId('shared-collection-name')).toHaveText('Public Collection');
     await expect(anonPage.getByTestId('shared-request-name')).toHaveText('Public Request');
     await expect(anonPage.getByTestId('shared-request-url')).toHaveText('https://public.example.com/data');
-    await expect(anonPage.getByTestId('share-meta')).toContainText(/Shared.*Your edits stay in this tab.*link expires/);
+    await expect(anonPage.getByTestId('share-meta')).toContainText(/Shared.*link expires/);
+    // [UX-L2] the page says what happens to a visitor's changes, not "read-only".
+    await expect(anonPage.getByTestId('share-scope-line')).toHaveText('Shared link. Your changes stay in this tab; the original is not changed.');
 
     // The Play button runs the request from the recipient's own browser.
     await anonPage.getByTestId('shared-request-run-btn').click();
@@ -345,7 +347,35 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     const note = page.getByTestId('shared-cors-note');
     await expect(note).toContainText('blocked');
     await expect(note.getByRole('button', { name: /extension or desktop app/ })).toBeVisible();
-    await expect(note.getByRole('link', { name: /Sign in to save a snapshot/ })).toBeVisible();
+    await expect(note.getByRole('link', { name: /Sign in to save a copy/ })).toBeVisible();
+    await ctx.close();
+  });
+
+  test('[UX-L4] [UX-L9] a closed card shows the description and header notes; its name is a button', async ({ browser }) => {
+    const { link } = await seed('shpdesc', [{ name: 'Described', url: 'https://public.example.com/x', description: 'Returns one order.\nMore below.', headers: [{ key: 'X-Trace', value: '1', enabled: true, description: 'any id' }] }], { accessCode: { enabled: false } });
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    await page.goto(`/share/${link.shortId}`);
+    await expect(page.getByTestId('shared-request-description-line')).toHaveText('Returns one order.');
+    await expect(page.getByTestId('shared-summary-headers')).toContainText('any id');
+    const toggle = page.getByRole('button', { name: 'Edit Described' });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await page.getByTestId('shared-request-name').click();
+    await expect(page.getByRole('button', { name: 'Close Described' })).toHaveAttribute('aria-expanded', 'true');
+    await ctx.close();
+  });
+
+  test('[UX-L1] a link that failed to load offers a retry instead of saying it is dead', async ({ browser }) => {
+    const { link } = await seed('shpnet', [{ name: 'Ping', url: 'https://public.example.com/ping' }], { accessCode: { enabled: false } });
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    await page.route(`**/api/share/${link.shortId}`, (route) => route.abort('failed'));
+    await page.goto(`/share/${link.shortId}`);
+    await expect(page.getByRole('heading', { name: 'Could not load this link' })).toBeVisible();
+    await expect(page.getByTestId('shared-collection-error')).toHaveText('Check your connection and try again.');
+    await page.unroute(`**/api/share/${link.shortId}`);
+    await page.getByTestId('shared-retry').click();
+    await expect(page.getByTestId('shared-collection-name')).toHaveText('Coded');
     await ctx.close();
   });
 
@@ -389,7 +419,7 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await page.goto(`/share/${link.shortId}`);
     const meta = page.getByTestId('share-meta');
     await expect(meta).toContainText('Shared by');
-    await expect(meta).toContainText('Your edits stay in this tab');
+    await expect(page.getByTestId('share-scope-line')).toContainText('Your changes stay in this tab');
     await expect(meta).toContainText('link expires');
     await expect(meta).not.toContainText(/\d:\d\d:\d\d/); // no seconds
     await expect(page.getByTestId('share-note')).toHaveText('Signup flow for the Acme QA team');
@@ -1003,7 +1033,7 @@ test.describe('Smart Fork (collection fork + auto-sync)', () => {
     await pageA.getByTestId('fork-submit-btn').click();
 
     // Different active workspace (A) than the fixed target (personal) → toast fires
-    await expect(pageA.getByText(/Forked into/)).toBeVisible();
+    await expect(pageA.getByText(/Saved a synced copy in/)).toBeVisible();
 
     // 6. pageA itself can also switch over and see it
     await selectWorkspace(pageA, { label: personalWsName });
@@ -1134,9 +1164,9 @@ test.describe('Smart Fork (collection fork + auto-sync)', () => {
     await expect(owner.getByTestId('group-var-val-0')).toHaveValue('forked-value');
     await owner.keyboard.press('Escape');
 
-    // And so did the environment, copied under the server's "(Fork)" suffix.
+    // And so did the environment, copied under the server's "(copy)" suffix.
     await owner.getByTestId('tab-environments').click();
-    await expect(owner.getByTestId('env-node-Fork Env (Fork)')).toBeVisible();
+    await expect(owner.getByTestId('env-node-Fork Env (copy)')).toBeVisible();
 
     await ownerCtx.close();
   });
@@ -1150,6 +1180,7 @@ test.describe('Smart Fork (collection fork + auto-sync)', () => {
     const email = await registerUser(page, 'fdui_f', `FD Forker ${t}`);
     const forker = await apiAs(email);
     expect((await owner.ctx.post(`/api/workspaces/${sharedWs}/members`, { data: { email, role: 'editor' } })).ok()).toBeTruthy();
+    await acceptInvites(forker);
     const col = await (await owner.ctx.post(`/api/workspaces/${sharedWs}/collections`, { data: { name: `FD Src ${t}` } })).json();
     const colId = col._id ?? col.id;
     expect((await owner.ctx.post(`/api/collections/${colId}/requests`, { data: { method: 'GET', name: 'FD Req', url: 'http://x.test/fd' } })).ok()).toBeTruthy();
@@ -1170,7 +1201,7 @@ test.describe('Smart Fork (collection fork + auto-sync)', () => {
     await openNodeMenu(page, forkB);
     await page.getByTestId('action-menu-detach-from-source').click();
     // UX P1-5: it asks first; Cancel changes nothing.
-    await expect(page.getByRole('alertdialog')).toContainText(`Stop syncing "${forkB}" from its source?`);
+    await expect(page.getByRole('alertdialog')).toContainText(`Stop syncing “${forkB}” from its source?`);
     await expect(page.getByRole('alertdialog')).toContainText("Your copy stays; this can't be undone.");
     await page.getByTestId('confirm-cancel-btn').click();
     await expect(page.getByTestId(`fork-badge-${forkB}`)).toBeVisible();
@@ -1219,7 +1250,7 @@ test('[FILE-VARS] the share page shows file variables and file fields as Not sha
   try {
     await page.goto(`/share/${link.shortId}`);
     await expect(page.getByTestId('shared-collection-name')).toHaveText('WithFiles');
-    await expect(page.getByTestId('share-bar')).toHaveText('Shared link · read-only. Files are not included: they show as Not shared.');
+    await expect(page.getByTestId('share-bar')).toHaveText('Files are not included: they show as Not shared.');
     const card = page.getByTestId('share-var-not-shared');
     await expect(card).toHaveText('contract.txt · 17 B · Not shared');
     await expect(card).toHaveAttribute('title', 'Files are not included in share links.');
@@ -1244,7 +1275,7 @@ test('[COLLECTION-ACCESS] a public link works, and Share > People offers no rest
   const wsId = ws._id ?? ws.id;
   const other = await makeUser('ca_link_member');
   expect((await api.post(`/api/workspaces/${wsId}/members`, { data: { email: other.email, role: 'viewer' } })).ok()).toBeTruthy();
-  await other.ctx.get('/api/workspaces'); // signed in: the invite is redeemed, so restricting takes access from someone
+  await acceptInvites(other.ctx);
   const col = (await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Linked API' } })).json())._id;
   expect((await api.post(`/api/collections/${col}/requests`, { data: { name: 'Get', method: 'GET', url: 'https://x.test/g' } })).ok()).toBeTruthy();
   const link = await (await api.post(`/api/share/collection/${col}`, { data: { expiresInDays: 7, accessCode: { enabled: false } } })).json();
@@ -1257,4 +1288,17 @@ test('[COLLECTION-ACCESS] a public link works, and Share > People offers no rest
   expect((await api.put(`/api/collections/${col}/access`, { data: { access: 'listed' } })).status()).toBe(400);
   const shortId = String(link.url).split('/').pop();
   expect((await page.request.get(`/api/share/${shortId}`)).ok()).toBeTruthy();
+});
+
+test('[UX-A10] a link that could not be copied is not shown as copied', async ({ page }) => {
+  await registerUser(page, 'a10copy');
+  await createCollectionUi(page, 'Copy Col');
+  await openNodeMenu(page, 'Copy Col');
+  await page.getByTestId('action-menu-share').click();
+  await page.getByTestId('share-tab-link').click();
+  await page.getByTestId('share-link-generate-btn').click();
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new Error('denied')) } }));
+  await page.getByRole('button', { name: 'Copy link' }).click();
+  await expectToast(page, 'error', 'Could not copy. Select the text and copy it yourself.');
+  await expect(page.getByRole('button', { name: 'Link copied' })).toHaveCount(0);
 });

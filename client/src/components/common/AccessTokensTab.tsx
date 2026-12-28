@@ -18,6 +18,7 @@ const durationOf = (t: TokenRow) => {
   return EXPIRY.some(([v]) => v === d) ? d : '30';
 };
 const ENV_FILE = 'reqspace.env';
+export const SAVE_TOKEN_FIRST = 'Save the token first, then choose “I saved it”.';
 interface Created { name: string; token: string; baseUrl?: string }
 const NEVER_WARNING = 'A token that never expires works until you revoke it or change your password. Prefer a short expiry.';
 
@@ -97,11 +98,15 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
     }
   };
 
+  const [skill, setSkill] = useState<'idle' | 'busy' | 'done'>('idle');
   const downloadSkill = async () => {
+    setSkill('busy');
     try {
       const res = await api.get('/auth/agent-skill.zip', { responseType: 'blob' });
       saveFile(res.data, 'reqspace-skill.zip');
+      setSkill('done');
     } catch {
+      setSkill('idle');
       useToastStore.getState().addToast('error', 'Could not download the skill');
     }
   };
@@ -115,6 +120,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
     setToRevoke(null);
     try {
       await api.delete(`/auth/access-tokens/${t.id}`);
+      useToastStore.getState().addToast('success', `Token “${t.name}” revoked`);
       await load();
     } catch (err: any) {
       useToastStore.getState().addToast('error', err.response?.data?.message || 'Failed to revoke token');
@@ -127,7 +133,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
         An access token lets an agent call reqSpace as you, with the permissions you have at the time of each call.
         It is not valid for super admins. Changing your password revokes your active tokens right after the change is saved; signing out does not.
         {' '}The agent sends <code dir="ltr">Authorization: Bearer &lt;token&gt;</code>; every endpoint is described in the{' '}
-        <a href="/api/docs/" target="_blank" rel="noreferrer" data-testid="api-docs-link" className="underline text-primary">API docs (Swagger)</a>.
+        <a href="/api/docs/" target="_blank" rel="noreferrer" data-testid="api-docs-link" className="underline text-primary-strong dark:text-primary">API docs (Swagger)</a>.
       </p>
 
       <div className="flex items-start gap-3 bg-surface p-4 rounded border border-border">
@@ -136,20 +142,21 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
           When you create a token, download its <code dir="ltr">{ENV_FILE}</code> and put it in that <code dir="ltr">reqspace</code> folder.{' '}
           <code dir="ltr">{ENV_FILE}</code> holds your token: keep it private and out of git.
         </p>
-        <button type="button" data-testid="token-skill-download-btn" onClick={downloadSkill} className="flex items-center gap-1.5 px-3 py-1.5 text-xs border border-border rounded hover:bg-hover shrink-0">
-          <Download size={14} aria-hidden="true" /> Download skill
+        <button type="button" data-testid="token-skill-download-btn" aria-label={skill === 'busy' ? 'Downloading…' : skill === 'done' ? 'Downloaded' : 'Download skill'} onClick={downloadSkill} disabled={skill === 'busy'} aria-busy={skill === 'busy'} className="disabled:opacity-60 flex items-center gap-1.5 px-3 py-1.5 text-xs border border-border rounded hover:bg-hover shrink-0">
+          <Download size={14} aria-hidden="true" /> <span role="status">{skill === 'busy' ? 'Downloading…' : skill === 'done' ? 'Downloaded' : 'Download skill'}</span>
         </button>
       </div>
 
       {created && (
         <div role="alert" data-testid="token-reveal" className="bg-surface border border-border rounded p-4 space-y-3">
-          <p className="text-sm font-medium">Token “{created.name}” created. Copy it now - it will not be shown again.</p>
+          <p className="text-sm font-medium">Token “<bdi>{created.name}</bdi>” created. Copy it now - it will not be shown again.</p>
           <div className="flex items-center gap-2">
             <input readOnly dir="ltr" autoFocus data-testid="token-value" aria-label="Token value" value={created.token}
               onFocus={(e) => e.currentTarget.select()}
               className="flex-1 min-w-0 p-1.5 border border-border rounded bg-background text-xs font-mono" />
             <button type="button" data-testid="token-copy-btn" onClick={copy} aria-label="Copy token" className="p-2 border border-border rounded hover:bg-hover"><Copy size={16} aria-hidden="true" /></button>
           </div>
+          <p data-testid="token-save-first" className="text-xs font-medium">{SAVE_TOKEN_FIRST}</p>
           <p className="text-xs text-text-muted">
             Or download it as <code dir="ltr">{ENV_FILE}</code> and move it into the skill's <code dir="ltr">reqspace</code> folder, next to <code dir="ltr">SKILL.md</code>.
             Keep it out of version control. If it is lost, regenerate the token.
@@ -166,7 +173,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
       <form onSubmit={create} className="bg-surface p-4 rounded border border-border space-y-3" aria-label="New access token">
         <div>
           <label htmlFor="token-name" className="block text-xs font-medium mb-1">Name</label>
-          <input id="token-name" data-testid="token-name-input" autoComplete="off" maxLength={100} value={name} onChange={(e) => setName(e.target.value)}
+          <input id="token-name" data-testid="token-name-input" dir="auto" autoComplete="off" maxLength={100} value={name} onChange={(e) => setName(e.target.value)}
             placeholder="e.g. my agent" className="w-full p-2 border border-border rounded bg-background text-sm" />
         </div>
         <ExpirySelect id="token-days" testId="token-days-select" value={days} onChange={setDays} />
@@ -194,14 +201,14 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
         )}
         {tokens && !loadError && tokens.length === 0 && <p className="text-xs text-text-muted italic" data-testid="tokens-empty">No active access tokens.</p>}
         {tokens && tokens.length > 0 && (
-          <table className="w-full text-xs" data-testid="tokens-table">
+          <div className="overflow-x-auto"><table className="w-full min-w-[30rem] text-xs" data-testid="tokens-table">
             <thead>
               <tr className="text-left text-text-muted"><th className="py-1 pr-2">Name</th><th className="pr-2">Created</th><th className="pr-2">Expires</th><th className="pr-2">Last used</th><th><span className="sr-only">Actions</span></th></tr>
             </thead>
             <tbody>
               {tokens.map(t => (
                 <tr key={t.id} data-testid="token-row" className="border-t border-border">
-                  <td className="py-2 pr-2 font-medium" data-testid="token-row-name">{t.name}</td>
+                  <td dir="auto" className="py-2 pr-2 font-medium text-left" data-testid="token-row-name">{t.name}</td>
                   <td className="pr-2">{fmt(t.createdAt)}</td>
                   <td className="pr-2">{fmt(t.expiresAt)}</td>
                   <td className="pr-2">{fmt(t.lastUsedAt, 'Not used yet')}</td>
@@ -212,7 +219,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
       </div>
 
@@ -256,7 +263,7 @@ function RotateDialog({ token, needsPassword, onCancel, onDone }: {
     <ModalOverlay onClick={() => { if (!busy) onCancel(); }} role="presentation">
       <form role="dialog" aria-modal="true" aria-labelledby="token-rotate-title" data-testid="token-rotate-dialog" onSubmit={submit}
         onClick={(e) => e.stopPropagation()} className="bg-background border border-border rounded-lg shadow-xl w-full max-w-sm p-6 space-y-3">
-        <h2 id="token-rotate-title" className="text-base font-semibold">Regenerate “{token.name}”</h2>
+        <h2 id="token-rotate-title" className="text-base font-semibold">Regenerate “<bdi>{token.name}</bdi>”</h2>
         <p className="text-sm text-text-muted">
           This creates a new token with the same name and revokes the old one immediately. Agents using the old one stop working until they get the new value.
         </p>

@@ -7,7 +7,7 @@ const VARIANT: Record<Variant, string> = {
   primary: 'bg-primary-strong text-white hover:bg-primary-strong-hover',
   secondary: 'bg-background text-text border border-border hover:bg-hover',
   ghost: 'text-text hover:bg-hover',
-  danger: 'bg-danger text-white hover:opacity-90',
+  danger: 'bg-danger-strong text-white hover:bg-danger-strong-hover',
 };
 const HEIGHT: Record<Size, string> = { sm: 'h-7 text-xs', md: 'h-8 text-sm', lg: 'h-9 text-sm' };
 const PAD: Record<Size, string> = { sm: 'px-2.5', md: 'px-3', lg: 'px-4' };

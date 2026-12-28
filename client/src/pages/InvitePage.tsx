@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import api from '../api/axios';
+import { AuthShell, authCard } from '../components/common/AuthShell';
 import { useAuthStore } from '../store/authStore';
 import { useToastStore } from '../store/toastStore';
-import { joinedHere } from '../components/common/SocketSync';
+import { joinedHere, useInviteStore } from '../store/inviteStore';
 
 interface Invite { workspaceId: string; workspaceName: string; role: string; invitedByName: string; expiresAt: string; alreadyMember: boolean }
 type Err = { title: string; body: string; retry?: boolean };
@@ -25,8 +26,8 @@ function toError(e: any): Err {
   return { title: 'Could not load the invite', body: 'Check your connection and try again.', retry: true };
 }
 
-const btnPrimary = 'w-full bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2';
-const btnSecondary = 'w-full border border-border px-4 py-2 rounded hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary';
+const btnPrimary = 'w-full bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2';
+const btnSecondary = 'w-full border border-border px-4 py-2 rounded hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus';
 
 export default function InvitePage() {
   const { token = '' } = useParams();
@@ -49,6 +50,7 @@ export default function InvitePage() {
     const { data } = await api.get('/workspaces');
     const auth = useAuthStore.getState();
     auth.setWorkspaces(data);
+    void useInviteStore.getState().load(); // joining by link used up an email invite to the same workspace
     auth.setActiveWorkspace(data.find((w: any) => w._id === inv.workspaceId) || auth.activeWorkspace);
     if (toast) useToastStore.getState().addToast('success', `You joined ${inv.workspaceName}`);
     navigate('/');
@@ -71,11 +73,8 @@ export default function InvitePage() {
   const state = error ? 'error' : !invite ? 'loading' : invite.alreadyMember ? 'member' : 'ready';
 
   return (
-    <div className="flex h-screen items-center justify-center bg-surface">
-      <div data-testid="invite-page" data-state={state} className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border">
-        <div className="flex flex-col items-center mb-6">
-          <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm" />
-        </div>
+    <AuthShell>
+      <div data-testid="invite-page" data-state={state} className={authCard}>
         {state === 'loading' && (
           <div role="status" className="flex flex-col items-center gap-3 text-text-muted">
             <div className="animate-spin motion-reduce:animate-none rounded-full h-8 w-8 border-t-2 border-b-2 border-primary" />
@@ -86,30 +85,30 @@ export default function InvitePage() {
           <div role="alert" data-testid="invite-error" className="flex flex-col gap-3 text-center">
             <h1 className="text-xl font-bold text-text">{error.title}</h1>
             <p className="text-sm text-text-muted">{error.body}</p>
-            {error.retry && <button data-testid="invite-retry-btn" onClick={() => setAttempt(a => a + 1)} className={btnSecondary}>Try Again</button>}
+            {error.retry && <button data-testid="invite-retry-btn" onClick={() => setAttempt(a => a + 1)} className={btnSecondary}>Try again</button>}
             <button data-testid="invite-home-btn" onClick={() => navigate('/')} className={btnPrimary}>Go to reqSpace</button>
           </div>
         )}
         {state === 'member' && invite && (
           <div className="flex flex-col gap-3 text-center">
-            <h1 data-testid="invite-title" className="text-xl font-bold text-balance break-words">You are already a member of {invite.workspaceName}</h1>
+            <h1 data-testid="invite-title" className="text-xl font-bold text-balance break-words">You are already a member of <bdi>{invite.workspaceName}</bdi></h1>
             <p className="text-sm text-text-muted">Your role stays {cap(invite.role)}.</p>
-            <button data-testid="invite-open-btn" autoFocus onClick={() => open(invite, false).catch(e => setError(toError(e)))} className={btnPrimary}>Open Workspace</button>
+            <button data-testid="invite-open-btn" autoFocus onClick={() => open(invite, false).catch(e => setError(toError(e)))} className={btnPrimary}>Open workspace</button>
           </div>
         )}
         {state === 'ready' && invite && (
           <form onSubmit={e => { e.preventDefault(); join(); }} className="flex flex-col gap-3">
             <h1 data-testid="invite-title" className="text-xl font-bold text-center text-balance break-words">
-              {invite.invitedByName} invited you to join {invite.workspaceName} as {cap(invite.role)}
+              <bdi>{invite.invitedByName}</bdi> invited you to join <bdi>{invite.workspaceName}</bdi> as {cap(invite.role)}
             </h1>
             <p className="text-sm text-text-muted text-center">
               This invite expires {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(invite.expiresAt))}.
             </p>
-            <button data-testid="invite-join-btn" type="submit" autoFocus disabled={joining} className={btnPrimary}>{joining ? 'Joining…' : 'Join Workspace'}</button>
-            <button data-testid="invite-decline-btn" type="button" onClick={() => navigate('/')} className={btnSecondary}>Not Now</button>
+            <button data-testid="invite-join-btn" type="submit" autoFocus disabled={joining} className={btnPrimary}>{joining ? 'Joining…' : 'Join workspace'}</button>
+            <button data-testid="invite-decline-btn" type="button" onClick={() => navigate('/')} className={btnSecondary}>Not now</button>
           </form>
         )}
       </div>
-    </div>
+    </AuthShell>
   );
 }

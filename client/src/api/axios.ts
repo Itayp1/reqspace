@@ -16,7 +16,10 @@ const api = axios.create({
 // navigating away, so such a call simply never settles.
 let signingOut = false;
 getClientSession(); // created on load, so every window of this profile uses the same id from the start
-export function beginSignOut() { signingOut = true; }
+export function beginSignOut() {
+  window.dispatchEvent(new Event('reqspace:signing-out')); // while the session cookie is still there
+  signingOut = true;
+}
 
 api.interceptors.request.use((config) => {
   if (signingOut && !String(config.url).startsWith('/auth/')) config.adapter = () => new Promise(() => {});
@@ -53,6 +56,9 @@ api.interceptors.response.use(
     if (status === 403 && error.response?.data?.code === 'PASSWORD_CHANGE_REQUIRED') return Promise.reject(error);
     // A stale or reused OAuth callback: the callback page explains it inline; nothing went wrong in the app.
     if (status === 403 && error.response?.data?.code === 'OAUTH_STATE_INVALID') return Promise.reject(error);
+    // A wrong or missing account password before a guarded action: the form that asked says so itself. (A blob
+    // download hides the code, so the whole system backup route speaks for itself.)
+    if (status === 403 && (error.response?.data?.code === 'REAUTH_REQUIRED' || /^\/api\/admin\/system\//.test(url))) return Promise.reject(error);
     // 401 from the session probe / login attempt is normal for a signed-out visitor; every other
     // 401/403 means the session or a permission is wrong and is worth a record.
     if ((status === 401 || status === 403) && !/^\/api\/(auth\/(me|login|logout)|errors)$/.test(url)) {

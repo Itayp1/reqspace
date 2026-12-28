@@ -1,3 +1,4 @@
+import { roleLabel } from '../../utils/collectionAccess';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { AlertTriangle } from 'lucide-react';
@@ -19,7 +20,7 @@ interface HandoverWorkspace extends WorkspaceSummary {
 interface DeletionPlan { decide: SoloWorkspace[]; handover: HandoverWorkspace[]; empty: WorkspaceSummary[]; memberships: WorkspaceSummary[] }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
+const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus';
 const WRAP = '[overflow-wrap:anywhere]';
 const DANGER_TEXT = 'text-danger';
 
@@ -78,10 +79,9 @@ export function DeleteUserDialog({ user, onClose, onDeleted }: {
 
   useEffect(() => {
     alive.current = true;
-    const opener = document.activeElement as HTMLElement | null;
     cancelRef.current?.focus(); // the safe choice, so a stray Enter deletes nothing
     load();
-    return () => { alive.current = false; opener?.focus?.(); };
+    return () => { alive.current = false; };
   }, [load]);
 
   const doomed = plan ? plan.decide.filter(w => !transfer.has(w._id)) : [];
@@ -124,16 +124,6 @@ export function DeleteUserDialog({ user, onClose, onDeleted }: {
     }
   };
 
-  const trapTab = (e: React.KeyboardEvent) => {
-    if (e.key !== 'Tab') return;
-    const items = [...dialogRef.current!.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), [tabindex="0"]')];
-    if (!items.length) { e.preventDefault(); return; }
-    const first = items[0], last = items[items.length - 1];
-    const at = document.activeElement;
-    if (e.shiftKey && (at === first || at === dialogRef.current)) { e.preventDefault(); last.focus(); }
-    else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
-  };
-
   const toggle = (id: string, on: boolean) => setTransfer(prev => {
     const next = new Set(prev);
     if (on) next.add(id); else next.delete(id);
@@ -153,7 +143,6 @@ export function DeleteUserDialog({ user, onClose, onDeleted }: {
         aria-describedby="delete-user-description"
         aria-busy={busy || (!plan && !error)}
         data-testid="delete-user-dialog"
-        onKeyDown={trapTab}
         className={`bg-background text-text border border-border rounded-lg shadow-xl w-full flex flex-col max-h-[90vh] ${plan && !simple ? 'max-w-2xl' : 'max-w-md'}`}
       >
         <div className="p-6 pb-4 flex items-start gap-3">
@@ -231,7 +220,7 @@ export function DeleteUserDialog({ user, onClose, onDeleted }: {
                     </div>
                     <div className={`text-text-muted mt-1 ${WRAP}`}>
                       New owner: <strong className="text-text">{w.newOwner.name}</strong> ({w.newOwner.email})
-                      {w.newOwner.currentRole === 'owner' ? ', already an owner' : `, currently ${w.newOwner.currentRole}`}
+                      {w.newOwner.currentRole === 'owner' ? ', already an owner' : `, currently ${roleLabel(w.newOwner.currentRole)}`}
                       {w.newOwner.status !== 'active' && <span className={DANGER_TEXT}> · this account is {w.newOwner.status}</span>}
                     </div>
                   </li>
@@ -272,7 +261,7 @@ export function DeleteUserDialog({ user, onClose, onDeleted }: {
               </button>
             ) : (
               <button type="button" data-testid="confirm-btn" onClick={submit} disabled={!plan || busy}
-                className={`px-4 py-2 text-sm rounded-lg bg-danger hover:opacity-90 text-white font-medium transition-colors disabled:opacity-60 flex items-center gap-2 ${FOCUS}`}>
+                className={`px-4 py-2 text-sm rounded-lg bg-danger-strong hover:bg-danger-strong-hover text-white font-medium transition-colors disabled:opacity-60 flex items-center gap-2 ${FOCUS}`}>
                 {busy && <span className="w-4 h-4 rounded-full border-2 border-white border-t-transparent animate-spin" aria-hidden="true" />}
                 {busy ? 'Deleting…' : confirmLabel}
               </button>

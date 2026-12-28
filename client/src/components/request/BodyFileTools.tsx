@@ -11,7 +11,7 @@ import { base64Size, isTextType, limitLabel, patchScopeVariable, refusal, scopeF
 import { bodyEditor, insertInBody, lineOf, undoBody, type TextRange } from '../../utils/bodyInsert';
 import { openGlobalsToAdd } from '../../utils/useInRequest';
 import { sha256Hex } from '../../utils/sha256';
-import { customConfirm } from '../../utils/dialog';
+
 import { fileFromBase64 } from '../environment/FileVariableRow';
 import { openFileDialog } from './FileDialog';
 import { TEMP_SCOPE } from './FileField';
@@ -75,7 +75,7 @@ export function registerInsertFile(ed: any) {
 }
 
 const tooBig = (name: string, size: number, max: number) =>
-  void customConfirm('File too big for a text body', `${name} is ${sizeLabel(size)}. A text body can take a file up to ${limitLabel(max)}. Send bigger files as a form-data file or as the binary body.`, 'OK');
+  useToastStore.getState().addToast('warning', `${name} is ${sizeLabel(size)}. A text body can take a file up to ${limitLabel(max)}. Send bigger files as a form-data file or as the binary body.`, undefined, 'File too big for a text body');
 
 /** Above the raw editor: written-out base64 files, "as is" files that are not text; and the Insert file list. */
 export function BodyFileTools({ body, canEdit }: { body: RequestBody; canEdit: boolean }) {
@@ -191,7 +191,7 @@ export function BodyFileTools({ body, canEdit }: { body: RequestBody; canEdit: b
       )))}
       {notText.map(([name, f]) => (
         <p key={name} data-testid="asis-warning" role="status" className="text-xs px-3 py-1.5 rounded border border-warning bg-warning-subtle text-warning">
-          {`{{${name}}} is set to "as is", but it is not a text file (${f.contentType}). Send stops until you switch it to base64.`}{toB64(name, f)}
+          {`{{${name}}} is set to “as is”, but it is not a text file (${f.contentType}). Send stops until you switch it to base64.`}{toB64(name, f)}
         </p>
       ))}
       {inJson.map(([name, f]) => (
@@ -215,8 +215,8 @@ export function BodyFileTools({ body, canEdit }: { body: RequestBody; canEdit: b
               <div data-testid="insert-no-vars" className="flex flex-col items-start gap-1 px-3 py-1.5 text-xs text-text-muted">
                 <b className="text-text">No file variables yet</b>
                 <span>A file variable keeps a file once, so every request can use it by name.</span>
-                <span>To add one, choose From computer… above, then "As a variable". Or add it in Globals.</span>
-                <button type="button" data-testid="insert-open-globals" className={`${small} mt-1 inline-flex items-center gap-1.5`} onClick={() => { close(); openGlobalsToAdd(); }}><Globe size={14} aria-hidden="true" /> Open Globals</button>
+                <span>To add one, choose From computer… above, then “As a variable”. Or add it in Global.</span>
+                <button type="button" data-testid="insert-open-globals" className={`${small} mt-1 inline-flex items-center gap-1.5`} onClick={() => { close(); openGlobalsToAdd(); }}><Globe size={14} aria-hidden="true" /> Open Global</button>
               </div>
             )}
             {others.length > 0 && <div className="px-3 py-1.5 text-xs text-text-muted">{`More in environments: ${others.map((e) => e.name).join(', ')}. Choose an environment at the top to use them.`}</div>}

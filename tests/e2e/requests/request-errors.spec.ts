@@ -44,7 +44,7 @@ test('[CORS] a request blocked by CORS says so and points to the extension', asy
     await expect(body).toContainText('Blocked by CORS');
     await expect(body).toContainText("Extension not installed");
     // The install dialog opens by itself, with the two steps: install, then allow this site.
-    const dialog = page.getByRole('dialog', { name: /Install reqSpace Extension/ });
+    const dialog = page.getByRole('dialog', { name: /Get the reqSpace extension or app/ });
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText('Allow this site');
   } finally { srv.close(); }
@@ -131,7 +131,7 @@ test.describe('unreachable and canceled requests', () => {
     await cancel.click();
     await expect(status(page)).toContainText('Canceled');
     release();
-    await page.getByRole('tab', { name: /New Request/ }).click();
+    await page.getByRole('tab', { name: /New request/ }).click();
     await expect(status(page)).toContainText('200');
   });
 
@@ -186,6 +186,9 @@ test.describe('Cookies & Console', () => {
     await expect(page.getByTestId('console-drawer')).toBeVisible();
 
     await expect(page.getByTestId('console-log-log')).toContainText('from-pre-request');
+    // UX-D4: a message row can be copied, and only request rows open.
+    await expect(page.getByTestId('console-log-log').getByRole('button', { name: 'Copy' })).toBeVisible();
+    await expect(page.getByTestId('console-log-log').locator('[aria-expanded]')).toHaveCount(0);
 
     const reqLog = page.getByTestId('console-log-request').first();
     await expect(reqLog).toContainText('POST');

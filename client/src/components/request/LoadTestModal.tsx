@@ -1,11 +1,13 @@
 import { useEscape } from '../../hooks/useEscape';
 import { fileProblem } from '../../utils/fileBody';
+import { scriptHostRefused } from '../../utils/scripts';
 import { prepareRequest } from '../../utils/prepareRequest';
 import { appRequestContext } from '../../utils/appRequestContext';
 import React, { useState } from 'react';
 import { X, Play, StopCircle, Activity } from 'lucide-react';
 import { useRequestStore, type ActiveRequest } from '../../store/requestStore';
 import { ModalOverlay } from '../common/ModalOverlay';
+import { ConfirmModal } from '../common/ConfirmModal';
 import { sendRequest } from '../../transport';
 import { useCollectionStore, type Folder } from '../../store/collectionStore';
 
@@ -45,7 +47,10 @@ function buildIterationRequest(req: ActiveRequest) {
 }
 
 export function LoadTestModal({ onClose }: Props) {
-  useEscape(onClose);
+  const [askStop, setAskStop] = useState(false);
+  // Closing hides the progress but not the traffic, so a running test asks first.
+  const requestClose = () => { if (isRunning) setAskStop(true); else onClose(); };
+  useEscape(requestClose);
   const { activeRequest } = useRequestStore();
   
   const [iterations, setIterations] = useState(10);
@@ -65,19 +70,37 @@ export function LoadTestModal({ onClose }: Props) {
     times: number[];
   }>({ total: 0, success: 0, failed: 0, minTime: 0, maxTime: 0, avgTime: 0, p95Time: 0, rps: 0, times: [] });
   const [configError, setConfigError] = useState<string | null>(null);
+  const [stopped, setStopped] = useState(false);
 
   const abortControllerRef = React.useRef<AbortController | null>(null);
+  // Start waits (maybe on the host question) before it shows as running: one start at a time, none once closed.
+  const startingRef = React.useRef(false);
+  const closedRef = React.useRef(false);
+  React.useEffect(() => {
+    closedRef.current = false;
+    return () => { closedRef.current = true; abortControllerRef.current?.abort(); };
+  }, []);
 
   if (!activeRequest) return null;
 
   const handleStart = async () => {
-    if (isRunning) return;
+    if (isRunning || startingRef.current) return;
     const error = validateLoadTestConfig(iterations, concurrency);
     setConfigError(error);
     if (error) return;
     const fileWhy = fileProblem(activeRequest?.body);
     if (fileWhy !== null) { setConfigError(fileWhy); return; }
+    // Asked once, before the run starts.
+    const resolved = async () => (await (await buildIterationRequest(activeRequest)).wire()).url;
+    startingRef.current = true;
+    const refused = await scriptHostRefused(activeRequest.url || '', resolved, activeRequest.collectionId).catch((e: any) => String(e?.message || e));
+    startingRef.current = false;
+    // Closed meanwhile, or another tab is now in front.
+    if (closedRef.current || useRequestStore.getState().activeRequest?.tabId !== activeRequest.tabId) return;
+    if (refused) { setConfigError(refused); return; }
     setIsRunning(true);
+    setStopped(false);
+    setAskStop(false);
     setProgress(0);
     setResults({ total: 0, success: 0, failed: 0, minTime: 0, maxTime: 0, avgTime: 0, p95Time: 0, rps: 0, times: [] });
     const runStart = Date.now();
@@ -99,7 +122,9 @@ export function LoadTestModal({ onClose }: Props) {
         try {
           // Built per iteration so {{$guid}}/{{$timestamp}} get a fresh value each time. No scripts run here.
           const { wire } = await buildIterationRequest(activeRequest);
-          const res = await sendRequest({ ...(await wire()), signal: abortControllerRef.current?.signal });
+          const request = await wire();
+          if (abortControllerRef.current?.signal.aborted) break;
+          const res = await sendRequest({ ...request, signal: abortControllerRef.current?.signal });
           // An HTTP error status is a failed request, not a success.
           if (res.status >= 400 || res.status === 0) failed++;
           else success++;
@@ -131,6 +156,7 @@ export function LoadTestModal({ onClose }: Props) {
   const handleStop = () => {
     abortControllerRef.current?.abort();
     setIsRunning(false);
+    setStopped(true);
   };
 
   return (
@@ -139,14 +165,15 @@ export function LoadTestModal({ onClose }: Props) {
         <div className="flex items-center justify-between p-4 border-b border-border">
           <h2 id="load-test-title" className="flex items-center gap-2 text-text text-lg font-semibold">
             <Activity className="w-5 h-5 text-primary-strong dark:text-primary" aria-hidden="true" />
-            Load Tester
+            Load test
           </h2>
-          <button onClick={onClose} aria-label="Close" className="p-1 text-text-muted hover:text-text rounded">
+          <button onClick={requestClose} aria-label="Close" className="p-1 text-text-muted hover:text-text rounded">
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
         
         <div className="p-4 space-y-4">
+          <p data-testid="load-test-note" className="text-sm text-text-muted">Sends real requests to the server. Scripts do not run here.</p>
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium mb-1">Iterations</label>
@@ -159,7 +186,7 @@ export function LoadTestModal({ onClose }: Props) {
                 value={Number.isNaN(iterations) ? '' : iterations}
                 onChange={e => setIterations(e.target.value === '' ? NaN : Number(e.target.value))}
                 disabled={isRunning}
-                className="w-full h-9 px-2 text-sm border border-border rounded bg-transparent outline-none focus:border-primary"
+                className="w-full h-9 px-2 text-sm border border-border rounded bg-transparent outline-none focus:border-focus"
               />
             </div>
             <div>
@@ -173,7 +200,7 @@ export function LoadTestModal({ onClose }: Props) {
                 value={Number.isNaN(concurrency) ? '' : concurrency}
                 onChange={e => setConcurrency(e.target.value === '' ? NaN : Number(e.target.value))}
                 disabled={isRunning}
-                className="w-full h-9 px-2 text-sm border border-border rounded bg-transparent outline-none focus:border-primary"
+                className="w-full h-9 px-2 text-sm border border-border rounded bg-transparent outline-none focus:border-focus"
               />
             </div>
           </div>
@@ -194,7 +221,7 @@ export function LoadTestModal({ onClose }: Props) {
               </div>
               <div>
                 <div className="text-2xl font-bold text-text">{results.avgTime} ms</div>
-                <div className="text-xs text-text-muted uppercase">Avg Response</div>
+                <div className="text-xs text-text-muted uppercase">Avg response</div>
               </div>
             </div>
             <div className="mt-4 flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-text-muted">
@@ -203,18 +230,23 @@ export function LoadTestModal({ onClose }: Props) {
               <span data-testid="load-test-p95">p95: {results.p95Time || 0} ms</span>
               <span data-testid="load-test-rps">RPS: {results.rps || 0}</span>
               <span data-testid="load-test-total">Total: {results.total}</span>
+              {/* Said once, when the run is over: the numbers above change too often to announce. */}
+              <span role="status" data-testid="load-test-announce" className="sr-only">{!isRunning && results.total > 0 ? `Load test finished: ${results.success} succeeded, ${results.failed} failed.` : ''}</span>
             </div>
           </div>
           
           {isRunning && (
-            <div className="w-full bg-border rounded-full h-2.5">
+            <div role="progressbar" aria-label="Load test progress" aria-valuemin={0} aria-valuemax={iterations} aria-valuenow={results.total} className="w-full bg-border rounded-full h-2.5">
               <div className="bg-primary-strong h-2.5 rounded-full transition-all duration-200" style={{ width: `${Math.min(100, (progress / iterations) * 100)}%` }}></div>
             </div>
+          )}
+          {stopped && !isRunning && (
+            <p role="status" data-testid="load-test-stopped" className="text-sm text-text-muted">Stopped after {results.total} of {iterations} requests.</p>
           )}
         </div>
 
         <div className="p-4 border-t border-border flex justify-end gap-2 bg-surface">
-          <button onClick={onClose} className="px-4 py-2 border border-border rounded text-sm hover:bg-border">
+          <button data-testid="load-test-close-btn" onClick={requestClose} className="px-4 py-2 border border-border rounded text-sm hover:bg-border">
             Close
           </button>
           {!isRunning ? (
@@ -222,12 +254,22 @@ export function LoadTestModal({ onClose }: Props) {
               <Play size={16} /> Start
             </button>
           ) : (
-            <button data-testid="load-test-stop-btn" onClick={handleStop} className="px-4 py-2 bg-danger hover:opacity-90 text-white rounded text-sm font-medium flex items-center gap-1">
+            <button data-testid="load-test-stop-btn" onClick={handleStop} className="px-4 py-2 bg-danger-strong hover:bg-danger-strong-hover text-white rounded text-sm font-medium flex items-center gap-1">
               <StopCircle size={16} /> Stop
             </button>
           )}
         </div>
       </div>
+      {askStop && isRunning && (
+        <ConfirmModal
+          title="Stop the load test?"
+          message="The test is still sending requests. Closing stops it."
+          confirmLabel="Stop and close"
+          cancelLabel="Keep running"
+          onConfirm={() => { handleStop(); onClose(); }}
+          onCancel={() => setAskStop(false)}
+        />
+      )}
     </ModalOverlay>
   );
 }

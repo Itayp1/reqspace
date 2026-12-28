@@ -1,7 +1,8 @@
+import { AUTH_TYPES } from '../request/AuthEditor';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
-import { Bookmark, History, GitCompare, Loader2, ArrowLeft, ChevronDown, ChevronRight } from 'lucide-react';
+import { Bookmark, History, Loader2, ArrowLeft, ChevronDown, ChevronRight } from 'lucide-react';
 import api from '../../api/axios';
 import { useRequestStore, type ActiveRequest } from '../../store/requestStore';
 import { useCollectionStore } from '../../store/collectionStore';
@@ -76,7 +77,7 @@ export async function restoreSnapshot(id: string) {
       params: keepMasked(q.params ?? [], cur.params), headers: keepMasked(q.headers ?? [], cur.headers),
       auth: keepMasked(q.auth ?? { type: 'none' }, cur.auth), body: keepMasked(q.body ?? { mode: 'none' }, cur.body),
     } as any);
-    toast('success', `Restored "${rec.name}" as unsaved changes`);
+    toast('success', `Restored “${rec.name}” as unsaved changes`);
   } catch (e: any) {
     toast('error', e?.response?.data?.message || 'The saved response could not be restored');
   }
@@ -93,7 +94,7 @@ export async function duplicateSnapshotAsRequest(id: string) {
     const name = `${src.name} (${rec.name})`.slice(0, 200);
     const res = await api.post(`/collections/${src.collectionId}/requests`, { ...toRequestPayload({ ...merged, name }), folderId: src.folderId ?? null });
     useCollectionStore.getState().applyRequestUpserted(res.data);
-    toast('success', `Created "${name}"`);
+    toast('success', `Created “${name}”`);
   } catch (e: any) {
     toast('error', e?.response?.data?.message || 'The request could not be created');
   }
@@ -132,7 +133,7 @@ function SavedRequestDetails({ rec }: { rec: SnapshotRecord }) {
           {headers.map((h: any, i: number) => <tr key={i} className="border-b border-border/60"><td className="px-2 py-1 w-1/3">{h.key}</td><td className="px-2 py-1 break-all">{h.value}</td></tr>)}
         </tbody></table>
       </div>
-      {q.auth?.type && q.auth.type !== 'none' && q.auth.type !== 'inherit' && <div className="text-xs text-text-muted">Auth: {q.auth.type}</div>}
+      {q.auth?.type && q.auth.type !== 'none' && q.auth.type !== 'inherit' && <div className="text-xs text-text-muted">Auth: {AUTH_TYPES.find((a) => a.value === q.auth.type)?.label ?? q.auth.type}</div>}
       {bodyText && (
         <div>
           <h3 className="text-xs font-semibold text-text-muted mb-1">Body</h3>
@@ -142,11 +143,6 @@ function SavedRequestDetails({ rec }: { rec: SnapshotRecord }) {
     </div>
   );
 }
-
-const CompareButton = () => (
-  <button type="button" data-testid="snapshot-compare" disabled title="Compare with the current response (coming later)"
-    className="inline-flex max-sm:hidden items-center gap-1 px-2.5 py-1 rounded border border-border text-xs opacity-50 cursor-not-allowed"><GitCompare size={13} aria-hidden="true" />Compare</button>
-);
 
 /** Top half of a saved-response editor tab (tabs opened before saved responses moved into the response pane). */
 export function SnapshotRequestPane({ snapshotId }: { snapshotId: string }) {
@@ -168,7 +164,6 @@ export function SnapshotRequestPane({ snapshotId }: { snapshotId: string }) {
             <button type="button" data-testid="snapshot-restore" onClick={() => void restoreSnapshot(rec._id)} title="Put this request into the request's tab as unsaved changes"
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-border hover:bg-hover text-xs"><History size={13} aria-hidden="true" />Restore request</button>
           )}
-          <CompareButton />
         </div>
       </div>
       <SavedRequestDetails rec={rec} />
@@ -229,16 +224,16 @@ function OpenedSavedResponse({ id, onBack }: { id: string; onBack: () => void })
           <div className="flex items-baseline gap-2 min-w-0">
             <span dir="auto" className="font-semibold truncate text-left shrink-0 max-w-[60%]" title={rec.name}>{rec.name}</span>
             {rec.description && !descOpen && (
-              <span dir="auto" data-testid="snapshot-description" title="Show the whole description" onClick={() => setDescOpen(true)}
-                className="flex-1 min-w-0 truncate text-left text-xs text-text-muted cursor-pointer">{rec.description}</span>
+              <button type="button" dir="auto" data-testid="snapshot-description" aria-expanded={false} title="Show the whole description" onClick={() => setDescOpen(true)}
+                className="flex-1 min-w-0 truncate text-left text-xs text-text-muted cursor-pointer rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-focus">{rec.description}</button>
             )}
           </div>
           <div className="text-xs text-text-muted truncate">
             <span className={`font-mono font-semibold ${statusTone(rec)}`}>{rec.isSample ? 'Sample' : `${rec.status}${rec.statusText ? ` ${rec.statusText}` : ''}`}</span> · {savedLine(rec)}
           </div>
           {rec.description && descOpen && (
-            <p dir="auto" data-testid="snapshot-description" title="Show one line" onClick={() => setDescOpen(false)}
-              className="mt-1 text-xs whitespace-pre-wrap text-left cursor-pointer max-h-32 overflow-y-auto">{rec.description}</p>
+            <button type="button" dir="auto" data-testid="snapshot-description" aria-expanded={true} title="Show one line" onClick={() => setDescOpen(false)}
+              className="block w-full mt-1 text-xs whitespace-pre-wrap text-left cursor-pointer max-h-32 overflow-y-auto rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-focus">{rec.description}</button>
           )}
         </div>
         <div className="flex flex-wrap gap-2">
@@ -249,7 +244,6 @@ function OpenedSavedResponse({ id, onBack }: { id: string; onBack: () => void })
             <button type="button" data-testid="snapshot-restore" onClick={() => void restoreSnapshot(rec._id)} title="Put this request into the request's tab as unsaved changes"
               className="inline-flex items-center gap-1 px-2.5 py-1 pointer-coarse:min-h-8 rounded border border-border hover:bg-hover text-xs"><History size={13} aria-hidden="true" />Restore request</button>
           )}
-          <CompareButton />
         </div>
       </div>
       {reqOpen && <div data-testid="saved-response-request" className="shrink-0 border-b border-border"><SavedRequestDetails rec={rec} /></div>}
@@ -279,7 +273,7 @@ export function SavedResponsesPanel({ requestId, requestName }: { requestId: str
   const modals = createPortal(<>
     {edit && <SnapshotDialog edit={edit} onClose={() => setEdit(null)} />}
     {del && (
-      <ConfirmModal title="Delete saved response" message={<>Delete "<bdi className="font-semibold text-text">{del.name}</bdi>"? This cannot be undone.</>}
+      <ConfirmModal title="Delete saved response" message={<>Delete “<bdi className="font-semibold text-text">{del.name}</bdi>”? This cannot be undone.</>}
         onCancel={() => setDel(null)}
         onConfirm={async () => {
           const s = del; setDel(null);
@@ -307,10 +301,11 @@ export function SavedResponsesPanel({ requestId, requestName }: { requestId: str
             <li key={s._id} data-testid="snapshot-node" title={s.description || undefined}
               onClick={() => setOpenId(s._id)}
               className="group flex items-center gap-2 px-2 py-1.5 pointer-coarse:min-h-11 rounded cursor-pointer hover:bg-hover text-sm">
-              <span className={`font-mono text-xs font-semibold w-9 text-right shrink-0 tabular-nums ${statusTone(s)}`}>{s.isSample ? 'SMP' : s.status}</span>
-              <span dir="auto" className="flex-1 min-w-0 truncate text-left text-text">{s.name}</span>
+              <span className={`font-mono text-xs font-semibold min-w-9 text-right shrink-0 tabular-nums ${statusTone(s)}`}>{s.isSample ? 'Sample' : s.status}</span>
+              {/* The click reaches the row's handler; the button is what the keyboard can press. */}
+              <button type="button" dir="auto" className="flex-1 min-w-0 truncate text-left text-text rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-focus">{s.name}</button>
               <span className="shrink-0 text-xs tabular-nums text-text-muted" title={fmtDate(s.createdAt)}>{relativeTime(s.createdAt)}</span>
-              <span className="opacity-60 group-hover:opacity-100 pointer-coarse:opacity-100 shrink-0"><ActionMenu options={() => menu(s)} /></span>
+              <span className="opacity-80 group-hover:opacity-100 pointer-coarse:opacity-100 shrink-0"><ActionMenu name={s.name} options={() => menu(s)} /></span>
             </li>
           ))}
         </ul>

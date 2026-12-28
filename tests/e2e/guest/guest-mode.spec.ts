@@ -8,13 +8,13 @@ import * as path from 'path';
 // /api calls that may still reach the server in guest mode.
 const NETWORK_OK = /\/api\/(health|errors|auth\/(config|me|login|logout|setup|state|register|google|github|microsoft|custom))(\/|\?|$)/;
 
-async function guestServer(context: BrowserContext, guestMode = true) {
+async function guestServer(context: BrowserContext, guestMode = true, extra: Record<string, unknown> = {}) {
   await context.route('**/api/auth/config', async (route) => {
     // The page may navigate while this runs: the response is read at once, and a route that is gone is not a test failure.
     try {
       const res = await route.fetch();
       const config = await res.json();
-      await route.fulfill({ response: res, json: { ...config, guestMode } });
+      await route.fulfill({ response: res, json: { ...config, guestMode, ...extra } });
     } catch { /* the page moved on */ }
   });
 }
@@ -136,7 +136,7 @@ test.describe('guest mode', () => {
   });
 
   test('[SKILL-GET-APP] Get app shows the agent skill with a sign-in hint instead of a download for a guest', async ({ page, context }) => {
-    await guestServer(context);
+    await guestServer(context, true, { emailRegistration: true });
     await page.goto('/');
     await page.getByTestId('get-app-btn').click();
     const skill = page.getByTestId('gx-skill');
@@ -144,6 +144,33 @@ test.describe('guest mode', () => {
     await expect(skill.getByTestId('gx-skill-download')).toHaveCount(0);
     await expect(skill.getByTestId('gx-skill-signin')).toHaveText('Sign in');
     await expect(skill.getByTestId('gx-skill-register')).toHaveText('Create account');
+  });
+
+  // UX-B4: with no way to register, nothing offers "Create account" and the register page says it is by invite.
+  test('with registration closed a guest is offered Sign in and told about invite links', async ({ page, context }) => {
+    const closed = { emailRegistration: false, googleOAuth: { enabled: false }, githubOAuth: { enabled: false }, microsoftOAuth: { enabled: false }, customOAuth: { enabled: false } };
+    await guestServer(context, true, closed);
+    await page.goto('/');
+    await page.getByTestId('get-app-btn').click();
+    await expect(page.getByTestId('gx-skill-signin')).toBeVisible();
+    await expect(page.getByTestId('gx-skill-register')).toHaveCount(0);
+    await expect(page.getByTestId('gx-skill')).toContainText('Need an account? Ask your workspace admin for an invite link.');
+    await page.goto('/register');
+    await expect(page.getByTestId('register-closed')).toContainText('New accounts on this server are made by invite only.');
+    await expect(page.getByTestId('auth-continue-guest')).toBeVisible();
+  });
+
+  // UX-B12: on the web nobody is "offline": a guest uses reqSpace without an account, and can go back to the work.
+  test('the sign-in page says "without an account", and offers the way back once there is work', async ({ page, context }) => {
+    await guestServer(context);
+    await page.goto('/login');
+    await expect(page.getByTestId('block-offline')).toContainText('Use without an account');
+    await page.getByTestId('login-work-offline').click();
+    await createCollectionUi(page, 'Kept');
+    await addViaMenu(page, 'Kept', 'new-request', 'Kept request');
+    await page.goto('/login');
+    await expect(page.getByTestId('login-work-offline')).toHaveText('Back to my work in this browser');
+    await expect(page.getByTestId('block-offline')).toContainText('Your work is saved in this browser.');
   });
 
   test('a locked feature opens the "Sign in to use this" dialog', async ({ page, context }) => {
@@ -591,4 +618,18 @@ test.describe('guest mode', () => {
     await expect(page.getByTestId('copy-link-off')).toContainText('turned off the shared link. This copy stays as it is and won’t get updates.');
     await expect(page.getByTestId('node-New Req')).toBeVisible();
   });
+});
+
+// UX-D5: on a phone, sign-in moves into the ⋯ menu and the notice keeps its X on the first line.
+test('[UX-D5] the phone top bar keeps the environment picker wide and the notice on one row', async ({ page, context }) => {
+  await guestServer(context);
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.goto('/');
+  await expect(page.getByTestId('header-signin')).toBeHidden();
+  expect((await page.getByTestId('env-select').boundingBox())!.width).toBeGreaterThan(90);
+  const notice = (await page.getByTestId('notice-first').boundingBox())!;
+  const x = (await page.getByTestId('notice-dismiss').boundingBox())!;
+  expect(x.y - notice.y).toBeLessThan(12);
+  await page.getByTestId('more-actions').click();
+  await expect(page.getByTestId('header-signin-phone')).toBeVisible();
 });

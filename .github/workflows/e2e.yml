@@ -10,6 +10,10 @@ on:
   workflow_call:
   workflow_dispatch:
 
+# The job token only reads the code: nothing here writes to the repository.
+permissions:
+  contents: read
+
 env:
   CI: 'true'
 

@@ -1,7 +1,10 @@
+import { useEscape } from '../../hooks/useEscape';
+import { ModalOverlay } from '../common/ModalOverlay';
 import { SCRIPT_ERROR_TEST } from '../../utils/runReport';
 import type React from 'react';
 import { withoutFileContent } from '../../utils/historySnapshot';
-import { matchesShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
+import { matchesShortcut, formatShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
+import { Menu } from '../common/Menu';
 import { runValidation, afterResponse } from '../../validation/run';
 import { xmlWellFormedProblem } from '../../validation/soap';
 import { useSampleStore } from '../../store/sampleStore';
@@ -14,11 +17,11 @@ import { useConflictBanner, savedByLabel, serverFields, savesInFlight } from '..
 import { confirmDiscardEdits } from '../../utils/dialog';
 import { useCollectionStore, useLoadedTree, type Folder } from '../../store/collectionStore';
 import { useFindReplace, useCanBulkEdit } from '../collection/FindReplaceDialog';
-import { revealState } from '../collection/CollectionExplorer';
+import { revealState, removeFavorite } from '../collection/CollectionExplorer';
 import { useConsoleStore } from '../../store/consoleStore';
 import { useCookieStore } from '../../store/cookieStore';
 import { useSettingsStore, useFavoriteIds, toggleFavorite } from '../../store/settingsStore';
-import { Save, Play, Code2, Cookie, Activity, Loader2, ChevronDown, MoreHorizontal, FileCheck2, Star, Replace, Eye, FileText, Plus } from 'lucide-react';
+import { Save, Play, Code2, Cookie, Activity, Loader2, ChevronDown, MoreHorizontal, FileCheck2, Star, Replace,FileText, Plus } from 'lucide-react';
 import { descriptionSummary } from '../../utils/markdown';
 import { openRequestDescription, DESCRIPTION_TOO_LONG } from '../common/Description';
 import { VariableInput } from '../common/VariableInput';
@@ -38,14 +41,16 @@ import { notSent } from '../../utils/notSent';
 import { usedVariableNames, hostPort } from '../../utils/missingVariables';
 import { useFileStore } from '../../store/fileStore';
 import { openSaveTemps } from './SaveTempsDialog';
-import { bodyWithoutFiles } from '../../utils/historySnapshot';
+import { bodyWithoutFiles, typedBody } from '../../utils/historySnapshot';
 import { waitForUploads } from '../../store/fileStore';
 import { buildUrlWithParams, parseUrlParams, paramsForUrl } from '../../utils/urlParams';
 import { prepareRequest, scriptChain, scriptRequest } from '../../utils/prepareRequest';
 import { appRequestContext } from '../../utils/appRequestContext';
-import { variableLookup } from '../../utils/variables';
+import { variableLookup, resolveAllVariables } from '../../utils/variables';
 import { folderChainClosestFirst } from '../../utils/requestAuth';
-import { runPreRequestScript, runTestScript, diffRequestMods } from '../../utils/scripts';
+import { runPreRequestScript, runTestScript, diffRequestMods, hostFromScript, beforeScriptWrites } from '../../utils/scripts';
+import { scriptHostChangeBlocked } from '../../utils/scriptHost';
+import { askScriptHost, takeBlockedCalls, useScriptHostStore } from '../../store/scriptHostStore';
 import { toRequestPayload } from '../../utils/requestPayload';
 import { useToastStore } from '../../store/toastStore';
 import { notifyHistoryUpdated } from '../../utils/historySync';
@@ -54,28 +59,31 @@ import { findMissingVariables, type MissingVariable } from '../../utils/missingV
 import { MissingVariablesModal } from '../collection/MissingVariablesModal';
 import { isExtensionInstalled, getExtensionTransportWarnings } from '../../transport/extension';
 import { useExtensionStore } from '../../store/extensionStore';
-import { canEditCollection, useCanEditCollection, saveDeniedText } from '../../utils/collectionAccess';
+import { canEditCollection, useCanEditCollection, saveDeniedText, isUnsavedTab } from '../../utils/collectionAccess';
 
 function ViewerForkModal({ onClose, onCopy, text }: { onClose: () => void, onCopy: () => void, text: string }) {
+  useEscape(onClose);
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div data-testid="viewer-fork-modal" className="bg-background text-text rounded-lg shadow-xl w-[400px] max-w-[95vw] border border-border flex flex-col overflow-hidden">
+    <ModalOverlay data-testid="viewer-fork-modal" role="dialog" aria-modal="true" aria-labelledby="viewer-fork-title">
+      <div className="bg-background text-text rounded-lg shadow-xl w-[400px] max-w-[95vw] border border-border flex flex-col overflow-hidden">
         <div className="p-4 border-b border-border bg-surface">
-          <h2 className="text-lg font-bold text-text">Permission Denied</h2>
+          <h2 id="viewer-fork-title" className="text-lg font-bold text-text">You can only view this request</h2>
         </div>
         <div className="p-4 text-sm text-text-muted">
           <p>{text}</p>
         </div>
         <div className="p-4 border-t border-border bg-surface flex justify-end gap-2">
-          <button data-testid="viewer-fork-cancel" onClick={onClose} className="px-4 py-2 text-sm font-medium text-text-muted hover:text-text">Cancel</button>
+          <button data-testid="viewer-fork-cancel" onClick={onClose} className="px-4 py-2 text-sm font-medium text-text-muted hover:text-text rounded">Cancel</button>
           <button data-testid="viewer-fork-copy" onClick={onCopy} className="px-4 py-2 text-sm font-medium bg-primary-strong text-white rounded hover:bg-primary-strong-hover">Copy to my workspace</button>
         </div>
       </div>
-    </div>
+    </ModalOverlay>
   );
 }
 
 const IGNORED_MISSING = new Set<string>();
+// Another environment may define them, or need them: ask again.
+useEnvironmentStore.subscribe((s, prev) => { if (s.activeEnvironmentId !== prev.activeEnvironmentId) IGNORED_MISSING.clear(); });
 const SHOWN_TRANSPORT_WARNINGS = new Set<string>();
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'];
@@ -131,18 +139,18 @@ async function isCorsBlocked(url: string): Promise<boolean> {
  * The text of a request that got no answer, as paragraphs split by blank lines: the cause, the advice, then (only
  * on an https app with an http URL) the mixed-content note, then the "Why?" details. NetworkErrorPanel reads it in this order.
  */
-function describeNetworkError(url: string, corsBlocked = false): string {
+export function describeNetworkError(url: string, corsBlocked = false): string {
   // An undefined {{variable}} is the cause, not the network: name it instead of listing CORS/SSL guesses.
   const undefinedVars = [...new Set([...url.matchAll(/\{\{\s*([^}$]+?)\s*\}\}/g)].map((m) => m[1]))];
   if (undefinedVars.length) {
-    return [`Variable${undefinedVars.length > 1 ? 's' : ''} not defined in the current environment: ${undefinedVars.join(', ')}.`, 'Select an environment that defines it, or add it to Globals.'].join('\n\n');
+    return [`Variable${undefinedVars.length > 1 ? 's' : ''} not defined in the current environment: ${undefinedVars.join(', ')}.`, 'Select an environment that defines it, or add it to Global.'].join('\n\n');
   }
   const mixedContent = typeof window !== 'undefined' && window.location.protocol === 'https:' && /^http:\/\//i.test(url);
   const isHttps = /^https:\/\//i.test(url);
   if (corsBlocked) {
     const extension = (window as any).electron || isExtensionInstalled()
-      ? 'The request was sent through the Desktop App / extension, so check the extension is allowed for this site.'
-      : 'Extension not installed.\nInstall the reqSpace Transport extension (Get App button) to send requests to servers that block CORS.';
+      ? 'The request was sent through the desktop app / extension, so check the extension is allowed for this site.'
+      : 'Extension not installed.\nInstall the reqSpace extension or the desktop app (Get app button) to send requests to servers that block CORS.';
     return [`Blocked by CORS: ${url}`, '', `The server is reachable, but it does not allow requests from this web page (${window.location.origin}), so the browser blocked the response.`, '', extension, 'Alternatively, make the server send an Access-Control-Allow-Origin header for this origin.'].join('\n');
   }
   const target = hostPort(url);
@@ -150,24 +158,31 @@ function describeNetworkError(url: string, corsBlocked = false): string {
   const out = [`Could not connect to ${target}.`, 'Check that the server is running and the host and port are right, then send again.'];
   if (mixedContent) out.push('This app runs on https, so the browser blocks plain http requests. Use an https address.');
   const why = [`Your computer could not open a connection to ${target}: usually no server is running there or the port is wrong. The request was not sent, so the server did not see it.`];
-  if (isHttps) why.push('SSL/certificate error: for a self-signed or expired certificate the browser blocks the request and cannot say why. Hint: turn off "Verify SSL" in the request Settings (or Global Settings) to skip certificate validation - neither the web browser nor the extension can honor it, so send the request with the Desktop App.');
+  if (isHttps) why.push('SSL/certificate error: for a self-signed or expired certificate the browser blocks the request and cannot say why. Hint: turn off “Verify SSL” in Global settings to skip certificate validation - neither the web browser nor the extension can honor it, so send the request with the desktop app.');
   why.push('Other likely causes: the server blocks cross-origin (CORS) requests, a wrong URL or DNS failure, no network, or an ad blocker. Install the browser extension to send requests to servers that block CORS.');
   out.push(why.join('\n\n'));
   return out.join('\n\n');
 }
 
 /** Find and replace in the folder (or collection) of the open request; editors only. */
-function FindReplaceButton() {
+function useFindReplaceHere() {
   const collectionId = useRequestStore((s) => (s.activeRequest?._id ? s.activeRequest.collectionId : undefined));
   const folderId = useRequestStore((s) => s.activeRequest?.folderId);
   const collection = useCollectionStore((s) => s.collections.find((c) => c._id === collectionId));
   const folderName = useLoadedTree().folders.find((f) => f._id === folderId)?.name;
   const canBulkEdit = useCanBulkEdit()(collection);
   if (!collection || !canBulkEdit) return null;
-  const label = `Find and replace in ${(folderId && folderName) || collection.name}…`;
+  return {
+    label: `Find and replace in ${(folderId && folderName) || collection.name}…`,
+    open: () => useFindReplace.getState().open({ collectionId: collection._id, folderId: folderId || null, mode: 'text' }),
+  };
+}
+
+function FindReplaceButton() {
+  const here = useFindReplaceHere();
+  if (!here) return null;
   return (
-    <IconButton data-testid="url-find-replace" title={label} aria-label={label} className="text-text-muted max-sm:hidden"
-      onClick={() => useFindReplace.getState().open({ collectionId: collection._id, folderId: folderId || null, mode: 'text' })}>
+    <IconButton data-testid="url-find-replace" title={here.label} aria-label={here.label} className="text-text-muted max-sm:hidden" onClick={here.open}>
       <Replace size={16} />
     </IconButton>
   );
@@ -190,24 +205,15 @@ export function UrlBar() {
     markSaved,
   } = useRequestStore();
   const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
-  const [isSaveMenuOpen, setIsSaveMenuOpen] = useState(false);
-  const saveMenuRef = useRef<HTMLDivElement>(null);
-  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
-  const moreMenuRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!isMoreMenuOpen) return;
-    const away = (e: MouseEvent) => { if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) setIsMoreMenuOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { setIsMoreMenuOpen(false); moreMenuRef.current?.querySelector<HTMLElement>('[data-testid="url-more-btn"]')?.focus(); } };
-    moreMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-    document.addEventListener('mousedown', away);
-    document.addEventListener('keydown', esc);
-    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc); };
-  }, [isMoreMenuOpen]);
+  const [saveMenu, setSaveMenu] = useState<HTMLElement | null>(null);
+  const [moreMenu, setMoreMenu] = useState<HTMLElement | null>(null);
+  const findReplace = useFindReplaceHere();
   const [confirmConfig, setConfirmConfig] = useState<{ isOpen: boolean; testId?: string; tone?: 'danger' | 'primary'; title: string; message: string; confirmLabel: string; details?: React.ReactNode; extraAction?: { label: string; onClick: () => void }; onConfirm: () => void; onCancel: () => void }>({ isOpen: false, title: '', message: '', confirmLabel: '', onConfirm: () => {}, onCancel: () => {} });
   const [isLoadTestModalOpen, setIsLoadTestModalOpen] = useState(false);
   const [isCodeGenOpen, setIsCodeGenOpen] = useState(false);
   const [isCookieModalOpen, setIsCookieModalOpen] = useState(false);
   const [isRenamingTitle, setIsRenamingTitle] = useState(false);
+  const titleRef = useRef<HTMLButtonElement>(null);
   const [titleDraft, setTitleDraft] = useState('');
   const [isViewerForkModalOpen, setIsViewerForkModalOpen] = useState(false);
 
@@ -215,17 +221,6 @@ export function UrlBar() {
   // Collection access: Can view on this request's collection = no Save, read-only URL (like a workspace viewer).
   const canEditActive = useCanEditCollection(activeRequest?.collectionId);
   const sending = sendingTabs[activeRequest?.tabId ?? ''];
-
-  useEffect(() => {
-    if (!isSaveMenuOpen) return;
-    const close = (e: MouseEvent) => {
-      if (saveMenuRef.current && !saveMenuRef.current.contains(e.target as Node)) setIsSaveMenuOpen(false);
-    };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setIsSaveMenuOpen(false); };
-    document.addEventListener('mousedown', close);
-    document.addEventListener('keydown', esc);
-    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc); };
-  }, [isSaveMenuOpen]);
 
   const handleUrlChange = useCallback((newUrl: string) => {
     if (!activeRequest) return;
@@ -323,6 +318,8 @@ export function UrlBar() {
     };
     try {
       setSending(tabId, abortController);
+      takeBlockedCalls();
+      useScriptHostStore.setState((s) => ({ blocked: { ...s.blocked, [tabId]: [] } }));
 
       const { collections, foldersByCollection } = useCollectionStore.getState();
       // There's no flat top-level folders list — each bucket is keyed by
@@ -338,6 +335,10 @@ export function UrlBar() {
 
       // 1. Run combined Pre-request script
       const origRequest = scriptRequest(activeRequest);
+      // The request's own address, before its script could change it or a variable in it.
+      const ownUrl = resolveAllVariables(activeRequest.url || '', colId, undefined, localVariables, { url: true, onWarn: () => {} });
+      const fromScript = hostFromScript(activeRequest.url || '', colId, localVariables);
+      const undoScript = beforeScriptWrites(colId, localVariables);
       const preResult = await runPreRequestScript(scripts.preRequest, colId, undefined, localVariables, origRequest, abortController.signal);
       // EXPLORE-R3-PRESCRIPT: like Postman, a pre-request script that fails stops the send (the runner already fails the row).
       const preError = preResult?.testResults?.find((t: any) => t.name === SCRIPT_ERROR_TEST && !t.passed);
@@ -351,12 +352,16 @@ export function UrlBar() {
       const mods = diffRequestMods(origRequest, preResult?.requestMods);
       const { payload, baseUrl, wire } = await prepareRequest(activeRequest, appRequestContext(colId, { collection, folders: allFolders, mods, scriptHeaders: preResult }, { localVariables }));
       sentUrl = baseUrl;
+      const hostBlocked = scripts.preRequest || fromScript ? await scriptHostChangeBlocked(ownUrl, payload.url, askScriptHost, fromScript) : null;
+      if (hostBlocked) undoScript();
+      if (abortController.signal.aborted) throw Object.assign(new Error('canceled'), { name: 'CanceledError' });
+      if (hostBlocked) throw Object.assign(new Error(hostBlocked), { code: 'PRE_SCRIPT' });
       const checkedUrl = activeRequest.url;
       setSentProblems((p) => ({ ...p, [tabId]: { url: checkedUrl, problem: sentAddressProblem(baseUrl, 'HTTP', colId) } }));
       const { method: reqMethod, url: finalUrl, headers: reqHeaders, body: requestBody } = payload as typeof payload & { headers: Record<string, string> };
 
       // name/rawUrl: restoring or saving from History must give back the {{variable}} form, not the resolved URL.
-      sentSnapshot = { method: reqMethod, url: finalUrl, rawUrl: activeRequest.url, name: activeRequest.name, requestId: activeRequest._id, headers: reqHeaders, body: requestBody };
+      sentSnapshot = { method: reqMethod, url: finalUrl, rawUrl: activeRequest.url, name: activeRequest.name, requestId: activeRequest._id, headers: reqHeaders, body: requestBody, rawBody: mods?.body === undefined ? typedBody(activeRequest.body) : undefined };
       const { sendRequest, getTransport, BrowserTransport, ExtensionTransport, getBrowserTransportWarnings } = await import('../../transport');
       const reqPayload = { ...payload, signal: abortController.signal };
       
@@ -367,12 +372,12 @@ export function UrlBar() {
         const warnings = transport instanceof BrowserTransport ? getBrowserTransportWarnings(reqPayload) : getExtensionTransportWarnings(reqPayload);
         // "Verify SSL is off" is logged once until the Console is cleared; other warnings on every send.
         warnings.forEach((message) => {
-          const dup = message.startsWith('"Verify SSL" is off') && useConsoleStore.getState().logs.some(l => l.type === 'warn' && l.message === message);
+          const dup = message.startsWith('“Verify SSL” is off') && useConsoleStore.getState().logs.some(l => l.type === 'warn' && l.message === message);
           if (!dup) useConsoleStore.getState().addLog({ type: 'warn', message });
         });
         // Toast each warning once per session; the Console still logs it on every send.
         // The "Verify SSL is off" warning stays in the Console only (it is the global default).
-        warnings.filter((m) => !SHOWN_TRANSPORT_WARNINGS.has(m) && !m.startsWith('"Verify SSL" is off')).forEach((message) => {
+        warnings.filter((m) => !SHOWN_TRANSPORT_WARNINGS.has(m) && !m.startsWith('“Verify SSL” is off')).forEach((message) => {
           SHOWN_TRANSPORT_WARNINGS.add(message);
           useToastStore.getState().addToast('info', message);
         });
@@ -478,7 +483,7 @@ export function UrlBar() {
           status: 0,
           statusText: 'Canceled',
           headers: {},
-          body: 'Request was canceled by user.',
+          body: 'You canceled the request.',
           responseTime: Date.now() - startTime,
           size: 0,
         });
@@ -493,7 +498,7 @@ export function UrlBar() {
       // Without the extension a CORS block can only be fixed by installing it (or allowing this site): show how.
       if (corsBlocked && !(window as any).electron && !isExtensionInstalled()) {
         useExtensionStore.getState().setCorsFailed(true);
-        useExtensionStore.getState().setShowDownloadModal(true);
+        useExtensionStore.getState().offerDownload();
       }
       const errorBody = err.response?.data
         ? JSON.stringify(err.response.data, null, 2)
@@ -514,7 +519,7 @@ export function UrlBar() {
       recordHistory({
         responseBody: errorBody,
         responseStatus: err.response?.status || ((isNetworkError || isClientError) ? 0 : 500),
-        responseStatusText: err.response?.statusText || (isNetworkError ? 'Network Error' : err?.code === 'PRE_SCRIPT' ? 'Pre-request script error' : isClientError ? 'Invalid request' : 'Error'),
+        responseStatusText: err.response?.statusText || (isNetworkError ? 'Could not send' : err?.code === 'PRE_SCRIPT' ? 'Pre-request script error' : isClientError ? 'Invalid request' : 'Error'),
         responseHeaders: {},
         responseTime: Date.now() - startTime,
         responseSize: 0,
@@ -529,6 +534,7 @@ export function UrlBar() {
         responseBody: errorBody,
       });
     } finally {
+      useScriptHostStore.setState((s) => ({ blocked: { ...s.blocked, [tabId]: takeBlockedCalls() } }));
       setSending(tabId, null);
     }
   };
@@ -568,7 +574,7 @@ export function UrlBar() {
         onCancel: () => setConfirmConfig((c: any) => ({ ...c, isOpen: false })),
       });
     } else {
-      useToastStore.getState().addToast('error', `Save failed: ${err?.response?.data?.message || err?.message || 'unknown error'}`);
+      useToastStore.getState().addToast('error', err?.response?.data?.message || err?.message ? `Not saved: ${err?.response?.data?.message || err.message}` : 'Not saved. Try again.');
     }
   };
 
@@ -645,7 +651,7 @@ export function UrlBar() {
 
           setConfirmConfig({
             isOpen: true,
-            title: 'Conflict Detected',
+            title: 'Conflict detected',
             details: conflictDiff(remoteReq, updatePayload),
             message: `A newer version of this request exists on the server, updated by ${who} (last saved ${new Date(remoteReq.updatedAt).toLocaleString()}). Do you want to overwrite it?`,
             confirmLabel: 'Overwrite',
@@ -731,6 +737,7 @@ export function UrlBar() {
   if (!activeRequest) return null;
 
   const handleTitleDoubleClick = () => {
+    if (activeRequest._id && !canEditActive) return; // a viewer cannot rename
     setTitleDraft(activeRequest.name);
     setIsRenamingTitle(true);
   };
@@ -742,7 +749,8 @@ export function UrlBar() {
     setIsRenamingTitle(false);
   };
 
-  const isUnsaved = !activeRequest.collectionId || isDirty;
+  const viewOnly = !!activeRequest._id && !canEditActive && !activeRequest.lostAccess;
+  const isUnsaved = !activeRequest.collectionId || isUnsavedTab(activeRequest);
   const crumbs: { id: string; name: string; kind: 'collection' | 'folder' }[] = [];
   if (activeRequest.collectionId) {
     const col = crumbCollections.find(c => c._id === activeRequest.collectionId);
@@ -777,17 +785,12 @@ export function UrlBar() {
             <ol className="flex items-center gap-1.5 min-w-0 text-sm text-text-muted">
               {crumbs.map((c, i) => (
                 <li key={c.id} className={`flex items-center gap-1.5 min-w-0 ${c.kind === 'collection' ? 'md:max-[999px]:hidden' : ''}`}>
-                  <button type="button" dir="auto" onClick={() => revealCrumb(i)} title={`Show ${c.name} in the tree`} className="truncate text-left max-w-[10rem] hover:text-text hover:underline rounded focus-visible:ring-1 focus-visible:ring-primary">{c.name}</button>
+                  <button type="button" dir="auto" onClick={() => revealCrumb(i)} title={`Show ${c.name} in the tree`} className="truncate text-left max-w-[10rem] hover:text-text hover:underline rounded focus-visible:ring-1 focus-visible:ring-focus">{c.name}</button>
                   <span aria-hidden="true">/</span>
                 </li>
               ))}
             </ol>
           </nav>
-        )}
-        {crumbs.length > 0 && !canEditActive && !activeRequest.lostAccess && (
-          <span data-testid="crumb-view-only" className="inline-flex items-center gap-1 text-xs text-text-muted shrink-0" title="View only: you can open and send, not change">
-            <Eye size={12} aria-hidden="true" /> View only
-          </span>
         )}
         {crumbs.length === 0 && !activeRequest.collectionId && (
           <span data-testid="request-breadcrumb-draft" className="text-sm text-text-muted shrink-0">Not saved to a collection /</span>
@@ -795,26 +798,33 @@ export function UrlBar() {
         {isRenamingTitle ? (
           <input
             autoFocus
+            aria-label="Request name"
             className="text-sm font-medium text-text bg-surface border border-primary rounded px-2 py-0.5 outline-none min-w-0 w-48"
             value={titleDraft}
             onChange={(e) => setTitleDraft(e.target.value)}
             onBlur={handleTitleSave}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') handleTitleSave();
-              if (e.key === 'Escape') setIsRenamingTitle(false);
+              if (e.key !== 'Enter' && e.key !== 'Escape') return;
+              e.preventDefault();
+              if (e.key === 'Enter') handleTitleSave(); else setIsRenamingTitle(false);
+              setTimeout(() => titleRef.current?.focus(), 0);
             }}
           />
         ) : (
-          <span
+          <button
+            type="button"
+            ref={titleRef}
             aria-current="page"
             dir="auto"
-            className="text-sm font-medium text-text cursor-pointer hover:text-text select-none max-w-xs truncate text-left"
+            className="text-sm font-medium text-text cursor-pointer hover:text-text select-none max-w-xs truncate text-left rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
             onDoubleClick={handleTitleDoubleClick}
-            title="Double-click to rename"
+            onClick={(e) => { if (e.detail === 0) handleTitleDoubleClick(); }} /* Enter / Space; a mouse needs two clicks */
+            onKeyDown={(e) => { if (e.key === 'F2') { e.preventDefault(); handleTitleDoubleClick(); } }}
+            title={viewOnly ? undefined : 'Rename: double-click, Enter or F2'}
           >
             {activeRequest.name}
-            {isUnsaved && <span className="text-warning ml-0.5">●</span>}
-          </span>
+            {isUnsaved && <span role="img" aria-label="Unsaved" className="text-warning ml-0.5">●</span>}
+          </button>
         )}
         {isUnsaved && !isRenamingTitle && (
           <span data-testid="unsaved-label" className="text-xs text-warning shrink-0 max-sm:hidden">Unsaved</span>
@@ -828,7 +838,7 @@ export function UrlBar() {
             <button type="button" data-testid={summary ? 'desc-summary' : 'desc-add'}
               onClick={() => openRequestDescription(activeRequest.tabId, !summary)}
               title={summary ? 'Open the description' : undefined}
-              className={`flex items-center gap-1.5 min-w-0 max-w-[46%] ml-2 px-1.5 py-0.5 rounded text-sm hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary max-sm:max-w-full max-sm:ml-0 max-sm:basis-full max-sm:order-last ${summary ? 'text-text-muted hover:text-text' : 'text-primary-strong dark:text-primary'}`}>
+              className={`flex items-center gap-1.5 min-w-0 max-w-[46%] ml-2 px-1.5 py-0.5 rounded text-sm hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus max-sm:max-w-full max-sm:ml-0 max-sm:basis-full max-sm:order-last ${summary ? 'text-text-muted hover:text-text' : 'text-primary-strong dark:text-primary'}`}>
               {summary ? <FileText size={14} aria-hidden="true" className="shrink-0" /> : <Plus size={14} aria-hidden="true" className="shrink-0" />}
               <span dir="auto" className="truncate">{summary || 'Add a description'}</span>
             </button>
@@ -837,8 +847,8 @@ export function UrlBar() {
         {canFavorite && (
           <button type="button" data-testid="request-favorite-btn" aria-pressed={isFavorite}
             title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
-            onClick={() => toggleFavorite('request', favWsId, activeRequest._id!)}
-            className={`ml-auto shrink-0 inline-flex items-center gap-1 px-2 h-7 pointer-coarse:h-8 rounded text-xs hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${isFavorite ? 'text-text' : 'text-text-muted hover:text-text'}`}>
+            onClick={() => (isFavorite ? removeFavorite('request', favWsId, activeRequest._id!, activeRequest.name) : toggleFavorite('request', favWsId, activeRequest._id!))}
+            className={`ml-auto shrink-0 inline-flex items-center gap-1 px-2 h-7 pointer-coarse:h-8 rounded text-xs hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus ${isFavorite ? 'text-text' : 'text-text-muted hover:text-text'}`}>
             <Star size={14} aria-hidden="true" className={isFavorite ? 'fill-current text-warning' : ''} />
             Favorite
           </button>
@@ -848,11 +858,11 @@ export function UrlBar() {
       {/* URL Bar */}
       {/* The URL keeps at least 20rem; when the buttons do not fit beside it they wrap to one compact row below. */}
       <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-background border-b border-border">
-        <div data-testid="url-bar" className={`flex bg-surface rounded-md border border-border flex-[1_1_20rem] min-w-0 overflow-hidden transition-colors focus-within:border-primary ${addressBorder(address.problem)}`}>
+        <div data-testid="url-bar" className={`flex bg-background rounded-md border border-border-field flex-[1_1_20rem] min-w-0 overflow-hidden transition-colors focus-within:border-focus ${addressBorder(address.problem)}`}>
           <select
             data-testid="method-select"
             aria-label="HTTP method"
-            className="bg-surface px-3 py-2 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary border-r border-border text-text cursor-pointer hover:bg-hover"
+            className="bg-background px-3 py-2 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus border-r border-border-field text-text cursor-pointer hover:bg-hover"
             value={activeRequest.method}
             onChange={(e) => updateActiveRequest({ method: e.target.value })}
           >
@@ -867,7 +877,6 @@ export function UrlBar() {
               aria-label="Request URL"
               multilineOnFocus
               mono
-              readOnly={!!activeRequest._id && !canEditActive}
               value={activeRequest.url}
               onChange={(val) => handleUrlChange(val)}
               onPaste={handleUrlPaste}
@@ -881,57 +890,38 @@ export function UrlBar() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 ml-auto min-w-0 max-w-full">
-        {/* Cookie Manager Button */}
-        <IconButton onClick={() => setIsCookieModalOpen(true)} title="Manage Cookies" aria-label="Manage Cookies" className="text-text-muted max-sm:hidden">
-          <Cookie size={16} />
-        </IconButton>
-
         <FindReplaceButton />
 
         {/* Code Gen Button */}
-        <button type="button" data-testid="gen-code" onClick={() => setIsCodeGenOpen(true)} title="Generate code" className="inline-flex items-center gap-1.5 h-8 px-2 rounded text-sm text-text-muted hover:text-text hover:bg-hover max-sm:hidden">
+        <button type="button" data-testid="gen-code" onClick={() => setIsCodeGenOpen(true)} title="Code" className="inline-flex items-center gap-1.5 h-8 px-2 rounded text-sm text-text-muted hover:text-text hover:bg-hover max-sm:hidden">
           <Code2 size={16} aria-hidden="true" />
           <span>Code</span>
         </button>
 
         {/* Below sm the cookie / code / load-test actions live in this menu so Save and Send stay on one row. */}
-        <div ref={moreMenuRef} className="relative sm:hidden">
-          <IconButton data-testid="url-more-btn" onClick={() => setIsMoreMenuOpen(o => !o)} aria-haspopup="menu" aria-expanded={isMoreMenuOpen} title="More actions" aria-label="More actions" className="text-text-muted">
+        <div className="relative sm:hidden">
+          <IconButton data-testid="url-more-btn" onClick={(e) => { const anchor = e.currentTarget; setMoreMenu((o) => (o ? null : anchor)); }} aria-haspopup="menu" aria-expanded={!!moreMenu} title="More actions" aria-label="More actions" className="text-text-muted">
             <MoreHorizontal size={16} />
           </IconButton>
-          {isMoreMenuOpen && (
-            <div role="menu" aria-label="More actions" className="absolute left-0 top-full mt-1 z-50 min-w-[160px] bg-surface border border-border rounded shadow-xl py-1"
-              onKeyDown={e => {
-                const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'));
-                const i = items.indexOf(document.activeElement as HTMLElement);
-                const go = (n: number) => { e.preventDefault(); items[(n + items.length) % items.length]?.focus(); };
-                if (e.key === 'ArrowDown') go(i + 1);
-                else if (e.key === 'ArrowUp') go(i - 1);
-                else if (e.key === 'Home') go(0);
-                else if (e.key === 'End') go(items.length - 1);
-              }}>
-              {[
-                { id: 'url-more-cookies', label: 'Cookies', icon: <Cookie size={16} />, run: () => setIsCookieModalOpen(true) },
-                { id: 'url-more-codegen', label: 'Code snippet', icon: <Code2 size={16} />, run: () => setIsCodeGenOpen(true) },
-                { id: 'url-more-load-test', label: 'Load test', icon: <Activity size={16} />, run: () => setIsLoadTestModalOpen(true) },
-                ...(activeRequest.settings?.schema ? [{ id: 'url-more-validate', label: 'Validate against WSDL', icon: <FileCheck2 size={16} />, run: () => { window.dispatchEvent(new CustomEvent('select-request-tab', { detail: 'Body' })); void runValidation('menu'); } }] : []),
-              ].map(it => (
-                <button key={it.id} role="menuitem" data-testid={it.id} className="w-full flex items-center gap-2 text-left px-3 py-2.5 text-sm text-text hover:bg-hover" onClick={() => { setIsMoreMenuOpen(false); it.run(); }}>
-                  {it.icon}{it.label}
-                </button>
-              ))}
-            </div>
+          {moreMenu && (
+            <Menu at={moreMenu} label="More actions" onClose={() => setMoreMenu(null)} items={[
+              { testId: 'url-more-cookies', label: 'Cookies…', icon: <Cookie size={16} aria-hidden="true" />, onClick: () => setIsCookieModalOpen(true) },
+              ...(findReplace ? [{ testId: 'url-more-find-replace', label: findReplace.label, icon: <Replace size={16} aria-hidden="true" />, onClick: findReplace.open }] : []),
+              { testId: 'url-more-codegen', label: 'Code…', icon: <Code2 size={16} aria-hidden="true" />, onClick: () => setIsCodeGenOpen(true) },
+              { testId: 'url-more-load-test', label: 'Load test', icon: <Activity size={16} aria-hidden="true" />, onClick: () => setIsLoadTestModalOpen(true) },
+              ...(activeRequest.settings?.schema ? [{ testId: 'url-more-validate', label: 'Validate against WSDL', icon: <FileCheck2 size={16} aria-hidden="true" />, onClick: () => { window.dispatchEvent(new CustomEvent('select-request-tab', { detail: 'Body' })); void runValidation('menu'); } }] : []),
+            ]} />
           )}
         </div>
 
         {/* Save Button Group (Only for Editors) */}
         {canEditActive && !activeRequest.lostAccess && (
-          <div ref={saveMenuRef} className="relative flex items-stretch">
+          <div className="relative flex items-stretch">
             <div className="flex flex-1 items-stretch rounded-md border border-border divide-x divide-border transition-colors">
               <button
                 data-testid="request-save-btn"
                 onClick={() => handleSaveClick(false)}
-                className="flex flex-1 items-center justify-center gap-1.5 px-3 h-8 pointer-coarse:h-11 text-sm font-medium text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary rounded-l-md"
+                className="flex flex-1 items-center justify-center gap-1.5 px-3 h-8 pointer-coarse:h-11 text-sm font-medium text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus rounded-l-md"
                 title={isDirty ? 'Unsaved' : 'Save request'}
               >
                 <Save size={16} />
@@ -941,36 +931,22 @@ export function UrlBar() {
 
               <button
                 data-testid="request-save-menu-btn"
-                onClick={() => setIsSaveMenuOpen(o => !o)}
+                onClick={(e) => { const anchor = e.currentTarget; setSaveMenu((o) => (o ? null : anchor)); }}
                 aria-haspopup="menu"
-                aria-expanded={isSaveMenuOpen}
+                aria-expanded={!!saveMenu}
                 aria-label="Save options"
-                className="px-1.5 pointer-coarse:px-3 max-sm:px-3 h-8 pointer-coarse:h-11 flex items-center justify-center text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary rounded-r-md"
+                className="px-1.5 pointer-coarse:px-3 max-sm:px-3 h-8 pointer-coarse:h-11 flex items-center justify-center text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus rounded-r-md"
                 title="Save options"
               >
                 <ChevronDown size={14} />
               </button>
             </div>
 
-            {isSaveMenuOpen && (
-              <div role="menu" className="absolute right-0 top-full mt-1 z-50 min-w-[140px] bg-surface border border-border rounded shadow-xl py-1">
-                <button
-                  role="menuitem"
-                  data-testid="save-menu-save"
-                  className="w-full text-left px-3 py-2 text-sm text-text hover:bg-hover"
-                  onClick={() => { setIsSaveMenuOpen(false); handleSaveClick(false); }}
-                >
-                  Save
-                </button>
-                <button
-                  role="menuitem"
-                  data-testid="save-menu-save-as"
-                  className="w-full text-left px-3 py-2 text-sm text-text hover:bg-hover"
-                  onClick={() => { setIsSaveMenuOpen(false); setIsSaveModalOpen(true); }}
-                >
-                  Save As...
-                </button>
-              </div>
+            {saveMenu && (
+              <Menu at={saveMenu} label="Save options" alignRight onClose={() => setSaveMenu(null)} items={[
+                { label: 'Save', kbd: formatShortcut('ctrl+s'), testId: 'save-menu-save', onClick: () => { void handleSaveClick(false); } },
+                { label: 'Save as…', testId: 'save-menu-save-as', onClick: () => setIsSaveModalOpen(true) },
+              ]} />
             )}
           </div>
         )}
@@ -982,7 +958,7 @@ export function UrlBar() {
               data-testid="request-cancel-btn"
               aria-label="Cancel sending"
               onClick={() => sending.abort()}
-              className="bg-danger text-white hover:opacity-90 flex items-center justify-center gap-2 px-4 sm:px-6 h-8 pointer-coarse:h-11 rounded-md text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-danger focus-visible:ring-offset-1"
+              className="bg-danger-strong text-white hover:bg-danger-strong-hover flex items-center justify-center gap-2 px-4 sm:px-6 h-8 pointer-coarse:h-11 rounded-md text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-danger focus-visible:ring-offset-1"
             >
               <Loader2 size={16} className="animate-spin" aria-hidden="true" />
               <span>Cancel</span>
@@ -995,7 +971,7 @@ export function UrlBar() {
               <button
                 data-testid="request-send-btn"
                 onClick={handleSend}
-                className="flex items-center justify-center gap-2 px-4 sm:px-6 h-8 pointer-coarse:h-11 bg-primary-strong text-white rounded-md hover:bg-primary-strong-hover text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1"
+                className="flex items-center justify-center gap-2 px-4 sm:px-6 h-8 pointer-coarse:h-11 bg-primary-strong text-white rounded-md hover:bg-primary-strong-hover text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-1"
               >
                 <Play size={16} />
                 Send
@@ -1020,7 +996,12 @@ export function UrlBar() {
           collectionId={activeRequest.collectionId || ''}
           requestName={activeRequest.name}
           onCreated={() => { setMissing(null); doSend(); }}
-          onRunAnyway={() => { missing.forEach(m => IGNORED_MISSING.add(m.name)); setMissing(null); doSend(); }}
+          onRunAnyway={() => {
+            missing.forEach(m => IGNORED_MISSING.add(m.name));
+            useToastStore.getState().addToast('info', `reqSpace will not ask about ${missing.map(m => m.name).join(', ')} again until you reload.`);
+            setMissing(null);
+            doSend();
+          }}
           onCancel={() => setMissing(null)}
         />
       )}

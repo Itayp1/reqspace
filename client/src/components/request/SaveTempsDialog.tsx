@@ -1,3 +1,4 @@
+import { useEscape } from '../../hooks/useEscape';
 import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 import { AlertTriangle, Info } from 'lucide-react';
@@ -62,11 +63,7 @@ function SaveTempsDialog({ request, keys }: Open) {
     rows.forEach((r, i) => { if (!r.big) void sha256Hex(r.t.file).then((sha) => { if (live) set(i, { sha }); }, () => {}); });
     return () => { live = false; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) { e.preventDefault(); close(); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [busy]);
+  useEscape(busy ? undefined : close);
 
   const saved = scopeFiles();
   const dupOf = (r: Row): ScopeFile | undefined => (r.sha && !r.stored ? saved.find((x) => x.file.sha256 === r.sha) : undefined);
@@ -127,10 +124,10 @@ function SaveTempsDialog({ request, keys }: Open) {
 
   const btn = 'px-4 py-2 text-sm rounded-lg text-text hover:bg-hover border border-border transition-colors max-md:min-h-11 disabled:opacity-50';
   const primary = 'px-4 py-2 text-sm rounded-lg bg-primary-strong text-white hover:bg-primary-strong-hover font-medium transition-colors max-md:min-h-11 disabled:opacity-50';
-  const field = 'w-full min-w-0 rounded border border-border bg-background px-2 py-1.5 text-sm focus:border-primary focus-visible:outline-none max-md:min-h-11';
+  const field = 'w-full min-w-0 rounded border border-border bg-background px-2 py-1.5 text-sm focus:border-focus focus-visible:outline-none max-md:min-h-11';
   const note = 'flex gap-1.5 text-xs';
   const link = 'underline font-medium text-primary-strong dark:text-primary rounded';
-  const title = `Save "${request}"?`;
+  const title = `Save “${request}”?`;
 
   const row = (r: Row, i: number) => {
     const dup = dupOf(r);
@@ -139,7 +136,7 @@ function SaveTempsDialog({ request, keys }: Open) {
         <input type="checkbox" data-testid={`save-temps-keep-${i}`} aria-label={`Keep {{${r.key}}} as a variable`} checked={(r.keep && !r.big) || !!r.stored} disabled={r.big || busy || !!r.stored}
           onChange={(e) => set(i, { keep: e.target.checked, error: '', taken: undefined })} />
         <span className="rounded border border-dashed border-primary px-1.5 py-0.5 font-mono text-xs text-primary-strong dark:text-primary">{`{{${r.key}}}`}</span>
-        <span className="min-w-0 truncate text-xs text-text-muted">{`${r.t.name} · ${sizeLabel(r.t.size)}`}</span>
+        <span dir="auto" className="min-w-0 truncate text-xs text-text-muted">{`${r.t.name} · ${sizeLabel(r.t.size)}`}</span>
       </label>
     );
     const box = (off: boolean, children: React.ReactNode) => (
@@ -165,7 +162,7 @@ function SaveTempsDialog({ request, keys }: Open) {
             <select data-testid={`save-temps-scope-${i}`} value={r.scope} disabled={busy} className={`${field} mt-1 text-text`}
               onChange={(e) => set(i, { scope: e.target.value, error: '', taken: undefined, replace: false })}>
               <option value="global">Global (every environment)</option>
-              {environments.map((e) => <option key={e._id} value={e._id}>{e.name + (e._id === activeEnv ? ' (in use)' : '')}</option>)}
+              {environments.map((e) => <option key={e._id} value={e._id} dir="auto">{e.name + (e._id === activeEnv ? ' (active)' : '')}</option>)}
             </select>
           </label>
         </div>
@@ -213,7 +210,7 @@ function SaveTempsDialog({ request, keys }: Open) {
           <button type="button" data-testid="save-temps-cancel" className={btn} disabled={busy} onClick={close}>Cancel</button>
           <button type="button" data-testid="save-temps-without" className={btn} disabled={busy} onClick={without}>{one ? 'Save the request without the file' : 'Save the request without the files'}</button>
           <button type="button" data-testid="save-temps-keep" className={primary} disabled={busy || !kept.length || over} onClick={() => void keepAndSave()}>
-            {kept.length ? `Keep ${kept.length} as variable${kept.length === 1 ? '' : 's'} and save` : 'Keep and save'}
+            {busy ? 'Saving…' : kept.length ? `Keep ${kept.length} as variable${kept.length === 1 ? '' : 's'} and save` : 'Keep and save'}
           </button>
         </div>
       </div>

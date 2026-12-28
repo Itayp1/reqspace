@@ -71,7 +71,7 @@ export function ExtensionInstallPrompt() {
         </span>
         <button
           onClick={requestExtensionOrigin}
-          className="px-3 py-1 rounded-md bg-primary-strong hover:bg-primary-strong-hover text-white font-medium focus-visible:ring-2 focus-visible:ring-primary"
+          className="px-3 py-1 rounded-md bg-primary-strong hover:bg-primary-strong-hover text-white font-medium focus-visible:ring-2 focus-visible:ring-focus"
         >
           Add to extension
         </button>
@@ -95,7 +95,7 @@ export function ExtensionInstallPrompt() {
           target="_blank"
           rel="noopener noreferrer"
           data-testid="ext-update-store"
-          className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-primary-strong hover:bg-primary-strong-hover text-white font-medium focus-visible:ring-2 focus-visible:ring-primary"
+          className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-primary-strong hover:bg-primary-strong-hover text-white font-medium focus-visible:ring-2 focus-visible:ring-focus"
         >
           <ExternalLink size={14} aria-hidden="true" />
           Update from Chrome Web Store
@@ -103,7 +103,7 @@ export function ExtensionInstallPrompt() {
         <button
           onClick={() => { localStorage.setItem(UPDATE_DISMISSED_KEY, update.latest); setUpdate(null); }}
           aria-label="Dismiss"
-          className="p-1 pointer-coarse:p-2 rounded hover:bg-hover text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-primary"
+          className="p-1 pointer-coarse:p-2 rounded hover:bg-hover text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-focus"
         >
           <X size={16} aria-hidden="true" />
         </button>
@@ -133,32 +133,18 @@ export function ExtensionInstallPrompt() {
   return (
     <div
       data-testid="extension-install-prompt"
-      className="shrink-0 flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-1 px-3 sm:px-4 py-1.5 text-xs sm:text-sm bg-info-subtle border-b border-info/30 text-text"
+      className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-1 px-3 sm:px-4 py-1.5 text-xs sm:text-sm bg-info-subtle border-b border-info/30 text-text"
     >
       <Puzzle size={16} className="hidden sm:block text-info shrink-0" aria-hidden="true" />
-      {/* Small screens: one short line plus the buttons, not a 200px block (UX-031).
-          From sm up it stays one row: the explanation is cut with an ellipsis and shown whole on hover. */}
-      <span className="flex-1 min-w-0 sm:truncate" title="Requests to servers that block CORS will fail until the reqSpace Transport extension is installed. Already installed? Click its icon on this tab and press Add to allow this site.">
-        <span className="font-semibold">Extension not active.</span>{' '}
-        <span className="lg:hidden">A request was blocked by CORS.</span>
-        <span className="hidden lg:inline">Requests to servers that block CORS will fail until the reqSpace Transport extension is installed. Already installed? Click its icon on this tab and press Add to allow this site.</span>
+      <span className="flex-1 min-w-[200px]">
+        <span className="font-semibold">The browser blocked a request.</span> The reqSpace extension or the desktop app can send it.
       </span>
       <Button size="sm" onClick={() => setShowDownloadModal(true)} className="shrink-0">
         How to install
       </Button>
-      <a
-        href={EXTENSION_STORE_URL}
-        target="_blank"
-        rel="noopener noreferrer"
-        data-testid="ext-get-extension"
-        className="hidden lg:inline-flex shrink-0 items-center gap-1 px-3 h-7 rounded-md text-xs text-text hover:bg-hover font-medium focus-visible:ring-2 focus-visible:ring-primary"
-      >
-        <ExternalLink size={14} aria-hidden="true" />
-        Get extension
-      </a>
-      <button onClick={dismiss} aria-label="Dismiss" className="shrink-0 p-1 pointer-coarse:p-2 rounded hover:bg-hover text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-primary">
-        <X size={16} aria-hidden="true" />
-      </button>
+      <Button size="sm" variant="secondary" onClick={dismiss} className="shrink-0">
+        Don't show again
+      </Button>
     </div>
   );
 }

@@ -7,12 +7,12 @@ import http from 'node:http';
 import { seedRequest } from '../requests/seed';
 
 /**
- * Global Settings had no coverage: the proxy fields' test ids existed but
+ * Global settings had no coverage: the proxy fields' test ids existed but
  * nothing referenced them, and the settings button itself was never clicked
  * by any spec. These settings are the ones that change how every request is
  * sent, so each assertion here checks the stored value AND its effect.
  */
-test.describe('Global Settings', () => {
+test.describe('Global settings', () => {
   test.describe.configure({ mode: 'serial' });
 
   test.beforeEach(async ({ page }) => {
@@ -27,7 +27,7 @@ test.describe('Global Settings', () => {
     }
     const [page_bg, dialog_bg] = await Promise.all([
       page.locator('body').evaluate(el => getComputedStyle(el).backgroundColor),
-      page.getByRole('dialog', { name: 'Global Settings' }).evaluate(el => getComputedStyle(el).backgroundColor),
+      page.getByRole('dialog', { name: 'Global settings' }).evaluate(el => getComputedStyle(el).backgroundColor),
     ]);
     expect(dialog_bg).not.toBe(page_bg);
   });
@@ -40,7 +40,7 @@ test.describe('Global Settings', () => {
     );
 
     await page.getByTestId('settings-btn').click();
-    await expect(page.getByRole('heading', { name: 'Global Settings' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Global settings' })).toBeVisible();
 
     const followRedirects = page.locator('#followRedirects');
     const verifySsl = page.locator('#verifySsl');
@@ -135,11 +135,23 @@ test.describe('Global Settings', () => {
     await expect(page.getByTestId('proxy-url-input')).toBeHidden();
   });
 
+  test('[UX-N4] the proxy says where it is kept, and a change says Saved', async ({ page }) => {
+    await page.getByTestId('settings-btn').click();
+    await expect(page.getByRole('heading', { name: 'Proxy', exact: true })).toBeVisible();
+    await expect(page.getByTestId('proxy-where')).toHaveText('Saved in your account and used on your other devices too. Other people are not affected.');
+    await expect(page.getByTestId('settings-saved')).toHaveText('');
+    await page.getByTestId('proxy-mode-select').selectOption('custom');
+    await expect(page.getByTestId('settings-saved')).toHaveText('Saved');
+    await page.getByLabel(/^Proxy URL/).fill('http://127.0.0.1:9999');
+    await expect(page.getByLabel(/^No proxy \(/)).toBeVisible();
+  });
+
   test('a rebound search shortcut replaces Ctrl+K', async ({ page }) => {
     await page.getByTestId('settings-btn').click();
     const searchShortcut = page.getByTestId('shortcut-search-input');
     await expect(searchShortcut).toBeVisible();
-    await searchShortcut.fill('ctrl+j');
+    await searchShortcut.click();
+    await page.keyboard.press('Control+j');
     await page.getByTestId('global-settings-close-btn').click();
     // [UI-F02] the search button tooltip follows the rebind; the help text has no raw syntax
     await expect(page.getByTestId('search-btn')).toHaveAttribute('aria-keyshortcuts', /J$/);
@@ -157,15 +169,15 @@ test.describe('Global Settings', () => {
   });
 });
 
-test('[ABOUT] Global Settings shows the app version', async ({ page }) => {
+test('[ABOUT] Global settings shows the app version', async ({ page }) => {
   await registerUser(page, 'about1');
   await page.getByTestId('settings-btn').click();
   await expect(page.getByTestId('about-section')).toBeVisible();
   await expect(page.getByTestId('app-version')).toHaveText(/^\d+\.\d+\.\d+$/);
 });
 
-// Modals must be role="dialog" and Escape must close Global Settings (QA-19).
-test('Global Settings is a dialog and Escape closes it', async ({ page }) => {
+// Modals must be role="dialog" and Escape must close Global settings (QA-19).
+test('Global settings is a dialog and Escape closes it', async ({ page }) => {
   await registerUser(page, 'qa19');
   await page.getByLabel('Open general settings').click();
   await expect(page.getByTestId('global-settings-close-btn')).toBeVisible();
@@ -233,18 +245,21 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     const send = page.getByTestId('shortcut-send-input');
     const save = page.getByTestId('shortcut-save-input');
     const search = page.getByTestId('shortcut-search-input');
-    await save.fill('ctrl+shift+s');
-    await expect(page.getByTestId('shortcut-save-error')).toBeHidden();
-    await save.blur();
-    await expect(save).toHaveValue('ctrl+shift+s');
-    await send.fill('ctrl+k'); // collides with search
-    await expect(page.getByTestId('shortcut-send-error')).toBeVisible();
-    await send.blur();
-    await expect(send).toHaveValue('ctrl+enter');
-    await search.fill('alt+j');
+    // UX-N1: click, then press the keys.
+    await save.click();
+    await expect(save).toContainText('Press the new keys…');
+    await page.keyboard.press('Control+Shift+s');
+    await expect(page.getByTestId('shortcut-save-label')).toHaveText(mac ? '⇧⌘S' : 'Ctrl+Shift+S');
+    await send.click();
+    await page.keyboard.press('Control+k'); // collides with search
+    await expect(page.getByTestId('shortcut-send-error')).toContainText('is already used by “Global search”.');
+    await page.keyboard.press('Escape'); // cancels the recording, not the dialog
+    await expect(page.getByTestId('shortcut-send-label')).toHaveText(mac ? '⌘↵' : 'Ctrl+Enter');
+    await search.click();
+    await page.keyboard.press('Backspace');
+    await expect(page.getByTestId('shortcut-search-label')).toHaveText('Not set');
     await page.getByTestId('shortcuts-reset-btn').click();
-    await expect(search).toHaveValue('ctrl+k');
-    await expect(save).toHaveValue('ctrl+s');
+    await expect(page.getByTestId('shortcut-search-label')).toHaveText(mac ? '⌘K' : 'Ctrl+K');
     await expect(page.getByTestId('shortcut-save-label')).toHaveText(mac ? '⌘S' : 'Ctrl+S');
   });
 
@@ -252,7 +267,7 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     await registerUser(page, 'f02');
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByTestId('settings-btn').click();
-    const panel = page.getByRole('dialog', { name: 'Global Settings' }).locator('> div');
+    const panel = page.getByRole('dialog', { name: 'Global settings' }).locator('> div');
     expect((await panel.boundingBox())!.width).toBeLessThanOrEqual(560);
     const mac = process.platform === 'darwin'; // the browser reports the host platform
     await expect(page.getByTestId('shortcut-search-label')).toHaveText(mac ? '⌘K' : 'Ctrl+K');
@@ -263,16 +278,16 @@ test.describe('Settings API, shortcuts and certificates form', () => {
   test('[P3.7] browser-reserved shortcuts (ctrl+t, ctrl+w) are rejected', async ({ page }) => {
     await registerUser(page, 'p37');
     await page.getByTestId('settings-btn').click();
-    for (const k of ['ctrl+t', 'ctrl+w']) {
-      await page.getByTestId('shortcut-save-input').fill(k);
-      await expect(page.getByTestId('shortcut-save-error')).toContainText(/reserved/i);
-    }
+    // Ctrl+L: unlike Ctrl+T and Ctrl+W, the test browser lets the page see it.
+    await page.getByTestId('shortcut-save-input').click();
+    await page.keyboard.press('Control+l');
+    await expect(page.getByTestId('shortcut-save-error')).toContainText('is used by the browser');
   });
 
   test('[P4.10] a plain browser does not offer the client certificates form (Desktop only)', async ({ page }) => {
     await registerUser(page, 'p410');
     await page.getByTestId('settings-btn').click();
-    await expect(page.getByTestId('cert-desktop-only')).toContainText('Desktop App');
+    await expect(page.getByTestId('cert-desktop-only')).toContainText('desktop app');
     await expect(page.getByTestId('cert-add-btn')).toHaveCount(0);
   });
 
@@ -301,7 +316,7 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await registerUser(page, 'tokui');
     await page.getByTestId('settings-btn').click();
-    const dialog = page.getByRole('dialog', { name: 'Global Settings' });
+    const dialog = page.getByRole('dialog', { name: 'Global settings' });
 
     // Tabs are keyboard operable
     await page.getByTestId('settings-tab-general').focus();
@@ -331,6 +346,9 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     await page.keyboard.press('Escape');
     await expect(dialog).toBeVisible();
     await expect(page.getByTestId('global-settings-close-btn')).toBeDisabled();
+    // [UX-N3] and it says why.
+    await expect(page.getByTestId('token-save-first')).toHaveText('Save the token first, then choose “I saved it”.');
+    await expect(page.getByTestId('global-settings-close-btn')).toHaveAttribute('title', 'Save the token first, then choose “I saved it”.');
     await page.mouse.click(2, 2);
     await expect(dialog).toBeVisible();
     await expect(page.getByTestId('token-value')).toBeVisible();
@@ -348,6 +366,7 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     await page.getByTestId('token-revoke-btn').click();
     await page.getByTestId('confirm-btn').click();
     await expect(page.getByTestId('tokens-empty')).toBeVisible();
+    await expect(page.getByText('Token “my agent” revoked')).toBeVisible(); // [UX-N5]
   });
 
   test('[TOKEN-SKILL] download the skill, create a never-expiring token, download its .env, then regenerate it', async ({ page }) => {
@@ -516,7 +535,10 @@ test.describe('Certificates', () => {
     await expect(page.getByTestId('cert-hostname')).toHaveText('secure.internal.example');
 
     // Deleting removes it for good, not just from the open modal.
-    await page.getByTestId('cert-delete-btn').click();
+    // [UX-N2] it names the host and asks first.
+    await page.getByRole('button', { name: 'Delete certificate for secure.internal.example' }).click();
+    await expect(page.getByText('Delete the certificate for secure.internal.example? Requests to this host will be sent without it.')).toBeVisible();
+    await page.getByTestId('confirm-btn').click();
     await expect(page.getByTestId('cert-row')).toHaveCount(0);
     await page.reload();
     await page.getByTestId('settings-btn').click();
@@ -535,11 +557,11 @@ test.describe('Certificates', () => {
 
     await page.getByTestId('settings-btn').click();
     await page.getByTestId('cert-add-btn').click();
-    await page.getByTestId('cert-hostname-input').fill('missing-the-rest.example');
+    await page.getByLabel(/^Hostname/).fill('missing-the-rest.example');
     await page.getByTestId('cert-save-btn').click();
 
     // Rejected client-side, and the form stays open with the input intact.
-    await expect(page.getByText('Hostname, Cert, and Key are required')).toBeVisible();
+    await expect(page.getByRole('alert').filter({ hasText: 'Host, certificate and key are required.' })).toBeVisible();
     await expect(page.getByTestId('cert-hostname-input')).toHaveValue('missing-the-rest.example');
     await expect(page.getByTestId('cert-row')).toHaveCount(0);
   });
@@ -565,7 +587,7 @@ async function failWithCors(page: import('@playwright/test').Page, tag: string, 
   await seedRequest(page, tag, `http://127.0.0.1:${(srv.address() as any).port}/x`);
   await beforeSend?.();
   await page.getByTestId('request-send-btn').click();
-  await expect(page.getByRole('dialog', { name: /Install reqSpace Extension/ })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: /Get the reqSpace extension or app/ })).toBeVisible();
   await page.keyboard.press('Escape');
   return srv;
 }
@@ -581,16 +603,21 @@ test.describe('Extension install prompt', () => {
       await page.waitForTimeout(2500); // past the 1500ms extension probe
       await expect(prompt).toHaveCount(0);
     });
-    srv.close();
     await expect(prompt).toBeVisible({ timeout: 10000 });
-    await expect(prompt).toContainText('Extension not active');
+    await expect(prompt).toContainText('The browser blocked a request.');
 
     // "How to install" opens the download instructions.
     await prompt.getByRole('button', { name: 'How to install' }).click();
     await expect(page.getByRole('link', { name: 'Add from Chrome Web Store' })).toBeVisible();
     await page.keyboard.press('Escape');
 
-    await prompt.getByLabel('Dismiss').click();
+    // UX-N7: a second blocked Send shows the error in the response, not the dialog again.
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toContainText('Could not send');
+    await expect(page.getByRole('dialog', { name: /Get the reqSpace extension or app/ })).toHaveCount(0);
+    srv.close();
+
+    await prompt.getByRole('button', { name: "Don't show again" }).click();
     await expect(prompt).toBeHidden();
 
     // The dismissal is remembered across reloads, so it isn't nagging.
@@ -785,7 +812,7 @@ test.describe("[WHATS-NEW] What's new", () => {
     await expect(card(page)).toBeVisible();
     await page.getByTestId('more-actions').click();
     await expect(card(page)).toHaveCount(0); // a menu is open: the card waits
-    await expect(page.getByTestId('menu-whats-new')).toHaveText("What's new");
+    await expect(page.getByTestId('menu-whats-new')).toHaveText("What's new…");
     await page.getByTestId('menu-whats-new').click();
     const dialog = page.getByTestId('whats-new-dialog');
     await expect(dialog.getByTestId('whats-new-badge').first()).toHaveText('New');

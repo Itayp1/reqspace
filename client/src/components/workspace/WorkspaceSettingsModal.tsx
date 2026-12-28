@@ -1,7 +1,11 @@
+import { roleLabel } from '../../utils/collectionAccess';
+import { WaitingInviteRow, inviteSentToast } from './WaitingInvite';
+import { useEscape } from '../../hooks/useEscape';
+import { toastError } from '../../utils/apiError';
 import { LockPanel } from '../common/GuestLock';
 import { DialogPanel } from '../ui/Dialog';
 import { Button } from '../ui/Button';
-import { Listbox, ROLE_OPTIONS } from '../ui/Listbox';
+import { Listbox, ROLE_OPTIONS, VIEWER_SECRETS_NOTE } from '../ui/Listbox';
 import { Badge } from '../ui/Badge';
 import { Tabs } from '../ui/Tabs';
 import { useState, useEffect, useRef } from 'react';
@@ -11,6 +15,7 @@ import { useAuthStore } from '../../store/authStore';
 import api from '../../api/axios';
 import { UserAutocomplete } from '../common/UserAutocomplete';
 import { useToastStore } from '../../store/toastStore';
+import { leftHere } from '../../store/inviteStore';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { DuplicateWorkspaceModal } from './DuplicateWorkspaceModal';
 import { useSaveShortcut } from '../../hooks/useSaveShortcut';
@@ -20,7 +25,9 @@ import { ScriptHostsTab } from './ScriptHostsTab';
 import { activityText } from '../../utils/auditActions';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** "Noa is now an Editor": the role with its article. */
+const nowRole = (name: string, role: string) => `${name} is now ${role === 'editor' || role === 'owner' ? 'an' : 'a'} ${role === 'limited' ? 'Limited member' : roleLabel(role)}`;
 
 /** Under a member's email (owners only get these from the server): what collection access leaves them. */
 const memberSeesLine = (m: { role?: string; seesOnly?: string[] }) =>
@@ -45,7 +52,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
   // old name.
   const edited = useRef({ name: false, description: false, isPublic: false });
   const [members, setMembers] = useState<any[]>([]);
-  const [invites, setInvites] = useState<Array<{ email: string; role: string }>>([]);
+  const [invites, setInvites] = useState<Array<{ email: string; role: string; invitedAt?: string; invitedByName?: string }>>([]);
   const [activityLogs, setActivityLogs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [inviteEmail, setInviteEmail] = useState('');
@@ -57,11 +64,14 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
   const [showDuplicate, setShowDuplicate] = useState(false);
   // Collection access: "Make <name> a limited member?" before a member loses the collections open to everyone.
   const [limitedAsk, setLimitedAsk] = useState<any | null>(null);
-  const [confirmConfig, setConfirmConfig] = useState<{isOpen: boolean; title: string; message: string; confirmLabel?: string; onConfirm: () => void}>({isOpen: false, title: '', message: '', onConfirm: () => {}});
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reload, setReload] = useState(0);
+  const [confirmConfig, setConfirmConfig] = useState<{isOpen: boolean; title: string; message: string; confirmLabel?: string; requireText?: string; onConfirm: () => void}>({isOpen: false, title: '', message: '', onConfirm: () => {}});
 
   useEffect(() => {
     if (activeWorkspace) {
       setLoading(true);
+      setLoadFailed(false);
       Promise.all([
         api.get(`/workspaces/${activeWorkspace._id}`),
         // R4-LIMITED-TOAST: a limited member has no Activity tab (the server refuses it to them).
@@ -73,17 +83,47 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
         setMembers(res.data.members || []);
         setInvites(res.data.invites || []);
         setActivityLogs(actRes.data || []);
-      }).catch(err => console.error(err))
+      }).catch(err => { setLoadFailed(true); toastError('Could not load the workspace', err); })
         .finally(() => setLoading(false));
     }
-  }, [activeWorkspace]);
+  }, [activeWorkspace, reload]);
 
   const changeRole = async (m: any, role: string) => {
     await api.put(`/workspaces/${activeWorkspace?._id}/members/${m.userId?._id}`, { role });
     await refreshMembers();
-    if (m.role === 'limited' && (role === 'viewer' || role === 'editor')) {
-      useToastStore.getState().addToast('success', 'They see every collection open to everyone.', undefined, `${m.userId?.name || 'They'} is now a ${role}`);
+    const who = nowRole(m.userId?.name || 'This member', role);
+    if (m.role === 'limited' && role !== 'limited') useToastStore.getState().addToast('success', 'They see every collection open to everyone.', undefined, who);
+    else useToastStore.getState().addToast('success', who);
+  };
+
+  const applyRole = async (m: any, role: string) => {
+    try {
+      await changeRole(m, role);
+    } catch (err: any) {
+      const message = err?.response?.data?.message || 'Failed to update role';
+      setError(message);
+      useToastStore.getState().addToast('error', message);
     }
+  };
+
+  /** Giving someone the workspace, or giving up your own role, is asked first. */
+  const pickRole = (m: any, role: string) => {
+    if (role === 'limited' && m.role !== 'limited') { setLimitedAsk(m); return; }
+    const mine = m.userId?._id === user?.id;
+    if (role === m.role || !(role === 'owner' || mine)) return void applyRole(m, role);
+    const ws = activeWorkspace?.name || 'this workspace';
+    setConfirmConfig({
+      isOpen: true,
+      title: mine ? 'Change your own role' : 'Make owner',
+      message: mine
+        ? `Change your own role in ${ws} to ${roleLabel(role)}? You can no longer manage members. Another owner can change it back.`
+        : `Make ${m.userId?.name || 'this member'} an owner of ${ws}? Owners can remove members and delete the workspace.`,
+      confirmLabel: mine ? 'Change my role' : 'Make owner',
+      onConfirm: () => {
+        setConfirmConfig(prev => ({ ...prev, isOpen: false }));
+        void applyRole(m, role);
+      }
+    });
   };
 
   // R5-PENDING-INVITE: the redeem of a signed-in invitee's invite can answer a live refresh before the refresh that
@@ -149,9 +189,10 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
     const email = inviteEmail.trim().toLowerCase();
     setInviting(true);
     try {
+      const waiting = invites.find((i) => i.email === email);
       await api.post(`/workspaces/${activeWorkspace?._id}/members`, { email, role: inviteRole });
       await refreshMembers();
-      useToastStore.getState().addToast('success', `Invitation sent to ${email}`);
+      inviteSentToast(email, inviteRole, waiting?.role);
       setInviteEmail('');
       setError('');
     } catch (e: any) {
@@ -175,31 +216,25 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
     }
   };
 
-  const revokeInvite = (email: string) => setConfirmConfig({
-    isOpen: true,
-    title: 'Revoke Invite',
-    message: `${email} will not be able to join with this invite. This cannot be undone.`,
-    confirmLabel: 'Revoke',
-    onConfirm: async () => {
-      setConfirmConfig(prev => ({ ...prev, isOpen: false }));
-      try {
-        await api.delete(`/workspaces/${activeWorkspace?._id}/invites/${encodeURIComponent(email)}`);
-        await refreshMembers();
-        useToastStore.getState().addToast('success', `Invite for ${email} revoked`);
-      } catch (e: any) {
-        const message = e.response?.data?.message || 'Failed to revoke invite';
-        setError(message);
-        useToastStore.getState().addToast('error', message);
-      }
-    },
-  });
+  const cancelInvite = async (email: string) => {
+    try {
+      await api.delete(`/workspaces/${activeWorkspace?._id}/invites/${encodeURIComponent(email)}`);
+      await refreshMembers();
+      useToastStore.getState().addToast('success', `Invite for ${email} cancelled`);
+    } catch (e: any) {
+      toastError('Could not cancel the invite', e);
+      await refreshMembers();
+    }
+  };
 
   const executeRemoveMember = async (userId: string) => {
+    if (userId === user?.id) leftHere.add(activeWorkspace!._id);
     try {
       await api.delete(`/workspaces/${activeWorkspace?._id}/members/${userId}`);
       // Leaving: the server pushes workspace:access_revoked, which switches workspace.
       if (userId !== user?.id) await refreshMembers();
     } catch (e: any) {
+      leftHere.delete(activeWorkspace!._id);
       const message = e.response?.data?.message || 'Failed to remove member';
       setError(message);
       useToastStore.getState().addToast('error', message);
@@ -228,13 +263,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
   const ownerCount = members.filter(m => m.role === 'owner').length;
   useSaveShortcut(() => { if (isOwner && activeTab === 'general' && !loading && !confirmConfig.isOpen && !showDuplicate) handleUpdate(); });
 
-  // The confirm dialog (rendered inside this one) owns Escape while it is open.
-  useEffect(() => {
-    if (confirmConfig.isOpen || showDuplicate) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose, confirmConfig.isOpen, showDuplicate]);
+  useEscape(onClose);
 
   if (user?.isGuest) {
     // A guest has the one local workspace: nothing to rename, share or invite.
@@ -242,13 +271,13 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
       <ModalOverlay>
         <DialogPanel role="dialog" aria-modal="true" aria-labelledby="ws-settings-title" className="max-w-[600px] max-h-[min(640px,100%)]">
           <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
-            <h2 id="ws-settings-title" className="text-lg font-bold">Workspace settings</h2>
-            <button data-testid="close-workspace-modal" onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
+            <h2 id="ws-settings-title" className="text-base font-semibold">Workspace settings</h2>
+            <button data-testid="close-workspace-modal" onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-focus"><X className="w-5 h-5" aria-hidden="true" /></button>
           </div>
           <div className="p-4 space-y-4">
             <div>
               <label htmlFor="ws-name" className="block text-sm font-medium mb-1">Workspace name</label>
-              <input id="ws-name" data-testid="workspace-name-input" type="text" readOnly value={activeWorkspace?.name ?? ''} className="w-full p-2 text-sm border border-border rounded bg-surface opacity-60" />
+              <input id="ws-name" data-testid="workspace-name-input" dir="auto" type="text" readOnly value={activeWorkspace?.name ?? ''} className="w-full p-2 text-sm border border-border rounded bg-surface opacity-60" />
             </div>
             <p className="text-sm text-text-muted">Your work in this browser lives in one workspace.</p>
             <LockPanel feature="members" />
@@ -262,8 +291,8 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
     <ModalOverlay>
       <DialogPanel role="dialog" aria-modal="true" aria-labelledby="ws-settings-title" className="max-w-[600px] min-h-[360px] max-h-[min(640px,100%)]">
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
-          <h2 id="ws-settings-title" className="text-lg font-bold">Workspace settings</h2>
-          <button data-testid="close-workspace-modal" onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
+          <h2 id="ws-settings-title" className="text-base font-semibold">Workspace settings</h2>
+          <button data-testid="close-workspace-modal" onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-focus"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
 
         <Tabs ariaLabel="Workspace settings sections" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} className="shrink-0"
@@ -286,6 +315,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
 
           {activeTab === 'general' && (
             <div className="space-y-4">
+              {!isOwner && <p data-testid="ws-owners-only" role="note" className="text-xs text-text-muted">Only owners can change these settings.</p>}
               <div>
                 <label htmlFor="ws-name" className="block text-sm font-medium mb-1">Workspace name</label>
                 <input 
@@ -293,9 +323,9 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                   autoComplete="off"
                   data-testid="workspace-name-input"
                   type="text" 
-                  value={name} 
+                  value={name} dir="auto"
                   onChange={e => { edited.current.name = true; setName(e.target.value); }} 
-                  className="w-full p-2 text-sm border border-border rounded bg-surface disabled:opacity-60 focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none"
+                  className="w-full p-2 text-sm border border-border rounded bg-surface disabled:opacity-60 focus:border-focus focus-visible:ring-2 focus-visible:ring-focus outline-none"
                   disabled={!isOwner}
                 />
               </div>
@@ -305,7 +335,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                   id="ws-desc"
                   value={description} 
                   onChange={e => { edited.current.description = true; setDescription(e.target.value); }}
-                  className="w-full p-2 text-sm border border-border rounded bg-surface h-24 resize-none disabled:opacity-60 focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none"
+                  className="w-full p-2 text-sm border border-border rounded bg-surface h-24 resize-none disabled:opacity-60 focus:border-focus focus-visible:ring-2 focus-visible:ring-focus outline-none"
                   disabled={!isOwner}
                 />
               </div>
@@ -316,9 +346,11 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                   checked={isPublic} 
                   onChange={e => { edited.current.isPublic = true; setIsPublic(e.target.checked); }} 
                   disabled={!isOwner}
+                  aria-describedby="isPublic-help"
                 />
                 <label htmlFor="isPublic" className="text-sm font-medium">Public workspace (visible to all users)</label>
               </div>
+              <p id="isPublic-help" className="text-xs text-text-muted -mt-2">Everyone with an account on this server can open it as a viewer. {VIEWER_SECRETS_NOTE}</p>
               {isOwner && (
                 <div className="flex flex-wrap gap-2 pt-2 border-t border-border text-sm">
                   <button 
@@ -326,39 +358,48 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                     onClick={handleUpdate}
                     className="bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover transition"
                   >
-                    Save Changes
+                    Save changes
                   </button>
                   <button
                     data-testid="duplicate-workspace-btn"
                     onClick={() => setShowDuplicate(true)}
                     className="border border-border px-4 py-2 rounded hover:bg-hover transition"
                   >
-                    Duplicate Workspace…
+                    Duplicate workspace…
                   </button>
                   {!activeWorkspace?.isPersonal && <button
                     data-testid="delete-workspace-btn"
                     onClick={() => setConfirmConfig({
                       isOpen: true,
-                      title: 'Delete Workspace',
-                      message: 'Are you sure you want to delete this workspace? This action cannot be undone and will delete all collections, requests, and environments within it.',
+                      title: 'Delete workspace',
+                      message: `Delete “${activeWorkspace?.name}”? All its collections, requests and environments are deleted for ${members.length > 1 ? `all ${members.length} members` : 'its members'}. This cannot be undone.`,
+                      confirmLabel: 'Delete workspace',
+                      requireText: activeWorkspace?.name ?? '',
                       onConfirm: () => {
                         setConfirmConfig(prev => ({ ...prev, isOpen: false }));
                         handleDeleteWorkspace();
                       }
                     })}
-                    className="bg-danger text-white px-4 py-2 rounded hover:opacity-90 transition ml-auto"
+                    className="bg-danger-strong text-white px-4 py-2 rounded hover:bg-danger-strong-hover transition ml-auto"
                   >
-                    Delete Workspace
+                    Delete workspace
                   </button>}
                 </div>
               )}
             </div>
           )}
 
-          {activeTab === 'members' && (
+          {activeTab === 'members' && loadFailed && (
+            <div className="py-8 text-center text-sm">
+              <p role="alert" className="mb-3">Could not load members.</p>
+              <Button variant="secondary" data-testid="members-retry" onClick={() => setReload(n => n + 1)}>Try again</Button>
+            </div>
+          )}
+
+          {activeTab === 'members' && !loadFailed && (
             <div>
               <p data-testid="members-access-note" className="text-xs text-text-muted bg-info-subtle border border-info/30 rounded-md p-2 mb-4">
-                Viewers, editors and owners see <span className="font-medium text-text">every collection open to everyone in this workspace</span>. To share only one collection, use Share on the collection; a Limited member sees only the collections shared with them.
+                Viewers, editors and owners see <span className="font-medium text-text">every collection open to everyone in this workspace</span>. To share only one collection, use Share on the collection; a Limited member sees only the collections shared with them. {VIEWER_SECRETS_NOTE}
               </p>
               {isOwner && (
                 <section aria-labelledby="invite-people-title" className="mb-5">
@@ -392,16 +433,16 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                   {emailError && <p id="workspace-invite-email-error" data-testid="workspace-invite-email-error" role="alert" className="text-xs text-danger mt-1">{emailError}</p>}
                   {inviteRole === 'owner' && <p className="text-xs text-text-muted mt-1">Owners can invite, remove and change anyone, including other owners.</p>}
                   {inviteRole === 'limited' && <p data-testid="invite-limited-hint" className="text-xs text-text-muted mt-1">Limited members see nothing until you share a collection with them (Share on the collection).</p>}
-                  <p className="text-xs text-text-muted mt-1">Suggestions show only people you already share a workspace with. Type a full email to invite someone new. Invited people who are signed in get access right away; anyone else gets it the next time they sign in.</p>
+                  <p data-testid="workspace-invite-help" className="text-xs text-text-muted mt-1">Suggestions show only people you already share a workspace with. Type a full email to invite someone new. They become a member only after they accept.</p>
                 </section>
               )}
 
-              <h3 className="text-sm font-semibold mb-2">Members ({members.length}){invites.length > 0 && ` · Pending (${invites.length})`}</h3>
+              <h3 className="text-sm font-semibold mb-2">Members ({members.length}){invites.length > 0 && ` · Invited (${invites.length})`}</h3>
               <ul className="border border-border rounded-md divide-y divide-border">
                 {members.map(m => (
                   <li key={m.userId?._id || Math.random()} data-testid="member-row" className="flex items-center justify-between gap-2 p-2 hover:bg-surface">
                     <div className="min-w-0">
-                      <div className="text-sm truncate" data-testid="member-name">{m.userId?.name || "Deleted User"}</div>
+                      <div dir="auto" className="text-sm truncate text-left" data-testid="member-name">{m.userId?.name || "Deleted user"}</div>
                       <div className="text-xs text-text-muted truncate" data-testid="member-email">{m.userId?.email || "N/A"}</div>
                       {memberSeesLine(m) && <div className="text-xs text-text-muted truncate" data-testid={`member-sees-${m.userId?._id}`} title={memberSeesLine(m)}>{memberSeesLine(m)}</div>}
                     </div>
@@ -412,62 +453,40 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                           data-testid="member-role-select"
                           aria-label={`Role for ${m.userId?.name || 'member'}`}
                           value={m.role}
-                          onChange={async (role) => {
-                            if (role === 'limited' && m.role !== 'limited') { setLimitedAsk(m); return; }
-                            try {
-                              await changeRole(m, role);
-                            } catch (err: any) {
-                              const message = err?.response?.data?.message || 'Failed to update role';
-                              setError(message);
-                              useToastStore.getState().addToast('error', message);
-                            }
-                          }}
+                          onChange={(role) => pickRole(m, role)}
                           options={ROLE_OPTIONS}
                         />
                       ) : m.role === 'owner' ? (
                         <Badge data-testid="member-role-text" tone="info" title="A workspace needs at least one owner">Owner</Badge>
                       ) : (
-                        <span className="px-1.5 text-sm text-text-muted capitalize" data-testid="member-role-text">{m.role}</span>
+                        <span className="px-1.5 text-sm text-text-muted" data-testid="member-role-text">{roleLabel(m.role)}</span>
                       )}
                       {isOwner && (m.role !== 'owner' || ownerCount > 1) && (
-                        <button data-testid="member-remove-btn" aria-label={`Remove ${m.userId?.name || 'member'}`} title="Remove member" onClick={() => handleRemove(m)} className="text-text-muted hover:text-danger p-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-primary">
+                        <button data-testid="member-remove-btn" aria-label={`Remove ${m.userId?.name || 'member'}`} title="Remove member" onClick={() => handleRemove(m)} className="text-text-muted hover:text-danger p-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-focus">
                           <Trash2 className="w-4 h-4" aria-hidden="true" />
                         </button>
                       )}
                     </div>
                   </li>
                 ))}
-                {invites.map(i => (
-                  <li key={i.email} data-testid="invite-row" className="flex items-center justify-between gap-2 p-2 hover:bg-surface">
-                    <div className="min-w-0">
-                      <div className="text-sm text-text truncate max-sm:whitespace-normal max-sm:break-all" data-testid="invite-email" title={i.email}>{i.email}</div>
-                      <div className="text-xs text-text-muted" data-testid="invite-role-text">Invited as {cap(i.role)}</div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Badge tone="warning" title="Gets access the next time they open reqSpace.">Pending</Badge>
-                      {isOwner && (
-                        <button data-testid="invite-cancel-btn" aria-label={`Revoke invite for ${i.email}`} onClick={() => revokeInvite(i.email)} className="text-sm text-text-muted hover:text-danger px-2 py-1 rounded-md focus-visible:ring-2 focus-visible:ring-primary">Revoke</button>
-                      )}
-                    </div>
-                  </li>
-                ))}
+                {invites.map(i => <WaitingInviteRow key={i.email} invite={i} onCancel={isOwner ? () => cancelInvite(i.email) : undefined} />)}
               </ul>
               {!isOwner && user && (
                 <button
                   data-testid="leave-workspace-btn"
                   onClick={() => setConfirmConfig({
                     isOpen: true,
-                    title: 'Leave Workspace',
-                    message: 'Are you sure you want to leave this workspace?',
+                    title: 'Leave workspace',
+                    message: `Leave “${activeWorkspace?.name}”? You lose access to its collections and environments. An owner must invite you again.`,
                     confirmLabel: 'Leave',
                     onConfirm: () => {
                       setConfirmConfig(prev => ({ ...prev, isOpen: false }));
                       executeRemoveMember(user.id);
                     }
                   })}
-                  className="mt-4 bg-danger text-white text-sm px-4 py-2 rounded hover:opacity-90 transition"
+                  className="mt-4 bg-danger-strong text-white text-sm px-4 py-2 rounded hover:bg-danger-strong-hover transition"
                 >
-                  Leave Workspace
+                  Leave workspace
                 </button>
               )}
             </div>
@@ -478,7 +497,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
           )}
 
           {activeTab === 'script-hosts' && activeWorkspace && (
-            <ScriptHostsTab workspaceId={activeWorkspace._id} canManage={['editor', 'owner'].includes(activeWorkspace.myRole) || !!user?.isSuperAdmin} />
+            <ScriptHostsTab workspaceId={activeWorkspace._id} canManage={['editor', 'owner'].includes(activeWorkspace.myRole) || !!user?.isSuperAdmin} canAdd={activeWorkspace.myRole === 'owner' || !!user?.isSuperAdmin} />
           )}
 
           {activeTab === 'activity' && (
@@ -491,14 +510,14 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                   {activityLogs.map((log) => (
                     <div key={log._id} data-testid="activity-log-entry" className="p-3 bg-surface border border-border rounded text-sm">
                       <div className="flex justify-between items-start mb-1">
-                        <span className="font-medium text-text">{log.userId?.name || 'Unknown User'}</span>
+                        <bdi className="font-medium text-text">{log.userId?.name || 'Unknown user'}</bdi>
                         <span className="text-text-muted text-xs">{new Date(log.createdAt).toLocaleString()}</span>
                       </div>
                       {(() => {
                         const { verb, name, extra } = activityText(log);
                         return (
                           <div className="flex items-start justify-between gap-2 text-text-muted">
-                            <span>{verb}{name && <> <strong className="text-text">“{name}”</strong></>}{extra}</span>
+                            <span>{verb}{name && <> <strong className="text-text">“<bdi>{name}</bdi>”</strong></>}{extra}</span>
                             {/* Raw codes mix legacy snake_case and dotted names: not shown, kept for assistive tech / tests (UX-219). */}
                             <code className="sr-only">{log.action}</code>
                           </div>
@@ -541,6 +560,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
           title={confirmConfig.title}
           confirmLabel={confirmConfig.confirmLabel}
           message={confirmConfig.message}
+          requireText={confirmConfig.requireText}
           onConfirm={confirmConfig.onConfirm}
           onCancel={() => setConfirmConfig(prev => ({ ...prev, isOpen: false }))}
         />

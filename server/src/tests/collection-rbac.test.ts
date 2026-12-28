@@ -189,8 +189,10 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
   // SCALE-4c: edits inside collections land in the audit log, under the workspace, without bodies or secrets.
   describe('script allowed hosts (workspace allowlist for script requests)', () => {
     let viewerToken: string;
+    let viewerId: string;
     beforeAll(async () => {
       const viewer = await SqlUser.create({ name: 'Viewer User', email: 'viewer-hosts@example.com', passwordHash: 'hash' });
+      viewerId = viewer.id;
       await writeWorkspaceMembers(workspace.id, [{ userId: editorUser.id, role: 'editor' }, { userId: viewer.id, role: 'viewer' }]);
       workspaceRoleCache.clear();
       viewerToken = sign({ sub: viewer.id }, getJwtSecret() as string, { expiresIn: '1h' });
@@ -198,19 +200,32 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
     const as = (t: string) => ({ Cookie: `token=${t}` });
     let hostId: string;
 
-    it('an editor adds a host; it is normalised and records who added it', async () => {
-      const res = await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(token)).send({ host: 'https://API.Example.com/v1?x=1' });
+    let o: string;
+    beforeAll(async () => {
+      const owner = await SqlUser.create({ name: 'Owner Hosts', email: 'owner-hosts@example.com', passwordHash: 'hash' });
+      await writeWorkspaceMembers(workspace.id, [{ userId: editorUser.id, role: 'editor' }, { userId: viewerId, role: 'viewer' }, { userId: owner.id, role: 'owner' }]);
+      workspaceRoleCache.clear();
+      o = sign({ sub: owner.id }, getJwtSecret() as string, { expiresIn: '1h' });
+    });
+
+    it('an editor cannot add a host (403); the list stays as it was', async () => {
+      expect((await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(token)).send({ host: 'editor.example.net' })).status).toBe(403);
+      expect((await request(server).get(`/api/workspaces/${workspace.id}/script-hosts`).set(as(token))).body.map((h: any) => h.host)).not.toContain('editor.example.net');
+    });
+
+    it('an owner adds a host; it is normalised and records who added it', async () => {
+      const res = await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(o)).send({ host: 'https://API.Example.com/v1?x=1' });
       expect(res.status).toBe(201);
       expect(res.body.host).toBe('api.example.com');
       expect(res.body.source).toBe('manual');
-      expect(res.body.addedBy.name).toBe('Editor User');
+      expect(res.body.addedBy.name).toBe('Owner Hosts');
       hostId = res.body.id;
     });
 
     it('rejects a duplicate (409) and a lone * (400)', async () => {
-      const dup = await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(token)).send({ host: 'api.example.com' });
+      const dup = await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(o)).send({ host: 'api.example.com' });
       expect(dup.status).toBe(409);
-      const star = await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(token)).send({ host: '*' });
+      const star = await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(o)).send({ host: '*' });
       expect(star.status).toBe(400);
     });
 
@@ -220,14 +235,9 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
       expect((await request(server).delete(`/api/workspaces/${workspace.id}/script-hosts/${hostId}`).set(as(viewerToken))).status).toBe(403);
     });
 
-    it('an owner and a SuperAdmin can add hosts too', async () => {
-      const owner = await SqlUser.create({ name: 'Owner Hosts', email: 'owner-hosts@example.com', passwordHash: 'hash' });
+    it('a SuperAdmin can add hosts too', async () => {
       const admin = await SqlUser.create({ name: 'Admin Hosts', email: 'admin-hosts@example.com', passwordHash: 'hash', isSuperAdmin: true } as any);
-      await writeWorkspaceMembers(workspace.id, [{ userId: editorUser.id, role: 'editor' }, { userId: owner.id, role: 'owner' }]);
-      workspaceRoleCache.clear();
-      const o = sign({ sub: owner.id }, getJwtSecret() as string, { expiresIn: '1h' });
       const a = sign({ sub: admin.id }, getJwtSecret() as string, { expiresIn: '1h' });
-      expect((await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(o)).send({ host: 'owner.example.com' })).status).toBe(201);
       expect((await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(a)).send({ host: 'admin.example.com' })).status).toBe(201);
     });
 
@@ -235,6 +245,60 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
       expect((await request(server).delete(`/api/workspaces/${workspace.id}/script-hosts/${hostId}`).set(as(token))).status).toBe(200);
       expect((await request(server).delete(`/api/workspaces/${workspace.id}/script-hosts/${hostId}`).set(as(token))).status).toBe(404);
     });
+  });
+
+  it('SEC-M1 a workspace viewer with Can edit cannot put a secret environment value in a public link', async () => {
+    const viewer = await SqlUser.create({ name: 'Link Viewer', email: 'link-viewer@example.com', passwordHash: 'hash' });
+    await writeWorkspaceMembers(workspace.id, [{ userId: editorUser.id, role: 'editor' }, { userId: viewer.id, role: 'viewer' }]);
+    workspaceRoleCache.clear();
+    const col = await SqlCollection.create({ workspaceId: workspace.id, name: 'Linked', createdBy: editorUser.id, roles: JSON.stringify([{ userId: viewer.id, role: 'editor' }]) });
+    const env = await request(server).post(`/api/workspaces/${workspace.id}/environments`).set('Cookie', `token=${token}`)
+      .send({ name: 'LinkEnv', variables: [{ key: 'pw', currentValue: 'ENVSECRET', initialValue: 'ENVSECRET', type: 'secret', enabled: true }, { key: 'host', currentValue: 'h.test', initialValue: 'h.test', enabled: true }] });
+    expect(env.status).toBe(201);
+    // A link gives a secret value only for a name the requests use.
+    await request(server).post(`/api/collections/${col.id}/requests`).set('Cookie', `token=${token}`).send({ name: 'r', method: 'GET', url: 'http://{{host}}/?q={{pw}}' }).expect(201);
+    const links: string[] = [];
+    const shared = async (t: string) => {
+      const link = await request(server).post(`/api/share/collection/${col.id}`).set('Cookie', `token=${t}`).send({
+        expiresInDays: 1, accessCode: { enabled: false },
+        variables: { mode: 'environment', environmentId: env.body._id ?? env.body.id, items: [{ key: 'pw' }, { key: 'host' }], allowSecretKeys: ['pw'] },
+      });
+      expect(link.status).toBe(200);
+      links.push(link.body.shortId);
+      const page = await request(server).get(`/api/share/${link.body.shortId}`);
+      expect(page.status).toBe(200);
+      return JSON.stringify(page.body);
+    };
+    expect(await shared(token)).toContain('ENVSECRET');
+    const seen = await shared(sign({ sub: viewer.id }, getJwtSecret() as string, { expiresIn: '1h' }));
+    expect(seen).not.toContain('ENVSECRET');
+    expect(seen).toContain('h.test');
+    // The viewer's link lives only while they can edit the collection: not as a limited member, not without the grant.
+    const opens = async () => (await request(server).get(`/api/share/${links[1]}`)).status;
+    const as = async (role: 'viewer' | 'limited') => {
+      await writeWorkspaceMembers(workspace.id, [{ userId: editorUser.id, role: 'editor' }, { userId: viewer.id, role }]);
+      workspaceRoleCache.clear();
+    };
+    await as('limited');
+    expect(await opens()).toBe(404);
+    await as('viewer');
+    expect(await opens()).toBe(200);
+    await col.update({ roles: '[]' });
+    expect(await opens()).toBe(404);
+  });
+
+  it('SEC-M2 a public link shows no credential written in an XML, GraphQL or text body; {{variables}} stay', async () => {
+    const col = await SqlCollection.create({ workspaceId: workspace.id, name: 'Bodies', createdBy: editorUser.id, roles: '[]' });
+    const add = (name: string, body: unknown) => request(server).post(`/api/collections/${col.id}/requests`).set('Cookie', `token=${token}`).send({ name, method: 'POST', url: 'http://x.test', body }).expect(201);
+    await add('soap', { mode: 'raw', rawLanguage: 'xml', raw: '<soap:Header><wsse:Password Type="t">XMLSECRET</wsse:Password><password><![CDATA[CDATASECRET]]></password><wsse:Password>{{pw}}</wsse:Password><token><![CDATA[{{tok}}]]></token></soap:Header>' });
+    await add('gql', { mode: 'graphql', graphql: { query: 'query { me }', variables: '{"userPassword":"GQLSECRET","id":"{{id}}"}' } });
+    await add('gqlbad', { mode: 'graphql', graphql: { query: 'query { me }', variables: '{"password":"GQLTEXTSECRET","n":{{n}}}' } });
+    await add('text', { mode: 'raw', rawLanguage: 'text', raw: 'Authorization: "Bearer TEXTSECRET"' });
+    await add('form', { mode: 'raw', rawLanguage: 'text', raw: 'grant_type=password&password=FORMSECRET&user={{u}}' });
+    const link = await request(server).post(`/api/share/collection/${col.id}`).set('Cookie', `token=${token}`).send({ expiresInDays: 1, accessCode: { enabled: false } });
+    const seen = JSON.stringify((await request(server).get(`/api/share/${link.body.shortId}`)).body);
+    for (const s of ['FORMSECRET', 'XMLSECRET', 'CDATASECRET', 'GQLSECRET', 'GQLTEXTSECRET', 'TEXTSECRET']) expect(seen).not.toContain(s);
+    for (const s of ['{{pw}}', '{{tok}}', '{{id}}', '{{n}}', '{{u}}', 'grant_type=password']) expect(seen).toContain(s);
   });
 
   describe('WSDL-EXPORT a collection file carries its WSDL', () => {
@@ -1027,6 +1091,11 @@ describe('COLLECTION-ACCESS per-collection access', () => {
     });
   });
 
+  // L13: an email invite waits for the person to accept it. Returns the invite they see.
+  const myInvite = async (t: string) =>
+    (await request(server).get('/api/invites').set('Cookie', `token=${t}`).expect(200)).body.find((i: any) => i.workspaceId === ws.id);
+  const answer = (t: string, id: string, what = 'accept') => request(server).post(`/api/invites/${id}/${what}`).set('Cookie', `token=${t}`).send({});
+
   describe('Share > People (the access API)', () => {
     let fresh: any;
     beforeEach(async () => {
@@ -1096,7 +1165,7 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect((await as('owner').put(`/api/collections/${fresh.id}/access/people`, { userId: U.outsider.id, role: 'viewer' })).status).toBe(404);
     });
 
-    it('inviting an email makes a limited invite; signing in turns the entry into the person', async () => {
+    it('inviting an email makes a limited invite; accepting it turns the entry into the person', async () => {
       const email = `lee-${randomUUID().slice(0, 6)}@vendor.test`;
       const res = await as('owner').put(`/api/collections/${fresh.id}/access/people`, { email, role: 'viewer' }).expect(200);
       expect(res.body.people).toEqual([{ email, role: 'viewer', invited: true }]);
@@ -1104,6 +1173,8 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect(invites.find((i: any) => i.email === email).role).toBe('limited');
       const lee = await SqlUser.create({ name: 'Lee', email, passwordHash: 'hash' });
       const leeToken = sign({ sub: lee.id }, getJwtSecret() as string, { expiresIn: '1h' });
+      await request(server).get(`/api/workspaces/${ws.id}/tree`).set('Cookie', `token=${leeToken}`).expect(403);
+      await answer(leeToken, (await myInvite(leeToken)).id).expect(200);
       const tree = await request(server).get(`/api/workspaces/${ws.id}/tree`).set('Cookie', `token=${leeToken}`).expect(200);
       expect(tree.body.collections.map((c: any) => c.name)).toEqual([fresh.name]);
       expect(tree.body.collections[0].myRole).toBe('viewer');
@@ -1157,11 +1228,44 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       const someone = await SqlUser.create({ name: 'Noa', email: `ca-noa-${randomUUID().slice(0, 6)}@example.com`, passwordHash: 'hash' });
       await as('owner').post(`/api/workspaces/${ws.id}/members`, { email: someone.email, role: 'limited' }).expect(201);
       const t = sign({ sub: someone.id }, getJwtSecret() as string, { expiresIn: '1h' });
-      // Their next request redeems the invite: a limited member with nothing shared sees no collections.
+      // Accepted: a limited member with nothing shared sees no collections.
+      await answer(t, (await myInvite(t)).id).expect(200);
       expect((await request(server).get(`/api/workspaces/${ws.id}/tree`).set('Cookie', `token=${t}`).expect(200)).body.collections).toEqual([]);
       await as('owner').put(`/api/workspaces/${ws.id}/members/${someone.id}`, { role: 'viewer' }).expect(200);
       expect((await request(server).get(`/api/workspaces/${ws.id}/tree`).set('Cookie', `token=${t}`).expect(200)).body.collections.length).toBeGreaterThan(0);
       await as('owner').put(`/api/workspaces/${ws.id}/members/${someone.id}`, { role: 'limited' }).expect(200);
+    });
+    it('[SEC-L13] an invite gives nothing until it is accepted; accept, decline, cancel and a change of role', async () => {
+      const make = async () => {
+        const u = await SqlUser.create({ name: 'Inv', email: `ca-inv-${randomUUID().slice(0, 8)}@example.com`, passwordHash: 'hash' });
+        return { email: u.email, t: sign({ sub: u.id }, getJwtSecret() as string, { expiresIn: '1h' }) };
+      };
+      const invite = (email: string, role: string) => as('owner').post(`/api/workspaces/${ws.id}/members`, { email, role });
+      const a = await make(), stranger = await make();
+      // The reply is the same with and without an account.
+      expect((await invite(a.email, 'viewer').expect(201)).body.message).toBe((await invite('nobody@nowhere.test', 'viewer').expect(201)).body.message);
+      await request(server).get(`/api/workspaces/${ws.id}/tree`).set('Cookie', `token=${a.t}`).expect(403);
+      const list = (await request(server).get('/api/workspaces').set('Cookie', `token=${a.t}`).expect(200)).body;
+      expect(list.some((w: any) => (w._id ?? w.id) === ws.id)).toBe(false);
+      const first = await myInvite(a.t);
+      expect(first).toEqual(expect.objectContaining({ role: 'viewer', workspaceName: 'Acme team', invitedByEmail: expect.any(String) }));
+      await invite(a.email, 'editor').expect(201); // a change of role: the same invite
+      expect(await myInvite(a.t)).toEqual(expect.objectContaining({ id: first.id, role: 'editor' }));
+      await answer(stranger.t, first.id).expect(404);
+      expect((await answer(a.t, first.id).expect(200)).body).toEqual({ workspaceId: ws.id, workspaceName: 'Acme team', role: 'editor' });
+      expect((await answer(a.t, first.id).expect(404)).body.code).toBe('INVITE_GONE');
+
+      const b = await make();
+      await invite(b.email, 'viewer').expect(201);
+      const declined = await myInvite(b.t);
+      await answer(b.t, declined.id, 'decline').expect(200);
+      await answer(b.t, declined.id).expect(404);
+      expect((await as('owner').get(`/api/workspaces/${ws.id}`).expect(200)).body.invites.some((i: any) => i.email === b.email)).toBe(false);
+      await invite(b.email, 'viewer').expect(201);
+      const cancelled = await myInvite(b.t);
+      await as('owner').del(`/api/workspaces/${ws.id}/invites/${encodeURIComponent(b.email)}`).expect(200);
+      await answer(b.t, cancelled.id).expect(404);
+      await request(server).get(`/api/workspaces/${ws.id}/tree`).set('Cookie', `token=${b.t}`).expect(403);
     });
     it('owners see what each member sees; others do not', async () => {
       const members = (await as('owner').get(`/api/workspaces/${ws.id}`).expect(200)).body.members;
@@ -1300,12 +1404,15 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect(JSON.parse(((await SqlCollection.findByPk(col2.id, { raw: true })) as any).roles)).toEqual([{ email: other, role: 'editor' }]);
     });
 
-    it('CLAIM: a registered user a super admin adds directly gets the collection entries for their email', async () => {
+    it('[SEC-L13] a super admin adding a registered user also sends an invite; accepting it claims the collection entries', async () => {
       const admin = await SqlUser.create({ name: 'Root', email: `ca-root-${randomUUID().slice(0, 6)}@example.com`, passwordHash: 'hash', isSuperAdmin: true });
       const at = sign({ sub: admin.id }, getJwtSecret() as string, { expiresIn: '1h' });
       const person = await SqlUser.create({ name: 'Direct', email: `ca-direct-${randomUUID().slice(0, 6)}@example.com`, passwordHash: 'hash' });
       const col = await restricted('Direct', [{ email: person.email, role: 'viewer' }]);
       await request(server).post(`/api/workspaces/${ws.id}/members`).set('Cookie', `token=${at}`).send({ email: person.email, role: 'limited' }).expect(201);
+      const pt = sign({ sub: person.id }, getJwtSecret() as string, { expiresIn: '1h' });
+      await request(server).get(`/api/workspaces/${ws.id}/tree`).set('Cookie', `token=${pt}`).expect(403);
+      await answer(pt, (await myInvite(pt)).id).expect(200);
       const roles = JSON.parse(((await SqlCollection.findByPk(col.id, { raw: true })) as any).roles);
       expect(roles).toEqual([{ userId: person.id, role: 'viewer' }]);
     });
@@ -1560,7 +1667,7 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       // The attached one is copied, attached to the fork, secret values blank.
       const fork = (await as('limited').post(`/api/collections/${shut.id}/fork`, { targetWorkspaceId: mine.id, copyEnvironmentIds: [stage.id, prod.id] }).expect(201)).body.fork.collection;
       const copies = await SqlEnvironment.findAll({ where: { workspaceId: mine.id }, raw: true }) as any[];
-      expect(copies.map((e) => e.name)).toEqual(['ce-stage (Fork)']);
+      expect(copies.map((e) => e.name)).toEqual(['ce-stage (copy)']);
       expect(copies[0].variables).not.toMatch(/STAGE-SECRET/);
       expect(fork.environmentIds).toEqual([copies[0].id]);
     });

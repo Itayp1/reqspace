@@ -1,4 +1,4 @@
-import type { RequestAuth, RequestBody } from '../store/requestStore';
+import type { KeyValueItem, RequestAuth, RequestBody } from '../store/requestStore';
 import { savedHash } from '../store/fileStore';
 
 /**
@@ -24,6 +24,31 @@ function fileFields(i: any): { sha256?: string; size?: number; contentType?: str
     ...(typeof i.size === 'number' ? { size: i.size } : {}),
     ...(typeof i.contentType === 'string' && i.contentType ? { contentType: i.contentType } : {}),
   };
+}
+
+/**
+ * "Bulk edit" text back to rows. The text holds only enabled/key/value, so everything else (description,
+ * type) comes from the previous row with the same key; a repeated key takes its rows in order. A renamed key
+ * matches nothing: with as many lines as rows, it takes the row at its own place if no other line claimed it.
+ */
+export function parseBulkRows(text: string, previous: KeyValueItem[]): KeyValueItem[] {
+  const shown = previous.filter((row) => row.key || row.value); // the rows the text was written from
+  const byKey = new Map<string, KeyValueItem[]>();
+  for (const row of shown) byKey.set(row.key, [...(byKey.get(row.key) ?? []), row]);
+  const lines = text.split('\n').filter((line) => line.trim()).map((line) => {
+    const commented = line.trimStart().startsWith('//');
+    const content = commented ? line.replace(/^\s*\/\/\s*/, '') : line;
+    const colon = content.indexOf(':');
+    const key = (colon === -1 ? content : content.slice(0, colon)).trim();
+    const value = colon === -1 ? '' : content.slice(colon + 1).trim();
+    return { enabled: !commented, key, value };
+  });
+  const matched = lines.map((line) => byKey.get(line.key)?.shift());
+  const claimed = new Set(matched);
+  return lines.map((line, i) => {
+    const renamed = lines.length === shown.length && !claimed.has(shown[i]) ? shown[i] : undefined;
+    return { ...(matched[i] ?? renamed), ...line };
+  });
 }
 
 export function cleanItems(items: unknown): CleanItem[] {
@@ -110,7 +135,7 @@ export function cleanSettings(req: RequestLike): Record<string, unknown> {
 /** The request fields every create/update shares; callers add folderId etc. */
 export function toRequestPayload(req: RequestLike) {
   const payload: Record<string, unknown> = {
-    name: req.name || 'New Request',
+    name: req.name || 'New request',
     method: req.method || 'GET',
     url: req.url || '',
     params: cleanItems(req.params),
@@ -123,4 +148,13 @@ export function toRequestPayload(req: RequestLike) {
   };
   if (typeof req.description === 'string') payload.description = req.description;
   return payload;
+}
+
+/** The file extension for a response of this Content-Type, '' when it is not a known one (UX-I7). */
+export function responseExtension(contentType: string): string {
+  const type = (contentType || '').split(';')[0].trim().toLowerCase();
+  if (type.endsWith('+json') || type.endsWith('/json')) return '.json';
+  if (type === 'image/svg+xml') return '.svg';
+  if (type.endsWith('+xml') || type.endsWith('/xml')) return '.xml';
+  return ({ 'text/html': '.html', 'text/plain': '.txt', 'text/csv': '.csv', 'application/pdf': '.pdf', 'application/zip': '.zip', 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp' } as Record<string, string>)[type] ?? '';
 }

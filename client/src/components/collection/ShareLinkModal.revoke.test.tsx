@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { act } from 'react';
+import { connectionLabel } from '../../store/connectionStore';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
 const mocks = vi.hoisted(() => ({
@@ -7,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   delete: vi.fn(),
   get: vi.fn(),
   put: vi.fn(),
+  addToast: vi.fn(),
 }));
 
 vi.mock('../../api/axios', () => ({
@@ -19,12 +21,185 @@ vi.mock('../../api/axios', () => ({
 }));
 
 vi.mock('../../store/toastStore', () => ({
-  useToastStore: { getState: () => ({ addToast: vi.fn() }) },
+  useToastStore: { getState: () => ({ addToast: mocks.addToast }) },
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
+import { TreeNew } from './TreeNew';
+import { FindReplaceHost, useFindReplace } from './FindReplaceDialog';
+import { ErrorBoundary } from '../common/ErrorBoundary';
+import { AuthShell } from '../common/AuthShell';
+import { ScriptHostPrompt } from '../script/ScriptHostPrompt';
+import { useScriptHostStore } from '../../store/scriptHostStore';
+import { ExtensionDownloadModal } from '../common/ExtensionDownloadModal';
+import ImportModal from './ImportModal';
+import { CollectionRunnerModal } from './CollectionRunnerModal';
+import { isUnsavedTab } from '../../utils/collectionAccess';
+import { useAuthStore } from '../../store/authStore';
+import { CookieManagerModal } from '../common/CookieManagerModal';
+import { useCookieStore } from '../../store/cookieStore';
+import ProfileVariablesEditor from '../environment/ProfileVariablesEditor';
+import { useEnvironmentStore } from '../../store/environmentStore';
+import { VariableInput } from '../common/VariableInput';
+import GlobalSearchModal from '../common/GlobalSearchModal';
+import { MemoryRouter } from 'react-router-dom';
+import { InlineCreateRow } from '../common/InlineNameInput';
+import { ValidateResponsesSelect } from '../request/ValidationPanel';
+import { useRequestStore } from '../../store/requestStore';
+import { describeNetworkError } from '../request/UrlBar';
+import { storedSidebarWidth } from '../../utils/sidebarWidth';
+import { useExtensionStore } from '../../store/extensionStore';
+import { snippetsFor, snippetText } from '../request/ScriptEditor';
+import { AuthEditor } from '../request/AuthEditor';
 import { GroupEditModal } from './GroupEditModal';
+import { ConfirmModal } from '../common/ConfirmModal';
+import { ModalOverlay } from '../common/ModalOverlay';
+import { useEscape } from '../../hooks/useEscape';
+import { Menu } from '../common/Menu';
+import { useTreeKeys } from './treeKeys';
+import { Listbox } from '../ui/Listbox';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { useCollectionStore } from '../../store/collectionStore';
+import { forRole } from './CollectionExplorer';
+import { CommentsEditor } from '../request/CommentsEditor';
+import docsPageJs from '../../utils/docsHtml/page.js?raw';
+import { ResponseViewer } from '../response/ResponseViewer';
+import { DocumentationModal } from './DocumentationModal';
+import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
+
+it('[F-v] a viewer keeps the collection and folder settings in the menu, as View settings', () => {
+  const items = [{ label: 'New request' }, { label: 'Settings…', menuTestId: 'action-menu-edit-settings' }, { label: 'Export…' }];
+  expect(forRole(false, items).map((o) => o.label)).toEqual(['View settings…', 'Export…']);
+  expect(forRole(true, items).map((o) => o.label)).toEqual(['New request', 'Settings…', 'Export…']);
+});
+
+describe('[UX-I7] header search', () => {
+  it('says so when no header matches', async () => {
+    const root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => { root.render(<ResponseViewer snapshot={{ id: 's1', response: { status: 200, statusText: 'OK', headers: { 'content-type': 'text/plain' }, body: 'x', responseTime: 1, size: 1 } }} />); });
+    const tab = document.body.querySelector('[data-testid="response-tab-headers"]') as HTMLElement;
+    await act(async () => { tab.click(); });
+    const input = document.body.querySelector('input[aria-label="Search headers"]') as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'zzz');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(document.body.textContent).toContain('No headers match “zzz”.');
+    act(() => root.unmount()); document.body.innerHTML = '';
+  });
+});
+
+describe('[F-ee] the downloaded documentation file', () => {
+  it('names the body type as the preview does and lists row descriptions as text', () => {
+    const data = { collection: { name: 'C' }, folders: [], variables: [], requests: [
+      { name: 'F', method: 'POST', url: 'u', folder: null, examples: [], body: { mode: 'urlencoded', urlencoded: [{ key: 'k', value: 'v', description: '<img src=x>what k is' }] } },
+      { name: 'R', method: 'POST', url: 'u', folder: null, examples: [], body: { mode: 'raw', raw: '{}', rawLanguage: 'json' } },
+    ] };
+    document.body.innerHTML = '<div id="app"></div><script type="application/json" id="docs-data"></script>';
+    document.getElementById('docs-data')!.textContent = JSON.stringify(data);
+    new Function(docsPageJs)();
+    const headings = [...document.querySelectorAll('h4')].map((h) => h.textContent);
+    expect(headings).toContain('Body · x-www-form-urlencoded');
+    expect(headings).toContain('Body · JSON');
+    expect([...document.querySelectorAll('td')].map((c) => c.textContent)).toContain('<img src=x>what k is');
+    expect(document.querySelector('#app img')).toBeNull();
+    document.body.innerHTML = '';
+  });
+});
+
+describe('[UX-J8] documentation preview', () => {
+  it('says Loading while the collection loads, not that it is empty; the body and its descriptions are shown', async () => {
+    const root = createRoot(document.body.appendChild(document.createElement('div')));
+    useCollectionStore.setState({ collections: [{ _id: 'c9', name: 'Col' }] as any, foldersByCollection: { c9: 'loading' } as any, requestsByFolder: { c9: 'loading' } as any });
+    await act(async () => { root.render(<DocumentationModal collectionId="c9" collectionName="Col" onClose={() => {}} />); });
+    expect(document.body.textContent).toContain('Loading…');
+    expect(document.body.textContent).not.toContain('is empty');
+    await act(async () => { useCollectionStore.setState({ foldersByCollection: { c9: [] } as any, requestsByFolder: { c9: [{ _id: 'r1', name: 'R', method: 'POST', url: 'u', collectionId: 'c9',
+      body: { mode: 'urlencoded', urlencoded: [{ key: 'k', value: 'v', enabled: true, description: 'what k is' }] } }] } as any }); });
+    expect(document.body.textContent).toContain('Body · x-www-form-urlencoded');
+    expect(document.body.textContent).toContain('what k is');
+    act(() => root.unmount()); document.body.innerHTML = '';
+  });
+});
+
+describe('[UX-G15] comments', () => {
+  let root: Root;
+  afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; mocks.delete.mockReset(); mocks.post.mockReset(); mocks.addToast.mockReset(); });
+  const open = async (activeRequest: unknown) => {
+    useAuthStore.setState({ user: { id: 'me', name: 'Me' } as any });
+    useRequestStore.setState({ activeRequest: activeRequest as any });
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => { root.render(<CommentsEditor />); });
+  };
+
+  it('a deleted comment can be put back', async () => {
+    mocks.delete.mockResolvedValue({ data: { comments: [] } });
+    mocks.post.mockResolvedValue({ data: { comments: [] } });
+    await open({ _id: 'r1', comments: [{ id: 'c1', userId: 'me', text: 'keep me', createdAt: '2026-12-01T10:00:00Z' }] });
+    await act(async () => { (document.body.querySelector('[data-testid="comment-delete-btn"]') as HTMLButtonElement).click(); });
+    const [type, message, action] = mocks.addToast.mock.calls.at(-1)!;
+    expect([type, message, action?.label]).toEqual(['info', 'Comment deleted', 'Undo']);
+    await act(async () => { action.run(); });
+    expect(mocks.post).toHaveBeenCalledWith('/requests/r1/comments', { text: 'keep me' });
+  });
+
+  it('an unsaved request says to save it first', async () => {
+    await open({ comments: [] });
+    expect(document.body.textContent).toContain('Save the request to add comments.');
+    expect((document.body.querySelector('[data-testid="comment-input"]') as HTMLInputElement).disabled).toBe(true);
+  });
+});
+
+describe('[UX-M2] [UX-M5] [UX-M6] Workspace settings', () => {
+  let root: Root;
+  const $ = (id: string) => document.body.querySelector(`[data-testid="${id}"]`) as HTMLElement;
+  const click = async (el: Element) => { await act(async () => { (el as HTMLElement).click(); }); };
+  const members = [{ userId: { _id: 'me', name: 'Me', email: 'me@x.test' }, role: 'owner' }, { userId: { _id: 'u2', name: 'Noa', email: 'noa@x.test' }, role: 'viewer' }];
+  const open = async (myRole: string, tab: 'members' | 'general' | 'links', fail = false) => {
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url === '/workspaces/w1') { if (fail) throw new Error('x'); return { data: { name: 'Acme', members, invites: [] } }; }
+      if (url.endsWith('/invite-links')) return { data: [{ id: 'l1', role: 'editor', singleUse: false, expiresAt: new Date(Date.now() + 3600_000).toISOString(), useCount: 0 }] };
+      return { data: [] };
+    });
+    useAuthStore.setState({ activeWorkspace: { _id: 'w1', name: 'Acme', myRole } as any, user: { id: 'me', name: 'Me' } as any });
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => { root.render(<WorkspaceSettingsModal initialTab={tab} onClose={() => {}} />); });
+  };
+  const pick = async (row: number, label: string) => {
+    await click(document.body.querySelectorAll('[data-testid="member-role-select"]')[row]);
+    await click([...document.body.querySelectorAll('[role="option"]')].find((o) => o.textContent!.startsWith(label))!);
+  };
+  afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; mocks.get.mockReset(); mocks.put.mockReset(); mocks.addToast.mockReset(); });
+
+  it('[UX-M2] making an owner, and lowering yourself, ask first; every change is announced', async () => {
+    mocks.put.mockResolvedValue({ data: {} });
+    await open('owner', 'members');
+    await pick(0, 'Editor'); // the only owner has no select of their own
+    expect(mocks.addToast).toHaveBeenCalledWith('success', 'Noa is now an Editor');
+    mocks.put.mockClear();
+    await pick(0, 'Owner');
+    expect(document.body.textContent).toContain('Make Noa an owner of Acme? Owners can remove members and delete the workspace.');
+    expect(mocks.put).not.toHaveBeenCalled();
+    await click($('confirm-btn'));
+    expect(mocks.put).toHaveBeenCalledWith('/workspaces/w1/members/u2', { role: 'owner' });
+  });
+
+  it('[UX-M5] a non-owner is told why the fields are off; a failed load can be retried', async () => {
+    await open('editor', 'general');
+    expect(document.body.textContent).toContain('Only owners can change these settings.');
+    act(() => root.unmount()); document.body.innerHTML = '';
+    await open('owner', 'members', true);
+    expect(document.body.textContent).toContain('Could not load members.');
+    expect($('members-retry')).not.toBeNull();
+  });
+
+  it('[UX-M6] revoking an invite link names the link', async () => {
+    await open('owner', 'links');
+    await click($('invite-link-revoke-btn'));
+    expect(document.body.textContent).toMatch(/Revoke the Editor invite link that expires in .+\? People who have not joined yet can no longer use it\./);
+  });
+});
 
 describe('ShareLinkModal revoke', () => {
   let container: HTMLDivElement;
@@ -73,6 +248,50 @@ describe('ShareLinkModal revoke', () => {
     });
     expect(document.body.querySelector('[data-testid="share-link-existing"]')).toBeTruthy();
     expect(mocks.delete).not.toHaveBeenCalled();
+  });
+
+  it('[UX-L2] [UX-L5] the dialog says what a visitor can do, why Create is off, and calls it a public link', async () => {
+    mocks.get.mockResolvedValue({ data: [] });
+    container = document.body.appendChild(document.createElement('div'));
+    root = createRoot(container);
+    await act(async () => { root.render(<ShareLinkModal collectionId="col-1" collectionName="Shared" initialSection="link" onClose={() => {}} />); });
+    const q = (id: string) => document.body.querySelector(`[data-testid="${id}"]`) as HTMLElement;
+    expect(document.body.textContent).toContain('A page where anyone with the link and its code can view and send these requests. They cannot change your collection.');
+    expect(q('share-link-generate-btn').textContent).toBe('Create link');
+    const type = async (el: HTMLInputElement, v: string) => {
+      await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); });
+    };
+    await type(q('share-link-code-input') as HTMLInputElement, '12');
+    expect(q('share-code-reason').textContent).toBe('Use at least 4 characters.');
+    await type(q('share-link-code-input') as HTMLInputElement, '');
+    await act(async () => { q('dlg-server-add').click(); });
+    expect(q('dlg-server-reason-0').textContent).toBe('Each server needs a name.');
+    await type(q('dlg-server-name-0') as HTMLInputElement, 'Test');
+    await type(q('dlg-server-value-0') as HTMLInputElement, 'nonsense');
+    expect(q('dlg-server-reason-0').textContent).toBe('This is not a valid address.');
+    await type(q('dlg-server-value-0') as HTMLInputElement, 'https://a.test');
+    await act(async () => { q('dlg-server-add').click(); });
+    await type(q('dlg-server-name-1') as HTMLInputElement, 'Test');
+    expect(q('dlg-server-reason-1').textContent).toBe('Two servers have the same name.');
+  });
+
+  it('[UX-A10] a link that could not be copied is not shown as copied', async () => {
+    mocks.post.mockResolvedValue({ data: { url: '/share/abc123', shortId: 'abc123' } });
+    const write = vi.fn().mockRejectedValue(new Error('denied'));
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: write } });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => { root.render(<ShareLinkModal collectionId="col-1" collectionName="Shared" initialSection="link" onClose={() => {}} />); });
+    await act(async () => { (document.body.querySelector('[data-testid="share-link-generate-btn"]') as HTMLButtonElement).click(); });
+    const copy = () => document.body.querySelector('[aria-label="Copy link"]') as HTMLButtonElement | null;
+    await act(async () => { copy()!.click(); });
+    expect(mocks.addToast).toHaveBeenCalledWith('error', 'Could not copy. Select the text and copy it yourself.');
+    expect(copy()).not.toBeNull();
+    write.mockResolvedValue(undefined);
+    await act(async () => { copy()!.click(); });
+    expect(document.body.querySelector('[aria-label="Link copied"]')).not.toBeNull();
+    mocks.addToast.mockReset();
   });
 
   it('sends the expiry and code choice and shows the code once', async () => {
@@ -281,6 +500,35 @@ describe('ShareLinkModal revoke', () => {
       });
     };
 
+    it('[UX-L6] the suggestions work from the keyboard, and a failed load can be retried', async () => {
+      await open(view());
+      const key = async (k: string) => { await act(async () => { $('share-add-input').dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); }); };
+      await type('an'); // Ana
+      expect($('share-add-input').getAttribute('role')).toBe('combobox');
+      await key('ArrowDown');
+      const opt = document.getElementById($('share-add-input').getAttribute('aria-activedescendant')!)!;
+      expect(opt.getAttribute('aria-selected')).toBe('true');
+      expect(opt.textContent).toContain('Ana');
+      await key('Enter');
+      expect($('share-add-input').value).toBe('ana@acme.test');
+      await type('an');
+      await key('Escape');
+      expect($('share-suggestions')).toBeNull();
+      expect($('share-env-manage').textContent).toBe('Open environments (closes this dialog)');
+    });
+
+    it('[UX-L7] the list of people that failed to load has Try again', async () => {
+      let fail = true;
+      mocks.get.mockImplementation(async (url: string) => { if (url.endsWith('/access')) { if (fail) throw new Error('x'); return { data: view() }; } return { data: [] }; });
+      container = document.body.appendChild(document.createElement('div'));
+      root = createRoot(container);
+      await act(async () => { root.render(<ShareLinkModal collectionId="col-1" collectionName="Payments API" onClose={() => {}} />); });
+      expect(document.body.textContent).toContain('Could not load who has access.');
+      fail = false;
+      await act(async () => { $('share-people-retry').click(); });
+      expect($('share-people-panel')).not.toBeNull();
+    });
+
     it('ACCESS-ONLY-RAISE: opens on People with no "Who can open it" choice; grants only raise', async () => {
       await open(view({ people: [
         { userId: 'u3', name: 'Maya', email: 'maya@acme.test', workspaceRole: 'limited', role: 'viewer' },
@@ -319,7 +567,7 @@ describe('ShareLinkModal revoke', () => {
       await act(async () => { $('share-add-btn').click(); });
       expect($('share-add-error').textContent).toBe('Dana is a workspace owner and always has access.');
       await type('lee@vendor.test');
-      expect($('share-sugg-invite').textContent).toContain('They join Acme team as a limited member and see only this collection.');
+      expect($('share-sugg-invite').textContent).toContain('After they accept, they join Acme team as a limited member and see only this collection.');
       mocks.put.mockResolvedValue({ data: view() });
       await act(async () => { $('share-sugg-invite').click(); });
       expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access/people', { email: 'lee@vendor.test', role: 'viewer' });
@@ -413,6 +661,356 @@ describe('ShareLinkModal revoke', () => {
     const { ACTION_TEXT } = await import('../../utils/auditActions');
     expect(ACTION_TEXT['collection.access.opened']).toBe('opened to the whole workspace (collections can no longer be hidden)');
   });
+
+  it('[UX-A12] a role has one name everywhere, never the raw id', async () => {
+    const { roleLabel } = await import('../../utils/collectionAccess');
+    expect(['viewer', 'limited', 'editor', 'owner'].map((r) => roleLabel(r))).toEqual(['Viewer', 'Limited', 'Editor', 'Owner']);
+  });
+
+  it('every action the server logs has its words (the admin log filter lists them from here)', async () => {
+    const { ACTION_TEXT } = await import('../../utils/auditActions');
+    // Raw text of every server source file, so a new logged action cannot be forgotten.
+    const sources = import.meta.glob('../../../../server/src/{routes,utils,repositories,middleware}/*.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    const logged = new Set<string>();
+    for (const text of Object.values(sources)) {
+      for (const call of text.matchAll(/(?:logAudit|auditChange)\(([^;]*?);/gs)) {
+        for (const m of call[1].matchAll(/'((?:admin|auth|collection|environment|folder|fperror|request|schema|share|snapshot|trash|user|workspace)\.[a-zA-Z_.-]+)'/g)) logged.add(m[1]);
+      }
+    }
+    expect(logged.size).toBeGreaterThan(60);
+    expect([...logged].filter((a) => !ACTION_TEXT[a]).sort()).toEqual([]);
+  });
+});
+
+// UX-A2: kept here (no vitest file covers ConfirmModal; this one already drives its dialogs).
+describe('ConfirmModal Enter key', () => {
+  const press = (props: Partial<React.ComponentProps<typeof ConfirmModal>>) => {
+    const onConfirm = vi.fn();
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    act(() => { r.render(<ConfirmModal title="t" message="m" onConfirm={onConfirm} onCancel={() => {}} {...props} />); });
+    act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    act(() => r.unmount());
+    div.remove();
+    return onConfirm;
+  };
+
+  it('a destructive dialog leaves Enter to the focused button (Cancel)', () => {
+    expect(press({})).not.toHaveBeenCalled();
+  });
+  it('a non-destructive dialog still confirms on Enter', () => {
+    expect(press({ tone: 'primary' })).toHaveBeenCalled();
+  });
+  it('[UX-M1] requireText keeps the confirm button off until the text is typed', () => {
+    const onConfirm = vi.fn();
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    act(() => { r.render(<ConfirmModal title="t" message="m" requireText="Acme" onConfirm={onConfirm} onCancel={() => {}} />); });
+    const $ = <T extends HTMLElement>(id: string) => document.body.querySelector(`[data-testid="${id}"]`) as T;
+    const type = (v: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call($('confirm-type-input'), v);
+      $('confirm-type-input').dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    type('Acm');
+    expect($<HTMLButtonElement>('confirm-btn').disabled).toBe(true);
+    type('Acme');
+    act(() => { $<HTMLButtonElement>('confirm-btn').click(); });
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    act(() => r.unmount());
+    div.remove();
+  });
+  it('with "Save and close", Enter saves, but not while another button is focused', () => {
+    const save = vi.fn();
+    press({ saveAction: { label: 'Save', onClick: save } });
+    expect(save).toHaveBeenCalledTimes(1);
+    save.mockClear();
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    act(() => { r.render(<ConfirmModal title="t" message="m" saveAction={{ label: 'Save', onClick: save }} onConfirm={() => {}} onCancel={() => {}} />); });
+    const cancel = div.ownerDocument.querySelector<HTMLButtonElement>('[data-testid="confirm-cancel-btn"]')!;
+    act(() => { cancel.focus(); cancel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    expect(save).not.toHaveBeenCalled();
+    act(() => r.unmount());
+    div.remove();
+  });
+});
+
+// UX-A1: the trap lives in ModalOverlay, which every dialog uses.
+describe('dialog focus trap', () => {
+  it('focus moves in, Tab wraps inside the top-most dialog only, and an autofocused field keeps focus', async () => {
+    const page = document.body.appendChild(document.createElement('div'));
+    page.id = 'root';
+    const behind = page.appendChild(document.createElement('button'));
+    const popup = document.body.appendChild(document.createElement('button')); // a portalled list or menu
+    behind.focus();
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    const q = (t: string) => document.body.querySelector(`[data-testid="${t}"]`) as HTMLElement;
+    const tab = (shiftKey = false) => {
+      const e = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+      act(() => { document.activeElement!.dispatchEvent(e); });
+      return e.defaultPrevented;
+    };
+    const two = (second: boolean) => (
+      <>
+        <ModalOverlay><div><button data-testid="a">a</button><button data-testid="b">b</button></div></ModalOverlay>
+        {second && <ModalOverlay><div><button data-testid="c">c</button><input data-testid="d" autoFocus /></div></ModalOverlay>}
+      </>
+    );
+    act(() => { r.render(two(false)); });
+    // UX-F-d: no button takes focus on open, the dialog does (Tab then reaches its first control).
+    expect(document.activeElement).toBe(q('a').parentElement);
+    q('a').focus();
+    expect(tab()).toBe(false); // there is a next button: the browser moves
+    q('b').focus();
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(q('a'));
+    tab(true);
+    expect(document.activeElement).toBe(q('b'));
+    behind.focus();
+    tab();
+    expect(document.activeElement).toBe(q('a'));
+    popup.focus();
+    expect(tab()).toBe(false);
+    act(() => { r.render(two(true)); });
+    expect(document.activeElement).toBe(q('d'));
+    tab(); // only the top dialog acts
+    expect(document.activeElement).toBe(q('c'));
+    act(() => r.unmount());
+    div.remove(); page.remove(); popup.remove();
+  });
+
+  it('a form field gets focus before the Close button above it', () => {
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    act(() => { r.render(<ModalOverlay><div role="dialog"><button>x</button><input data-testid="first-field" /></div></ModalOverlay>); });
+    expect(document.activeElement).toBe(document.body.querySelector('[data-testid="first-field"]'));
+    act(() => r.unmount());
+    div.remove();
+  });
+});
+
+// UX-D7: the actions under a dropdown list are reachable with Tab.
+describe('Listbox footer', () => {
+  it('Tab goes from the list to the footer buttons', () => {
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    act(() => { r.render(<Listbox aria-label="Env" value="" onChange={() => {}} options={[{ value: '', label: 'none' }]} footer={[{ label: 'New', onSelect: () => {}, testId: 'f1' }, { label: 'Edit', onSelect: () => {}, testId: 'f2' }]} />); });
+    const trigger = div.querySelector('button')!;
+    act(() => { trigger.focus(); trigger.click(); });
+    const tab = () => act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })); });
+    tab();
+    expect(document.activeElement!.getAttribute('data-testid')).toBe('f1');
+    tab();
+    expect(document.activeElement!.getAttribute('data-testid')).toBe('f2');
+    tab();
+    expect(document.activeElement).toBe(trigger);
+    expect(document.body.querySelector('[role="listbox"]')).toBeNull();
+    act(() => r.unmount());
+    div.remove();
+  });
+});
+
+// UX-E1: the tree from the keyboard.
+describe('tree keys', () => {
+  it('one Tab stop, arrows move and open or close, Enter opens', () => {
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    const opened = vi.fn();
+    function Tree() {
+      const keys = useTreeKeys();
+      const [open, setOpen] = useState(false);
+      return (
+        <div role="tree" {...keys}>
+          <div role="treeitem" aria-level={1} aria-expanded={open} aria-label="col" tabIndex={-1} onClick={() => setOpen((o) => !o)} />
+          {open && <div role="treeitem" aria-level={2} aria-label="req" tabIndex={-1} onClick={opened} />}
+          <div role="treeitem" aria-level={1} aria-label="other" tabIndex={-1} />
+        </div>
+      );
+    }
+    act(() => { r.render(<Tree />); });
+    const at = () => document.activeElement!.getAttribute('aria-label');
+    const stops = () => [...div.querySelectorAll('[tabindex="0"]')].map((e) => e.getAttribute('aria-label'));
+    const key = (k: string) => act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); });
+    expect(stops()).toEqual(['col']);
+    act(() => { (div.querySelector('[aria-label="col"]') as HTMLElement).focus(); });
+    key('ArrowRight');
+    key('ArrowRight');
+    expect(at()).toBe('req');
+    expect(stops()).toEqual(['req']);
+    expect(document.activeElement!.getAttribute('aria-setsize')).toBe('1');
+    key('Enter');
+    expect(opened).toHaveBeenCalledTimes(1);
+    key('ArrowLeft');
+    expect(at()).toBe('col');
+    key('ArrowLeft');
+    expect(div.querySelector('[aria-label="req"]')).toBeNull();
+    key('End');
+    expect(at()).toBe('other');
+    key('Home');
+    expect(at()).toBe('col');
+    act(() => r.unmount());
+    div.remove();
+  });
+});
+
+// UX-A8: errors and toasts with an action stay longer, and wait while the pointer or focus is on them.
+describe('toast timing and roles', () => {
+  it('5 s plain, 10 s for errors and actions, held on hover, errors in an alert region', async () => {
+    const real = await vi.importActual<typeof import('../../store/toastStore')>('../../store/toastStore');
+    vi.useFakeTimers();
+    const { addToast, holdToast, releaseToast } = real.useToastStore.getState();
+    const shown = () => real.useToastStore.getState().toasts.map((t) => t.message);
+    addToast('success', 'ok');
+    addToast('error', 'bad');
+    addToast('info', 'undo', { label: 'Undo', run: () => {} });
+    addToast('info', 'held');
+    holdToast(real.useToastStore.getState().toasts[3].id);
+    vi.advanceTimersByTime(5000);
+    expect(shown()).toEqual(['bad', 'undo', 'held']);
+    vi.advanceTimersByTime(5000);
+    expect(shown()).toEqual(['held']);
+    releaseToast(real.useToastStore.getState().toasts[0].id);
+    vi.advanceTimersByTime(5000);
+    expect(shown()).toEqual([]);
+    vi.useRealTimers();
+  });
+
+  it('[UX-M3] a sticky notice stays until it is closed', async () => {
+    const real = await vi.importActual<typeof import('../../store/toastStore')>('../../store/toastStore');
+    vi.useFakeTimers();
+    real.useToastStore.setState({ toasts: [] });
+    real.useToastStore.getState().addToast('info', 'removed', undefined, undefined, undefined, true);
+    real.useToastStore.getState().holdToast(real.useToastStore.getState().toasts[0].id);
+    real.useToastStore.getState().releaseToast(real.useToastStore.getState().toasts[0].id);
+    vi.advanceTimersByTime(60_000);
+    expect(real.useToastStore.getState().toasts.map((t) => t.message)).toEqual(['removed']);
+    real.useToastStore.getState().removeToast(real.useToastStore.getState().toasts[0].id);
+    expect(real.useToastStore.getState().toasts).toEqual([]);
+    vi.useRealTimers();
+  });
+
+  it('UX-E7: an action is told when its toast goes, and two of them are never merged', async () => {
+    const real = await vi.importActual<typeof import('../../store/toastStore')>('../../store/toastStore');
+    const { addToast, removeToast } = real.useToastStore.getState();
+    const a = vi.fn(), b = vi.fn();
+    addToast('info', 'Deleted', { label: 'Undo', run: () => {}, dismissed: a });
+    addToast('info', 'Deleted', { label: 'Undo', run: () => {}, dismissed: b });
+    const ids = real.useToastStore.getState().toasts.map((t) => t.id);
+    expect(ids).toHaveLength(2);
+    removeToast(ids[1]);
+    expect([a.mock.calls.length, b.mock.calls.length]).toEqual([0, 1]);
+    removeToast(ids[0]);
+    expect(a).toHaveBeenCalledTimes(1);
+  });
+});
+
+// UX-A3: the one menu.
+describe('Menu', () => {
+  it('takes focus, the arrows skip disabled items, Escape gives focus back and leaves the dialog open', () => {
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    const run = vi.fn(), closeDialog = vi.fn(), rowClick = vi.fn();
+    function Host() {
+      useEscape(closeDialog);
+      const [at, setAt] = useState<HTMLElement | null>(null);
+      return (
+        <ModalOverlay><div onClick={rowClick}>
+          <button data-testid="opener" onClick={(e) => { e.stopPropagation(); setAt(e.currentTarget); }}>...</button>
+          {at && <Menu at={at} label="Actions for x" onClose={() => setAt(null)} items={[{ label: 'one', onClick: run }, { label: 'two', onClick: run, disabled: true }, { label: 'three', onClick: run }]} />}
+        </div></ModalOverlay>
+      );
+    }
+    act(() => { r.render(<Host />); });
+    const opener = document.body.querySelector('[data-testid="opener"]') as HTMLButtonElement;
+    const item = () => document.activeElement!.textContent;
+    const key = (k: string) => act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); });
+    act(() => { opener.click(); });
+    expect(item()).toBe('one');
+    key('ArrowDown');
+    expect(item()).toBe('three');
+    key('ArrowDown');
+    expect(item()).toBe('one');
+    key('Escape');
+    expect(document.body.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(closeDialog).not.toHaveBeenCalled();
+    act(() => { opener.click(); });
+    act(() => { (document.activeElement as HTMLElement).click(); });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(rowClick).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(opener);
+    act(() => r.unmount());
+    div.remove();
+  });
+});
+
+// UX-A4: one rule for a click outside, and Escape reaches only the top layer.
+describe('closing a dialog', () => {
+  it('a click outside is ignored after typing, and Escape closes only the confirm on top', async () => {
+    const outside = vi.fn(), below = vi.fn(), cancel = vi.fn();
+    function Below() {
+      useEscape(below);
+      return <ModalOverlay onClick={outside}><div><input data-testid="field" /></div></ModalOverlay>;
+    }
+    const div = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(div);
+    act(() => { r.render(<Below />); });
+    const overlay = () => document.body.querySelector('[data-modal-overlay]') as HTMLElement;
+    act(() => { overlay().click(); });
+    expect(outside).toHaveBeenCalledTimes(1);
+    const field = document.body.querySelector('[data-testid="field"]') as HTMLInputElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'x');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => { overlay().click(); });
+    expect(outside).toHaveBeenCalledTimes(1);
+    act(() => { r.render(<><Below /><ConfirmModal title="t" message="m" onConfirm={() => {}} onCancel={cancel} /></>); });
+    act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(below).not.toHaveBeenCalled();
+    act(() => r.unmount());
+    div.remove();
+  });
+});
+
+// UX-A5/A6/A7/A16: the colour tokens keep their contrast in both themes, and the sources use them.
+describe('colour tokens', () => {
+  const src = join(__dirname, '../..');
+  const css = readFileSync(join(src, 'index.css'), 'utf8');
+  const tokens = (selector: string) => {
+    const from = css.indexOf(selector);
+    return Object.fromEntries([...css.slice(from, css.indexOf('\n}', from)).matchAll(/--color-([a-z-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2]]));
+  };
+  const light = tokens('@theme static {'), dark = { ...light, ...tokens('\nhtml.dark,') };
+  const hex = (t: Record<string, string>, v: string): string => (v.startsWith('var(') ? hex(t, t[v.slice(12, -1)]) : v);
+  const luminance = (c: string) => [1, 3, 5].reduce((sum, i, n) => {
+    const x = parseInt(c.slice(i, i + 2), 16) / 255;
+    return sum + [0.2126, 0.7152, 0.0722][n] * (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
+  }, 0);
+  const contrast = (a: string, b: string) => { const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+
+  it('focus ring >= 3:1 and text >= 4.5:1 on every ground', () => {
+    for (const t of [light, dark]) {
+      for (const ground of ['background', 'surface', 'surface-raised']) {
+        expect(contrast(hex(t, t.focus), hex(t, t[ground])), `ring on ${ground}`).toBeGreaterThanOrEqual(3);
+        expect(contrast(hex(t, t === light ? t['primary-strong'] : t.primary), hex(t, t[ground])), `orange text on ${ground}`).toBeGreaterThanOrEqual(4.5);
+      }
+      expect(contrast('#ffffff', t['danger-strong']), 'white on the danger button').toBeGreaterThanOrEqual(4.5);
+    }
+    expect(css).toContain('outline: 2px solid var(--color-focus)');
+  });
+
+  it('no component goes around them', () => {
+    const bad = /(ring|outline)-primary|focus(-visible|-within)?:border-primary|bg-danger(?![-/\w])[^'"`]*text-white|text-white[^'"`]*bg-danger(?![-/\w])|bg-danger hover:|hover:bg-surface-hover|bg-black\/50|(?<![-:\w])text-primary(?![-\w])/;
+    const found = (readdirSync(src, { recursive: true }) as string[])
+      .filter((f) => /\.tsx?$/.test(f) && !/\.test\./.test(f))
+      .flatMap((f) => readFileSync(join(src, f), 'utf8').split('\n').map((l, i) => [`${f}:${i + 1}`, l]))
+      .filter(([, l]) => bad.test(l)).map(([at]) => at);
+    expect(found).toEqual([]);
+    expect(readFileSync(join(src, 'components/common/monacoEditorImpl.ts'), 'utf8')).not.toMatch(/'#(121417|1e2227|2d333b)'/);
+  });
 });
 
 // R6-SETTINGS-KEEP-OVERWRITE: no existing vitest file covers GroupEditModal; this is the closest collection component test file.
@@ -443,7 +1041,7 @@ describe('GroupEditModal newer version', () => {
     if (root) act(() => { root.unmount(); });
     container?.remove();
     document.body.innerHTML = '';
-    mocks.get.mockReset(); mocks.put.mockReset();
+    mocks.get.mockReset(); mocks.put.mockReset(); mocks.addToast.mockReset();
   });
 
   it('a clean dialog follows the newer version: fields updated, no banner, a notice', async () => {
@@ -478,6 +1076,23 @@ describe('GroupEditModal newer version', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it('[UX-A9] a 403 gets no second toast: the api interceptor already said it', async () => {
+    await mount();
+    await typeDesc('Mine');
+    mocks.put.mockRejectedValueOnce({ response: { status: 403, data: { message: 'Requires editor role' } } });
+    await act(async () => { $('group-edit-save-btn').click(); });
+    expect(mocks.addToast).not.toHaveBeenCalled();
+  });
+
+  it('[UX-J1] a Save that fails says so and keeps the dialog open', async () => {
+    const onClose = await mount();
+    await typeDesc('Mine');
+    mocks.put.mockRejectedValueOnce({ response: { status: 500, data: {} } });
+    await act(async () => { $('group-edit-save-btn').click(); });
+    expect(mocks.addToast).toHaveBeenCalledWith('error', 'The settings could not be saved. Try again.', undefined, 'Not saved');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it('a newer version that changed only other fields is merged and the edits are kept', async () => {
     await mount();
     await typeDesc('Mine');
@@ -508,5 +1123,627 @@ describe('[R6-SECRET-NAMES] SECRET_NAME_RE', () => {
     const { SECRET_NAME_RE } = await import('./ShareLinkModal');
     for (const k of ['dbPass', 'pwd', 'bearer', 'sessionCookie', 'clientCredentials', 'apiKey', 'password']) expect(SECRET_NAME_RE.test(k), k).toBe(true);
     for (const k of ['baseUrl', 'host', 'region']) expect(SECRET_NAME_RE.test(k), k).toBe(false);
+  });
+});
+
+// UX-D1: the status bar says what is true about saving.
+describe('connection status', () => {
+  it('names offline, reconnecting, guest and online', () => {
+    expect(connectionLabel({ guest: false, offline: false, socketDown: false })).toBe('Online');
+    expect(connectionLabel({ guest: false, offline: true, socketDown: true })).toBe('Offline: changes are not saved');
+    expect(connectionLabel({ guest: false, offline: false, socketDown: true })).toBe('Reconnecting…');
+    expect(connectionLabel({ guest: true, offline: true, socketDown: false })).toBe('Saved in this browser');
+  });
+});
+
+// UX-G9: the API key value and the OAuth token are masked like the other secrets, and drawn only as dots.
+describe('auth secrets', () => {
+  it('masks the API key value and the access token', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    for (const [auth, testid] of [
+      [{ type: 'apikey', apikey: { key: 'X', value: 'sekret-value', in: 'header' } }, 'auth-apikey-value'],
+      [{ type: 'oauth2', oauth2: { token: 'sekret-value' } }, 'auth-oauth2-token'],
+    ] as const) {
+      act(() => root.render(<AuthEditor value={auth as any} onChange={() => {}} />));
+      expect(box.querySelector<HTMLInputElement>(`[data-testid="${testid}"]`)!.type).toBe('password');
+      expect(box.textContent).not.toContain('sekret-value');
+    }
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+// UX-G10: no response snippets before there is a response, and a snippet lands on its own line.
+describe('script snippets', () => {
+  it('are filtered per script and inserted on their own line', () => {
+    expect(snippetsFor('pre').filter((s) => s.code.includes('pm.response'))).toEqual([]);
+    expect(snippetsFor('test').filter((s) => s.label.includes('(pre-request)'))).toEqual([]);
+    expect(snippetsFor('test').length).toBeGreaterThan(5);
+    expect(snippetText('', 'x()', '')).toBe('x()');
+    expect(snippetText('a();', 'x()', 'b();')).toBe('\nx()\n');
+  });
+});
+
+// UX-N7: the extension dialog opens once per session, not on every blocked Send.
+describe('extension dialog', () => {
+  it('opens for the first blocked request only', () => {
+    sessionStorage.clear();
+    useExtensionStore.getState().offerDownload();
+    expect(useExtensionStore.getState().showDownloadModal).toBe(true);
+    useExtensionStore.getState().setShowDownloadModal(false);
+    useExtensionStore.getState().offerDownload();
+    expect(useExtensionStore.getState().showDownloadModal).toBe(false);
+  });
+});
+
+// F-k: only someone with nothing stored gets the new default; a stored 256 may have been chosen.
+describe('stored sidebar width', () => {
+  it('keeps what is stored and starts new users at 320', () => {
+    expect(storedSidebarWidth(null)).toBe(320);
+    expect(storedSidebarWidth('256')).toBe(256);
+    expect(storedSidebarWidth('450')).toBe(450);
+    expect(storedSidebarWidth('junk')).toBe(320);
+  });
+});
+
+// F-l: the SSL hint names a setting that exists.
+describe('network error text', () => {
+  it('points to Verify SSL in Global settings, not in a request setting', () => {
+    const text = describeNetworkError('https://api.example.com/x');
+    expect(text).toContain('turn off “Verify SSL” in Global settings');
+    expect(text).not.toContain('request Settings');
+  });
+});
+
+// UX-G7: the per-request validation setting keeps all three values in its new home.
+describe('validate responses control', () => {
+  it('shows the global value, and can go back to it', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const req = { tabId: 't', settings: { schema: { id: 's', operation: 'o' }, validateResponse: true } } as any;
+    useRequestStore.setState({ activeRequest: req, activeTabId: 't', tabs: [req] });
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    act(() => root.render(<ValidateResponsesSelect />));
+    const select = box.querySelector('select')!;
+    expect(select.value).toBe('true');
+    expect([...select.options].map((o) => o.text)).toEqual(['Use global setting (off)', 'On', 'Off']);
+    act(() => { select.value = 'default'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect('validateResponse' in useRequestStore.getState().activeRequest!.settings!).toBe(false);
+    act(() => { select.value = 'false'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(useRequestStore.getState().activeRequest!.settings!.validateResponse).toBe(false);
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+// UX-E2: a failed create keeps the typed name and says why.
+describe('inline create row', () => {
+  it('stays with the name when the create fails, and closes when it works', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    const create = vi.fn().mockRejectedValueOnce({ response: { data: { message: 'Name is too long' } } }).mockResolvedValue({});
+    const done = vi.fn();
+    act(() => root.render(<InlineCreateRow icon={null} label="Folder name" onCreate={create} onDone={done} />));
+    const input = box.querySelector('input')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Mine');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const enter = () => act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    await enter();
+    expect(done).not.toHaveBeenCalled();
+    expect(input.value).toBe('Mine');
+    expect(box.querySelector('[role="alert"]')?.textContent).toBe('Could not create it. Name is too long');
+    await enter();
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(done).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+// UX-E6: Enter works without pressing an arrow first.
+describe('global search', () => {
+  it('selects the first result as soon as there is one', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    useCollectionStore.setState({ collections: [{ _id: 'c1', name: 'Alpha' }] as any });
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    act(() => root.render(<MemoryRouter><GlobalSearchModal onClose={() => {}} /></MemoryRouter>));
+    const input = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Alp');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(document.querySelector('[role="option"]')!.getAttribute('aria-selected')).toBe('true');
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+// UX-H3: the {{ suggestions are a list a screen reader can follow.
+describe('variable suggestions', () => {
+  it('are a listbox of options under the heading Variables', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    const Host = () => { const [v, setV] = useState(''); return <VariableInput value={v} onChange={setV} />; };
+    act(() => root.render(<Host />));
+    const input = box.querySelector('input')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '{{');
+      input.selectionStart = input.selectionEnd = 2;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const list = box.querySelector('[role="listbox"]')!;
+    expect(list.getAttribute('aria-label')).toBe('Variable suggestions');
+    expect(list.textContent).toContain('Variables');
+    expect(list.textContent).not.toContain('Environment Variables');
+    const options = list.querySelectorAll('[role="option"]');
+    expect(options.length).toBeGreaterThan(0);
+    expect(input.getAttribute('aria-controls')).toBe(list.id);
+    expect(input.getAttribute('aria-expanded')).toBe('true');
+    expect(input.getAttribute('aria-activedescendant')).toBe(options[0].id);
+    expect(options[0].getAttribute('aria-selected')).toBe('true');
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+// UX-H6: personal variables say they are not saved, like an environment does.
+describe('personal variables editor', () => {
+  it('marks the tab and names the unsaved rows until Save', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const tab = { tabId: 'pv', tabType: 'environment', environmentId: 'profile-variables', name: 'Personal', isDirty: false, params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' } } as any;
+    useRequestStore.setState({ activeRequest: tab, activeTabId: 'pv', tabs: [tab] });
+    useEnvironmentStore.setState({ userProfileVariables: [{ key: 'phone', value: '1', enabled: true }] as any });
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    act(() => root.render(<ProfileVariablesEditor />));
+    expect(box.querySelector('[data-testid="env-unsaved"]')).toBeNull();
+    act(() => {
+      const value = box.querySelector<HTMLInputElement>('input[aria-label="Value"]')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(value, '2');
+      value.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(box.querySelector('[data-testid="env-unsaved"]')!.textContent).toBe('Not saved yet: {{phone}}. Requests do not use these changes until you Save.');
+    expect(useRequestStore.getState().activeRequest!.isDirty).toBe(true);
+    const leave = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(leave);
+    expect(leave.defaultPrevented).toBe(true);
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+// UX-I2: a new cookie is an empty row, not made-up data.
+describe('cookie manager', () => {
+  it('adds an empty row with the cursor in Name, and a nameless cookie is not sent', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    useCookieStore.setState({ cookies: [], selectedDomain: null });
+    useCookieStore.getState().addDomain('mv.example.test');
+    expect(useCookieStore.getState().cookies[0]).toMatchObject({ name: '', value: '' });
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    act(() => root.render(<CookieManagerModal isOpen onClose={() => {}} />));
+    act(() => { document.querySelector<HTMLButtonElement>('[data-testid="cookie-add-btn"]')!.click(); });
+    const names = document.querySelectorAll<HTMLInputElement>('[data-testid="cookie-name-input"]');
+    expect([...names].map((n) => n.value)).toEqual(['', '']);
+    expect(document.activeElement).toBe(names[1]);
+    expect(document.querySelector<HTMLInputElement>('[data-testid="cookie-expires-input"]')!.placeholder).toBe('2030-01-01T00:00:00Z');
+    expect(useCookieStore.getState().getCookiesHeaderForUrl('https://mv.example.test/')).toBe('');
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+// UX-G5: a viewer changes what they like; nothing is saved. Only changes MADE as a known viewer may be dropped.
+describe('view-only request', () => {
+  const clean = { tabId: 'vo', _id: 'r1', collectionId: 'col-vo', tabType: 'request', name: 'R', method: 'GET', url: 'http://x.test', params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' }, isDirty: false } as any;
+  const as = (ws: string, myRole: string, collectionRole?: string) => {
+    useAuthStore.setState({ activeWorkspace: { _id: ws, name: ws, myRole } as any, user: { id: 'u' } as any });
+    useCollectionStore.setState({ collections: collectionRole ? [{ _id: 'col-vo', name: 'C', myRole: collectionRole }] as any : [] });
+  };
+  const open = () => useRequestStore.setState({ tabs: [{ ...clean }], activeTabId: 'vo', activeRequest: { ...clean } });
+  const type = () => { useRequestStore.getState().updateActiveRequest({ url: 'http://x.test/mine' }); return useRequestStore.getState().tabs[0]; };
+  const stored = (tab: any) => (useRequestStore.persist.getOptions().partialize!({ tabs: [tab], activeTabId: 'vo' } as any) as any).tabs[0];
+
+  it('drops what a known viewer typed, and says nothing is unsaved', () => {
+    as('w-v', 'viewer', 'viewer'); open();
+    const tab = type();
+    expect(isUnsavedTab(tab)).toBe(false);
+    expect(stored(tab)).toMatchObject({ dropLocalEdits: true, isDirty: false });
+    // Given edit rights, the work counts again.
+    useCollectionStore.setState({ collections: [{ _id: 'col-vo', name: 'C', myRole: 'editor' }] as any });
+    const now = useRequestStore.getState().tabs[0];
+    expect(isUnsavedTab(now)).toBe(true);
+    expect(stored(now).dropLocalEdits).toBeUndefined();
+  });
+  it("[F-r a] keeps an editor's work when they switch to a workspace where they only view", () => {
+    as('w-a', 'editor', 'editor'); open();
+    const tab = type();
+    as('w-b', 'viewer');
+    expect(stored(tab).dropLocalEdits).toBeUndefined();
+    expect(stored(tab).url).toBe('http://x.test/mine');
+  });
+  it('[F-r b] keeps work typed before the collections are loaded', () => {
+    as('w-c', 'viewer'); open();
+    const tab = type();
+    expect(stored(tab).dropLocalEdits).toBeUndefined();
+    expect(isUnsavedTab(tab)).toBe(true);
+  });
+  it('[F-r c] keeps the work of an editor who is changed to viewer, and still warns', () => {
+    as('w-d', 'editor', 'editor'); open();
+    type();
+    useCollectionStore.setState({ collections: [{ _id: 'col-vo', name: 'C', myRole: 'viewer' }] as any });
+    const tab = useRequestStore.getState().tabs[0];
+    expect(stored(tab).dropLocalEdits).toBeUndefined();
+    expect(isUnsavedTab(tab)).toBe(true);
+  });
+});
+
+describe('tree: New request / New folder (UX-E3)', () => {
+  const show = async (myRole: string, collections: any[]) => {
+    useAuthStore.setState({ activeWorkspace: { _id: 'w-tn', name: 'W', myRole } as any, user: { id: 'u' } as any });
+    useCollectionStore.setState({ collections, foldersByCollection: {} });
+    useRequestStore.setState({ activeRequest: null as any });
+    const div = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(div);
+    await act(async () => root.render(<TreeNew collections={collections} onCreated={() => {}} />));
+    const text = div.textContent ?? '';
+    const names = [...div.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'));
+    act(() => root.unmount()); div.remove();
+    return { text, names };
+  };
+  it('names the place, offers a new collection when there is none, and shows viewers nothing', async () => {
+    expect((await show('owner', [{ _id: 'c1', name: 'Orders' }])).names).toEqual(['New request in Orders', 'New folder in Orders', 'New items go into Orders. Change']);
+    expect((await show('editor', [])).text).toContain('a new collection “My requests”');
+    expect((await show('viewer', [{ _id: 'c1', name: 'Orders', myRole: 'viewer' }])).text).toBe('');
+  });
+});
+
+describe('Collection Runner', () => {
+  let div: HTMLDivElement;
+  let root: Root;
+  const open = async (id: string, props: Record<string, unknown> = {}) => {
+    useAuthStore.setState({ activeWorkspace: { _id: 'w-run', name: 'W', myRole: 'owner' } as any, user: { id: 'u' } as any });
+    useCollectionStore.setState({ collections: [{ _id: id, name: 'Orders' }] as any });
+    div = document.body.appendChild(document.createElement('div'));
+    root = createRoot(div);
+    await act(async () => root.render(<CollectionRunnerModal collectionId={id} collectionName="Orders" onClose={() => {}} {...props} />));
+  };
+  const click = (el: Element | null) => act(async () => { (el as HTMLElement).click(); });
+  const q = (testId: string) => document.querySelector(`[data-testid="${testId}"]`);
+  const requests = [{ _id: 'a', name: 'A', method: 'GET', url: 'http://x.test/a', order: 0 }, { _id: 'b', name: 'B', method: 'GET', url: 'http://x.test/b', folderId: 'f1', order: 1 }];
+  const serve = () => mocks.get.mockImplementation(async (url: string) => ({ data: url.endsWith('/folders') ? [{ _id: 'f1', collectionId: 'c', name: 'Checkout' }] : requests }));
+  afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; mocks.get.mockReset(); });
+
+  it('[UX-K2] says it is loading, then that loading failed, and Retry loads', async () => {
+    mocks.get.mockImplementation(() => new Promise(() => {}));
+    await open('run-k2');
+    expect(document.body.textContent).toContain('Loading requests…');
+    expect(document.body.textContent).not.toContain('No requests');
+    act(() => root.unmount());
+    mocks.get.mockImplementation(() => Promise.reject(new Error('down')));
+    root = createRoot(div);
+    await act(async () => root.render(<CollectionRunnerModal collectionId="run-k2" collectionName="Orders" onClose={() => {}} />));
+    expect(document.body.textContent).toContain('Could not load the requests.');
+    serve();
+    await click(q('collection-runner-retry'));
+    expect(document.querySelectorAll('[data-testid="collection-runner-row"]')).toHaveLength(2);
+  });
+
+  it('[UX-K3] selects all or none, and says how many', async () => {
+    serve();
+    await open('run-k3');
+    expect(q('collection-runner-selected')?.textContent).toBe('2 of 2 selected');
+    await click(q('collection-runner-select-none'));
+    expect(q('collection-runner-selected')?.textContent).toBe('0 of 2 selected');
+    expect((q('collection-runner-run-btn') as HTMLButtonElement).disabled).toBe(true);
+    await click(q('collection-runner-select-all'));
+    expect(q('collection-runner-selected')?.textContent).toBe('2 of 2 selected');
+  });
+
+  it('[UX-K4] Run folder lists only that folder, sub-folders included, and says the command line runs it all', async () => {
+    mocks.get.mockImplementation(async (url: string) => ({ data: url.endsWith('/folders')
+      ? [{ _id: 'f1', collectionId: 'c', name: 'Checkout' }, { _id: 'f2', collectionId: 'c', parentFolderId: 'f1', name: 'Deep' }]
+      : [...requests, { _id: 'd', name: 'D', method: 'GET', url: 'http://x.test/d', folderId: 'f2', order: 2 }] }));
+    await open('run-k4', { folder: { id: 'f1', name: 'Checkout' } });
+    expect(document.querySelectorAll('[data-testid="collection-runner-row"]')).toHaveLength(2);
+    expect(q('collection-runner-selected')?.textContent).toBe('2 of 2 selected');
+    expect(document.body.textContent).toContain('Run folder “Checkout”');
+    expect(q('runner-scope')?.textContent).toBe('In Orders · 2 requests, sub-folders included');
+    await click(q('collection-runner-cli-btn'));
+    expect(q('runner-cli-folder-note')?.textContent).toBe('The command runs the whole collection, not only this folder.');
+  });
+
+  it('[UX-K5] a row shows its address with the variables filled in, never a secret', async () => {
+    useEnvironmentStore.setState({ globalEnvironment: { _id: 'g', variables: [{ key: 'base', currentValue: 'http://api.test', enabled: true }, { key: 'key', currentValue: 's3cret', type: 'secret', enabled: true }] } as any, environments: [], activeEnvironmentId: null, userProfileVariables: [] });
+    mocks.get.mockImplementation(async (url: string) => ({ data: url.endsWith('/folders') ? [] : [{ _id: 'a', name: 'A', method: 'GET', url: '{{base}}/a?k={{key}}', order: 0 }] }));
+    await open('run-k5');
+    const row = q('collection-runner-row')!.textContent!;
+    expect(row).toContain('http://api.test/a?k={{key}}');
+    expect(row).not.toContain('s3cret');
+    useEnvironmentStore.setState({ globalEnvironment: null as any });
+  });
+});
+
+describe('Import', () => {
+  let div: HTMLDivElement;
+  let root: Root;
+  const q = (testId: string) => document.querySelector(`[data-testid="${testId}"]`) as HTMLElement | null;
+  const click = (testId: string) => act(async () => { q(testId)!.click(); });
+  const open = async (props: Record<string, unknown>, onClose = vi.fn()) => {
+    useAuthStore.setState({ activeWorkspace: { _id: 'w-imp', name: 'W', myRole: 'owner' } as any, user: { id: 'u' } as any });
+    useCollectionStore.setState({ collections: [], loadWorkspace: vi.fn(async () => {}) as any, createCollection: vi.fn(async () => ({ _id: 'new', name: 'Payments' })) as any });
+    div = document.body.appendChild(document.createElement('div'));
+    root = createRoot(div);
+    await act(async () => root.render(<MemoryRouter><ImportModal onClose={onClose} {...props} /></MemoryRouter>));
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    return onClose;
+  };
+  afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; mocks.post.mockReset(); });
+  const file = (name: string, doc: unknown) => new File([JSON.stringify(doc)], name);
+
+  it('[UX-J4] a failed file does not stop the others, and only the failed one is sent again', async () => {
+    mocks.post.mockImplementation(async (_u: string, b: any) => {
+      if (b.collection.name === 'Bad') throw { response: { data: { message: 'Not a collection.' } } };
+      return { data: { requests: 1, folders: 0 } };
+    });
+    const onClose = await open({ initialFiles: [file('bad.json', { name: 'Bad', requests: [] }), file('good.json', { name: 'Good', requests: [] })] });
+    await click('import-submit');
+    expect(q('import-status-0')?.textContent).toBe('Not imported');
+    expect(q('import-file-error-0')?.textContent).toBe('Not a collection.');
+    expect(q('import-status-1')?.textContent).toBe('Imported');
+    expect(q('import-summary')?.textContent).toContain('1 of 2 files imported.');
+    expect(onClose).not.toHaveBeenCalled();
+    mocks.post.mockClear();
+    mocks.post.mockResolvedValue({ data: { requests: 1, folders: 0 } });
+    expect(q('import-submit')?.textContent).toBe('Try again');
+    await click('import-submit');
+    expect(mocks.post.mock.calls.map((c) => c[1].collection.name)).toEqual(['Bad']);
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('[UX-J5] an OpenAPI import says how far it is, and what was left after an error', async () => {
+    let release!: () => void;
+    let n = 0;
+    mocks.post.mockImplementation((url: string) => {
+      if (!url.endsWith('/requests')) return Promise.resolve({ data: {} });
+      if (++n === 1) return new Promise((res) => { release = () => res({ data: {} }); });
+      return Promise.reject({ response: { data: { message: 'down' } } });
+    });
+    const spec = { openapi: '3.0.0', info: { title: 'Payments' }, paths: { '/a': { get: {} }, '/b': { get: {} } } };
+    const onClose = await open({ initialFiles: [file('p.json', spec)] });
+    await click('import-submit');
+    expect(q('import-progress')?.textContent).toBe('Importing… 1 of 2');
+    expect((q('import-close') as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { release(); });
+    expect(q('import-file-error-0')?.textContent).toBe('Stopped after 1 of 2 requests. “Payments” was created with what was imported.');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('[UX-F-z] the success message leaves out folders when there are none', async () => {
+    mocks.post.mockResolvedValue({ data: { requests: 2, folders: 0 } });
+    mocks.addToast.mockClear();
+    await open({ initialFiles: [file('p.json', { openapi: '3.0.0', info: { title: 'Payments' }, paths: { '/a': { get: {} }, '/b': { get: {} } } })] });
+    await click('import-submit');
+    expect(mocks.addToast).toHaveBeenCalledWith('success', 'Imported “Payments”: 2 requests');
+    act(() => root.unmount()); document.body.innerHTML = '';
+    await open({ initialFiles: [file('c.json', { name: 'C', requests: [] })] });
+    await click('import-submit');
+    expect(mocks.addToast).toHaveBeenCalledWith('success', 'Imported 2 request(s)');
+  });
+
+  it('[UX-J10] a queued file can be removed, a Postman environment is named so, and cURL and Raw HTTP keep their own text', async () => {
+    await open({ initialFiles: [file('e.json', { _postman_variable_scope: 'environment', name: 'E', values: [] }), file('c.json', { name: 'C', requests: [] })] });
+    expect(q('import-detected-format')?.textContent).toBe('Postman environment');
+    await act(async () => { (document.querySelector('[aria-label="Remove e.json"]') as HTMLButtonElement).click(); });
+    expect(document.querySelectorAll('[data-testid^="import-name-"]')).toHaveLength(1);
+    expect(q('import-detected-format')?.textContent).toBe('Postman / reqSpace collection');
+    await click('import-tab-curl');
+    const box = q('import-curl-input') as HTMLTextAreaElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'curl https://a.test');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('import-tab-raw');
+    expect((q('import-raw-input') as HTMLTextAreaElement).value).toBe('');
+  });
+
+  it('[UX-J10] a failed import is said once, in the dialog', async () => {
+    mocks.post.mockRejectedValue({ response: { data: { message: 'Not a collection.' } } });
+    mocks.addToast.mockClear();
+    await open({ initialFiles: [file('c.json', { name: 'C', requests: [] })] });
+    await click('import-submit');
+    expect(q('import-error')?.textContent).toBe('Not a collection.');
+    expect(mocks.addToast).not.toHaveBeenCalled();
+  });
+
+  it('[UX-J6] a WSDL import has a name field, and a blocked URL names the extension and the desktop app', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
+    await open({ initialTab: 'wsdl' });
+    expect(q('import-wsdl-name')).not.toBeNull();
+    const input = q('import-wsdl-input') as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'http://blocked.test/s?wsdl');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('import-submit');
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(q('import-error')?.textContent).toContain('or use the reqSpace extension or the desktop app.');
+    await click('import-get-app');
+    expect(useExtensionStore.getState().showDownloadModal).toBe(true);
+    useExtensionStore.getState().setShowDownloadModal(false);
+    spy.mockRestore();
+  });
+});
+
+describe('Get app', () => {
+  let div: HTMLDivElement;
+  let root: Root;
+  const q = (testId: string) => document.querySelector(`[data-testid="${testId}"]`) as HTMLElement | null;
+  const open = async (ua: string) => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(ua);
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: false } as Response);
+    useExtensionStore.getState().setShowDownloadModal(true, true);
+    div = document.body.appendChild(document.createElement('div'));
+    root = createRoot(div);
+    await act(async () => root.render(<ExtensionDownloadModal />));
+  };
+  afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; useExtensionStore.getState().setShowDownloadModal(false); vi.restoreAllMocks(); });
+
+  it('[UX-N6] Chrome on a Mac gets the extension, then the Mac download first', async () => {
+    await open('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141 Safari/537.36');
+    expect(q('gx-lead')?.textContent).toBe('Browsers stop web pages from calling most other servers. The reqSpace extension, or the desktop app, sends the request for you.');
+    expect(q('gx-extension')).not.toBeNull();
+    expect(q('gx-desktop-mac')?.getAttribute('href')).toMatch(/reqSpace-Mac-arm64\.dmg$/);
+    expect(q('gx-desktop-win')).toBeNull();
+    await act(async () => { q('gx-other-toggle')!.click(); });
+    expect(q('gx-desktop-win')?.getAttribute('href')).toMatch(/reqSpace-Setup\.exe$/);
+    expect(q('gx-desktop-port')?.getAttribute('href')).toMatch(/reqSpace-Windows\.zip$/);
+    expect(q('gx-dismiss')?.textContent).toBe('Close');
+  });
+
+  it('[UX-N6] Firefox gets the desktop app only; a phone gets a note', async () => {
+    await open('Mozilla/5.0 (Windows NT 10.0; rv:143.0) Gecko/20100101 Firefox/143.0');
+    expect(q('gx-browser-note')?.textContent).toBe('The extension works in Chrome and Edge. In this browser, use the desktop app.');
+    expect(q('gx-extension')).toBeNull();
+    expect(q('gx-desktop-win')).not.toBeNull();
+    act(() => root.unmount()); document.body.innerHTML = '';
+    await open('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148 Safari/604.1');
+    expect(q('gx-phone-note')).not.toBeNull();
+    expect(q('gx-desktop')).toBeNull();
+    expect(q('gx-skill')).not.toBeNull();
+  });
+});
+
+describe('Script host prompt', () => {
+  it('[UX-F-w] says it may have read more, marks secrets and can show every name', async () => {
+    const reads = [{ name: 'password', secret: true }, { name: 'a', secret: false }, { name: 'b', secret: false }, { name: 'c', secret: false }, { name: 'd', secret: false }];
+    useScriptHostStore.setState({ questions: [{ host: 'h.test', url: 'https://h.test/', private: false, source: { phase: 'test', reads }, resolve: vi.fn() }] });
+    const div = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(div);
+    await act(async () => root.render(<ScriptHostPrompt />));
+    const vars = () => document.querySelector('[data-testid="script-host-vars"]')!;
+    expect(vars().textContent).toContain('It read at least');
+    expect(vars().textContent).toContain('passwordsecret');
+    expect([...vars().querySelectorAll('code')].map((c) => c.textContent)).toEqual(['password', 'a', 'b']);
+    const more = document.querySelector('[data-testid="script-host-vars-more"]') as HTMLButtonElement;
+    expect(more.textContent).toBe('and 2 more');
+    await act(async () => { more.click(); });
+    expect(vars().querySelectorAll('code')).toHaveLength(5);
+    act(() => root.unmount());
+    useScriptHostStore.setState({ questions: [] });
+    document.body.innerHTML = '';
+  });
+});
+
+describe('URL box on a phone', () => {
+  it('[UX-F-x] keeps its height until the press that took the focus is over', async () => {
+    const wide = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1000);
+    const div = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(div);
+    const other = document.body.appendChild(document.createElement('button'));
+    await act(async () => root.render(<VariableInput multilineOnFocus value="https://api.test/a-long-address" onChange={() => {}} />));
+    const box = div.querySelector('textarea')!;
+    await act(async () => { box.focus(); });
+    expect(box.rows).toBe(2);
+    await act(async () => { other.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); box.blur(); });
+    expect(box.rows).toBe(2);
+    await act(async () => { other.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); await new Promise((r) => setTimeout(r, 0)); });
+    expect(box.rows).toBe(1);
+    // Keyboard: nothing is being pressed, so it collapses at once.
+    await act(async () => { box.focus(); });
+    await act(async () => { box.blur(); });
+    expect(box.rows).toBe(1);
+    act(() => root.unmount());
+    wide.mockRestore();
+    document.body.innerHTML = '';
+  });
+});
+
+describe('[UX-A15] a page that swaps state', () => {
+  it('moves the focus to the new heading, not on the first one', async () => {
+    const div = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(div);
+    await act(async () => root.render(<AuthShell title="Forgot your password?"><p>Form</p></AuthShell>));
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => root.render(<AuthShell title="Check your inbox"><p>Sent</p></AuthShell>));
+    expect(document.activeElement?.textContent).toBe('Check your inbox');
+    act(() => root.unmount()); document.body.innerHTML = '';
+  });
+});
+
+describe('[UX-F-gg] find and replace and the crash screen', () => {
+  const mount = async (node: React.ReactNode) => {
+    const div = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(div);
+    await act(async () => root.render(node));
+    return () => { act(() => root.unmount()); document.body.innerHTML = ''; };
+  };
+  const key = (el: Element, k: string) => act(async () => { el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); });
+
+  it('the arrow keys move through the radio group, and the button reads Replace all', async () => {
+    useAuthStore.setState({ activeWorkspace: { _id: 'w-fr', name: 'W', myRole: 'owner' } as any, user: { id: 'u' } as any });
+    useCollectionStore.setState({ collections: [{ _id: 'c-fr', name: 'C', workspaceId: 'w-fr' } as any] });
+    useFindReplace.getState().open({ collectionId: 'c-fr', mode: 'text' });
+    const done = await mount(<MemoryRouter><FindReplaceHost /></MemoryRouter>);
+    const radios = () => [...document.querySelectorAll('[role="radiogroup"] [role="radio"]')] as HTMLButtonElement[];
+    const checked = () => radios().findIndex((r) => r.getAttribute('aria-checked') === 'true');
+    const from = checked();
+    expect(radios().map((r) => r.tabIndex)).toEqual(radios().map((_, i) => (i === from ? 0 : -1)));
+    await act(async () => { radios()[from].focus(); });
+    await key(radios()[from], 'ArrowRight');
+    expect(checked()).toBe((from + 1) % radios().length);
+    expect(document.activeElement).toBe(radios()[checked()]);
+    await key(radios()[checked()], 'ArrowLeft');
+    expect(checked()).toBe(from);
+    expect(document.querySelector('[data-testid="fr-replace-all"]')!.textContent).toBe('Replace all');
+    useFindReplace.getState().close();
+    done();
+  });
+
+  it('the crash screen announces itself and takes the focus', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const Boom = (): never => { throw new Error('boom'); };
+    const done = await mount(<ErrorBoundary><Boom /></ErrorBoundary>);
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain('reqSpace hit a problem');
+    expect(document.activeElement?.textContent).toBe('reqSpace hit a problem');
+    done();
+    quiet.mockRestore();
+  });
+});
+
+describe('[UX-F-hh] the URL box after a press that was released outside the window', () => {
+  it('collapses on a keyboard blur', async () => {
+    const wide = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1000);
+    const div = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(div);
+    await act(async () => root.render(<VariableInput multilineOnFocus value="https://api.test/a-long-address" onChange={() => {}} />));
+    const box = div.querySelector('textarea')!;
+    for (const release of [
+      () => window.dispatchEvent(new Event('blur')),
+      () => document.dispatchEvent(new Event('pointercancel', { bubbles: true })),
+      () => document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, buttons: 0 })),
+    ]) {
+      await act(async () => { box.focus(); });
+      expect(box.rows).toBe(2);
+      // Pressed inside the page, released outside it: no mouseup ever arrives.
+      await act(async () => { document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); release(); });
+      await act(async () => { box.blur(); });
+      expect(box.rows).toBe(1);
+    }
+    act(() => root.unmount()); wide.mockRestore(); document.body.innerHTML = '';
   });
 });

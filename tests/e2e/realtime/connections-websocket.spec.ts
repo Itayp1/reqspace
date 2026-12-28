@@ -54,6 +54,7 @@ test.describe('Connection Tabs', () => {
     await page.getByTestId('connection-url-input').fill('ws://localhost:9999/echo');
 
     await expect(page.getByTestId('connection-message-log')).toContainText('No messages yet');
+    await expect(page.getByTestId('connection-message-log')).toHaveAttribute('role', 'log'); // UX-A15
     await page.getByTestId('connection-connect-btn').click();
 
     await expect(page.getByTestId('connection-msg-info').first()).toContainText('Connected to WebSocket');
@@ -157,7 +158,7 @@ test.describe('Connection Tabs', () => {
 
   test('WebSocket: auth / SSL options are desktop-only in the browser', async ({ page }) => {
     await page.getByTestId('new-connection-btn').click();
-    await expect(page.getByTestId('connection-ws-desktop-note')).toContainText('Electron');
+    await expect(page.getByTestId('connection-ws-desktop-note')).toContainText('desktop app');
     await expect(page.getByTestId('connection-ws-auth-type')).toBeDisabled();
   });
 
@@ -176,8 +177,14 @@ test.describe('Connection Tabs', () => {
     await page.getByTestId('connection-protocol-select').selectOption('SSE');
     await expect(page.getByTestId('connection-protocol-select')).toHaveValue('SSE');
 
-    await page.route('**/sse-broken', (route) => route.fulfill({ status: 500, body: 'nope' }));
-    await page.getByTestId('connection-url-input').fill(`${new URL(page.url()).origin}/sse-broken`);
+    // [SEC-L6] The app's own address is refused.
+    await page.getByTestId('connection-url-input').fill(`${new URL(page.url()).origin}/api/auth/me`);
+    await page.getByTestId('connection-connect-btn').click();
+    await expect(page.getByTestId('connection-msg-error').first()).toContainText('address of reqSpace itself');
+    await page.getByTestId('connection-clear-btn').click();
+
+    await page.route('**/sse-broken', (route) => route.fulfill({ status: 500, headers: { 'access-control-allow-origin': '*' }, body: 'nope' }));
+    await page.getByTestId('connection-url-input').fill('http://sse.mock.test/sse-broken');
     await page.getByTestId('connection-connect-btn').click();
     await expect(page.getByTestId('connection-msg-error').first()).toContainText('SSE HTTP 500');
     await expect(page.getByTestId('connection-connect-btn')).toBeVisible();
@@ -232,14 +239,14 @@ test.describe('Connection Tabs', () => {
     await page.route('**/sse-stream', (route) =>
       route.fulfill({
         status: 200,
-        headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' },
+        headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'access-control-allow-origin': '*' },
         body: 'data: first-event\n\ndata: second-event\n\n',
       })
     );
 
     await page.getByTestId('new-connection-btn').click();
     await page.getByTestId('connection-protocol-select').selectOption('SSE');
-    await page.getByTestId('connection-url-input').fill(`${new URL(page.url()).origin}/sse-stream`);
+    await page.getByTestId('connection-url-input').fill('http://sse.mock.test/sse-stream');
     await page.getByTestId('connection-connect-btn').click();
 
     const received = page.getByTestId('connection-msg-received');
@@ -256,7 +263,7 @@ test.describe('Connection Tabs', () => {
     await page.getByTestId('connection-protocol-select').selectOption('KAFKA');
     await page.getByTestId('connection-url-input').fill('localhost:9092');
 
-    await expect(page.getByTestId('connection-kafka-desktop-banner')).toContainText('Electron');
+    await expect(page.getByTestId('connection-kafka-desktop-banner')).toContainText('desktop app');
     await page.getByTestId('connection-kafka-topic').fill('orders');
     await page.getByTestId('connection-kafka-sasl').check();
     await page.getByTestId('connection-kafka-ssl').check();
@@ -265,7 +272,7 @@ test.describe('Connection Tabs', () => {
     await expect(page.getByTestId('connection-kafka-load-lists')).toBeDisabled();
 
     await page.getByTestId('connection-connect-btn').click();
-    await expect(page.getByTestId('connection-msg-error').first()).toContainText('Electron');
+    await expect(page.getByTestId('connection-msg-error').first()).toContainText('desktop app');
     await expect(page.getByTestId('connection-connect-btn')).toBeVisible();
     await expect(page.getByTestId('connection-send-btn')).toBeDisabled();
   });
@@ -516,7 +523,8 @@ test.describe('O — connections (real servers)', () => {
       await expect(page.getByTestId('connection-msg-received').filter({ hasText: 'Ack [multi]' })).toContainText('[[1,{"a":2},"x"]]');
       await page.getByTestId('connection-message-input').fill('{bad json');
       await page.getByTestId('connection-send-btn').click();
-      await expect(page.getByTestId('connection-msg-error').filter({ hasText: /Invalid JSON/i })).toBeVisible();
+      await expect(page.getByTestId('connection-field-error')).toContainText(/Invalid JSON/i);
+      await expect(page.getByTestId('connection-message-input')).toHaveAttribute('aria-invalid', 'true');
       await expect(page.getByTestId('connection-msg-sent')).toHaveCount(1);
     } finally { io.close(); http.close(); }
   });
@@ -542,7 +550,7 @@ test.describe('O — connections (real servers)', () => {
         await page.getByTestId('connection-event-name-input').fill(name);
         await page.getByTestId('connection-message-input').fill('x');
         await page.getByTestId('connection-send-btn').click();
-        await expect(page.getByTestId('connection-msg-error').filter({ hasText: `"${name}" is a reserved` }).first()).toBeVisible();
+        await expect(page.getByTestId('connection-field-error')).toContainText(`“${name}” is a reserved`);
       }
       await expect(page.getByTestId('connection-msg-sent')).toHaveCount(0);
       await page.getByTestId('connection-listen-input').fill('disconnect');
@@ -811,4 +819,16 @@ test.describe('Socket.IO connections', () => {
     }).toPass({ timeout: 40000 });
   });
 });
+});
+
+// UX-G12: SSE says why Send is off, and on a phone the header row stays inside the screen.
+test('[UX-G12] SSE explains its disabled Send and its header rows fit a phone', async ({ page }) => {
+  await registerUser(page, 'g12');
+  await page.getByTestId('new-connection-btn').click();
+  await page.getByTestId('connection-protocol-select').selectOption('SSE');
+  await expect(page.getByTestId('connection-send-btn')).toHaveAttribute('title', 'SSE only receives messages.');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId('connection-sse-add-header').click();
+  const remove = page.getByRole('button', { name: 'Remove header' });
+  await expect(remove).toBeInViewport({ ratio: 1 });
 });

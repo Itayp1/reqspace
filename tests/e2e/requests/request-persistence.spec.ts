@@ -50,7 +50,7 @@ test.describe('Request Operations', () => {
 
     // Method should be GET by default
 
-    // Add Query Params (it is in the Params tab which is open by default)
+    // Add Query params (it is in the Params tab which is open by default)
     await page.getByTestId('kv-key-0').fill('myparam');
     await page.getByTestId('kv-val-0').fill('myvalue');
 
@@ -459,7 +459,7 @@ test('[FILE-VARS] saving with several temporary files lists them all: a bumped n
 
   await page.getByTestId('request-save-btn').click();
   const dialog = page.getByTestId('save-temps-dialog');
-  await expect(dialog).toContainText('Save "Req"?');
+  await expect(dialog).toContainText('Save “Req”?');
   await expect(dialog.getByTestId('save-temps-text')).toHaveText('It uses 3 temporary files of this window. The request keeps their names only: after you close or reload this window the files are gone, and sending shows them as not set.');
   await expect(dialog.getByTestId('save-temps-intro')).toHaveText('Keep the ones you need as variables. They are stored in the workspace (up to 6 MB each), and every request that uses them switches to the new name.');
   // Row 0: Global already has {{big}}, so the name is bumped and the row says why.

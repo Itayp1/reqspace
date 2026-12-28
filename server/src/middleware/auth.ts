@@ -1,3 +1,4 @@
+import bcrypt from 'bcryptjs';
 import { Request, Response, NextFunction } from 'express';
 import { timingSafeEqual } from 'crypto';
 import jwt from 'jsonwebtoken';
@@ -231,18 +232,6 @@ export async function authenticate(req: AuthRequest, res: Response, next: NextFu
       return res.status(401).json({ message: 'Session invalidated' });
     }
 
-    // Invites are pending for everyone (so the inviter can't tell whether an email has an
-    // account); they become memberships on the invitee's first request after the invite.
-    const joined = await WorkspaceRepository.redeemInvites(String(user._id), user.email);
-    if (joined.length) {
-      const { emitToUser, emitToWorkspace, invalidateCache } = await import('../socketUtils');
-      for (const wsId of joined) {
-        invalidateCache({ cache: 'role', op: 'delete', key: `${String(user._id)}:${wsId}` });
-        emitToUser(String(user._id), 'workspace:added', { workspaceId: wsId });
-        emitToWorkspace(wsId, 'workspace:members_changed', { workspaceId: wsId });
-      }
-    }
-
     // Auto-refresh: if token expires within refreshHours, issue new token
     const exp = payload.exp!;
     const now = Math.floor(Date.now() / 1000);
@@ -270,4 +259,21 @@ export function requireSuperAdmin(req: AuthRequest, res: Response, next: NextFun
     return res.status(403).json({ message: 'Super admin access required' });
   }
   next();
+}
+
+const REAUTH_WINDOW_SEC = 10 * 60;
+
+/**
+ * Proof that it is really the signed-in user, asked before actions a stolen session must not reach: the account password,
+ * or for an account without one (SSO) a sign-in in the last REAUTH_WINDOW_SEC. Answers 403 REAUTH_REQUIRED and returns
+ * false when not. The desktop app's offline mode signs its one local user in on every request: nothing to prove there.
+ */
+export async function reauthenticate(req: AuthRequest, res: Response, password: unknown, messages: { password: string; signIn: string }): Promise<boolean> {
+  if (isOfflineMode()) return true;
+  const user = req.user!;
+  const ok = user.passwordHash
+    ? typeof password === 'string' && !!password && await bcrypt.compare(password, user.passwordHash)
+    : Math.floor(Date.now() / 1000) - (req.authTime ?? 0) <= REAUTH_WINDOW_SEC;
+  if (!ok) res.status(403).json({ message: user.passwordHash ? messages.password : messages.signIn, code: 'REAUTH_REQUIRED' });
+  return ok;
 }

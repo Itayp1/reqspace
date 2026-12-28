@@ -350,7 +350,7 @@ export function parsePostmanCollection(json: any): ParsedCollection {
   if (!c.info && !Array.isArray(c.item)) throw new ImportError('Not a Postman/reqSpace collection: expected "info" and "item"');
   const counter = { n: 0 };
   return {
-    name: clip(str(c.info?.name) || 'Imported Collection', 255),
+    name: clip(str(c.info?.name) || 'Imported collection', 255),
     description: description(c.info?.description ?? c.description),
     variables: (Array.isArray(c.variable) ? c.variable : [])
       .filter((v: any) => v && v.key != null && String(v.key) !== '')

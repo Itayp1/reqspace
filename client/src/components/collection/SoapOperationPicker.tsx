@@ -151,7 +151,7 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
         const r = created[0];
         // The sample body is what to fill in: open on Body.
         useRequestStore.getState().setActiveRequest({ ...r, tabType: 'request', params: r.params || [], headers: r.headers || [], auth: r.auth || { type: 'none' }, body: r.body || { mode: 'none' } }, {
-          createdNote: `Request "${r.name}" created - not opened (tab limit)`,
+          createdNote: `Request “${r.name}” created - not opened (tab limit)`,
           onOpen: () => setTimeout(() => window.dispatchEvent(new CustomEvent('select-request-tab', { detail: 'Body' })), 0),
         });
       } else {
@@ -194,7 +194,7 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
           <button type="button" data-testid="soap-op-close" aria-label="Close" onClick={close} className="p-1 rounded hover:bg-hover"><X size={16} aria-hidden="true" /></button>
         </div>
         <div className="flex gap-2 px-4 py-2 border-b border-border">
-          <div className="flex-1 flex items-center gap-1.5 border border-border rounded px-2 focus-within:border-primary bg-background">
+          <div className="flex-1 flex items-center gap-1.5 border border-border rounded px-2 focus-within:border-focus focus-within:ring-2 focus-within:ring-focus bg-background">
             <Search size={14} className="text-text-muted" aria-hidden="true" />
             <input ref={searchRef} type="search" data-testid="soap-op-search" aria-label="Search operations" placeholder="Search operations, elements, SOAPAction…"
               value={q} disabled={missing || !!loadError} onChange={(e) => setQ(e.target.value)}
@@ -207,7 +207,7 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
           {(schemas?.length ?? 0) > 1 && (
             <select data-testid="soap-op-schema" aria-label="WSDL" value={schemaId ?? ''} onChange={(e) => setSchemaId(e.target.value)}
               className="border border-border rounded px-2 text-sm bg-background">
-              {schemas!.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              {schemas!.map((s) => <option key={s.id} value={s.id} dir="auto">{s.name}</option>)}
             </select>
           )}
         </div>
@@ -218,7 +218,7 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
               <b className="text-text">The WSDL is no longer stored with this collection</b>
               Import it again to create SOAP requests from its operations.
               <button type="button" data-testid="soap-op-import-wsdl" onClick={() => { close(); window.dispatchEvent(new CustomEvent('open-import', { detail: { tab: 'wsdl' } })); }}
-                className="mt-2 h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><FileUp size={14} aria-hidden="true" />Import WSDL…</button>
+                className="mt-2 h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"><FileUp size={14} aria-hidden="true" />Import WSDL…</button>
             </div>
           ) : loadError ? (
             <div data-testid="soap-op-error" role="alert" className="flex flex-col items-center text-center gap-1.5 py-10 text-sm text-text-muted">
@@ -226,7 +226,7 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
               <b className="text-text">The operations could not be loaded</b>
               {loadError}
               <button type="button" data-testid="soap-op-retry" onClick={() => setAttempt((n) => n + 1)}
-                className="mt-2 h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><RotateCw size={14} aria-hidden="true" />Retry</button>
+                className="mt-2 h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"><RotateCw size={14} aria-hidden="true" />Retry</button>
             </div>
           ) : !ops ? (
             <div aria-busy="true" aria-label="Loading operations" className="flex flex-col gap-2 p-2">
@@ -245,10 +245,10 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
             return (
               <div key={`${g.svc}/${g.port.name}`} role="group" aria-labelledby={gid} className="mb-3">
                 <div className="flex items-center gap-2 px-2 py-1 text-xs">
-                  <span id={gid} className="font-semibold">{g.svc} / {g.port.name}</span>
+                  <span id={gid} dir="auto" className="font-semibold">{g.svc} / {g.port.name}</span>
                   <span data-testid="soap-op-version" className={`px-1.5 rounded ${g.port.soapVersion === '1.2' ? 'bg-info-subtle text-info' : 'bg-hover text-text-muted'}`}>SOAP {g.port.soapVersion}</span>
                   <span className="font-mono text-text-muted truncate min-w-0 flex-1" title={g.port.address}>{g.port.address}</span>
-                  <button type="button" className="text-primary hover:underline shrink-0" aria-label={`${allSel ? 'Clear' : 'Select all'} operations of ${g.port.name}`}
+                  <button type="button" className="text-primary-strong dark:text-primary hover:underline shrink-0" aria-label={`${allSel ? 'Clear' : 'Select all'} operations of ${g.port.name}`}
                     onClick={() => { setSel((s) => (allSel ? s.filter((k) => !keys.includes(k)) : [...new Set([...s, ...keys])])); setName(''); }}>
                     {allSel ? 'Clear' : `Select all ${g.ops.length}`}
                   </button>
@@ -261,7 +261,7 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
                       className={`grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2 items-center px-2 py-1.5 rounded cursor-pointer text-sm ${sel.includes(o.key) ? 'bg-primary/10' : 'hover:bg-hover'}`}>
                       {/* A 24px target: the box itself plus the label around it (tapping the meta line toggles too). */}
                       <input type="checkbox" data-key={o.key} checked={sel.includes(o.key)} onChange={(e) => toggle(o.key, e.target.checked)} aria-describedby={mid} className="size-6 sm:size-4 m-0" />
-                      <span data-testid="soap-op-row-name" className="font-medium break-words min-w-0">{o.name}</span>
+                      <span data-testid="soap-op-row-name" dir="auto" className="font-medium break-words min-w-0">{o.name}</span>
                       <span className="flex flex-wrap justify-end gap-1 text-2xs">
                         {o.use === 'encoded' ? <span className="px-1 rounded bg-warning-subtle text-warning" title="SOAP encoding: the body cannot be validated">rpc · encoded</span>
                           : o.style === 'rpc' ? <span className="px-1 rounded bg-hover text-text-muted">rpc</span> : null}
@@ -291,15 +291,15 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
           {one && (
             <>
               <label htmlFor="soap-op-name">Name</label>
-              <input id="soap-op-name" data-testid="soap-op-name" value={name || defName} onChange={(e) => setName(e.target.value)} maxLength={200}
+              <input id="soap-op-name" data-testid="soap-op-name" dir="auto" value={name || defName} onChange={(e) => setName(e.target.value)} maxLength={200}
                 className="border border-border rounded px-2 py-1 bg-background min-w-0" />
-              {dup > 0 && <span className="col-span-2 text-xs text-text-muted">{one.o.name} already exists there; this one is saved as a new request next to it.</span>}
+              {dup > 0 && <span className="col-span-2 text-xs text-text-muted"><bdi>{one.o.name}</bdi> already exists there; this one is saved as a new request next to it.</span>}
             </>
           )}
         </div>
         <div className="flex items-center gap-2 px-4 py-3 border-t border-border">
-          <span data-testid="soap-op-selected" className="flex-1 text-xs text-text-muted" aria-live="polite">{sel.length ? `${sel.length} selected${hiddenSel ? ` (${hiddenSel} hidden by the search)` : ''}` : 'Select one or more operations'}</span>
-          <button type="button" data-testid="soap-op-cancel" onClick={close} className="px-3 py-1.5 rounded border border-border hover:bg-hover text-sm">Cancel</button>
+          <span data-testid="soap-op-selected" className="flex-1 text-xs text-text-muted" aria-live="polite">{sel.length ? `${sel.length} selected${hiddenSel ? ` (${hiddenSel} hidden by the search)` : ''}` : 'Select one or more operations, or double-click one to create it'}</span>
+          <button type="button" data-testid="soap-op-cancel" onClick={close} disabled={busy} className="disabled:opacity-50 px-3 py-1.5 rounded border border-border hover:bg-hover text-sm">Cancel</button>
           <button type="button" data-testid="soap-op-create" disabled={!sel.length || busy} onClick={() => void createRequests()}
             className="px-3 py-1.5 rounded bg-primary-strong text-white text-sm font-medium disabled:opacity-50">
             {busy ? 'Creating…' : sel.length > 1 ? `Create ${sel.length} requests` : 'Create request'}

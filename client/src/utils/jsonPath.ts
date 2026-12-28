@@ -15,7 +15,7 @@ function parse(expr: string): Step[] {
     let recursive = false;
     if (s.startsWith('..', i)) { recursive = true; i += 2; }
     else if (s[i] === '.') i += 1;
-    else if (s[i] !== '[') throw new Error(`Unexpected "${s[i]}" at ${i}`);
+    else if (s[i] !== '[') throw new Error(`Unexpected “${s[i]}” at ${i}`);
 
     if (s[i] === '[') {
       const end = s.indexOf(']', i);

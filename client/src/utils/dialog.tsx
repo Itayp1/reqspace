@@ -48,7 +48,7 @@ export async function conflictChoice(message: string, details?: React.ReactNode)
   let result: 'overwrite' | 'load' | 'cancel' = 'cancel';
   await mountDialog((close) => (
     <ConfirmModal
-      title="Conflict Detected"
+      title="Conflict detected"
       message={message}
       confirmLabel="Overwrite"
       extraAction={{ label: 'Load server version', onClick: () => { result = 'load'; close(); } }}
@@ -70,8 +70,8 @@ export async function unsavedChoice(name: string, canSave: boolean): Promise<'sa
   let result: 'save' | 'discard' | 'cancel' = 'cancel';
   await mountDialog((close) => (
     <ConfirmModal
-      title="Unsaved Changes"
-      message={<>"<bdi className="font-semibold text-text">{name}</bdi>" has changes that are not saved.</>}
+      title="Unsaved changes"
+      message={<>“<bdi className="font-semibold text-text">{name}</bdi>” has changes that are not saved.</>}
       confirmLabel="Close without saving"
       saveAction={canSave ? { label: 'Save and close', onClick: () => { result = 'save'; close(); } } : undefined}
       onConfirm={() => { result = 'discard'; close(); }}

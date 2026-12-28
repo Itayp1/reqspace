@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '../fixtures';
-import { selectWorkspace, expectWorkspaceListed, registerUser, openNewWorkspace, apiAs, activeWorkspaceId, openEmailForm } from '../helpers';
+import { selectWorkspace, expectWorkspaceListed, registerUser, openNewWorkspace, apiAs, activeWorkspaceId, openEmailForm, acceptInvites } from '../helpers';
 
 /**
  * Profile variables are the user's own values (phone, email, ...) and must
@@ -36,7 +36,10 @@ test.describe('Profile variables across workspaces', () => {
     await editor.getByRole('button', { name: 'Add Variable' }).click();
     await editor.getByPlaceholder('New variable').last().fill(key);
     await editor.getByPlaceholder('Value').last().fill(value);
+    // Wait for the save to land: leaving the page mid-request would abort it.
+    const saved = page.waitForResponse((r) => r.url().includes('/user-profile-variables') && r.request().method() === 'PUT');
     await editor.getByRole('button', { name: 'Save' }).click();
+    await saved;
   }
 
   /** Sends GET https://<host>/ping where host comes from `{{varName}}` and returns the URL actually requested. */
@@ -119,6 +122,7 @@ test.describe('viewer', () => {
     const viewerEmail = await registerUser(viewerPage, 'pvviewer');
     const ownWsId = await activeWorkspaceId(viewerPage);
     expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).ok()).toBeTruthy();
+    await acceptInvites(viewerPage.request);
     await viewerPage.reload();
     await selectWorkspace(viewerPage, wsId);
 
@@ -216,7 +220,7 @@ test('[PV-EDIT-DURING-SAVE] an edit typed while a save is in flight is kept and 
 
   await editor.getByPlaceholder('Value').first().fill('222');
   release();
-  await expect(page.getByTestId('toast-success')).toContainText('Profile variables saved');
+  await expect(page.getByTestId('toast-success')).toContainText('Personal variables saved');
   await expect(editor.getByPlaceholder('Value').first()).toHaveValue('222');
   await editor.getByRole('button', { name: 'Save' }).click();
   await expect.poll(serverVars).toEqual([['vphone', '222']]);

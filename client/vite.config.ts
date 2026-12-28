@@ -15,9 +15,10 @@ logger.error = (msg, options) => {
 };
 
 // The script sandbox worker must not reach the API (its cookie-bearing fetch); pm.sendRequest is the only way out.
+// Same policy as the server's (server/src/index.ts); the built worker is assets/worker-*.js.
 const SANDBOX_CSP = "connect-src 'none'; worker-src 'none'";
 const sandboxCspMiddleware = (req: any, res: any, next: () => void) => {
-  if (req.url?.includes('sandbox/worker')) res.setHeader('Content-Security-Policy', SANDBOX_CSP);
+  if (/sandbox\/worker|assets\/worker-/.test(req.url ?? '')) res.setHeader('Content-Security-Policy', SANDBOX_CSP);
   next();
 };
 const sandboxCsp = {
@@ -62,6 +63,8 @@ export default defineConfig({
       },
     },
   ],
+  // Fonts are never inlined as data: URLs: the server's content policy lets fonts come from files only.
+  build: { assetsInlineLimit: (file: string) => (/\.(woff2?|ttf)$/.test(file) ? false : undefined) },
   // Monaco is a huge lazily-imported module: transform it up front so the first editor does not
   // time out fetching it when the dev server is busy.
   optimizeDeps: { include: ['monaco-editor', '@monaco-editor/react', 'chai', 'lodash', 'crypto-js', 'ajv', 'ajv-draft-04', 'uuid'] },

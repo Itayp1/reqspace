@@ -1,3 +1,4 @@
+import { roleLabel } from '../../utils/collectionAccess';
 import { useState, useEffect, useRef, useId } from 'react';
 import api from '../../api/axios';
 import { Search } from 'lucide-react';
@@ -112,14 +113,14 @@ export function UserAutocomplete({ onSelect, value, onChange, onBlur, inputRef, 
     if (value.length < 2) message = 'Type at least 2 letters of a name or email.';
     else if (status === 'loading') message = <span data-testid={`${testIdPrefix}-user-loading`}>Searching…</span>;
     else if (status === 'error') message = 'Search failed. Try again.';
-    else if (status === 'done' && results.length === 0) message = `No user matches '${q}'.`;
+    else if (status === 'done' && results.length === 0) message = `No user matches “${q}”.`;
   }
 
   return (
     <div className="relative w-full" ref={containerRef}>
       <div className="relative">
         <input
-          data-testid={inputTid}
+          data-testid={inputTid} dir="auto"
           ref={inputRef}
           type="text"
           role="combobox"
@@ -152,7 +153,7 @@ export function UserAutocomplete({ onSelect, value, onChange, onBlur, inputRef, 
             }
           }}
           placeholder={placeholder}
-          className={`w-full pl-8 p-2 border rounded bg-background text-text text-sm focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none ${error ? 'border-delete' : 'border-border'}`}
+          className={`w-full pl-8 p-2 border rounded bg-background text-text text-sm focus:border-focus focus-visible:ring-2 focus-visible:ring-focus outline-none ${error ? 'border-delete' : 'border-border'}`}
         />
         <Search className="absolute left-2.5 top-2.5 w-4 h-4 text-text-muted" aria-hidden="true" />
       </div>
@@ -184,7 +185,7 @@ export function UserAutocomplete({ onSelect, value, onChange, onBlur, inputRef, 
               </div>
               {(role || u.isSuperAdmin) && (
                 <div className="shrink-0 flex items-center gap-1.5 text-xs text-text-muted">
-                  {role && <span>Already a member · {role}</span>}
+                  {role && <span>Already a member · {roleLabel(role)}</span>}
                   {u.isSuperAdmin && <span className="px-1.5 py-0.5 rounded bg-info-subtle text-text">Super admin</span>}
                 </div>
               )}

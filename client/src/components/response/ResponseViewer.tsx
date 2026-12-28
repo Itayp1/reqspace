@@ -1,3 +1,4 @@
+import { copyText } from '../../utils/clipboard';
 import { useNotSent, staleLabel } from '../../utils/notSent';
 import { Tabs } from '../ui/Tabs';
 import { queryJsonPath, isMultiPath } from '../../utils/jsonPath';
@@ -20,8 +21,9 @@ import { CookieManagerModal } from '../common/CookieManagerModal';
 import { formatXml, soapFaultSummary } from '../../validation/soap';
 import { useValidationStore, responseChipOf } from '../../validation/store';
 import { responseEditor } from '../../validation/editorBridge';
-import { runResponseValidation, autoValidates } from '../../validation/run';
-import { ValidationPanel } from '../request/ValidationPanel';
+import { runResponseValidation } from '../../validation/run';
+import { responseExtension } from '../../utils/requestPayload';
+import { ValidationPanel, ValidateResponsesSelect } from '../request/ValidationPanel';
 import { useSampleStore, sampleAsResponse } from '../../store/sampleStore';
 import { SnapshotDialog } from './SnapshotDialog';
 import { SavedResponsesPanel } from './SnapshotView';
@@ -31,6 +33,7 @@ import { useCollectionSchemas, notInWsdl } from '../collection/SoapOperationPick
 import { DEFAULT_SHORTCUTS, matchesShortcut } from '../../utils/shortcuts';
 import type { ResponseData } from '../../store/requestStore';
 import type { ValidationIssue } from '../../validation/soap';
+import { visualizerDoc } from '../../utils/visualizerDoc';
 
 const CHIP_TONE: Record<string, string> = {
   success: 'bg-success-subtle text-success', danger: 'bg-danger-subtle text-danger', warning: 'bg-warning-subtle text-warning',
@@ -59,7 +62,7 @@ function NetworkErrorPanel({ body, canRetry }: { body: string; canRetry: boolean
       {/* The URL bar owns sending: press its Send button, so both behave the same. */}
       {canRetry && <button type="button" data-testid="network-error-retry" onClick={() => document.querySelector<HTMLElement>('[data-testid="request-send-btn"]')?.click()}
         className="px-4 py-1.5 rounded-md bg-primary-strong hover:bg-primary-strong-hover text-white font-medium pointer-coarse:min-h-11">Try again</button>}
-      <button type="button" data-testid="network-error-copy" onClick={() => { void navigator.clipboard.writeText(body); useToastStore.getState().addToast('success', 'Error details copied'); }}
+      <button type="button" data-testid="network-error-copy" onClick={() => { void copyText(body).then((ok) => { if (ok) useToastStore.getState().addToast('success', 'Error details copied'); }); }}
         className="px-4 py-1.5 rounded-md border border-border hover:bg-hover pointer-coarse:min-h-11">Copy details</button>
     </div>
   );
@@ -104,14 +107,15 @@ function SendingPane({ tabId }: { tabId: string }) {
   const timeout = useSettingsStore((st) => st.settings.timeout);
   const ms = useElapsed(since);
   // A script's call to a host outside the list is waiting for the user's answer (ScriptHostPrompt), not for the server.
-  const awaitingApproval = useScriptHostStore((st) => st.questions.length > 0);
+  const awaiting = useScriptHostStore((st) => st.questions[0]);
+  const awaitingApproval = !!awaiting;
   const shown = ms >= 1000;
   return (
     <div data-testid="response-sending" className="flex-1 flex flex-col items-center justify-center gap-2 bg-background h-full text-text-muted p-4 text-center">
       <div role="status" className="flex flex-col items-center gap-2">
         <Loader2 className="w-6 h-6 animate-spin" aria-hidden="true" />
         {awaitingApproval
-          ? <span className="text-sm">Waiting for your approval…</span>
+          ? <span data-testid="script-waiting" className="text-sm break-all">{awaiting.source?.phase === 'test' ? 'Running tests' : 'Running pre-request script'}: waiting for you to allow or block {awaiting.host}</span>
           : <>
               <span className="text-sm">Sending…</span>
               {ms >= 10000 && <span data-testid="response-sending-slow" className="text-sm">Still waiting for the server to answer.</span>}
@@ -122,7 +126,7 @@ function SendingPane({ tabId }: { tabId: string }) {
           <span data-testid="response-sending-elapsed" role="timer" aria-label="Time waiting" className="text-xl font-semibold tabular-nums text-text">{formatElapsed(ms)}</span>
           {timeout > 0 && <span data-testid="response-sending-timeout" className="text-xs">Stops after {formatElapsed(timeout)} (Request timeout in Settings)</span>}
           <button type="button" data-testid="response-sending-cancel" onClick={() => useRequestStore.getState().sendingTabs[tabId]?.abort()}
-            className="mt-1 px-4 py-1.5 rounded-md border border-border text-sm text-text hover:bg-hover pointer-coarse:min-h-11 outline-none focus-visible:ring-2 focus-visible:ring-primary">Cancel request</button>
+            className="mt-1 px-4 py-1.5 rounded-md border border-border text-sm text-text hover:bg-hover pointer-coarse:min-h-11 outline-none focus-visible:ring-2 focus-visible:ring-focus">Cancel request</button>
         </>
       )}
     </div>
@@ -154,7 +158,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
   const monacoTheme = useMonacoTheme();
   
   const [activeTab, setActiveTab] = useState<TabType>('body');
-  const [bodyMode, setBodyMode] = useState<BodyMode>('pretty');
+  const [chosenMode, setBodyMode] = useState<BodyMode>('pretty');
   const [format, setFormat] = useState<FormatType>('Auto');
   const [jsonFilter, setJsonFilter] = useState('');
   // Its own value: a JSON path is never run on XML, and the other way around.
@@ -258,6 +262,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
   const isXml = contentType.includes('xml') || (body && !activeResponse?.isBase64 && body.trim().startsWith('<') && !isHtml);
   const isImage = contentType.includes('image/');
   const isPdf = contentType.includes('application/pdf');
+  const previewable = !!(isHtml || isImage || isPdf);
+  const bodyMode: BodyMode = chosenMode === 'preview' && !previewable ? 'pretty' : chosenMode;
 
   const handleDownload = () => {
     if (!activeResponse) return;
@@ -280,7 +286,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `response_${Date.now()}`;
+    a.download = `response_${Date.now()}${responseExtension(contentType)}`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -316,6 +322,18 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
   const xmlNotWellFormed = !!xmlQuery && !!body && !xmlDocument;
   const xmlNoMatchHint = xmlResult?.kind === 'ok' && xmlResult.matches === 0 && Object.keys(xmlDocument!.namespaces).length > 0;
 
+  const jsonResult = useMemo(() => {
+    if (!jsonFilter.trim() || !body || isLargeResponse || !isJson || (format !== 'Auto' && format !== 'JSON')) return null;
+    let parsed: unknown;
+    try { parsed = JSON.parse(body); } catch { return null; }
+    try {
+      const matches = queryJsonPath(parsed, jsonFilter);
+      return matches.length ? { matches } : { message: `No match for path “${jsonFilter}”`, bad: false };
+    } catch (e: any) {
+      return { message: `Invalid JSON path “${jsonFilter}”: ${e.message}`, bad: true };
+    }
+  }, [body, isJson, jsonFilter, format, isLargeResponse]);
+
   const displayBody = useMemo(() => {
     if (!body) return '';
     if (bodyMode === 'raw') return body;
@@ -325,16 +343,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
     if (isJson && (format === 'Auto' || format === 'JSON')) {
       try {
         let parsed = JSON.parse(body);
-        if (jsonFilter.trim()) {
-          let matches: unknown[];
-          try {
-            matches = queryJsonPath(parsed, jsonFilter);
-          } catch (e: any) {
-            return `// Invalid JSON path "${jsonFilter}": ${e.message}`;
-          }
-          if (matches.length === 0) return `// No match for path "${jsonFilter}"`;
-          return JSON.stringify(isMultiPath(jsonFilter) ? matches : matches[0], null, 2);
-        }
+        // A bad path or no match keeps the whole response on screen; the message row says so.
+        if (jsonResult?.matches) return JSON.stringify(isMultiPath(jsonFilter) ? jsonResult.matches : jsonResult.matches[0], null, 2);
         return JSON.stringify(parsed, null, 2);
       } catch {
         return body;
@@ -352,7 +362,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
     }
 
     return body;
-  }, [body, bodyMode, isJson, isXml, jsonFilter, xmlResult, format, isLargeResponse]);
+  }, [body, bodyMode, isJson, isXml, jsonFilter, jsonResult, xmlResult, format, isLargeResponse]);
 
   const canValidate = !!link && !!activeResponse && !networkError && !oversized && !isLargeResponse;
   const validate = (source: 'button' | 'shortcut' | 'silent' = 'button') => {
@@ -417,7 +427,6 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
     return () => window.removeEventListener('keydown', onKey, { capture: true });
   });
   const chip = responseChipOf(validation);
-  const autoOn = autoValidates(activeRequest as any);
 
   if (isLoading) return <SendingPane tabId={store.activeTabId ?? ''} />;
 
@@ -428,7 +437,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
       return (
         <div data-testid="response-empty-bar" className="flex-1 min-w-0 min-h-10 flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1 border-t border-l border-border bg-background text-sm">
           <span className="font-semibold text-text">Response</span>
-          <span className="text-text-muted text-xs">Hit Send to get a response · <kbd className="font-mono">{sendKeys}</kbd></span>
+          <span className="text-text-muted text-xs">Hit Send to get a response{sendKeys !== 'Not set' && <> · <kbd className="font-mono">{sendKeys}</kbd></>}</span>
           <span className="ml-auto flex flex-wrap items-center gap-2">
             {savedFor && savedCount > 0 && (
               <button type="button" data-testid="response-tab-saved" onClick={() => { setActiveTab('saved'); onExpandSaved?.(); }} className={`${barButton} text-text-muted hover:text-text`}>
@@ -450,9 +459,9 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
         {activeRequest && (
           <>
             <p className="text-text-muted text-sm">Hit Send to get a response</p>
-            <p className="text-text-muted text-xs">
+            {sendKeys !== 'Not set' && <p className="text-text-muted text-xs">
               <kbd className="font-mono">{sendKeys}</kbd> sends from anywhere in the request
-            </p>
+            </p>}
             {link && !linkGone && (
               <div className="mt-4 flex flex-col items-center gap-1">
                 <button type="button" data-testid="response-sample-btn" disabled={sampleState?.loading}
@@ -488,7 +497,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
             id: tab,
             testId: `response-tab-${tab}`,
             hidden: tab === 'visualizer' && !activeResponse.visualizerData,
-            label: <span className="capitalize">{tab.replace('_', ' ')}{tab === 'headers' && headers && ` (${Object.values(headers).reduce((n: number, v: any) => n + (Array.isArray(v) ? v.length : 1), 0)})`}{tab === 'test_results' && testResults && ` (${testResults.length})`}</span>,
+            label: <span>{(tab[0].toUpperCase() + tab.slice(1)).replace('_', ' ')}{tab === 'headers' && headers && Object.keys(headers).length > 0 && ` (${Object.values(headers).reduce((n: number, v: any) => n + (Array.isArray(v) ? v.length : 1), 0)})`}{tab === 'test_results' && !!testResults?.length && ` (${testResults.length})`}</span>,
           }))} />
 
         {/* The live response's status and actions belong to the other tabs, not to the saved ones. */}
@@ -580,7 +589,9 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                 key={mode}
                 aria-pressed={bodyMode === mode}
                 onClick={() => setBodyMode(mode)}
-                className={`px-2 py-1 pointer-coarse:px-3 pointer-coarse:py-2 max-sm:px-3 max-sm:py-2 rounded transition capitalize ${
+                disabled={mode === 'preview' && !previewable}
+                title={mode === 'preview' && !previewable ? 'Preview works for HTML, images and PDF.' : undefined}
+                className={`px-2 py-1 pointer-coarse:px-3 pointer-coarse:py-2 max-sm:px-3 max-sm:py-2 rounded transition capitalize disabled:opacity-40 disabled:pointer-events-auto disabled:cursor-not-allowed ${
                   bodyMode === mode
                     ? 'bg-border text-text font-medium'
                     : 'text-text-muted hover:bg-surface hover:text-text'
@@ -623,8 +634,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
             </button>
 
             <button
-              onClick={() => {
-                navigator.clipboard.writeText(displayBody);
+              onClick={async () => {
+                if (!(await copyText(displayBody))) return;
                 setIsCopied(true);
                 setTimeout(() => setIsCopied(false), 2000);
               }}
@@ -633,20 +644,21 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
               aria-label="Copy response"
             >
               {isCopied ? <Check className="w-4 h-4 text-get" aria-hidden="true" /> : <Copy className="w-4 h-4" aria-hidden="true" />}
+              <span role="status" className="sr-only">{isCopied ? 'Copied' : ''}</span>
             </button>
 
             {isJson && (format === 'Auto' || format === 'JSON') && (
-              <div className="flex items-center border border-border rounded px-1.5 py-0.5 pointer-coarse:min-h-8 max-sm:min-h-8 focus-within:border-primary">
+              <div className="flex items-center border border-border rounded px-1.5 py-0.5 pointer-coarse:min-h-8 max-sm:min-h-8 focus-within:border-focus">
                 <Search className="w-3 h-3 text-text-muted mr-1" aria-hidden="true" />
                 <input
                   type="text"
-                  placeholder="Filter JSON..."
+                  placeholder="Filter JSON, e.g. data.items[0].name"
                   aria-label="Filter JSON by path"
                   autoComplete="off"
                   spellCheck={false}
                   value={jsonFilter}
                   onChange={(e) => setJsonFilter(e.target.value)}
-                  className="bg-transparent outline-none w-28 text-text font-mono"
+                  className="bg-transparent outline-none w-60 max-w-full min-w-0 text-text font-mono"
                 />
               </div>
             )}
@@ -662,6 +674,9 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
               </>
             )}
           </div>
+          {bodyMode !== 'raw' && jsonResult?.message && (
+            <p data-testid="json-filter-message" aria-live="polite" className={`basis-full ${jsonResult.bad ? 'text-danger' : 'text-text-muted'}`}>{jsonResult.message}</p>
+          )}
           {(xmlResult?.kind === 'invalid' || xmlNotWellFormed || xmlNoMatchHint) && (
             <p data-testid="xpath-message" aria-live="polite" className={`basis-full ${xmlNoMatchHint ? 'text-text-muted' : 'text-danger'}`}>
               {xmlNotWellFormed ? 'This response is not well-formed XML, so it cannot be filtered.'
@@ -691,7 +706,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                       <p className="text-sm mb-4">
                         The response is <strong>{oversized.sizeKnown ? formatSize(size || 0) : `over ${formatSize(MAX_RESPONSE_BYTES)}`}</strong>,
                         more than the {formatSize(MAX_RESPONSE_BYTES)} reqSpace loads, so it is not shown.
-                        {oversized.canSaveToFile ? ' Save it straight to disk, or discard it.' : ' This browser cannot stream it to disk (use Chrome, Edge or the Desktop App); you can discard it.'}
+                        {oversized.canSaveToFile ? ' Save it straight to disk, or discard it.' : ' This browser cannot stream it to disk (use Chrome, Edge or the desktop app); you can discard it.'}
                       </p>
                       <div className="flex flex-wrap items-center justify-center gap-2">
                         {oversized.canSaveToFile && (
@@ -708,7 +723,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                           data-testid="oversized-discard"
                           disabled={oversized.state === 'saving'}
                           onClick={() => { oversized.discard(); refresh(); }}
-                          className="px-4 py-2 border border-border hover:bg-surface-hover rounded text-sm font-medium transition-colors disabled:opacity-50"
+                          className="px-4 py-2 border border-border hover:bg-hover rounded text-sm font-medium transition-colors disabled:opacity-50"
                         >
                           Discard
                         </button>
@@ -740,7 +755,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
             ) : isPdf ? (
               <div className="w-full h-full">
                 <object data={`data:application/pdf;base64,${activeResponse?.body}`} type="application/pdf" className="w-full h-full">
-                  <p>PDF cannot be displayed. <a href="#" onClick={(e) => { e.preventDefault(); handleDownload(); }}>Download</a> instead.</p>
+                  <p>PDF cannot be displayed. <button type="button" className="underline" onClick={handleDownload}>Download</button> instead.</p>
                 </object>
               </div>
             ) : isNotSavedToHistory ? (
@@ -756,7 +771,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
             ) : bodyMode === 'preview' && isHtml ? (
               <iframe
                 srcDoc={body}
-                title="Response HTML Preview"
+                title="Response HTML preview"
                 className="w-full h-full border-0 bg-white"
                 sandbox=""
               />
@@ -786,7 +801,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
         {activeTab === 'headers' && (
           <div className="flex flex-col h-full p-3">
             <div className="mb-3">
-              <div className="flex items-center border border-border rounded px-2 py-1 w-64 text-sm bg-background focus-within:border-primary">
+              <div className="flex items-center border border-border rounded px-2 py-1 w-64 text-sm bg-background focus-within:border-focus">
                 <Search className="w-4 h-4 text-text-muted mr-2" aria-hidden="true" />
                 <input
                   type="text"
@@ -810,20 +825,25 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                 </thead>
                 <tbody>
                   {/* Repeated headers (e.g. several Set-Cookie) arrive as arrays: one row per value. */}
-                  {Object.entries(headers || {})
-                    .flatMap(([k, v]) => (Array.isArray(v) ? v : [v]).map((val, i) => [k, String(val), `${k}#${i}`] as [string, string, string]))
-                    .filter(([k, v]) => k.toLowerCase().includes(headerFilter.toLowerCase()) || v.toLowerCase().includes(headerFilter.toLowerCase()))
-                    .map(([key, value, rowKey]) => (
-                    <tr key={rowKey} className="border-b border-border/60 hover:bg-surface">
-                      <td className="px-4 py-1.5 font-mono text-xs text-text border-r border-border/60 align-top">{key}</td>
-                      <td className="px-4 py-1.5 font-mono text-xs text-text-muted whitespace-pre-wrap break-all">{value}</td>
-                    </tr>
-                  ))}
-                  {(!headers || Object.keys(headers).length === 0) && (
-                    <tr>
-                      <td colSpan={2} className="px-4 py-6 text-center text-text-muted">No headers found</td>
-                    </tr>
-                  )}
+                  {(() => {
+                    const q = headerFilter.toLowerCase();
+                    const shown = Object.entries(headers || {})
+                      .flatMap(([k, v]) => (Array.isArray(v) ? v : [v]).map((val, i) => [k, String(val), `${k}#${i}`] as [string, string, string]))
+                      .filter(([k, v]) => k.toLowerCase().includes(q) || v.toLowerCase().includes(q));
+                    if (!shown.length) {
+                      return (
+                        <tr>
+                          <td colSpan={2} className="px-4 py-6 text-center text-text-muted">{headerFilter ? `No headers match “${headerFilter}”.` : 'No headers'}</td>
+                        </tr>
+                      );
+                    }
+                    return shown.map(([key, value, rowKey]) => (
+                      <tr key={rowKey} className="border-b border-border/60 hover:bg-surface">
+                        <td className="px-4 py-1.5 font-mono text-xs text-text border-r border-border/60 align-top">{key}</td>
+                        <td className="px-4 py-1.5 font-mono text-xs text-text-muted whitespace-pre-wrap break-all">{value}</td>
+                      </tr>
+                    ));
+                  })()}
                 </tbody>
               </table>
             </div>
@@ -833,13 +853,13 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
         {activeTab === 'cookies' && (
           <div className="flex flex-col h-full p-3">
             <div className="flex items-center justify-between mb-3">
-              <span className="text-sm font-medium text-text">Domain Cookies</span>
+              <span className="text-sm font-medium text-text">Cookies for this domain</span>
               <button
                 onClick={() => setIsCookieModalOpen(true)}
                 className="text-xs px-2 py-1 bg-surface hover:bg-border text-text rounded font-medium transition flex items-center gap-1.5"
               >
                 <Cookie size={12} aria-hidden="true" />
-                <span>Manage cookies</span>
+                <span>Open Cookies</span>
               </button>
             </div>
             <div className="flex-1 overflow-auto border border-border rounded">
@@ -868,8 +888,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                         <td className="px-3 py-1.5 border-r border-border/60 text-text-muted">{c.domain}</td>
                         <td className="px-3 py-1.5 border-r border-border/60 text-text-muted">{c.path}</td>
                         <td className="px-3 py-1.5 border-r border-border/60 text-text-muted">{c.expires || 'Session'}</td>
-                        <td className="px-3 py-1.5 border-r border-border/60 text-center text-text-muted">{c.httpOnly ? '✓' : '—'}</td>
-                        <td className="px-3 py-1.5 text-center text-text-muted">{c.secure ? '✓' : '—'}</td>
+                        <td className="px-3 py-1.5 border-r border-border/60 text-center text-text-muted">{c.httpOnly ? 'Yes' : 'No'}</td>
+                        <td className="px-3 py-1.5 text-center text-text-muted">{c.secure ? 'Yes' : 'No'}</td>
                       </tr>
                     ))
                   )}
@@ -890,7 +910,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
               <div className="flex flex-col h-full">
                 <div className="mb-3 bg-surface border border-border rounded p-2 px-3 flex items-center justify-between">
                   <span className="font-medium text-text text-sm">
-                    Test Results
+                    Test results
                   </span>
                   <span className="text-sm font-medium text-text-muted">
                     <span className="tabular-nums">Passed ({testResults.filter(t => t.passed).length}/{testResults.length})</span>
@@ -926,29 +946,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
               className="w-full h-full border-none"
               title="visualizer"
               sandbox="allow-scripts"
-              srcDoc={`
-                <!DOCTYPE html>
-                <html>
-                <head>
-                  <meta charset="utf-8">
-                  <script src="/handlebars.min.js"></script>
-                  <style>body { font-family: sans-serif; padding: 10px; margin: 0; }</style>
-                </head>
-                <body>
-                  <div id="root"></div>
-                  <script>
-                    try {
-                      var templateStr = ${JSON.stringify(activeResponse.visualizerData.template).replace(/</g, '\\u003c')};
-                      var data = ${JSON.stringify(activeResponse.visualizerData.data || {}).replace(/</g, '\\u003c')};
-                      var template = Handlebars.compile(templateStr);
-                      document.getElementById('root').innerHTML = template(data);
-                    } catch (e) {
-                      document.getElementById('root').innerHTML = '<div style="color:red; font-family:monospace;">Visualizer Error: ' + e.message + '</div>';
-                    }
-                  </script>
-                </body>
-                </html>
-              `}
+              srcDoc={visualizerDoc(activeResponse.visualizerData.template, activeResponse.visualizerData.data, window.location.origin)}
             />
           </div>
         )}
@@ -958,11 +956,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
         <ValidationPanel tabId={vKey} kind="response" currentBody={activeResponse.isBase64 ? '' : activeResponse.body ?? ''}
           onRerun={() => validate('button')} onJump={jump}
           headerExtra={!snapshot && !sample && activeRequest ? (
-            <label className="inline-flex items-center gap-1 mr-2 text-xs text-text-muted" title="Validate every response of this request">
-              <input type="checkbox" data-testid="response-validate-auto" checked={autoOn}
-                onChange={(e) => store.updateActiveRequest({ settings: { ...(activeRequest.settings || {}), validateResponse: e.target.checked } } as any)} />
-              Auto
-            </label>
+            <ValidateResponsesSelect />
           ) : undefined} />
       )}
 

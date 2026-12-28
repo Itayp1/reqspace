@@ -11,6 +11,10 @@ import http from 'node:http';
 import { BrowserTransport, getBrowserTransportWarnings } from './browser';
 // @ts-expect-error CommonJS module shared with the Electron main process
 import httpRequest from '../../../electron/httpRequest.js';
+// @ts-expect-error plain CommonJS module of the desktop app
+import guards from '../../../electron/guards.js';
+// @ts-expect-error plain CommonJS module of the desktop app
+import startScreen from '../../../electron/startScreen.js';
 
 const { hostnameMatches, findClientCertificate, bypassProxy } = httpRequest;
 
@@ -156,6 +160,38 @@ describe('file bodies (FILE-ATTACH)', () => {
     expect(s.got[1].headers['content-length']).toBe(String(s.got[1].body.length));
   });
 
+  it('desktop: a body with both file flags is refused and reads no file (SEC-H1)', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const fs = require('fs'), path = require('path').join(require('os').tmpdir(), `reqspace-file-h1-${Date.now()}`);
+    fs.writeFileSync(path, 'on-disk-only');
+    const s = await echo();
+    try {
+      const both = { _isBinary: true, _isFormData: true, items: [{ type: 'file', key: 'f', filename: 'x', filePath: path }] };
+      await expect(sendRequest({ method: 'POST', url: s.url, headers: {}, body: both })).rejects.toThrow(/body/);
+    } finally { s.close(); fs.unlinkSync(path); }
+    expect(s.got).toHaveLength(0);
+  });
+
+  it('desktop: the preload drops every filePath the page wrote and refuses both file flags (SEC-H1)', () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const code = require('fs').readFileSync(require('path').resolve(__dirname, '../../../preload.js'), 'utf8');
+    const api: any = {};
+    let sent: any;
+    const electron = {
+      contextBridge: { exposeInMainWorld: (name: string, value: unknown) => { api[name] = value; } },
+      ipcRenderer: { invoke: (_channel: string, payload: unknown) => { sent = payload; }, send: () => {}, on: () => {} },
+      webUtils: { getPathForFile: () => '/picked' },
+    };
+    new Function('require', 'process', code)(() => electron, { argv: [] });
+    const send = (body: unknown) => { api.electron.sendRequest({ body }, 'id', [{}]); return sent.body; };
+
+    expect(send({ filePath: '/x' })).toEqual({});
+    expect(send({ _isBinary: true, filePath: '/x', items: [{ filePath: '/y' }] })).toEqual({ _isBinary: true, items: [{}] });
+    expect(send({ _isFormData: true, filePath: '/x', items: [{ filePath: '/y' }, { fileIndex: 0 }] })).toEqual({ _isFormData: true, items: [{}, { fileIndex: 0, filePath: '/picked' }] });
+    expect(() => send({ _isBinary: true, _isFormData: true, items: [{ filePath: '/x' }] })).toThrow();
+    expect(() => send({ _isFormData: true, items: new Set([{ filePath: '/x' }]) })).toThrow();
+  });
+
   it('desktop: a big binary response comes back as bytes, not as base64', async () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const srv = require('http').createServer((_q: any, res: any) => { res.setHeader('content-type', 'application/octet-stream'); res.end(Buffer.alloc(6 * 1024 * 1024, 1)); });
@@ -211,6 +247,24 @@ describe('credentials on redirect', () => {
   const listen = (h: any) => new Promise<any>((resolve) => { const s = http.createServer(h); s.listen(0, '127.0.0.1', () => resolve(s)); });
   const headers = { Authorization: 'Bearer t', cookie: 'a=1', 'Proxy-Authorization': 'Basic x', 'X-Trace': '1' };
 
+  it('[SEC-L11] a custom header named like a secret does not follow to another host', async () => {
+    const seen: any[] = [];
+    const other = await listen((q: any, res: any) => { seen.push(q.headers); res.end(); });
+    const first = await listen((q: any, res: any) => {
+      if (q.url === '/same') { seen.push(q.headers); return res.end(); }
+      res.writeHead(307, { location: q.url === '/stay' ? '/same' : `http://127.0.0.1:${other.address().port}/` });
+      res.end();
+    });
+    const secret = { 'X-API-Key': 'k', 'X-Auth-Token': 't', 'X-Session-Id': 's', 'X-Trace': '1' };
+    try {
+      await sendRequest({ url: `http://127.0.0.1:${first.address().port}/stay`, headers: secret });
+      await sendRequest({ url: `http://127.0.0.1:${first.address().port}/leave`, headers: secret });
+      expect(seen[0]).toMatchObject({ 'x-api-key': 'k', 'x-auth-token': 't', 'x-session-id': 's' });
+      expect(seen[1]['x-trace']).toBe('1');
+      for (const h of ['x-api-key', 'x-auth-token', 'x-session-id']) expect(seen[1]).not.toHaveProperty(h);
+    } finally { first.close(); other.close(); }
+  });
+
   it('are dropped when the redirect leaves the host, and kept on the same host', async () => {
     const seen: any[] = [];
     const other = await listen((q: any, res: any) => { seen.push(q.headers); res.end(); });
@@ -247,7 +301,7 @@ describe('transports and big files (FILE-VARS)', () => {
     const body = { _isFormData: true, items: [{ type: 'text', key: 'a', value: 'b' }, { type: 'file', key: 'f', filename: 'small.txt', blob: new Blob(['x']) }, { type: 'file', key: 'g', filename: 'scan.pdf', blob: new Blob([new Uint8Array(3 * 1024 * 1024)]) }] };
     const res = extensionFailure(EXTENSION_DISK_FULL, body);
     expect(res).toMatchObject({ status: 0, statusText: 'Not sent' });
-    expect(res.body).toBe("Not enough disk space to send this file through the extension.\n\nThe extension copies scan.pdf (3.0 MB) to the browser's disk before it sends it, and the disk is too full.\nFree up at least 3.0 MB of disk space and send again, or send it with the Desktop App.");
+    expect(res.body).toBe("Not enough disk space to send this file through the extension.\n\nThe extension copies scan.pdf (3.0 MB) to the browser's disk before it sends it, and the disk is too full.\nFree up at least 3.0 MB of disk space and send again, or send it with the desktop app.");
     expect(extensionFailure('boom', body)).toMatchObject({ status: 0, statusText: 'Error', body: 'boom' });
     // The service worker reports exactly this text.
     const src = readFileSync(new URL('../../../extension/background.js', import.meta.url), 'utf-8');
@@ -345,6 +399,14 @@ describe('extension: request settings (EXT-SETTINGS)', () => {
     return (payload: object) => handle({ method: 'GET', url: 'http://t/x', headers: {}, ...payload }, 'http://app');
   }
 
+  it('[SEC-L9] a new install trusts no site: the user adds each one', async () => {
+    const { readFileSync } = await import('node:fs');
+    for (const f of ['background.js', 'content.js', 'popup.js', 'options.js']) {
+      const src = readFileSync(new URL(`../../../extension/${f}`, import.meta.url), 'utf-8');
+      expect(src, f).toContain('const DEFAULT_ALLOWLIST = [];');
+    }
+  });
+
   it('gives up after the timeout, and says so', async () => {
     const send = await worker((_u, init) => new Promise((_r, reject) => init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))));
     expect(await send({ timeout: 20 })).toEqual({ error: 'Request timed out after 20 ms', canceled: false });
@@ -363,7 +425,7 @@ describe('extension: request settings (EXT-SETTINGS)', () => {
   it('warns about what the extension cannot do', async () => {
     vi.stubGlobal('window', { addEventListener: () => {}, postMessage: () => {} });
     const { getExtensionTransportWarnings } = await import('./extension');
-    expect(getExtensionTransportWarnings({ verifySsl: false }, '1.5.0')).toEqual([expect.stringMatching(/^"Verify SSL" is off.*Desktop App\.$/)]);
+    expect(getExtensionTransportWarnings({ verifySsl: false }, '1.5.0')).toEqual([expect.stringMatching(/^“Verify SSL” is off.*desktop app\.$/)]);
     expect(getExtensionTransportWarnings({ followRedirects: false }, '1.4.0')).toEqual([expect.stringContaining('1.5.0')]);
     expect(getExtensionTransportWarnings({ followRedirects: false, timeout: 5 }, '1.5.0')).toEqual([]);
     expect(getBrowserTransportWarnings({ headers: {}, verifySsl: false })[0]).not.toContain('Extension');
@@ -510,9 +572,71 @@ describe('script allowed hosts: a redirect to a host outside the list is refused
     const hop = await listen((_q: any, res: any) => { res.writeHead(302, { location: `http://127.0.0.1:${tport}/` }); res.end(); });
     const first = `127.0.0.1:${hop.address().port}`;
     try {
-      await expect(sendRequest({ url: `http://${first}/`, allowedHosts: [first] })).rejects.toThrow(/not in this workspace's Script allowed hosts/);
+      await expect(sendRequest({ url: `http://${first}/`, allowedHosts: [first] })).rejects.toThrow(/not in this workspace's Script hosts list/);
       await expect(sendRequest({ url: `http://${first}/`, allowedHosts: [first, `127.0.0.1:${tport}`] })).resolves.toMatchObject({ status: 200 });
       await expect(sendRequest({ url: `http://${first}/` })).resolves.toMatchObject({ status: 200 });
     } finally { hop.close(); target.close(); }
+  });
+});
+
+describe('desktop window guards (SEC-L10)', () => {
+  const hosted = 'https://rs.test';
+  it('allows only the clipboard, and only to the app', () => {
+    expect(guards.permissionAllowed('clipboard-read', true)).toBe(true);
+    expect(guards.permissionAllowed('clipboard-sanitized-write', true)).toBe(true);
+    expect(guards.permissionAllowed('clipboard-read', false)).toBe(false);
+    for (const p of ['media', 'geolocation', 'notifications', 'openExternal']) expect(guards.permissionAllowed(p, true), p).toBe(false);
+  });
+  it('lets the start screen write to the clipboard, not read it', () => {
+    expect(guards.permissionAllowed('clipboard-sanitized-write', false, true)).toBe(true);
+    for (const p of ['clipboard-read', 'media', 'geolocation']) expect(guards.permissionAllowed(p, false, true), p).toBe(false);
+    expect(guards.permissionAllowed('clipboard-sanitized-write', false, false)).toBe(false);
+  });
+  it('asks before a page moves the app to another server, and before an unencrypted address', () => {
+    const ask = (from: string, to: string) => guards.repointQuestion(from, to, hosted);
+    expect(ask('https://rs.test/login', 'https://other.test:8443').message).toBe('Connect reqSpace to other.test:8443?');
+    expect(ask('https://rs.test/login', 'http://other.test').detail).toContain('not encrypted');
+    expect(ask('file:///app/setup.html', 'http://10.0.0.5:3005').detail).toContain('not encrypted');
+    for (const [from, to] of [['https://other.test/login', 'https://rs.test'], ['https://other.test/login', 'https://other.test'], ['file:///app/setup.html', 'https://other.test'],
+      ['file:///app/setup.html', 'http://localhost:3005'], ['file:///app/setup.html', 'http://127.0.0.1:3005'], ['file:///app/setup.html', 'http://[::1]:3005']]) expect(ask(from, to), `${from} -> ${to}`).toBeNull();
+  });
+});
+
+// UX-C1: a saved server that does not load is named on the start screen, with another way out for a self-hosted one.
+describe('desktop start screen', () => {
+  const online = 'https://online.example.test';
+  it('describes the connection for Settings > About', () => {
+    expect(startScreen.connectionInfo({ mode: 'local' }, online, '/db')).toEqual({ connection: 'offline', where: '/db' });
+    expect(startScreen.connectionInfo({ mode: 'remote', url: online }, online, '/db')).toEqual({ connection: 'hosted', where: 'online.example.test' });
+    expect(startScreen.connectionInfo({ mode: 'remote', url: 'http://reqspace:3005' }, online, '/db')).toEqual({ connection: 'self', where: 'reqspace:3005' });
+    expect(startScreen.connectionInfo({}, online, '/db')).toEqual({ connection: 'hosted', where: 'online.example.test' });
+    expect(startScreen.connectionOf(null, online)).toBeUndefined();
+  });
+  it('the loading page follows the system theme, is announced and loads nothing remote', () => {
+    const html = require('fs').readFileSync(require('path').resolve(__dirname, '../../../loading.html'), 'utf8');
+    expect(html).toContain('prefers-color-scheme:dark');
+    expect(html).toContain('prefers-reduced-motion');
+    expect(html).toContain('role="status"');
+    expect(html).toContain('Starting reqSpace…');
+    expect(html).not.toMatch(/(src|href)=["']https?:/);
+  });
+  it('gives the plain cause of a failed start and keeps the raw text', () => {
+    expect(startScreen.startFailedQuery('No free port was found for the local server (tried 3005).').fail).toBe('port');
+    expect(startScreen.startFailedQuery('The server stopped with code 1.')).toEqual({ fail: 'stopped', raw: 'The server stopped with code 1.' });
+  });
+  it('names the unreachable server', () => {
+    expect(startScreen.unreachableQuery(online, online + '/', '/db')).toEqual({ dir: '/db', down: '1', url: online, host: 'online.example.test' });
+    expect(startScreen.unreachableQuery('http://reqspace:3005', online, '/db')).toMatchObject({ host: 'reqspace:3005', other: '1' });
+  });
+  it('looks for an older portable database around the exe, after the data folder', () => {
+    const exeDir = join('x', 'Downloads', 'reqSpace');
+    expect(startScreen.dbDirCandidates({ configDir: 'cfg', exeDir, downloads: join('x', 'Downloads'), desktop: 'desk' })).toEqual(['cfg', exeDir, join('x', 'Downloads'), 'desk']);
+  });
+
+  it('only an installed Windows copy updates itself', () => {
+    const uninstaller = join('app', 'Uninstall reqSpace.exe');
+    expect(startScreen.updatesItself('win32', join('app', 'reqSpace.exe'), (f: string) => f === uninstaller)).toBe(true);
+    expect(startScreen.updatesItself('win32', join('unzipped', 'reqSpace.exe'), (f: string) => f === uninstaller)).toBe(false);
+    expect(startScreen.updatesItself('darwin', join('app', 'reqSpace'), () => true)).toBe(false);
   });
 });

@@ -125,8 +125,10 @@ test.describe('URL, headers and body of a sent request', () => {
     };
 
     await page.getByTestId('req-tab-headers').click();
-    await expect(page.getByTestId('bulk-edit-link')).toHaveText('Bulk edit headers in LinkFolder…');
+    await expect(page.getByTestId('bulk-edit-link')).toHaveText('Find and replace headers in LinkFolder…');
     await page.getByTestId('bulk-edit-link').click();
+    // F-m: the dialog is called what the link that opened it says.
+    await expect(dialog).toContainText('Find and replace in LinkCol');
     await dialog.getByRole('button', { name: 'Reset all' }).click();
     await apply();
     await expect(page.getByTestId('kv-key-0')).toHaveValue('');
@@ -144,6 +146,26 @@ test.describe('URL, headers and body of a sent request', () => {
     await expect(dialog).toHaveCount(0);
     await expect(page.getByTestId('request-url-input')).toHaveValue(`${base()}/bulk?limit=7`);
     await expect(page.getByTestId('kv-key-0')).toHaveValue('limit');
+  });
+
+  test('[UX-G1] Bulk edit keeps descriptions, and is off while there are File rows', async ({ page }) => {
+    await registerUser(page, 'bulkdesc');
+    await page.getByTestId('create-request-btn').click();
+    await page.getByTestId('req-tab-headers').click();
+    await page.getByTestId('kv-key-0').fill('X-One');
+    await page.getByLabel('Description, row 1').fill('the first one');
+    await page.getByRole('button', { name: 'Bulk edit', exact: true }).click();
+    const bulk = page.getByLabel('Bulk edit, one key:value per line');
+    await bulk.fill('X-On:1'); // a half-typed key, then the full one again
+    await bulk.fill('X-One:1');
+    await page.getByRole('button', { name: 'Key-value edit' }).click();
+    await expect(page.getByLabel('Description, row 1')).toHaveValue('the first one');
+
+    await page.getByTestId('req-tab-body').click();
+    await page.getByTestId('body-mode-form-data').check();
+    await page.getByLabel('Type, row 1').selectOption('file');
+    await expect(page.getByRole('button', { name: 'Bulk edit', exact: true })).toBeDisabled();
+    await expect(page.getByTestId('bulk-edit-blocked')).toBeVisible();
   });
 
   test('[D1.3] a #fragment is not leaked into the last query-param value', async ({ page }) => {
@@ -197,7 +219,7 @@ test.describe('URL, headers and body of a sent request', () => {
     await expect(page.getByTestId('response-status')).not.toContainText('500');
   });
 
-  test('[D1.10] user:pass@host in the URL is sent as a Basic Authorization header', async ({ page }) => {
+  test('[D1.10] user:pass@host in the URL is sent as a Basic authorization header', async ({ page }) => {
     await newRequestPage(page);
     await setUrl(page, `http://admin:secret@localhost:${PORT}/basicauth`);
     await send(page);
@@ -296,6 +318,19 @@ test.describe('URL, headers and body of a sent request', () => {
     await page.getByTestId('req-tab-body').click();
   }
 
+  test('[UX-G16] on a phone a parameter keeps its description, under the value', async ({ page }) => {
+    await newRequestPage(page, 'g16');
+    await page.getByTestId('kv-key-0').fill('q');
+    await page.getByLabel('Description, row 1').fill('the search text');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByLabel('Description, row 1')).toBeVisible();
+    const [value, desc] = await Promise.all([page.getByTestId('kv-val-0').boundingBox(), page.getByLabel('Description, row 1').boundingBox()]);
+    expect(desc!.y).toBeGreaterThan(value!.y);
+    await page.mouse.move(0, 0);
+    await expect(page.getByRole('button', { name: 'Delete q' })).toHaveCSS('opacity', '1'); // [F-cc] no hover needed
+    await expect(page.getByRole('img', { name: 'Unsaved' }).first()).toBeVisible();
+  });
+
   test('[D3.4][FILE-ATTACH] a small form-data file is saved with the request: after reload it is sent and downloadable', async ({ page }) => {
     await fileRow(page, '/formfile');
     await page.locator('input[type=file]').first().setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hello-saved-file') });
@@ -380,7 +415,7 @@ test.describe('URL, headers and body of a sent request', () => {
   // OBJ-TO-JSON: docs/plans/object-to-json-spec.md section 7 (P1-P9).
   test.describe('Convert object to JSON in the raw JSON body', () => {
     const btn = (page: Page) => page.getByTestId('body-object-to-json-btn');
-    const beautify = (page: Page) => page.getByTitle('Beautify / Format JSON');
+    const beautify = (page: Page) => page.getByTitle('Beautify / format JSON');
 
     /** A saved POST request with this raw JSON body, Body tab open, editor ready. */
     async function openBody(page: Page, raw: string, env?: Array<Record<string, unknown>>, url = 'https://mock.test/x') {
@@ -451,7 +486,7 @@ test.describe('URL, headers and body of a sent request', () => {
 
       await btn(page).click();
       await expect.poll(() => editorText(page)).toBe(converted);
-      await page.getByTestId('toast-success').filter({ hasText: 'Converted to JSON' }).getByRole('button', { name: 'Undo' }).click();
+      await page.getByTestId('toast-success').filter({ hasText: 'Converted to JSON' }).last().getByRole('button', { name: 'Undo' }).click();
       await expect.poll(() => editorText(page)).toBe(original);
       await expect(btn(page)).toBeVisible();
     });
@@ -1045,7 +1080,7 @@ test.describe('[FILE-VARS] file variables in file fields', () => {
     const empty = list.getByTestId('insert-no-vars');
     await expect(empty).toContainText('No file variables yet');
     await expect(empty).toContainText('A file variable keeps a file once, so every request can use it by name.');
-    await expect(empty).toContainText('To add one, choose From computer… above, then "As a variable". Or add it in Globals.');
+    await expect(empty).toContainText('To add one, choose From computer… above, then “As a variable”. Or add it in Global.');
     await list.getByTestId('insert-open-globals').click();
     await expect(list).toBeHidden();
     await expect(page.getByTestId('add-var-menu')).toBeVisible();
@@ -1078,7 +1113,7 @@ test.describe('[FILE-VARS] file variables in file fields', () => {
     const modeOf = async (key: string) => (await (await page.request.get(`/api/workspaces/${wsId}/global-environment`)).json()).variables.find((v: any) => v.key === key)?.file?.mode;
     // Not a text file: Send would stop.
     const notText = page.getByTestId('asis-warning');
-    await expect(notText).toContainText('{{stamp}} is set to "as is", but it is not a text file (image/png). Send stops until you switch it to base64.');
+    await expect(notText).toContainText('{{stamp}} is set to “as is”, but it is not a text file (image/png). Send stops until you switch it to base64.');
     await expect(notText.getByTestId('asis-to-b64-stamp')).toHaveText('Switch {{stamp}} to base64');
     // A text file between JSON quotes: a warning only.
     const inJson = page.getByTestId('asis-in-json-warning');
@@ -1112,8 +1147,8 @@ test.describe('[FILE-VARS] file variables in file fields', () => {
     await expect(menu.getByTestId('choose-computer')).toHaveText('From computer…');
     const empty = menu.getByTestId('choose-no-vars');
     await expect(empty).toContainText('No file variables yet');
-    await expect(empty).toContainText('To add one, choose From computer… above, then "Save as variable". Or add it in Globals.');
-    await expect(menu.getByTestId('choose-open-globals')).toHaveText('Open Globals');
+    await expect(empty).toContainText('To add one, choose From computer… above, then “Save as variable”. Or add it in Global.');
+    await expect(menu.getByTestId('choose-open-globals')).toHaveText('Open Global');
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
     // The button itself opens the list with no heading.

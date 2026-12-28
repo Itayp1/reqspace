@@ -118,7 +118,7 @@ describe('local backend', () => {
   it('creates the global environment on first read and answers STALE on an old baseVersion', async () => {
     const { call } = setup();
     const g = (await call('GET', `${WS}/global-environment`)).data;
-    expect(g.name).toBe('Globals (Common)');
+    expect(g.name).toBe('Global');
     await call('PUT', `${WS}/global-environment`, { variables: [{ key: 'a', value: '1' }], baseVersion: 0 }, 's1');
     const stale = await call('PUT', `${WS}/global-environment`, { variables: [], baseVersion: 0 }, 's2');
     expect(stale.status).toBe(409);
@@ -141,7 +141,7 @@ describe('local backend', () => {
   });
 
   it('autoName', () => {
-    expect(autoName('GET', '')).toBe('New Request');
+    expect(autoName('GET', '')).toBe('New request');
     expect(autoName('GET', '{{base}}/a/b?q=1#h')).toBe('GET /a/b');
     expect(autoName('PUT', 'https://x.com')).toBe('PUT /');
   });

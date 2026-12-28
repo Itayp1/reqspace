@@ -8,6 +8,8 @@ import { Lock, Eye, EyeOff, Trash2, Download, Save, Plus, ArrowLeftToLine, Alert
 import { useToastStore } from '../../store/toastStore';
 import { useSaveShortcut } from '../../hooks/useSaveShortcut';
 import { useSaveAndClose } from '../../hooks/useSaveAndClose';
+import { useLeaveGuard } from '../../hooks/useLeaveGuard';
+import { unsavedRowNames } from '../../utils/unsavedRows';
 import api from '../../api/axios';
 import { VariableNameInput } from '../common/VariableNameInput';
 import { suggestVariableNames } from '../../utils/variables';
@@ -111,15 +113,7 @@ export function EnvironmentTabEditor() {
     // reload) refreshes the buffer; keystrokes only touch localVars.
   }, [envId, env?.variables, env?.name]);
 
-  // Closing or reloading the page with unsaved edits asks first (the browser shows its own text).
-  // Not in the desktop app: it shows no dialog, so a cancelled unload would silently block closing or reloading.
-  const isDirtyNow = !!activeRequest?.isDirty;
-  useEffect(() => {
-    if (!isDirtyNow || (window as any).electron || /\bElectron\//.test(navigator.userAgent)) return;
-    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [isDirtyNow]);
+  useLeaveGuard(!!activeRequest?.isDirty);
 
   // Dirty = differs from the saved env; a blank row or a reverted edit is not a change.
   const markDirty = (vars: EnvironmentVariable[], nm: string) => {
@@ -311,17 +305,14 @@ export function EnvironmentTabEditor() {
   // The text rows that differ from the saved ones, by name, for the "Not saved yet" line.
   const unsavedNames = (() => {
     const text = (rows: EnvironmentVariable[]) => rows.filter((x) => !isFileRow(x) && (x.key || x.initialValue || x.currentValue));
-    const saved = text(env?.variables || []).map((x) => JSON.stringify(x));
-    const mine = text(localVars);
-    const names = mine.filter((x, i) => JSON.stringify(x) !== saved[i]).map((x) => `{{${x.key || '(no name)'}}}`);
-    return mine.length < saved.length ? [...names, '(deleted)'] : names;
+    return unsavedRowNames(text(env?.variables || []), text(localVars), (x, y) => JSON.stringify(x) === JSON.stringify(y));
   })();
   const temps = useFileStore((s) => s.temp);
   const notImported = useNotImported();
   const fileCount = localVars.filter((v) => isFileRow(v) && v.file?.sha256).length;
   const storageWarn = limits.usedBytes >= 0.8 * limits.quotaBytes || useFileStore.getState().quotaRefused;
 
-  // Persist all: every set current value becomes the initial value (an empty current value already uses the initial one).
+  // Copy current to initial: every set current value becomes the initial value (an empty current value already uses the initial one).
   const toPersist = localVars.filter(v => !isFileRow(v) && v.currentValue && v.currentValue !== v.initialValue);
   const persistable = toPersist.length;
   const handlePersistAll = async () => {
@@ -329,12 +320,13 @@ export function EnvironmentTabEditor() {
     if (!n) return;
     const names = toPersist.slice(0, 5).map(v => v.key || '(unnamed)');
     if (n > 5) names.push(`+${n - 5} more`);
-    const secrets = toPersist.filter(v => v.isSecret).length;
-    const ok = await customConfirm('Persist all current values',
-      `Copy the current value into the initial value for ${n} variable${n === 1 ? '' : 's'} (${names.join(', ')}${secrets ? `; including ${secrets} secret${secrets === 1 ? '' : 's'}` : ''})? ` +
-      'The initial value is the fallback used when a current value is empty. Both values are saved to the workspace; ' +
-      'secret values stay hidden from viewers. Save the environment to keep the change.',
-      'Persist all');
+    // Every secret is named, even past the first five: its value moves into the shared one.
+    const secrets = toPersist.filter(v => v.isSecret).map(v => v.key || '(unnamed)');
+    const ok = await customConfirm('Copy current to initial?',
+      `The Current value of ${n} variable${n === 1 ? '' : 's'} (${names.join(', ')}) replaces the Initial value` +
+      `${secrets.length ? `, including ${secrets.length} secret${secrets.length === 1 ? '' : 's'} (${secrets.join(', ')})` : ''}. ` +
+      'The Initial value is shared with the workspace. Press Save after that to keep the change.',
+      'Copy');
     if (!ok) return;
     const newVars = localVars.map(v => (!isFileRow(v) && v.currentValue && v.currentValue !== v.initialValue ? { ...v, initialValue: v.currentValue } : v));
     setLocalVars(newVars);
@@ -445,7 +437,7 @@ export function EnvironmentTabEditor() {
         variables: localVars.filter((v) => !isPlaceholder(v)).map((v) => (v.file ? { ...v, file: { name: v.file.name, contentType: v.file.contentType, mode: v.file.mode } } : v)),
       });
       const { useToastStore } = await import('../../store/toastStore');
-      useToastStore.getState().addToast('success', 'Environment copied to workspace successfully!');
+      useToastStore.getState().addToast('success', `Copied ${env.name} to ${workspaces.find((w) => w._id === targetWorkspaceId)?.name ?? 'the workspace'}`);
       setTargetWorkspaceId('');
     } catch (e) {
       console.error(e);
@@ -453,6 +445,9 @@ export function EnvironmentTabEditor() {
       useToastStore.getState().addToast('error', 'Failed to copy environment');
     }
   };
+
+  // Somewhere else, where this user can write.
+  const copyTargets = workspaces.filter((w) => w._id !== activeWorkspace?._id && !['viewer', 'limited'].includes(w.myRole || ''));
 
   useSaveShortcut(() => { if (canWrite) handleSave(); });
   useSaveAndClose(tabId, handleSave);
@@ -479,14 +474,15 @@ export function EnvironmentTabEditor() {
         </div>
       )}
       <div className="flex flex-wrap justify-between items-center gap-x-4 gap-y-2 mb-4">
-        <input
+        {isGlobal ? <h2 className="min-w-0 flex-1 basis-40 text-lg font-bold">Global</h2> : <input
           type="text"
           value={name}
+          dir="auto"
           onChange={e => { setName(e.target.value); markDirty(localVars, e.target.value); }}
-          className="min-w-0 flex-1 basis-40 text-lg font-bold bg-transparent border-b border-transparent focus:border-primary focus-visible:outline-none"
+          className="min-w-0 flex-1 basis-40 text-lg font-bold bg-transparent border-b border-transparent focus:border-focus focus-visible:outline-none"
           aria-label="Environment name"
-          readOnly={isGlobal || !canWrite}
-        />
+          readOnly={!canWrite}
+        />}
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           {/* UX P3: a viewer's values look like inputs; say they are read-only. */}
           {!canWrite && <span data-testid="env-view-only" title="Your role in this workspace is viewer" className="text-xs text-text-muted px-1.5 py-0.5 rounded border border-border">View only</span>}
@@ -494,7 +490,7 @@ export function EnvironmentTabEditor() {
             data-testid="env-save-btn"
             onClick={handleSave}
             disabled={saving || !activeRequest?.isDirty}
-            className="flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 rounded hover:bg-primary-strong-hover transition text-sm font-medium disabled:bg-border disabled:text-text-muted disabled:cursor-not-allowed"
+            className="flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 pointer-coarse:min-h-11 rounded hover:bg-primary-strong-hover transition text-sm font-medium disabled:bg-border disabled:text-text-muted disabled:cursor-not-allowed"
           >
             <Save className="w-4 h-4" aria-hidden="true" />
             {saving ? 'Saving…' : 'Save'}
@@ -503,39 +499,39 @@ export function EnvironmentTabEditor() {
             data-testid="env-persist-all-btn"
             onClick={handlePersistAll}
             disabled={!persistable}
-            title={persistable ? 'Copies every Current value into its Initial value. Text variables only; files are not touched.' : 'Nothing to persist: every current value is empty or already equals its initial value.'}
-            className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 rounded transition text-sm flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+            title={persistable ? 'Makes every Current value the Initial value too. Files are not touched.' : 'Nothing to copy: every Current value is empty or the same as Initial.'}
+            className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 pointer-coarse:min-h-11 rounded transition text-sm flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <ArrowLeftToLine className="w-4 h-4" aria-hidden="true" />
-            Persist all
+            Copy current to initial
           </button>}
           <button
             data-testid="env-export-btn"
             onClick={handleExport}
-            className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 rounded transition text-sm flex items-center gap-1.5"
-            title="Export Environment JSON"
+            className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 pointer-coarse:min-h-11 rounded transition text-sm flex items-center gap-1.5"
+            title="Export environment JSON"
           >
             <Download className="w-4 h-4" aria-hidden="true" />
             Export
           </button>
           {/* The active environment is picked in the top bar only; a second select here duplicated it (UX-051). */}
-          {!isGlobal && workspaces.length > 1 && (
+          {!isGlobal && copyTargets.length > 0 && (
             <div className="flex items-center gap-2 sm:border-l sm:border-border sm:pl-3">
               <select
                 data-testid="env-copy-target"
                 value={targetWorkspaceId}
                 onChange={e => setTargetWorkspaceId(e.target.value)}
                 aria-label="Copy environment to workspace"
-                className="w-44 px-2 py-1.5 border border-border rounded bg-surface text-sm truncate"
+                className="w-56 max-w-full px-2 py-1.5 border border-border rounded bg-surface text-sm truncate"
               >
                 <option value="">Copy to workspace…</option>
-                {workspaces.map(w => <option key={w._id} value={w._id}>{w.name}</option>)}
+                {copyTargets.map(w => <option key={w._id} value={w._id} dir="auto">{w.name}</option>)}
               </select>
               <button
                 data-testid="env-copy-btn"
                 onClick={handleCopyToWorkspace}
                 disabled={!targetWorkspaceId}
-                className="border border-border text-text-muted hover:text-text hover:bg-surface px-3 py-1.5 rounded transition text-sm disabled:opacity-50"
+                className="border border-border text-text-muted hover:text-text hover:bg-surface px-3 py-1.5 pointer-coarse:min-h-11 rounded transition text-sm disabled:opacity-50"
               >
                 Copy
               </button>
@@ -545,14 +541,15 @@ export function EnvironmentTabEditor() {
       </div>
 
       {!canWrite ? (
-        <div data-testid="env-viewer-note" className="flex items-center gap-1.5 -mt-1.5 mb-3 text-[13px] text-text-muted"><Info size={14} aria-hidden="true" className="shrink-0" />You can view and download files. Only editors can add or change them.</div>
+        <div data-testid="env-viewer-note" className="flex items-center gap-1.5 -mt-1.5 mb-3 text-[13px] text-text-muted"><Info size={14} aria-hidden="true" className="shrink-0" />You can view variables and download files. Only editors can change them.</div>
       ) : activeRequest?.isDirty ? (
         <div data-testid="env-unsaved" className="flex flex-wrap items-center gap-2 -mt-1 mb-2.5 text-xs text-warning"><AlertTriangle size={14} aria-hidden="true" className="shrink-0" /><span>Not saved yet{unsavedNames.length ? `: ${unsavedNames.join(', ')}` : ''}. Requests do not use these changes until you Save.</span></div>
       ) : (
-        <div data-testid="env-save-help" className="-mt-1 mb-2.5 text-xs text-text-muted">Press Save to keep your changes. File variables are saved as soon as you add them.</div>
+        <div data-testid="env-save-help" className="-mt-1 mb-2.5 text-xs text-text-muted">File variables are saved as soon as you change them. Text variables are saved with Save.</div>
       )}
+      <p data-testid="env-values-help" className="-mt-1 mb-2.5 text-xs text-text-muted">Current value is what requests send. When it is empty, the Initial value is used.</p>
       {canWrite && localVars.some((v: any) => v.scriptOriginal !== undefined) && (
-        <div data-testid="env-script-values-note" className="flex items-center gap-1.5 -mt-1 mb-2.5 text-xs text-text-muted"><Info size={14} aria-hidden="true" className="shrink-0" />Values set by scripts last until you reload the page. Use Persist all to keep them.</div>
+        <div data-testid="env-script-values-note" className="flex items-center gap-1.5 -mt-1 mb-2.5 text-xs text-text-muted"><Info size={14} aria-hidden="true" className="shrink-0" />Values set by scripts last until you reload the page. Use Copy current to initial to keep them.</div>
       )}
       <div className="flex-1 overflow-auto border border-border rounded">
         {/* Below lg (the editor pane is narrow) each variable is a small card: name, type and actions on the first line,
@@ -595,7 +592,7 @@ export function EnvironmentTabEditor() {
                     <input type="checkbox" className="accent-primary" disabled={!canWrite} aria-label={`Enable ${v.key || 'variable'}`} checked={v.enabled} onChange={e => handleUpdateVar(i, 'enabled', e.target.checked)} />
                   </td>
                   <td className="p-0 border-l border-border relative max-lg:border-l-0 max-lg:col-start-2 max-lg:row-start-1">
-                    <VariableNameInput data-testid={`env-var-key-${i}`} readOnly={!canWrite} value={v.key} onChange={val => handleUpdateVar(i, 'key', val)} getSuggestions={q => suggestVariableNames(q, localVars.filter((_, j) => j !== i).map(x => x.key), 'This environment', envId)} className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary" placeholder="New key" aria-label="Variable name" />
+                    <VariableNameInput data-testid={`env-var-key-${i}`} readOnly={!canWrite} value={v.key} onChange={val => handleUpdateVar(i, 'key', val)} getSuggestions={q => suggestVariableNames(q, localVars.filter((_, j) => j !== i).map(x => x.key), 'This environment', envId)} className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus" placeholder="New key" aria-label="Variable name" />
                   </td>
                   <td className="p-1 border-l border-border text-center max-lg:border-l-0 max-lg:col-start-3 max-lg:row-start-1 max-lg:self-center">
                     <button
@@ -605,22 +602,22 @@ export function EnvironmentTabEditor() {
                         handleUpdateVar(i, 'isSecret', !v.isSecret);
                         if (v.isSecret) useToastStore.getState().addToast('info', `“${v.key || 'variable'}” is now plain text.`, { label: 'Undo', run: () => handleUpdateVar(i, 'isSecret', true) });
                       }}
-                      className={`inline-flex items-center justify-center gap-1 px-2 py-0.5 text-xs rounded w-full hover:bg-surface ${v.isSecret ? 'text-warning' : 'text-text-muted'}`}
+                      className={`inline-flex items-center justify-center gap-1 px-2 py-0.5 min-h-6 pointer-coarse:min-h-11 pointer-coarse:min-w-11 text-xs rounded w-full hover:bg-surface ${v.isSecret ? 'text-warning' : 'text-text-muted'}`}
                       title={v.isSecret ? 'Secret: value is masked. Click to show it as plain text.' : 'Plain text. Click to mask the value as a secret.'}
                     >
-                      {v.isSecret ? <Lock className="w-3 h-3" aria-hidden="true" /> : <Eye className="w-3 h-3" aria-hidden="true" />}
+                      {v.isSecret && <Lock className="w-3 h-3" aria-hidden="true" />}
                       <span>{v.isSecret ? 'Yes' : 'No'}</span>
                     </button>
                   </td>
                   <td className="p-0 border-l border-border relative max-lg:border-l-0 max-lg:col-start-2 max-lg:col-span-3 max-lg:row-start-2 max-lg:flex max-lg:items-center">
                     <span className="lg:hidden shrink-0 w-14 pl-2 text-xs text-text-muted" aria-hidden="true">Initial</span>
                     <input
-                      data-testid={`env-var-initial-${i}`}
+                      data-testid={`env-var-initial-${i}`} dir="auto"
                       type={v.isSecret && !isRevealed ? 'password' : 'text'}
                       value={v.initialValue}
                       onChange={e => handleUpdateVar(i, 'initialValue', e.target.value)}
                       readOnly={!canWrite}
-                      className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary"
+                      className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus"
                       placeholder="Initial value"
                       aria-label="Initial value"
                     />
@@ -628,12 +625,12 @@ export function EnvironmentTabEditor() {
                   <td className="p-0 border-l border-border relative max-lg:border-l-0 max-lg:col-start-2 max-lg:col-span-3 max-lg:row-start-3 max-lg:flex max-lg:items-center">
                     <span className="lg:hidden shrink-0 w-14 pl-2 text-xs text-text-muted" aria-hidden="true">Current</span>
                     <input
-                      data-testid={`env-var-current-${i}`}
+                      data-testid={`env-var-current-${i}`} dir="auto"
                       type={v.isSecret && !isRevealed ? 'password' : 'text'}
                       value={v.currentValue}
                       onChange={e => handleUpdateVar(i, 'currentValue', e.target.value)}
                       readOnly={!canWrite}
-                      className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary"
+                      className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus"
                       placeholder="(uses initial)"
                       aria-label="Current value"
                     />
@@ -643,18 +640,24 @@ export function EnvironmentTabEditor() {
                       <button
                         type="button"
                         onClick={() => toggleRevealSecret(i)}
-                        className="text-text-muted hover:text-text p-0.5"
+                        className="hit text-text-muted hover:text-text"
                         title={isRevealed ? 'Hide value' : 'Show value'}
                         aria-label={isRevealed ? 'Hide value' : 'Show value'}
                       >
                         {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                       </button>
                     )}
-                    {canWrite && <button onClick={() => handleRemoveVar(i)} aria-label="Remove variable" title="Remove variable" className="text-text-muted hover:text-danger p-0.5 opacity-0 max-lg:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity">
+                    {canWrite && <button onClick={() => handleRemoveVar(i)} aria-label="Remove variable" title="Remove variable" className="hit text-text-muted hover:text-danger opacity-0 max-lg:opacity-100 pointer-coarse:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity">
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>}
                   </td>
                 </tr>
+                {!!v.key && localVars.filter((x) => x.key === v.key).length > 1 && (
+                  <tr className="border-b border-border max-lg:block">
+                    <td className="max-lg:hidden"></td>
+                    <td colSpan={5} data-testid="env-var-twin" className="max-lg:block px-2 py-1.5 text-xs text-warning">{`Another variable here is also named {{${v.key}}}. Only the last one is used.`}</td>
+                  </tr>
+                )}
                 {longBytes > 0 && (
                   <tr className="border-b border-border max-lg:block">
                     <td className="max-lg:hidden"></td>
@@ -680,7 +683,7 @@ export function EnvironmentTabEditor() {
               <td className="p-1 border-l border-border text-text-muted max-lg:block max-lg:border-l-0" colSpan={5}>
                 <span ref={addMenuRef} className="relative inline-block">
                   <button type="button" data-testid="add-env-var-btn" aria-haspopup="menu" aria-expanded={addMenu} onClick={() => setAddMenu((m) => !m)}
-                    className="inline-flex items-center gap-1.5 h-8 px-1.5 rounded text-text-muted hover:text-text hover:bg-surface focus-visible:outline-2 focus-visible:outline-primary pointer-coarse:min-h-11">
+                    className="inline-flex items-center gap-1.5 h-8 px-1.5 rounded text-text-muted hover:text-text hover:bg-surface focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11">
                     <Plus className="w-4 h-4" aria-hidden="true" />Add variable<ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
                   {addMenu && (
@@ -705,14 +708,17 @@ export function EnvironmentTabEditor() {
       {isGlobal && Object.keys(temps).length > 0 && (
         <div data-testid="env-temp-list" className="mt-4 text-sm">
           <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-text-muted">{TEMP_SCOPE}</div>
+          <p className="mb-1 text-xs text-text-muted">Files you used for now. They are not uploaded and are gone when you close or reload this window.</p>
           {Object.entries(temps).map(([key, t]) => (
             <div key={key} data-testid={`env-temp-${key}`} className="flex flex-wrap items-center gap-2 border-b border-border py-1.5">
               <span className="rounded border border-dashed border-primary px-1.5 py-0.5 font-mono text-xs text-primary-strong dark:text-primary">{`{{${key}}}`}</span>
-              <span className="min-w-0 truncate">{t.name}</span>
+              <span dir="auto" className="min-w-0 truncate">{t.name}</span>
               <span className="text-xs text-text-muted">{formatFileSize(t.size)}</span>
+              <span className="text-xs text-text-muted">{`Used by ${usedBy(key).length} request${usedBy(key).length === 1 ? '' : 's'}`}</span>
+              {t.size > limits.maxVariableBytes && <span className="text-xs text-warning">{`Over ${limitLabel(limits.maxVariableBytes)}: cannot be a variable`}</span>}
               <span className="ml-auto flex gap-2">
                 {canWrite && t.size <= limits.maxVariableBytes && <button type="button" data-testid={`env-temp-save-${key}`} className="h-7 px-2 rounded border border-border text-xs hover:bg-hover pointer-coarse:min-h-11" onClick={() => keepTemp(key)}>Save as variable…</button>}
-                <button type="button" data-testid={`env-temp-remove-${key}`} className="h-7 px-2 rounded border border-border text-xs hover:bg-hover pointer-coarse:min-h-11" onClick={() => removeTemp(key)}>Remove</button>
+                <button type="button" data-testid={`env-temp-remove-${key}`} className="h-7 px-2 rounded border border-border text-xs hover:bg-hover pointer-coarse:min-h-11" onClick={() => { removeTemp(key); toast('info', 'Requests that use it show it as not set.', undefined, `Removed {{${key}}}`); }}>Remove</button>
               </span>
             </div>
           ))}

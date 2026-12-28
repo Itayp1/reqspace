@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { useNavigate } from 'react-router-dom';
-import { ChevronDown, ChevronRight, Pencil, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Pencil, Search, X, Eye, EyeOff } from 'lucide-react';
 import api from '../../api/axios';
 import { useAuthStore } from '../../store/authStore';
 import { useRequestStore, type RequestAuth } from '../../store/requestStore';
@@ -68,8 +68,8 @@ const BULK_TARGETS: [BulkTarget, string, string][] = [
   ['preRequestScript', 'Pre-request Script', 'Add code to the Pre-request Script, or clear it'],
   ['testScript', 'Tests', 'Add code to the Tests script, or clear it'],
 ];
-const AUTH_TYPES: [string, string][] = [['inherit', 'Inherit auth from parent'], ['none', 'No Auth'], ['bearer', 'Bearer Token'], ['basic', 'Basic Auth'], ['apikey', 'API Key']];
-const AUTH_FILTERS: [string, string][] = [['any', 'Any'], ['hasCredentials', 'Has own credentials'], ['inherit', 'Inherit'], ['none', 'None'], ['bearer', 'Bearer'], ['basic', 'Basic'], ['apikey', 'API Key'], ['oauth2', 'OAuth 2.0']];
+const AUTH_TYPES: [string, string][] = [['inherit', 'Inherit auth from parent'], ['none', 'No auth'], ['bearer', 'Bearer token'], ['basic', 'Basic auth'], ['apikey', 'API key']];
+const AUTH_FILTERS: [string, string][] = [['any', 'Any'], ['hasCredentials', 'Has own credentials'], ['inherit', 'Inherit'], ['none', 'None'], ['bearer', 'Bearer'], ['basic', 'Basic'], ['apikey', 'API key'], ['oauth2', 'OAuth 2.0']];
 const WARNINGS: Record<string, string> = { unsavedTab: 'unsaved changes in your tab', invalidJson: 'invalid JSON after replace', undefinedVariable: 'undefined variable', soapEdited: 'WSDL request' };
 const FORK_WARNING = 'This collection is a fork. Changed requests stop receiving updates from the source collection.';
 const WSDL_WARNING = 'These requests will count as edited in the next Refresh WSDL';
@@ -94,7 +94,7 @@ function fieldLabel({ field, key }: FrMatch): string {
 }
 const fieldGroup = (m: FrMatch) => fieldLabel(m).split(' › ')[0];
 const authLabel = (type: string) => AUTH_TYPES.find(([id]) => id === type)?.[1] ?? type;
-const inputClass = 'w-full border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary';
+const inputClass = 'w-full border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-focus';
 
 const initialForm = {
   find: '', replace: '', matchCase: false, wholeWord: false, regex: false, textTarget: 'all' as FrTarget,
@@ -181,6 +181,22 @@ function Segmented<T extends string>({ label, value, options, onChange }: { labe
           <button key={id} type="button" aria-pressed={value === id} onClick={() => onChange(id)}
             className={`px-3 py-1.5 text-sm border-r border-border last:border-r-0 ${value === id ? 'bg-primary-strong text-white' : 'hover:bg-hover'}`}>{text}</button>
         ))}
+      </div>
+    </div>
+  );
+}
+
+/** A credential field: dots until the eye is pressed, with the same {{variable}} help as the request's Auth tab (UX-J9). */
+function SecretField({ label, value, placeholder, onChange }: { label: string; value: string; placeholder: string; onChange: (v: string) => void }) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="flex flex-col gap-1 flex-1 min-w-48">
+      <span className="text-xs text-text-muted" aria-hidden="true">{label}</span>
+      <div className="flex items-center gap-1">
+        <VariableInput aria-label={label} mono type={show ? 'text' : 'password'} autoComplete="new-password" value={value} onChange={onChange} placeholder={placeholder} className="flex-1 min-w-0 border border-border rounded bg-background" />
+        <IconButton onClick={() => setShow((s) => !s)} title={show ? 'Hide value' : 'Show value'} aria-label={show ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`} className="text-text-muted">
+          {show ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+        </IconButton>
       </div>
     </div>
   );
@@ -360,12 +376,24 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
 
   const toggle = (key: 'matchCase' | 'wholeWord' | 'regex', text: string, label: string) => (
     <button type="button" title={label} aria-label={label} aria-pressed={form[key]} onClick={() => set({ [key]: !form[key] })}
-      className={`h-6 min-w-6 px-1 rounded text-xs font-mono ${form[key] ? 'bg-primary-strong text-white' : 'text-text-muted hover:bg-hover'}`}>{text}</button>
+      className={`h-6 min-w-6 pointer-coarse:h-11 pointer-coarse:min-w-11 px-1 rounded text-xs font-mono ${form[key] ? 'bg-primary-strong text-white' : 'text-text-muted hover:bg-hover'}`}>{text}</button>
   );
 
+  // One Tab stop for the group; the arrow keys move and choose, as in a native radio group.
+  const radioArrows = (e: React.KeyboardEvent<HTMLElement>) => {
+    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+    const radios = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+    const at = radios.indexOf(e.target as HTMLButtonElement);
+    if (!step || at < 0) return;
+    e.preventDefault();
+    const next = radios[(at + step + radios.length) % radios.length];
+    next.focus();
+    next.click();
+  };
+
   const chip = (selected: boolean, label: string, onClick: () => void, count?: number) => (
-    <button key={label} type="button" role="radio" aria-checked={selected} onClick={onClick}
-      className={`px-3 py-1 rounded-full text-xs border ${selected ? 'border-primary bg-primary/15 text-text' : 'border-border text-text-muted hover:bg-hover'}`}>
+    <button key={label} type="button" role="radio" aria-checked={selected} tabIndex={selected ? 0 : -1} onClick={onClick}
+      className={`px-3 py-1 pointer-coarse:min-h-11 pointer-coarse:min-w-11 rounded-full text-xs border ${selected ? 'border-primary bg-primary/15 text-text' : 'border-border text-text-muted hover:bg-hover'}`}>
       {label}{count ? <span className="ml-1 text-text-muted">{count}</span> : null}
     </button>
   );
@@ -399,19 +427,19 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
         className="max-w-[940px] h-[min(740px,94vh)]" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2 px-4 py-3 border-b border-border">
           <h2 id="fr-title" className="text-base font-semibold mr-auto min-w-0 truncate">
-            {mode === 'text' ? 'Find and replace in ' : 'Bulk edit in '}<b>{collection?.name}</b>{folder && <> › <b>{folder.name}</b></>}
+            Find and replace in <b><bdi>{collection?.name}</bdi></b>{folder && <> › <b><bdi>{folder.name}</bdi></b></>}
           </h2>
           <IconButton aria-label="Close" variant="ghost" size="sm" onClick={requestClose}><X size={16} aria-hidden="true" /></IconButton>
         </div>
-        <Tabs ariaLabel="Find and replace or bulk edit" value={mode} onChange={(id) => setMode(id as 'text' | 'bulk')} className="px-4"
+        <Tabs ariaLabel="Find and replace mode" value={mode} onChange={(id) => setMode(id as 'text' | 'bulk')} className="px-4"
           items={[
             { id: 'text', label: 'Find and replace text', icon: <Search size={14} aria-hidden="true" />, testId: 'fr-tab-find' },
-            { id: 'bulk', label: 'Bulk edit (set, add, remove)', icon: <Pencil size={14} aria-hidden="true" />, testId: 'fr-tab-bulk' },
+            { id: 'bulk', label: 'Find and replace fields (set, add, remove)', icon: <Pencil size={14} aria-hidden="true" />, testId: 'fr-tab-bulk' },
           ]} />
 
         {mode === 'bulk' && !target ? (
           <div className="flex-1 overflow-y-auto p-4">
-            <p className="text-sm mb-3">What do you want to change in <b>{scopeName}</b>?</p>
+            <p className="text-sm mb-3">What do you want to change in <b><bdi>{scopeName}</bdi></b>?</p>
             <div className="grid sm:grid-cols-2 gap-3">
               {BULK_TARGETS.map(([id, label, text]) => (
                 <button key={id} type="button" data-testid={`bulk-pick-${id}`} onClick={() => setTarget(id)}
@@ -425,7 +453,7 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
         ) : (
           <>
             <div className="px-4 py-3 border-b border-border flex flex-col gap-3">
-              <div role="radiogroup" aria-label={mode === 'text' ? 'Search in' : 'Change'} className="flex flex-wrap items-center gap-1.5">
+              <div role="radiogroup" aria-label={mode === 'text' ? 'Search in' : 'Change'} onKeyDown={radioArrows} className="flex flex-wrap items-center gap-1.5">
                 <span className="text-xs text-text-muted mr-1">{mode === 'text' ? 'Search in' : 'Change'}</span>
                 {mode === 'text'
                   ? TEXT_TARGETS.map(([id, label]) => chip(form.textTarget === id, label, () => set({ textTarget: id }), chipCount(label)))
@@ -436,9 +464,9 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
                 <div className="flex flex-wrap gap-3 items-start">
                   <div className="flex flex-col gap-1 flex-1 min-w-60">
                     <label htmlFor="fr-find" className="text-xs text-text-muted">Find</label>
-                    <div className="flex items-center gap-0.5 border border-border rounded pr-1 bg-background focus-within:border-primary">
+                    <div className="flex items-center gap-0.5 border border-border rounded pr-1 bg-background focus-within:border-focus">
                       <input id="fr-find" autoFocus value={form.find} maxLength={1000} placeholder="Find" spellCheck={false} autoComplete="off"
-                        aria-invalid={!!regexError} onChange={(e) => set({ find: e.target.value })} className="flex-1 min-w-0 px-3 py-1.5 text-sm font-mono bg-transparent outline-none" />
+                        dir="auto" aria-invalid={!!regexError} onChange={(e) => set({ find: e.target.value })} className="flex-1 min-w-0 px-3 py-1.5 text-sm font-mono bg-transparent outline-none" />
                       {toggle('matchCase', 'Aa', 'Match case')}
                       {toggle('wholeWord', 'ab', 'Whole word')}
                       {toggle('regex', '.*', 'Use regular expression')}
@@ -446,7 +474,7 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
                     {regexError && <span role="alert" className="text-xs text-danger">{regexError}</span>}
                   </div>
                   <Labelled label="Replace with" className="flex-1 min-w-60">
-                    <input value={form.replace} maxLength={10000} placeholder="Replace" spellCheck={false} autoComplete="off"
+                    <input dir="auto" value={form.replace} maxLength={10000} placeholder="Replace" spellCheck={false} autoComplete="off"
                       onChange={(e) => set({ replace: e.target.value })} className={`${inputClass} font-mono`} />
                   </Labelled>
                 </div>
@@ -492,35 +520,35 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
               {mode === 'bulk' && target === 'auth' && (
                 <div className="flex flex-wrap gap-3 items-end">
                   <Labelled label="Set auth to">
-                    <Select id="frAuthType" value={form.authType} onChange={(e) => set({ authType: e.target.value })}>
+                    <Select id="frAuthType" className="w-full" value={form.authType} onChange={(e) => set({ authType: e.target.value })}>
                       {AUTH_TYPES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                     </Select>
                   </Labelled>
                   {form.authType === 'bearer' && (
                     <>
-                      <Labelled label="Token"><input value={form.token} placeholder="{{token}}" onChange={(e) => set({ token: e.target.value })} className={`${inputClass} font-mono`} /></Labelled>
-                      <Labelled label="Prefix" className="w-28"><input value={form.prefix} onChange={(e) => set({ prefix: e.target.value })} className={inputClass} /></Labelled>
+                      <SecretField label="Token" value={form.token} placeholder="{{token}}" onChange={(token) => set({ token })} />
+                      <Labelled label="Prefix" className="w-28 max-sm:w-full"><input value={form.prefix} onChange={(e) => set({ prefix: e.target.value })} className={inputClass} /></Labelled>
                     </>
                   )}
                   {form.authType === 'basic' && (
                     <>
                       <Labelled label="Username"><input value={form.username} placeholder="{{user}}" onChange={(e) => set({ username: e.target.value })} className={`${inputClass} font-mono`} /></Labelled>
-                      <Labelled label="Password"><input value={form.password} placeholder="{{pass}}" autoComplete="off" onChange={(e) => set({ password: e.target.value })} className={`${inputClass} font-mono`} /></Labelled>
+                      <SecretField label="Password" value={form.password} placeholder="{{pass}}" onChange={(password) => set({ password })} />
                     </>
                   )}
                   {form.authType === 'apikey' && (
                     <>
                       <Labelled label="Key"><input value={form.apiKey} placeholder="X-API-Key" onChange={(e) => set({ apiKey: e.target.value })} className={`${inputClass} font-mono`} /></Labelled>
-                      <Labelled label="Value"><input value={form.apiValue} placeholder="{{apiKey}}" onChange={(e) => set({ apiValue: e.target.value })} className={`${inputClass} font-mono`} /></Labelled>
-                      <Labelled label="Add to" className="w-36">
-                        <Select value={form.apiIn} onChange={(e) => set({ apiIn: e.target.value as 'header' | 'query' })}>
-                          <option value="header">Header</option><option value="query">Query Params</option>
+                      <SecretField label="Value" value={form.apiValue} placeholder="{{apiKey}}" onChange={(apiValue) => set({ apiValue })} />
+                      <Labelled label="Add to" className="w-36 max-sm:w-full">
+                        <Select className="w-full" value={form.apiIn} onChange={(e) => set({ apiIn: e.target.value as 'header' | 'query' })}>
+                          <option value="header">Header</option><option value="query">Query params</option>
                         </Select>
                       </Labelled>
                     </>
                   )}
-                  <Labelled label="Only requests whose auth is currently" className="w-60">
-                    <Select value={form.onlyIf} onChange={(e) => set({ onlyIf: e.target.value })}>
+                  <Labelled label="Only requests whose auth is currently" className="w-60 max-sm:w-full">
+                    <Select className="w-full" value={form.onlyIf} onChange={(e) => set({ onlyIf: e.target.value })}>
                       {AUTH_FILTERS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                     </Select>
                   </Labelled>
@@ -564,7 +592,7 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
                 mode === 'text'
                   ? data.zeroLengthOnly ? <p className="text-sm text-text-muted">This pattern matches empty text</p>
                   : <div className="text-sm"><p className="font-semibold">No results</p><p className="text-text-muted">Search is on saved request values; {'{{variables}}'} are not resolved, and folder and collection settings are not searched</p></div>
-                  : <p className="text-sm text-text-muted">No item in {scopeName} needs this change.</p>
+                  : <p className="text-sm text-text-muted">No item in <bdi>{scopeName}</bdi> needs this change.</p>
               )}
 
               {changed.map((it) => {
@@ -575,7 +603,7 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
                   <section key={it.id} className="border border-border rounded-lg shrink-0" aria-label={it.name}>
                     <header className="flex flex-wrap items-center gap-2 px-3 py-2 bg-surface rounded-t-lg">
                       <span className={`text-xs font-semibold ${getMethodColor(it.method)}`}>{it.method}</span>
-                      <button type="button" title={`Open ${it.name}`} onClick={() => open(it)} className="text-sm font-semibold hover:underline">{it.name}</button>
+                      <button type="button" title={`Open ${it.name}`} onClick={() => open(it)} dir="auto" className="text-sm font-semibold hover:underline">{it.name}</button>
                       <span className="text-xs text-text-muted mr-auto">{pathOf(it)}</span>
                       {warningBadges(it)}
                       {mode === 'text' && <button type="button" className="text-xs text-primary-strong dark:text-primary hover:underline" disabled={busy} onClick={() => setConfirm({ requestId: it.id })}>Replace in this request</button>}
@@ -592,7 +620,7 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
                         <Diff m={m} />
                         {mode === 'text' && (
                           <span className="flex items-center gap-1 justify-self-end">
-                            <Button variant="secondary" size="sm" disabled={busy} onClick={() => apply({ include: { [it.id]: [m.matchId] } }, [{ ...it, matches: [m] }], () => 'Replaced 1 match')}>Replace</Button>
+                            <Button variant="secondary" size="sm" disabled={busy} aria-label={`Replace: ${fieldLabel(m)} in ${it.name}`} onClick={() => apply({ include: { [it.id]: [m.matchId] } }, [{ ...it, matches: [m] }], () => 'Replaced 1 match')}>Replace</Button>
                             <IconButton aria-label="Dismiss match" variant="ghost" size="sm" onClick={() => setDismissed((s) => new Set(s).add(`${it.id}|${m.matchId}`))}><X size={14} aria-hidden="true" /></IconButton>
                           </span>
                         )}
@@ -612,9 +640,9 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
                   </button>
                   {unchangedOpen && (
                     <ul className="mt-1 flex flex-col gap-1">
-                      {unchanged.map((it) => <li key={it.id}><b>{it.name}</b> <span className="text-text-muted">{it.unchangedReason}</span></li>)}
+                      {unchanged.map((it) => <li key={it.id}><b><bdi>{it.name}</bdi></b> <span className="text-text-muted">{it.unchangedReason}</span></li>)}
                       {data?.items.filter((it) => dismissedRequests.has(it.id)).map((it) => (
-                        <li key={it.id}><b>{it.name}</b> <span className="text-text-muted">dismissed</span>{' '}
+                        <li key={it.id}><b><bdi>{it.name}</bdi></b> <span className="text-text-muted">dismissed</span>{' '}
                           <button type="button" className="underline" onClick={() => setDismissedRequests((s) => { const n = new Set(s); n.delete(it.id); return n; })}>Restore</button></li>
                       ))}
                     </ul>
@@ -628,7 +656,7 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
         <div className="flex justify-end gap-2 px-4 py-3 border-t border-border">
           <Button variant="secondary" onClick={requestClose}>Close</Button>
           {mode === 'text'
-            ? <Button data-testid="fr-replace-all" disabled={busy || !matchCount || data?.truncated} onClick={() => setConfirm({})}>Replace All</Button>
+            ? <Button data-testid="fr-replace-all" disabled={busy || !matchCount || data?.truncated} onClick={() => setConfirm({})}>Replace all</Button>
             : <Button data-testid="fr-apply" disabled={busy || !requestCount || data?.truncated} onClick={() => setConfirm({})}>Apply to {plural(requestCount, 'request')}</Button>}
         </div>
 

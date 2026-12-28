@@ -1,5 +1,5 @@
 import { test, expect } from '../fixtures';
-import { startNewRequest, registerUser, pickOption, apiAs, selectWorkspace, activeWorkspaceId, createCollectionUi, addViaMenu, treeNode, openNodeMenu, expandNode, openEmailForm } from '../helpers';
+import { startNewRequest, registerUser, pickOption, apiAs, selectWorkspace, activeWorkspaceId, createCollectionUi, addViaMenu, treeNode, openNodeMenu, expandNode, openEmailForm, acceptInvites } from '../helpers';
 import { type Page } from '@playwright/test';
 import { mockServer, scene, envVar, fileVar } from '../scene';
 
@@ -97,7 +97,9 @@ test.describe('Variable Scopes', () => {
     await editor.getByRole('button', { name: 'Add Variable' }).click();
     await editor.getByPlaceholder('New variable').last().fill('profilehost');
     await editor.getByPlaceholder('Value').last().fill('profile-host.example.com');
+    const saved = page.waitForResponse((r) => r.url().includes('/user-profile-variables') && r.request().method() === 'PUT');
     await editor.getByRole('button', { name: 'Save' }).click();
+    await saved;
 
     await page.reload();
     await page.getByTestId('tab-environments').click();
@@ -180,7 +182,7 @@ test.describe('variable hover tooltip', () => {
     await expect(page.getByTestId('request-url-input')).toHaveValue(/\{\{host\}\}/);
 
     // The extension banner slides in late and shifts the layout; wait for it so positions are stable.
-    await page.getByText('Extension not active').waitFor({ timeout: 5000 }).catch(() => {});
+    await page.getByText('The browser blocked a request.').waitFor({ timeout: 5000 }).catch(() => {});
     const tip = page.getByTestId('variable-hover');
     const hover = async (name: string) => {
       const box = (await page.locator(`[data-var="${name}"]`).first().boundingBox())!;
@@ -195,11 +197,22 @@ test.describe('variable hover tooltip', () => {
     // The profile value wins over the environment one, and the tooltip says so.
     await hover('host');
     await expect(page.getByTestId('variable-hover-value')).toHaveText('profile-host.test');
-    await expect(page.getByTestId('variable-hover-source')).toContainText('Source: Profile');
+    await expect(page.getByTestId('variable-hover-source')).toContainText('Source: Personal');
     await expect(page.getByTestId('variable-hover-source')).toContainText('overrides Environment Hover Env');
 
     await hover('ak');
     await expect(page.getByTestId('variable-hover-value')).toHaveText('••••');
+
+    // [UX-H1] With the caret inside a secret's braces the value stays masked too.
+    await page.mouse.move(5, 5);
+    const urlField = page.getByTestId('request-url-input');
+    await urlField.click();
+    await urlField.evaluate((el: HTMLInputElement) => { const at = el.value.indexOf('{{ak}}') + 2; el.setSelectionRange(at, at); });
+    await page.keyboard.press('ArrowRight');
+    const atCaret = page.getByText('Value of ak').locator('..');
+    await expect(atCaret).toContainText('••••');
+    await expect(atCaret).not.toContainText('sekret');
+    await urlField.blur();
 
     await hover('$timestamp');
     await expect(page.getByTestId('variable-hover-source')).toHaveText('Dynamic value');
@@ -222,7 +235,7 @@ test.describe('variable hover tooltip', () => {
     await mockServer(page);
     await scene(page, { url: '{{Urlpop}}/x', headers: [{ key: 'X-U', value: '{{Urlpop}}', enabled: true }] },
       [envVar('Urlpop', 'https://{{gateway}}/endpoint'), envVar('gateway', '{{gwhost}}'), envVar('gwhost', 'gw.test')]);
-    await page.getByText('Extension not active').waitFor({ timeout: 5000 }).catch(() => {});
+    await page.getByText('The browser blocked a request.').waitFor({ timeout: 5000 }).catch(() => {});
     await hoverToken(page, 'Urlpop', page.getByTestId('request-url-input').locator('..'));
     await expect(page.getByTestId('variable-hover-value')).toHaveText('https://{{gateway}}/endpoint');
     await expect(page.getByTestId('variable-hover-resolved')).toHaveText('https://gw.test/endpoint');
@@ -241,7 +254,7 @@ test.describe('variable hover tooltip', () => {
     await mockServer(page);
     await scene(page, { url: '{{longv}}' }, [envVar('longv', 'https://a-very-long-host-name.example.test/' + 'segment/'.repeat(20))]);
     await page.setViewportSize({ width: 375, height: 800 });
-    await page.getByText('Extension not active').waitFor({ timeout: 5000 }).catch(() => {});
+    await page.getByText('The browser blocked a request.').waitFor({ timeout: 5000 }).catch(() => {});
     await hoverToken(page, 'longv');
     await expect(page.getByTestId('variable-hover-value')).toContainText('a-very-long-host-name');
     await expectTooltipOnTop(page);
@@ -255,7 +268,7 @@ test.describe('variable hover tooltip', () => {
     await mockServer(page);
     await scene(page, { url: 'https://mock.test/{{ca}}/{{nm}}/{{plain}}' },
       [envVar('ca', '{{cb}}'), envVar('cb', '{{ca}}'), envVar('nm', 'https://{{gateway}}/endpoint'), envVar('plain', 'abc')]);
-    await page.getByText('Extension not active').waitFor({ timeout: 5000 }).catch(() => {});
+    await page.getByText('The browser blocked a request.').waitFor({ timeout: 5000 }).catch(() => {});
 
     await hoverToken(page, 'ca');
     await expect(page.getByTestId('variable-hover-warning')).toHaveText(/cycle: ca → cb → ca, left unresolved/i);
@@ -285,7 +298,7 @@ test.describe('variable hover tooltip', () => {
     await expandNode(page, 'Col');
     await page.getByTestId('node-Req').click();
     await pickOption(page, 'env-select', 'EnvA');
-    await page.getByText('Extension not active').waitFor({ timeout: 5000 }).catch(() => {});
+    await page.getByText('The browser blocked a request.').waitFor({ timeout: 5000 }).catch(() => {});
     await hoverToken(page, 'colv');
     await expect(page.getByTestId('variable-hover-value')).toHaveText('from-env');
     await expect(page.getByTestId('variable-hover-source')).toContainText('Source: Environment EnvA');
@@ -425,7 +438,7 @@ test('variable name field suggests current-env names, then other sources, then s
 
   // Typing narrows; own row is excluded, current env first, then other sources, then dynamic.
   await key1.fill('token');
-  await expect(options).toHaveText([/tokenA.*This environment/, /tokenProfile.*Profile/, /tokenB.*Env B/]);
+  await expect(options).toHaveText([/tokenA.*This environment/, /tokenProfile.*Personal/, /tokenB.*Env B/]);
   await key1.fill('time');
   await expect(options.first()).toContainText('$timestamp');
   await expect(options.first()).toContainText('Dynamic');
@@ -475,6 +488,7 @@ test.describe('Environment quick look: copy and inline edit', () => {
     const viewerPage = await browser.newPage();
     const viewerEmail = await registerUser(viewerPage, 'qlviewer');
     expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).ok()).toBeTruthy();
+    await acceptInvites(viewerPage.request);
 
     // Owner
     await page.reload();
@@ -674,7 +688,7 @@ test.describe('Variable resolution on send', () => {
     await pickOption(page, 'env-select', 'EnvA');
     // Globals and profile variables load after the page. Sending before they arrive opens Missing Variables, so wait
     // until the URL's {{Urlpop}} resolves through all three scopes (the hover shows the fully resolved value).
-    await page.getByText('Extension not active').waitFor({ timeout: 5000 }).catch(() => {});
+    await page.getByText('The browser blocked a request.').waitFor({ timeout: 5000 }).catch(() => {});
     const box = (await page.locator('[data-var="Urlpop"]').first().boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await expect(page.getByTestId('variable-hover-resolved')).toHaveText('https://mock.test/endpoint');
@@ -807,6 +821,7 @@ test('viewer: missing-variable modal offers Personal only', async ({ page, brows
   const viewerPage = await browser.newPage();
   const viewerEmail = await registerUser(viewerPage, 'mvviewer');
   expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).ok()).toBeTruthy();
+  await acceptInvites(viewerPage.request);
   await viewerPage.reload();
   await expect(viewerPage.getByTestId('workspace-select')).toBeVisible();
   await selectWorkspace(viewerPage, wsId);
@@ -836,6 +851,7 @@ test('editor: the missing-variable modal can still save into a shared environmen
   const editorPage = await browser.newPage();
   const editorEmail = await registerUser(editorPage, 'mveditor');
   expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: editorEmail, role: 'editor' } })).ok()).toBeTruthy();
+  await acceptInvites(editorPage.request);
   await editorPage.reload();
   await selectWorkspace(editorPage, wsId);
   await editorPage.route('https://mve.example.test/**', (route) => route.fulfill({ status: 200, body: 'ok' }));
@@ -869,6 +885,7 @@ test('viewer: a value entered in the missing-variable modal is saved to the prof
   // An existing profile variable must survive the modal's save.
   expect((await viewer.put('/api/user-profile-variables', { data: { variables: [{ key: 'keepMe', value: 'k1' }] } })).ok()).toBeTruthy();
   expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).ok()).toBeTruthy();
+  await acceptInvites(viewer);
   await viewerPage.reload();
   await selectWorkspace(viewerPage, wsId);
 
@@ -927,6 +944,25 @@ test.describe('missing-variable modal UX', () => {
     await expect.poll(() => hits).toBe(2);
     await expect(page.getByTestId('missing-vars-dialog')).toHaveCount(0);
   });
+});
+
+// UX-H4: it says what "Send without it" will do, and another environment asks again.
+test('[UX-H4] skipped variables are announced, and asked again after the environment changes', async ({ page }) => {
+  const email = await registerUser(page, 'h4skip');
+  const wsId = await activeWorkspaceId(page);
+  const api = await apiAs(email);
+  await api.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Other', variables: [] } });
+  await api.dispose();
+  await page.reload();
+  await page.route('https://mv.example.test/**', (route) => route.fulfill({ status: 200, body: 'ok' }));
+  await page.getByTestId('new-tab-btn').click();
+  await page.getByTestId('request-url-input').fill('https://mv.example.test/{{apiKey}}');
+  await page.getByTestId('request-send-btn').click();
+  await page.getByRole('button', { name: 'Send without it' }).click();
+  await expect(page.getByText('reqSpace will not ask about apiKey again until you reload.')).toBeVisible();
+  await pickOption(page, 'env-select', 'Other');
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('missing-vars-dialog')).toBeVisible();
 });
 
 test('[NESTED-VARS] an undefined variable used only inside another variable\'s value asks for it on send', async ({ page }) => {
@@ -1036,6 +1072,19 @@ test('[BUG-7] :name is a path variable in the URL path only, never in headers, q
   expect(seen[0].body).toBe('{"a": :id, "t": "x :id"}');
 });
 
+test('[UX-D7] quick-editing a secret starts empty and masked, and leaving it empty changes nothing', async ({ page }) => {
+  await mockServer(page);
+  const { wsId } = await scene(page, {}, [{ ...envVar('token', 's3cret'), isSecret: true }]);
+  await page.getByRole('button', { name: 'Environment quick look and edit' }).click();
+  await page.getByRole('button', { name: 'Edit token value' }).click();
+  const input = page.getByLabel('Value of token');
+  await expect(input).toHaveAttribute('type', 'password');
+  await expect(input).toHaveValue('');
+  await input.press('Enter');
+  const envs = await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json();
+  expect(envs.find((e: any) => e.name === 'EnvA').variables[0].currentValue).toBe('s3cret');
+});
+
 test('[PENTEST] a script that replaces baseUrl does not reach the shared environment when the user quick-edits another variable', async ({ page }) => {
   await mockServer(page);
   const { wsId } = await scene(page, {
@@ -1055,6 +1104,6 @@ test('[PENTEST] a script that replaces baseUrl does not reach the shared environ
   const envs = await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json();
   const vars = envs.find((e: any) => e.name === 'EnvA').variables;
   expect(vars.find((v: any) => v.key === 'baseUrl')).toMatchObject({ initialValue: 'https://api.test', currentValue: 'https://api.test' });
-  expect(vars.find((v: any) => v.key === 'other')).toMatchObject({ currentValue: 'o2' });
+  expect(vars.find((v: any) => v.key === 'other')).toMatchObject({ initialValue: 'o', currentValue: 'o2' }); // UX-D7: Current only
   expect(vars.some((v: any) => v.key === 'planted')).toBe(false);
 });

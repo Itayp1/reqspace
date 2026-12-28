@@ -71,7 +71,7 @@ test.describe('Response & Code Gen', () => {
     expect(errors.filter(e => /Maximum update depth/.test(e))).toEqual([]);
   });
 
-  test('Test Results and Code Generation Modal', async ({ page }) => {
+  test('Test results and Code Generation Modal', async ({ page }) => {
     // Register
     await registerUser(page, 'response', 'Response User');
 
@@ -91,7 +91,7 @@ test.describe('Response & Code Gen', () => {
     // Real HTTP/2 responses (as httpbin.org serves) have no reason phrase.
     await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 15000 });
 
-    // Check Test Results tab
+    // Check Test results tab
     await page.click('[data-testid="response-tab-test_results"]');
     const testResultItem = page.locator('[data-testid="test-result-item"]');
     await expect(testResultItem).toBeVisible();
@@ -164,7 +164,7 @@ test.describe('Response & Code Gen', () => {
     await page.click('[data-testid="request-send-btn"]');
     await expect(page.getByTestId('response-status')).toContainText('200 OK');
     await page.click('button:has-text("preview")');
-    await expect(page.locator('iframe[title="Response HTML Preview"]')).toBeVisible();
+    await expect(page.locator('iframe[title="Response HTML preview"]')).toBeVisible();
 
     // 3. Image
     await page.getByTestId('request-url-input').fill('https://mock.com/image');
@@ -202,7 +202,20 @@ test('[I2.4] JSON Path filter supports recursive ($..id) and wildcard ($.a.b[*])
   await expect(page.getByTestId('response-status')).toContainText('200');
 
   const viewer = page.getByTestId('response-body-viewer');
-  const filter = page.getByPlaceholder('Filter JSON...');
+  const filter = page.getByPlaceholder('Filter JSON, e.g. data.items[0].name');
+
+  // UX-I3: a JSON body has nothing to preview.
+  const preview = page.getByRole('button', { name: 'preview', exact: true });
+  await expect(preview).toBeDisabled();
+  await expect(preview).toHaveAttribute('title', 'Preview works for HTML, images and PDF.');
+
+  // UX-I4: a bad path is said beside the filter; the body stays.
+  await filter.fill('$[');
+  await expect(page.getByTestId('json-filter-message')).toContainText('Invalid JSON path');
+  await expect(viewer).toContainText('ALPHA');
+  await filter.fill('$.nothing');
+  await expect(page.getByTestId('json-filter-message')).toHaveText('No match for path “$.nothing”');
+  await expect(viewer).toContainText('ALPHA');
 
   await filter.fill('$..id');
   await expect(viewer).toContainText('ID_DEEP');
@@ -558,7 +571,7 @@ test('SENDING-ELAPSED: a slow send shows the seconds it has waited, a slow note 
   await expect(page.getByRole('status').filter({ hasText: 'Sending…' })).not.toContainText('min');
   await page.getByTestId('response-sending-cancel').click();
   await expect(page.getByTestId('response-status')).toContainText('Canceled');
-  await expect(page.getByText('Request was canceled by user.')).toBeVisible();
+  await expect(page.getByText('You canceled the request.')).toBeVisible();
 });
 
 test('SENDING-WHERE: while sending, the URL bar Cancel turns, the tab shows a spinner and the pane names the timeout', async ({ page }) => {
@@ -691,7 +704,10 @@ test.describe('binary and PDF responses', () => {
     await expect(status(page)).toContainText('200');
     const dl = page.waitForEvent('download');
     await page.getByTitle('Download response').click();
-    await dl;
+    expect((await dl).suggestedFilename()).toMatch(/^response_\d+\.zip$/); // [UX-I7]
+    await page.getByTestId('response-tab-headers').click();
+    await page.getByLabel('Search headers').fill('nope');
+    await expect(page.getByText('No headers match “nope”.')).toBeVisible();
   });
 });
 
@@ -825,8 +841,12 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
 
   test('auto-validate: with the request setting on, every response is checked without a toast', async ({ page }) => {
     await open(page, () => ({ body: OK }));
-    await page.getByTestId('req-tab-settings').click();
-    await page.getByTestId('req-setting-validateResponse').selectOption('true');
+    // UX-G7: next to the request's Validate button, before the first Send, with all three values.
+    await page.getByTestId('req-tab-body').click();
+    const auto = page.getByTestId('req-setting-validateResponse');
+    await expect(auto).toHaveValue('default');
+    await expect(auto.locator('option:checked')).toHaveText('Use global setting (off)');
+    await auto.selectOption('true');
     await send(page);
     await expect(chip(page)).toHaveText('Valid', { timeout: 30000 });
     await expect(page.getByTestId('toast-success').filter({ hasText: 'Valid response' })).toHaveCount(0);
@@ -905,13 +925,15 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     await expect(node).toContainText('Happy path');
     await expect(node).toContainText('200');
     await expect(page.locator('body')).not.toContainText(/snapshot/i);
-    await node.click();
+    // UX-I5: the row's name and the description are buttons.
+    await node.getByRole('button', { name: 'Happy path', exact: true }).press('Enter');
     await expect(page.getByTestId('snapshot-banner')).toContainText('Happy path');
     await expect(page.getByTestId('snapshot-banner')).toContainText('200 OK');
     // UX P3: one date format with the WSDL tab ("Dec 10, 2026, 10:25 AM").
     await expect(page.getByTestId('snapshot-banner')).toContainText(/Saved [A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s?[AP]M/);
     await expect(page.getByTestId('snapshot-description')).toHaveText('USD quote');
-    await expect(page.getByTestId('snapshot-compare')).toBeDisabled();
+    await expect(page.getByTestId('snapshot-description')).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByTestId('snapshot-compare')).toHaveCount(0); // [UX-I8]
     await page.getByTestId('saved-response-request-toggle').click();
     const headers = page.getByTestId('snapshot-request-headers');
     await expect(headers).toContainText('••••••');
@@ -927,7 +949,7 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     // Rename, then delete (with a confirmation), from the row's ⋮ menu.
     await node.getByTestId('action-menu-btn').click();
     await page.getByTestId('action-menu-rename').click();
-    await expect(dlg).toContainText('Rename saved response');
+    await expect(dlg).toContainText('Edit saved response');
     await page.getByTestId('snapshot-name').fill('Renamed');
     await page.getByTestId('snapshot-save').click();
     await expect(node).toContainText('Renamed');

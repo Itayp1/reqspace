@@ -147,3 +147,12 @@ export async function openNewWorkspace(page: Page) {
   await page.getByTestId('workspace-select').click();
   await page.getByTestId('workspace-new-btn').click();
 }
+
+/** Accepts every email invite waiting for this signed-in user: an invite makes them a member only then (security plan L13). */
+export async function acceptInvites(api: import('@playwright/test').APIRequestContext) {
+  const res = await api.get('/api/invites');
+  expect(res.ok(), `my invites: ${res.status()}`).toBeTruthy();
+  for (const invite of await res.json()) {
+    expect((await api.post(`/api/invites/${invite.id}/accept`)).status(), 'accept invite').toBe(200);
+  }
+}

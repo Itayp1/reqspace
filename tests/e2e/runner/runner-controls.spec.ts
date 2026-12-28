@@ -76,7 +76,7 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       const modal = page.getByTestId('collection-runner-modal');
       await expect(modal).toContainText('Failed1');
       const reason = modal.getByTestId('runner-fail-reason');
-      await expect(reason).toContainText("is not in this workspace's Script allowed hosts");
+      await expect(reason).toContainText("is not in this workspace's Script hosts list");
       await expect(reason).toHaveAttribute('title', /Add the host in Workspace settings > Script hosts/);
     });
 
@@ -232,7 +232,7 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       const rows = page.getByTestId('collection-runner-row');
       await expect(rows).toHaveCount(3);
       await expect(rows.nth(2)).toContainText('200');
-      await expect(rows.nth(2)).toContainText('Iter 3');
+      await expect(rows.nth(2)).toContainText('iteration 3');
     });
 
     test('[J2.2] CSV data file with quoted commas and CRLF is parsed correctly', async ({ page }) => {
@@ -288,6 +288,32 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await page.getByTestId('collection-runner-run-btn').click();
       await page.getByTestId('collection-runner-stop-btn').click();
       await expect(page.getByTestId('collection-runner-run-btn')).toBeVisible({ timeout: 2000 });
+    });
+
+    test('[UX-K1] closing mid-run asks first; Stop and close ends the run and keeps its results', async ({ page }) => {
+      const u = await newUser('k1');
+      await mkCollection(u.ctx, u.wsId, 'RunCol', [{ name: 'A', url: 'http://runner-test.local/a' }, { name: 'B', url: 'http://runner-test.local/b' }]);
+      const hits: string[] = [];
+      await page.route('http://runner-test.local/*', (r) => { hits.push(new URL(r.request().url()).pathname); return r.fulfill({ status: 200, body: 'ok' }); });
+      await loginAndOpenRunner(page, u.email, 'RunCol');
+      await page.getByTestId('collection-runner-delay').fill('8000');
+      await page.getByTestId('collection-runner-run-btn').click();
+      await expect(page.getByTestId('collection-runner-row').first()).toContainText('200');
+
+      const ask = page.getByRole('alertdialog');
+      await page.keyboard.press('Escape');
+      await expect(ask).toContainText('Stop the run and close?');
+      await ask.getByRole('button', { name: 'Keep running' }).click();
+      await page.mouse.click(5, 5); // the backdrop asks too
+      await ask.getByRole('button', { name: 'Keep running' }).click();
+      await expect(page.getByTestId('collection-runner-stop-btn')).toBeVisible();
+
+      await page.getByTestId('collection-runner-close-btn').click();
+      await ask.getByRole('button', { name: 'Stop and close' }).click();
+      await expect(page.getByTestId('collection-runner-modal')).toHaveCount(0);
+      await openRunner(page, 'RunCol');
+      await expect(page.getByTestId('collection-runner-row').nth(1)).toContainText('Not run (stopped)');
+      expect(hits).toEqual(['/a']);
     });
 
     test('[EXPLORE-R3-RUNENV] the runner\'s environment applies to the run only; the app keeps its own', async ({ page }) => {
@@ -499,7 +525,7 @@ test.describe('Collection Runner', () => {
     await expect(colNode).toBeVisible();
 
     // Create the request (custom in-app modal, not a native dialog), then
-    // open it to set its URL — the "New Request" prompt only asks for a name.
+    // open it to set its URL — the "New request" prompt only asks for a name.
     await colNode.hover();
     await startNewRequest(page, colNode);
     await page.getByTestId('prompt-input').fill('Echo Request');
@@ -615,6 +641,10 @@ test.describe('Collection Runner', () => {
 
     const stopBtn = page.getByTestId('collection-runner-stop-btn');
     await expect(stopBtn).toBeVisible();
+    // UX-K5: the run says where it is, and its inputs are locked.
+    await expect(page.getByTestId('collection-runner-progress')).toHaveText(/Running \d of 5…/);
+    await expect(page.getByTestId('collection-runner-delay')).toBeDisabled();
+    await expect(page.getByTestId('collection-runner-iterations')).toBeDisabled();
     await stopBtn.click();
 
     await page.waitForTimeout(2000);
@@ -699,6 +729,7 @@ test('runner asks to create variables that have no record, then runs; a second r
   await expect(dialog).toContainText('segment');
   await page.getByTestId('mv-value-segment').fill('abc');
   await page.getByTestId('mv-save-send').click();
+  await expect(page.getByText('Saved and run', { exact: true })).toBeVisible(); // not "Saved and sent" (UX-H5)
   await expect(dialog).toHaveCount(0);
   const runner = page.getByTestId('collection-runner-modal');
   await expect(runner).toContainText('Passed1');
@@ -894,4 +925,21 @@ test('[FILE-VARS][CLI-PANEL] what the command-line runner needs is in the export
   const environment = JSON.parse(fs.readFileSync((await (await dl).path())!, 'utf8'));
   expect(environment.values.find((v: any) => v.key === 'contract').file.sha256).toBe(sha256);
   expect(environment._reqSpace_files[sha256]).toEqual({ contentType: 'application/xml', data: data.toString('base64') });
+});
+
+// UX-K4: "Run folder…" runs only that folder, sub-folders included.
+test('[UX-K4] Run folder lists and runs only the requests of that folder', async ({ page }) => {
+  await registerUser(page, 'runfolder');
+  await createCollectionUi(page, 'RF Col');
+  await addViaMenu(page, 'RF Col', 'new-request', 'Outside');
+  await addViaMenu(page, 'RF Col', 'new-folder', 'Inner');
+  await treeNode(page, 'Inner').click();
+  await startNewRequest(page, 'Inner');
+  await page.getByTestId('prompt-input').fill('Inside');
+  await page.getByTestId('prompt-input').press('Enter');
+  await openNodeMenu(page, 'Inner');
+  await page.getByTestId('action-menu-run-folder').click();
+  await expect(page.getByTestId('runner-scope')).toHaveText('In RF Col · 1 request, sub-folders included');
+  await expect(page.getByTestId('collection-runner-row')).toHaveCount(1);
+  await expect(page.getByTestId('collection-runner-row')).toContainText('Inside');
 });

@@ -12,7 +12,8 @@ export const InlineNameInput = ({
   placeholder,
 }: {
   value?: string;
-  onSave: (name: string) => void;
+  /** A promise that rejects leaves the row open: Enter or the check button tries again. */
+  onSave: (name: string) => unknown;
   onCancel: () => void;
   testId?: string;
   label?: string;
@@ -22,6 +23,8 @@ export const InlineNameInput = ({
   const inputRef = useRef<HTMLInputElement>(null);
   // Enter unmounts the input, which can also fire blur: save only once.
   const doneRef = useRef(false);
+  // After a failure, leaving the field must not try again on its own.
+  const failedRef = useRef(false);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -38,35 +41,37 @@ export const InlineNameInput = ({
   const finish = (save: boolean) => {
     if (doneRef.current) return;
     doneRef.current = true;
-    if (save && val.trim()) onSave(val.trim()); else onCancel();
+    if (!save || !val.trim()) { onCancel(); return; }
+    const saving = onSave(val.trim());
+    if (saving instanceof Promise) saving.catch(() => { doneRef.current = false; failedRef.current = true; });
   };
 
   return (
     <div className="flex items-center gap-1 flex-1 min-w-0 w-full" onClick={e => e.stopPropagation()}>
       <input
         ref={inputRef}
-        data-testid={testId}
+        data-testid={testId} dir="auto"
         aria-label={label}
         placeholder={placeholder}
         autoComplete="off"
         spellCheck={false}
-        className="flex-1 h-8 bg-background text-text text-sm px-2 rounded border border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary min-w-0"
+        className="flex-1 h-8 bg-background text-text text-sm px-2 rounded border border-primary outline-none focus-visible:ring-1 focus-visible:ring-focus min-w-0"
         value={val}
-        onChange={e => setVal(e.target.value)}
+        onChange={e => { failedRef.current = false; setVal(e.target.value); }}
         onKeyDown={e => {
           if (e.key === 'Enter') { e.preventDefault(); if (val.trim()) finish(true); }
           if (e.key === 'Escape') { e.preventDefault(); finish(false); }
         }}
         onBlur={(e) => {
           if (e.relatedTarget && (e.relatedTarget as HTMLElement).dataset?.testid === 'prompt-submit') return;
-          finish(true);
+          if (!failedRef.current) finish(true);
         }}
       />
       <button
         type="button"
         data-testid="prompt-submit"
         aria-label="Confirm"
-        className="p-1.5 pointer-coarse:p-2.5 rounded text-primary-strong dark:text-primary hover:bg-hover focus-visible:ring-1 focus-visible:ring-primary focus:outline-none shrink-0"
+        className="p-1.5 pointer-coarse:p-2.5 rounded text-primary-strong dark:text-primary hover:bg-hover focus-visible:ring-1 focus-visible:ring-focus focus:outline-none shrink-0"
         onMouseDown={e => e.preventDefault()}
         onClick={(e) => {
           e.stopPropagation();
@@ -80,7 +85,7 @@ export const InlineNameInput = ({
         data-testid="prompt-cancel"
         aria-label="Cancel"
         title="Cancel (Esc)"
-        className="p-1.5 pointer-coarse:p-2.5 rounded text-text-muted hover:text-text hover:bg-hover focus-visible:ring-1 focus-visible:ring-primary focus:outline-none shrink-0"
+        className="p-1.5 pointer-coarse:p-2.5 rounded text-text-muted hover:text-text hover:bg-hover focus-visible:ring-1 focus-visible:ring-focus focus:outline-none shrink-0"
         onMouseDown={e => e.preventDefault()}
         onClick={(e) => {
           e.stopPropagation();
@@ -92,3 +97,40 @@ export const InlineNameInput = ({
     </div>
   );
 };
+
+/** Row shown while a new item is being named. It closes once the item exists; a failure keeps the name and says why. */
+export function InlineCreateRow({ icon, label, onCreate, onDone, testId = 'prompt-input' }: {
+  icon: React.ReactNode;
+  label: string;
+  onCreate: (name: string) => unknown;
+  onDone: () => void;
+  testId?: string;
+}) {
+  const [error, setError] = useState('');
+  return (
+    <div className="px-2 py-1.5 rounded bg-border">
+      <div className="flex items-center">
+        {icon && <span className="mr-2 shrink-0 text-text-muted inline-flex">{icon}</span>}
+        <InlineNameInput
+          testId={testId}
+          label={label}
+          placeholder={label}
+          onCancel={onDone}
+          onSave={async (name) => {
+            setError('');
+            try {
+              await onCreate(name);
+            } catch (err: any) {
+              console.error(err);
+              const why = err?.response?.data?.message || (err?.message === 'Network Error' ? 'You seem to be offline. Try again when you are back online.' : err?.message);
+              setError(`Could not create it. ${why || ''}`.trim());
+              throw err;
+            }
+            onDone();
+          }}
+        />
+      </div>
+      {error && <p role="alert" data-testid="inline-create-error" className="mt-1 text-xs text-danger select-text">{error}</p>}
+    </div>
+  );
+}

@@ -99,6 +99,9 @@ test.describe('Load Tester', () => {
     await expect(page.getByTestId('load-test-success')).not.toHaveText('0');
     await stop.click();
     await expect(page.getByTestId('load-test-start-btn')).toBeVisible();
+    // UX-G3: it says what was sent, and that scripts are not part of it.
+    await expect(page.getByTestId('load-test-stopped')).toHaveText(/^Stopped after \d+ of 50 requests\.$/);
+    await expect(page.getByTestId('load-test-note')).toHaveText('Sends real requests to the server. Scripts do not run here.');
 
     // Nothing new goes out after the stop — 50 iterations at 200ms each would
     // take ten seconds, so a quiet second here means it really halted.
@@ -106,6 +109,33 @@ test.describe('Load Tester', () => {
     await page.waitForTimeout(1000);
     expect(hits).toBeLessThanOrEqual(afterStop + 1);
     expect(hits).toBeLessThan(50);
+  });
+
+  test('[UX-G2] closing a running test asks first, and Stop and close ends the traffic', async ({ page }) => {
+    let hits = 0;
+    await page.route('https://closing.example.com/**', async (route) => {
+      hits++;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+    });
+    await page.getByTestId('request-url-input').fill('https://closing.example.com/ping');
+    await page.getByTestId('load-test-open-btn').click();
+    await page.getByTestId('load-test-iterations').fill('50');
+    await page.getByTestId('load-test-start-btn').click();
+    await expect(page.getByTestId('load-test-success')).not.toHaveText('0');
+
+    const ask = page.getByRole('alertdialog');
+    await page.keyboard.press('Escape');
+    await expect(ask).toContainText('Stop the load test?');
+    await ask.getByRole('button', { name: 'Keep running' }).click();
+    await expect(page.getByTestId('load-test-stop-btn')).toBeVisible();
+
+    await page.getByTestId('load-test-close-btn').click();
+    await ask.getByRole('button', { name: 'Stop and close' }).click();
+    await expect(page.getByTestId('load-test-modal')).toBeHidden();
+    const afterStop = hits;
+    await page.waitForTimeout(1000);
+    expect(hits).toBeLessThanOrEqual(afterStop + 1);
   });
 });
 

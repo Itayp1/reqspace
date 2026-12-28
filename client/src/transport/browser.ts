@@ -100,13 +100,13 @@ export function getBrowserTransportWarnings(req: Pick<TransportRequest, 'headers
   const warnings: string[] = [];
   const dropped = Object.keys(req.headers || {}).filter((k) => FORBIDDEN_HEADERS.has(k.toLowerCase()) || /^(sec-|proxy-)/i.test(k));
   if (dropped.length) {
-    warnings.push(`The browser does not allow setting these headers, so they were not sent: ${dropped.join(', ')}. Use the reqSpace Desktop App or Browser Extension to send them.`);
+    warnings.push(`The browser does not allow setting these headers, so they were not sent: ${dropped.join(', ')}. Use the reqSpace desktop app or browser extension to send them.`);
   }
   if (req.verifySsl === false && !/^http:/i.test(req.url ?? '')) { // only https has a certificate to check
-    warnings.push('"Verify SSL" is off, but a web browser cannot skip certificate checks, so self-signed/invalid certificates will still fail. Use the Desktop App.');
+    warnings.push('“Verify SSL” is off, but a web browser cannot skip certificate checks, so self-signed/invalid certificates will still fail. Use the desktop app.');
   }
   if (req.localProxy && !req.localProxy.system) { // the system proxy is what a browser uses anyway
-    warnings.push('A local proxy is configured, but a web browser cannot route requests through a proxy - the request is sent directly. Use the Desktop App or Browser Extension.');
+    warnings.push('A local proxy is configured, but a web browser cannot route requests through a proxy - the request is sent directly. Use the desktop app or browser extension.');
   }
   return warnings;
 }

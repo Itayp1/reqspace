@@ -112,7 +112,7 @@ export function AddressWarning({ problem, id, raw }: { problem: AddressProblem |
           className={`flex items-start gap-1.5 px-3 py-1.5 bg-background border-b border-border text-xs leading-snug break-all ${problem.level === 'error' ? 'text-danger' : 'text-warning'}`}>
           {problem.level === 'error' ? <AlertTriangle size={13} className="shrink-0 mt-0.5" aria-hidden="true" /> : <Info size={13} className="shrink-0 mt-0.5" aria-hidden="true" />}
           <span className="group relative">
-            <span tabIndex={0} data-testid="url-warning-text" aria-describedby={tipId} className="cursor-help rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+            <span tabIndex={0} data-testid="url-warning-text" aria-describedby={tipId} className="cursor-help rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus">
               {problem.names
                 ? <>{problem.names.map((n, i) => <span key={n}>{i ? (i === problem.names!.length - 1 ? ' and ' : ', ') : ''}<code className="font-mono">{`{{${n}}}`}</code></span>)} {problem.message}</>
                 : problem.message}

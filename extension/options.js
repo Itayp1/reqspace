@@ -1,4 +1,4 @@
-const DEFAULT_ALLOWLIST = ['http://localhost:5173', 'http://localhost:3005', 'http://127.0.0.1:5173', 'http://127.0.0.1:3005'];
+const DEFAULT_ALLOWLIST = [];
 const getList = async () => (await chrome.storage.local.get({ originAllowlist: DEFAULT_ALLOWLIST })).originAllowlist;
 
 async function load() {

@@ -5,10 +5,10 @@ import { useFindReplace, useCanBulkEdit, type FrOpen } from '../collection/FindR
 import { formatShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { Tabs } from '../ui/Tabs';
 import { Button } from '../ui/Button';
-import { Plus, DownloadCloud, Info } from 'lucide-react';
+import { Plus, DownloadCloud, Info, Eye, Replace } from 'lucide-react';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { replayHistoryItem, splitUrl, relTime } from '../history/HistorySidebar';
-import { useRequestStore } from '../../store/requestStore';
+import { useRequestStore, freshFields } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
 import { isOwnVersion } from '../../utils/clientSession';
 import { useConflictBanner, savedByLabel, serverFields } from '../../store/conflictStore';
@@ -19,6 +19,7 @@ import { EnvMismatchHint } from '../environment/CollectionEnvironmentHint';
 import { KeyValueEditor } from './KeyValueEditor';
 import { BodyEditor } from './BodyEditor';
 import { ScriptEditor } from './ScriptEditor';
+import { ScriptHostsHint } from '../script/ScriptHostNotes';
 import { AuthEditor } from './AuthEditor';
 import { CommentsEditor } from './CommentsEditor';
 import { LockPanel } from '../common/GuestLock';
@@ -37,7 +38,6 @@ const TABS = [
   'Tests',
   'Description',
   'Comments',
-  'Settings',
 ] as const;
 
 type TabType = typeof TABS[number];
@@ -142,7 +142,7 @@ function Launchpad() {
 
 const BULK_LINKS: Partial<Record<TabType, [NonNullable<FrOpen['target']>, string]>> = {
   Params: ['query', 'query params'], Headers: ['headers', 'headers'], Authorization: ['auth', 'auth'], Body: ['body', 'body fields'],
-  'Pre-request Script': ['preRequestScript', 'Pre-request Scripts'], Tests: ['testScript', 'Tests'],
+  'Pre-request Script': ['preRequestScript', 'Pre-request scripts'], Tests: ['testScript', 'Tests'],
 };
 
 /** U-2: change this section in every request next to this one. */
@@ -158,8 +158,11 @@ function BulkEditLink({ tab }: { tab: TabType }) {
   return (
     <button type="button" data-testid="bulk-edit-link" title={`Change ${link[1]} in every request in ${where}`}
       onClick={() => useFindReplace.getState().open({ collectionId: collection._id, folderId: folderId || null, mode: 'bulk', target: link[0] })}
-      className="ml-auto self-stretch border-b border-border px-4 py-1 text-xs text-primary-strong dark:text-primary hover:underline truncate max-w-full">
-      Bulk edit {link[1]} in {where}…
+      aria-label={`Find and replace ${link[1]} in ${where}…`}
+      className="ml-auto self-stretch inline-flex items-center justify-center border-b border-border px-4 py-1 text-xs text-primary-strong dark:text-primary hover:underline max-w-full min-w-0 @max-[900px]:px-3 @max-[900px]:min-w-11">
+      {/* A narrow editor keeps the whole tab strip: the link becomes an icon (UX-F-y). */}
+      <Replace size={16} aria-hidden="true" className="hidden @max-[900px]:block shrink-0" />
+      <span className="truncate @max-[900px]:hidden">Find and replace {link[1]} in {where}…</span>
     </button>
   );
 }
@@ -169,12 +172,22 @@ export function RequestEditor() {
   const [activeTab, setActiveTab] = useState<TabType>('Params');
   // Description: Write / Preview, remembered per tab while it stays open (re-render on a switch).
   const [, setDescModeTick] = useState(0);
-  const globalSettings = useSettingsStore((s) => s.settings);
   const isGuest = useIsGuest();
   // Collection access: the access on this request's collection (a workspace viewer may have Can edit on it, and back).
   const canEditWorkspace = useCanEditCollection(activeRequest?.collectionId) && !activeRequest?.lostAccess;
   // EXPLORE-R3-VIEWER-SCRATCH: an unsaved tab is not in the workspace, so a viewer edits and sends it freely.
   const canEdit = canEditWorkspace || (!!activeRequest && !activeRequest._id);
+  // A viewer's changes end with the page: after a reload the tab takes the stored request again (UX-G5).
+  const dropId = activeRequest?.dropLocalEdits ? activeRequest._id : undefined;
+  const dropTab = activeRequest?.tabId;
+  useEffect(() => {
+    if (!dropId || !dropTab) return;
+    api.get(`/requests/${dropId}`).then((res) => {
+      const rs = useRequestStore.getState();
+      rs.updateTab(dropTab, { dropLocalEdits: undefined });
+      rs.takeServerVersion(dropTab, freshFields(res.data));
+    }).catch(() => {}); // offline: the tab keeps what it has
+  }, [dropId, dropTab]);
   // The tree's "Validate against WSDL" and the phone menu open the Body tab first.
   useEffect(() => {
     const h = (e: Event) => { const t = (e as CustomEvent).detail; if ((TABS as readonly string[]).includes(t)) setActiveTab(t); };
@@ -226,9 +239,9 @@ export function RequestEditor() {
     <div className="flex flex-col h-full bg-background">
       <UrlBar />
       <EnvMismatchHint />
-      {!canEdit && (
-        <div data-testid="view-only-note" className="px-4 py-1 text-xs bg-warning-subtle text-warning border-b border-warning/30">
-          View only: you can send this request and comment, but changes are not saved.
+      {!canEdit && activeTab !== 'Comments' && (
+        <div data-testid="view-only-note" className="flex items-center gap-1.5 px-4 py-1 text-xs bg-warning-subtle text-warning border-b border-warning/30">
+          <Eye size={12} aria-hidden="true" className="shrink-0" /> View only: your changes are not saved.
         </div>
       )}
 
@@ -248,15 +261,14 @@ export function RequestEditor() {
       )}
 
       {/* Tabs */}
-      <div className="flex flex-wrap bg-background">
+      <div className="@container flex bg-background">
         <Tabs ariaLabel="Request sections" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} className="px-4 flex-1 min-w-0"
           items={TABS.map((tab) => ({ id: tab, label: tab, badge: tabBadge(tab) ?? undefined, testId: tab === 'Description' ? 'rtab-Description' : `req-tab-${tab.toLowerCase().replace(/\s+/g, '-')}` }))} />
         <BulkEditLink tab={activeTab} />
       </div>
 
       {/* Tab Content */}
-      {/* shortcut: <fieldset disabled> covers native inputs only, not the script code editors; Comments stays usable for viewers */}
-      <fieldset disabled={!canEdit && activeTab !== 'Comments'} className="flex-1 min-w-0 min-h-0 overflow-y-auto p-4 bg-background">
+      <div className="flex-1 min-w-0 min-h-0 overflow-y-auto p-4 bg-background">
         {activeTab === 'Params' && (
           <div className="h-full">
             <KeyValueEditor
@@ -279,7 +291,7 @@ export function RequestEditor() {
                       data-testid={`path-variable-${v.key}`}
                       value={v.value}
                       onChange={(e) => updateActiveRequest({ settings: { ...activeRequest.settings, pathVariables: activeRequest.settings!.pathVariables!.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)) } })}
-                      className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary"
+                      className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-focus"
                     />
                   </label>
                 ))}
@@ -321,22 +333,26 @@ export function RequestEditor() {
         )}
 
         {activeTab === 'Pre-request Script' && (
-          <div className="h-full flex flex-col gap-2">
+          <div className="h-full min-h-[270px] max-sm:min-h-[330px] flex flex-col gap-2">
             <p className="text-sm text-text-muted">Write JavaScript code to execute before sending the request.</p>
             <ScriptEditor
               value={activeRequest.preRequestScript || ''}
               onChange={(val) => updateActiveRequest({ preRequestScript: val })}
+              phase="pre"
             />
+            <ScriptHostsHint />
           </div>
         )}
 
         {activeTab === 'Tests' && (
-          <div className="h-full flex flex-col gap-2">
+          <div className="h-full min-h-[270px] max-sm:min-h-[330px] flex flex-col gap-2">
             <p className="text-sm text-text-muted">Write JavaScript code to test the response.</p>
             <ScriptEditor
               value={activeRequest.testScript || ''}
               onChange={(val) => updateActiveRequest({ testScript: val })}
+              phase="test"
             />
+            <ScriptHostsHint />
           </div>
         )}
 
@@ -354,45 +370,12 @@ export function RequestEditor() {
           </div>
         )}
 
-        {activeTab === 'Settings' && (() => {
-          const rs = activeRequest.settings || {};
-          const set = (patch: Record<string, unknown>) => updateActiveRequest({ settings: { ...rs, ...patch } as any });
-          const clear = (key: string) => { const next: any = { ...rs }; delete next[key]; updateActiveRequest({ settings: next }); };
-          const boolRow = (key: 'validateResponse', label: string) => {
-            const value = (rs as any)[key];
-            const global = globalSettings.validateResponses === true;
-            return (
-              <div className="flex items-center gap-3 text-sm">
-                <label htmlFor={`req-setting-${key}`} className="w-56 text-text">{label}</label>
-                <select
-                  id={`req-setting-${key}`}
-                  data-testid={`req-setting-${key}`}
-                  aria-label={label}
-                  value={typeof value === 'boolean' ? String(value) : 'default'}
-                  onChange={(e) => (e.target.value === 'default' ? clear(key) : set({ [key]: e.target.value === 'true' }))}
-                  className="border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary"
-                >
-                  <option value="default">Use global setting ({global ? 'on' : 'off'})</option>
-                  <option value="true">On</option>
-                  <option value="false">Off</option>
-                </select>
-              </div>
-            );
-          };
-          return (
-            <div className="flex flex-col gap-3" data-testid="req-settings-panel">
-              <p className="text-sm text-text-muted">Redirects, SSL verification, URL encoding, timeout and proxy are set once in the global settings.</p>
-              {rs.schema && boolRow('validateResponse', 'Validate responses against the WSDL')}
-            </div>
-          );
-        })()}
-
         {activeTab === 'Comments' && (
           <div className="flex-1 overflow-y-auto">
             {isGuest ? <div className="p-4"><LockPanel feature="comments" /></div> : <CommentsEditor />}
           </div>
         )}
-      </fieldset>
+      </div>
     </div>
   );
 }

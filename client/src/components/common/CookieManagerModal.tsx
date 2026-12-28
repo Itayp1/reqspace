@@ -1,8 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import { useEscape } from '../../hooks/useEscape';
+import React, { useState } from 'react';
 import { ModalOverlay } from './ModalOverlay';
 import { X, Trash2, Plus, Globe, Cookie, ShieldCheck } from 'lucide-react';
-import { useCookieStore } from '../../store/cookieStore';
+import { useCookieStore, type CookieItem } from '../../store/cookieStore';
+import { useToastStore } from '../../store/toastStore';
 import { isExtensionInstalled } from '../../transport';
+import { customConfirm } from '../../utils/dialog';
 
 interface CookieManagerModalProps {
   isOpen: boolean;
@@ -24,18 +27,15 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
     addCookie,
     updateCookie,
     deleteCookie,
+    restoreCookies,
     deleteAllCookies,
   } = useCookieStore();
 
   const [newDomainInput, setNewDomainInput] = useState('');
   const [showAddDomain, setShowAddDomain] = useState(false);
+  const [addedId, setAddedId] = useState('');
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
+  useEscape(onClose, isOpen);
 
   if (!isOpen) return null;
 
@@ -56,27 +56,38 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
     setShowAddDomain(false);
   };
 
+  // The jar is this browser's: deleted at once, and Undo puts it back.
+  const removeWithUndo = (removed: CookieItem[], remove: () => void) => {
+    remove();
+    useToastStore.getState().addToast('info', 'Deleted', { label: 'Undo', testId: 'cookie-undo', run: () => restoreCookies(removed) });
+  };
+
+  const handleDeleteAll = async () => {
+    if (await customConfirm('Delete all cookies', 'Delete all cookies for every domain? This cannot be undone.', 'Delete all cookies')) deleteAllCookies();
+  };
+
   const handleCreateCookie = () => {
     if (!activeDomain) return;
     addCookie({
       domain: activeDomain,
-      name: 'new_cookie',
-      value: 'value_123',
+      name: '',
+      value: '',
       path: '/',
       httpOnly: false,
       secure: false,
     });
+    setAddedId(useCookieStore.getState().cookies.at(-1)!.id);
   };
 
   // Portal: an ancestor with a transform/filter made `fixed` relative to the sidebar and clipped the dialog on the left.
   return (
-    <ModalOverlay data-testid="cookie-manager-modal" role="dialog" aria-modal="true" aria-label="Manage Cookies">
+    <ModalOverlay data-testid="cookie-manager-modal" role="dialog" aria-modal="true" aria-label="Cookies">
       <div className="bg-background border border-border rounded-lg shadow-2xl w-full max-w-5xl h-[560px] max-h-[90vh] flex flex-col overflow-hidden text-text">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border bg-surface">
           <div className="flex items-center gap-2">
             <Cookie className="text-primary-strong dark:text-primary w-5 h-5" />
-            <h2 className="text-base font-semibold text-text">Manage Cookies</h2>
+            <h2 className="text-base font-semibold text-text">Cookies</h2>
           </div>
           <button
             onClick={onClose}
@@ -112,7 +123,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                   placeholder="e.g. example.com"
                   value={newDomainInput}
                   onChange={(e) => setNewDomainInput(e.target.value)}
-                  className="w-full text-xs px-2 py-1 bg-background border border-border rounded text-text focus:border-primary focus-visible:outline-none focus-visible:border-primary mb-1.5"
+                  className="w-full text-xs px-2 py-1 bg-background border border-border rounded text-text focus:border-focus focus-visible:outline-none focus-visible:border-focus mb-1.5"
                   autoFocus
                 />
                 <div className="flex justify-end gap-1">
@@ -168,9 +179,9 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                           data-testid={`cookie-delete-domain-${dom}`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            deleteDomain(dom);
+                            removeWithUndo(cookies.filter(c => c.domain === dom), () => deleteDomain(dom));
                           }}
-                          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-text-muted hover:text-danger p-0.5 rounded transition"
+                          className="hit opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 text-text-muted hover:text-danger rounded transition"
                           title="Delete domain"
                           aria-label={`Delete domain ${dom}`}
                         >
@@ -195,12 +206,12 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
               <div className="flex items-center gap-2">
               <button
                 data-testid="cookie-delete-all-btn"
-                onClick={() => { if (cookies.length > 0) deleteAllCookies(); }}
+                onClick={() => void handleDeleteAll()}
                 disabled={cookies.length === 0}
                 className="flex items-center gap-1 text-xs px-3 py-1.5 border border-border hover:border-danger hover:text-danger disabled:opacity-50 text-text-muted rounded font-medium transition"
               >
                 <Trash2 size={13} />
-                <span>Delete All</span>
+                <span>Delete all cookies</span>
               </button>
               <button
                 data-testid="cookie-add-btn"
@@ -209,7 +220,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                 className="flex items-center gap-1 text-xs px-3 py-1.5 bg-primary-strong hover:bg-primary/90 disabled:opacity-50 text-white rounded font-medium transition"
               >
                 <Plus size={13} />
-                <span>Add Cookie</span>
+                <span>Add cookie</span>
               </button>
               </div>
             </div>
@@ -220,7 +231,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                 <div className="h-full flex flex-col items-center justify-center text-text-muted text-xs">
                   <Cookie size={32} className="text-text-muted mb-2" />
                   <p>No cookies for {activeDomain || 'this domain'}.</p>
-                  <p className="text-2xs text-text-muted mt-1">Click “Add Cookie” above to create one.</p>
+                  <p className="text-2xs text-text-muted mt-1">Click “Add cookie” above to create one.</p>
                 </div>
               ) : (
                 <div className="border border-border rounded-md overflow-x-auto">
@@ -243,10 +254,11 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                             <input
                               type="text"
                               data-testid="cookie-name-input"
+                              autoFocus={cookie.id === addedId}
                               value={cookie.name}
                               onChange={(e) => updateCookie(cookie.id, { name: e.target.value })}
                               aria-label="Cookie name"
-                              className="w-full bg-transparent text-text outline-none border-b border-transparent focus:border-primary font-mono text-xs"
+                              className="w-full bg-transparent text-text outline-none border-b border-transparent focus:border-focus font-mono text-xs"
                               placeholder="Name"
                             />
                           </td>
@@ -258,7 +270,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                               onChange={(e) => updateCookie(cookie.id, { value: e.target.value })}
                               title={cookie.value}
                               aria-label="Cookie value"
-                              className="w-full bg-transparent text-text outline-none border-b border-transparent focus:border-primary font-mono text-xs"
+                              className="w-full bg-transparent text-text outline-none border-b border-transparent focus:border-focus font-mono text-xs"
                               placeholder="Value"
                             />
                           </td>
@@ -269,7 +281,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                               value={cookie.path}
                               onChange={(e) => updateCookie(cookie.id, { path: e.target.value })}
                               aria-label="Cookie path"
-                              className="w-full bg-transparent text-text-muted outline-none border-b border-transparent focus:border-primary font-mono text-xs"
+                              className="w-full bg-transparent text-text-muted outline-none border-b border-transparent focus:border-focus font-mono text-xs"
                               placeholder="/"
                             />
                           </td>
@@ -280,9 +292,9 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                               value={cookie.expires || ''}
                               onChange={(e) => updateCookie(cookie.id, { expires: e.target.value || undefined })}
                               aria-label="Cookie expires"
-                              className="w-full bg-transparent text-text-muted outline-none border-b border-transparent focus:border-primary font-mono text-xs"
-                              placeholder="Session"
-                              title="ISO date, e.g. 2030-01-01T00:00:00Z. Empty = session cookie"
+                              className="w-full bg-transparent text-text-muted outline-none border-b border-transparent focus:border-focus font-mono text-xs"
+                              placeholder="2030-01-01T00:00:00Z"
+                              title="ISO date. Empty = session cookie"
                             />
                           </td>
                           <td className="px-2 py-1.5 text-center">
@@ -306,7 +318,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                           <td className="px-2 py-1.5 text-center">
                             <button
                               data-testid="cookie-delete-btn"
-                              onClick={() => deleteCookie(cookie.id)}
+                              onClick={() => removeWithUndo([cookie], () => deleteCookie(cookie.id))}
                               className="text-text-muted hover:text-danger p-1 rounded transition"
                               title="Delete cookie"
                               aria-label={`Delete cookie ${cookie.name}`}
@@ -330,7 +342,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
             <ShieldCheck size={14} className="text-success" />
             {(window as any).electron || isExtensionInstalled()
               ? <span>With “Send cookies automatically” on, cookies matching the request host are attached.</span>
-              : <span data-testid="cookie-browser-warning" className="text-warning">A plain browser can't send these cookies or read Set-Cookie: use the Desktop App or the browser extension.</span>}
+              : <span data-testid="cookie-browser-warning" className="text-warning">A plain browser can't send these cookies or read Set-Cookie: use the desktop app or the browser extension.</span>}
           </div>
           <button
             data-testid="cookie-close-btn"

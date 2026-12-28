@@ -15,6 +15,7 @@
     .add { display: flex; gap: 6px; margin-top: 8px; }
     #allowedOrigins { max-height: 148px; overflow-y: auto; }
     footer { padding: 8px 12px; border-top: 1px solid var(--color-border); font-size: 12px; color: var(--color-text-muted); display: flex; justify-content: space-between; }
+    footer a { color: inherit; }
   </style>
 </head>
 <body>
@@ -53,7 +54,7 @@
     </section>
   </main>
 
-  <footer><span id="reqCount"></span></footer>
+  <footer><span id="reqCount"></span><a href="https://reqspace-docs.aidigitalservices.org/browser-extension" target="_blank" rel="noopener">Documentation</a></footer>
 
   <script src="origin.js"></script>
   <script src="popup.js"></script>

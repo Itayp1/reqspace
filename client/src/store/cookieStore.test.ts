@@ -1,9 +1,21 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { LoadTestModal } from '../components/request/LoadTestModal';
+import { useRequestStore } from './requestStore';
+import { sendRequest } from '../transport';
+import { scriptHostRefused } from '../utils/scripts';
+import { pendingDeletes, sentDeletes, flushHistoryDeletes } from '../utils/pendingHistoryDeletes';
 import { useCookieStore, cookiePathMatches, isCookieExpired } from './cookieStore';
 import { normalizeRequestUrl } from '../transport';
-import { checkUrl } from '../transport/url';
+import { checkUrl, isAppOrigin } from '../transport/url';
 import { toHeaderSafeValue, getBrowserTransportWarnings } from '../transport/browser';
+import { forgetSecretsOnSignOut } from '../utils/localMove';
+import { rememberShareAccess, shareAccessToken } from '../utils/shareDrafts';
 import { percentile, validateLoadTestConfig } from '../components/request/LoadTestModal';
+
+vi.mock('../utils/scripts', () => ({ scriptHostRefused: vi.fn() }));
+vi.mock('../transport', async (actual) => ({ ...(await actual<object>()), sendRequest: vi.fn(async () => ({ status: 200 })) }));
 
 const base = { domain: '127.0.0.1', value: 'v', path: '/', httpOnly: false, secure: false };
 
@@ -46,6 +58,37 @@ describe('cookie jar matching (D12.2/D12.3)', () => {
     expect(st().cookies).toHaveLength(0);
   });
 
+  it('takes a Domain only when it is the responding host or a parent of it (SEC-M6)', () => {
+    const st = () => useCookieStore.getState();
+    const domainOf = (url: string, domain: string) => {
+      st().deleteAllCookies();
+      st().storeSetCookies(url, `s=1; Domain=${domain}`);
+      return st().cookies[0].domain;
+    };
+    expect(domainOf('https://api.example.com/', '.example.com')).toBe('example.com');
+    expect(domainOf('https://api.example.com/', 'API.example.com')).toBe('api.example.com');
+    expect(domainOf('https://api.example.com/', 'other.com')).toBe('api.example.com');
+    expect(domainOf('https://api.example.com/', 'com')).toBe('api.example.com');
+    expect(domainOf('https://api.example.com/', 'ple.com')).toBe('api.example.com');
+    expect(domainOf('https://api.example.com/', 'a.api.example.com')).toBe('api.example.com');
+    for (const d of ['co.uk', 'com.au', 'org.il', 'ac.jp']) expect(domainOf(`https://a.shop.${d}/`, d), d).toBe(`a.shop.${d}`);
+    expect(domainOf('https://a.shop.co.uk/', 'shop.co.uk')).toBe('shop.co.uk');
+    expect(domainOf('https://api.web.de/', 'web.de')).toBe('web.de');
+    expect(domainOf('http://10.1.2.3/', '2.3')).toBe('10.1.2.3');
+    expect(domainOf('http://localhost:3000/', 'localhost')).toBe('localhost');
+    st().deleteAllCookies();
+  });
+
+  it('sign-out empties the jar and the remembered share access (SEC-L7)', async () => {
+    useCookieStore.getState().storeSetCookies('http://127.0.0.1/', 'sid=abc');
+    rememberShareAccess('abc123', 'tok');
+    localStorage.setItem('reqspace.share.abc123.seen', 'kept');
+    await forgetSecretsOnSignOut();
+    expect(useCookieStore.getState().cookies).toEqual([]);
+    expect(shareAccessToken('abc123')).toBeNull();
+    expect(localStorage.getItem('reqspace.share.abc123.seen')).toBe('kept');
+  });
+
   it('detects expiry', () => {
     expect(isCookieExpired(undefined)).toBe(false);
     expect(isCookieExpired('2000-01-01')).toBe(true);
@@ -54,6 +97,14 @@ describe('cookie jar matching (D12.2/D12.3)', () => {
 });
 
 describe('transport helpers', () => {
+  it('isAppOrigin: tells a connection aimed at the app itself (SEC-L6)', () => {
+    const app = 'https://app.example.com';
+    for (const u of ['https://app.example.com/api/events', 'wss://APP.example.com:443/ws', '/api/events', 'api/events']) expect(isAppOrigin(u, app), u).toBe(true);
+    for (const u of ['https://other.example.com/x', 'ws://app.example.com:9999', 'http://localhost:1/x']) expect(isAppOrigin(u, app), u).toBe(false);
+    expect(isAppOrigin('app.example.com/chat', app, true)).toBe(true);
+    expect(isAppOrigin('other.example.com/chat', app, true)).toBe(false);
+  });
+
   it('checkUrl: flags an invalid host, a bad port, another scheme and a missing scheme before Send', () => {
     const at = (u: string, k?: Parameters<typeof checkUrl>[1]) => { const p = checkUrl(u, k); return p && { level: p.level, kind: p.kind, bad: p.bad }; };
     expect(checkUrl('')).toBeNull();
@@ -121,6 +172,23 @@ describe('transport helpers', () => {
 });
 
 describe('load test helpers', () => {
+  it('waits for the host question once, and starts nothing after the dialog is closed (SEC-H2)', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    useRequestStore.getState().newTab();
+    let answer!: (why: null) => void;
+    vi.mocked(scriptHostRefused).mockImplementation(() => new Promise((r) => { answer = r; }));
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    await act(async () => root.render(createElement(LoadTestModal, { onClose: () => {} })));
+    const start = document.querySelector<HTMLButtonElement>('[data-testid="load-test-start-btn"]')!;
+    await act(async () => { start.click(); start.click(); });
+    expect(scriptHostRefused).toHaveBeenCalledTimes(1);
+    await act(async () => root.unmount());
+    await act(async () => answer(null));
+    expect(sendRequest).not.toHaveBeenCalled();
+    host.remove();
+  });
+
   it('computes nearest-rank percentiles', () => {
     expect(percentile([], 95)).toBe(0);
     expect(percentile([10, 20, 30, 40, 50, 60, 70, 80, 90, 100], 95)).toBe(100);
@@ -135,5 +203,28 @@ describe('load test helpers', () => {
     expect(validateLoadTestConfig('', 1)).not.toBeNull();
     expect(validateLoadTestConfig(1_000_000, 1)).not.toBeNull();
     expect(validateLoadTestConfig(10, 0)).not.toBeNull();
+  });
+});
+
+// UX-F-f: a deleted cookie can be put back, and a delete waiting behind an Undo toast is sent when the page goes.
+describe('delete with Undo', () => {
+  it('restores a deleted domain', () => {
+    useCookieStore.setState({ cookies: [{ id: '1', name: 'a', ...base }, { id: '2', name: 'b', ...base, domain: 'x.test' }] });
+    const removed = useCookieStore.getState().cookies.filter((c) => c.domain === 'x.test');
+    useCookieStore.getState().deleteDomain('x.test');
+    useCookieStore.getState().restoreCookies(removed);
+    expect(useCookieStore.getState().cookies.map((c) => c.id)).toEqual(['1', '2']);
+    expect(useCookieStore.getState().selectedDomain).toBe('x.test');
+  });
+
+  it('pagehide sends pending history deletes with keepalive, once', () => {
+    const sent = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response());
+    pendingDeletes.add('h1');
+    window.dispatchEvent(new Event('pagehide'));
+    flushHistoryDeletes();
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(sent.mock.calls[0]).toEqual(['/api/history/h1', expect.objectContaining({ method: 'DELETE', keepalive: true, credentials: 'include' })]);
+    expect(sentDeletes.has('h1')).toBe(true);
+    sent.mockRestore();
   });
 });

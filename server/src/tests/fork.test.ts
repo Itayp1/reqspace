@@ -236,7 +236,7 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
     expect(targetEnvs.find(e => e.name.startsWith('Secret Env'))).toBeUndefined();
   });
 
-  it('copies a source-workspace environment into the target workspace under a "(Fork)" name', async () => {
+  it('copies a source-workspace environment into the target workspace under a "(copy)" name', async () => {
     const { col } = await makeSourceCollection();
     const env = await SqlEnvironment.create({
       workspaceId: wsA.id, name: 'Fork Env',
@@ -246,7 +246,7 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
     await doFork(col._id, { copyEnvironmentId: env.id });
 
     const copies = await SqlEnvironment.findAll({ where: { workspaceId: wsB.id } });
-    expect(copies.map(e => e.name)).toEqual(['Fork Env (Fork)']);
+    expect(copies.map(e => e.name)).toEqual(['Fork Env (copy)']);
   });
 
   it('[FILE-VARS] a fork and a copy to another workspace carry the files of file variables', async () => {
@@ -258,7 +258,7 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
     expect((await FileRepository.existing(wsB.id, [sha256])).size).toBe(0);
 
     await doFork(col._id, { copyEnvironmentId: env.id });
-    const forked = (await EnvironmentRepository.findByWorkspace(wsB.id)).find((e) => e.name === 'File Env (Fork)')!;
+    const forked = (await EnvironmentRepository.findByWorkspace(wsB.id)).find((e) => e.name === 'File Env (copy)')!;
     expect(forked.variables).toEqual([{ key: 'k', value: 'v' }, { ...fileVar, file: { ...fileVar.file, size: data.length } }]);
     expect((await FileRepository.get(wsB.id, sha256))?.data.equals(data)).toBe(true);
     expect([...await FileRepository.refHashes('environment', forked.id)]).toEqual([sha256]);
@@ -511,6 +511,30 @@ describe('share link access code', () => {
       app.set('trust proxy', previousTrust);
     }
   }, 120_000);
+
+  it('[SEC-L1] wrong codes from many addresses slow the link down with Retry-After, and never lock it', async () => {
+    const owner = await SqlUser.create({ name: 'Sharer8', email: 'sharer8@example.com', passwordHash: 'hash' });
+    const ws = await SqlWorkspace.create({ name: 'Shared WS8', ownerId: owner.id });
+    await writeWorkspaceMembers(ws.id, [{ userId: owner.id, role: 'owner' }]);
+    const col = await CollectionRepository.create({ workspaceId: ws.id, name: 'Shared8', createdBy: owner.id });
+    const cookie = `token=${sign({ sub: owner.id }, getJwtSecret() as string, { expiresIn: '1h' })}`;
+    const created = await request(server).post(`/api/share/collection/${col._id}`).set('Cookie', cookie).send({ expiresInDays: 1, accessCode: { code: 'right-code-8' } });
+    const unlock = (code: string, ip: string) => request(server).post(`/api/share/${created.body.shortId}/unlock`).set('X-Forwarded-For', ip).send({ code });
+    const previousTrust = app.get('trust proxy');
+    app.set('trust proxy', true);
+    try {
+      for (let i = 0; i < 30; i++) expect((await unlock('wrong-code-8', `10.88.0.${i}`)).status).toBe(401);
+      expect((await unlock('wrong-code-8', '10.88.1.1')).status).toBe(401); // takes this second's check
+      const slowed = await unlock('right-code-8', '10.88.1.2');
+      expect(slowed.status).toBe(429);
+      expect(slowed.headers['retry-after']).toBe('1');
+      expect(slowed.body.message).toContain('Try again in 1 second.');
+      await new Promise((r) => setTimeout(r, 1100));
+      expect((await unlock('right-code-8', '10.88.1.2')).status).toBe(200);
+    } finally {
+      app.set('trust proxy', previousTrust);
+    }
+  }, 60_000);
 
   it('[R5-SHARE-SECRET-PAYLOAD] a shared secret no request uses is not sent to the page; a used one still is', async () => {
     const owner = await SqlUser.create({ name: 'Sharer3', email: 'sharer3@example.com', passwordHash: 'hash' });

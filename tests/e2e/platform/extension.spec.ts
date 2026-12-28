@@ -145,6 +145,16 @@ test('the popup loads without errors, lists the allowed origins and adds one', a
   expect(errors).toEqual([]);
 });
 
+test('[SEC-L9] a new install allows no site', async ({ context, extensionId }) => {
+  const popup = await context.newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  // The fixture allowed the app's own origin; without any stored list the list is empty.
+  await popup.evaluate(() => (globalThis as any).chrome.storage.local.remove('originAllowlist'));
+  await popup.reload();
+  await expect(popup.locator('#allowedOrigins')).toHaveText('No sites allowed yet.');
+  await expect(popup.getByRole('link', { name: 'Documentation' })).toHaveAttribute('href', 'https://reqspace-docs.aidigitalservices.org/browser-extension');
+});
+
 test('the popup status says whether the current tab is a connected reqSpace page', async ({ context, extensionId, page, baseURL }) => {
   const popup = await context.newPage();
   await popup.goto(`chrome-extension://${extensionId}/popup.html`);
@@ -460,8 +470,21 @@ test('[FILE-VARS] a full disk in the extension is "Not sent", with what to do, n
     await expect(page.getByTestId('toast-error')).toContainText('Not enough disk space to send this file through the extension.');
     const body = page.locator('.monaco-editor').last();
     await expect(body).toContainText('The extension copies blob.bin (2 KB) to the browser\'s disk before it sends it, and the disk is too full.');
-    await expect(body).toContainText('Free up at least 2 KB of disk space and send again, or send it with the Desktop App.');
+    await expect(body).toContainText('Free up at least 2 KB of disk space and send again, or send it with the desktop app.');
   } finally {
     srv.close();
   }
+});
+
+// UX-N6: the Get app dialog explains itself, uses one name for the extension and closes with "Close".
+test('[UX-N6] Get app names the extension once and offers the desktop download for this system', async ({ page }) => {
+  const { registerUser } = await import('../helpers');
+  await registerUser(page, 'getappn6');
+  await page.getByTestId('get-app-btn').click();
+  const dialog = page.getByRole('dialog', { name: 'Get the reqSpace extension or app' });
+  await expect(dialog.getByTestId('gx-lead')).toContainText('The reqSpace extension, or the desktop app, sends the request for you.');
+  await expect(dialog).not.toContainText('CORS');
+  await expect(dialog.getByTestId('gx-desktop')).toBeVisible();
+  await dialog.getByTestId('gx-dismiss').click();
+  await expect(dialog).toBeHidden();
 });

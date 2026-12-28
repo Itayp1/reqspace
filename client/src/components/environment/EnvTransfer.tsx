@@ -2,7 +2,7 @@
  * Environment / Globals export with files, and the import of such a file (architecture 11): the quota is checked
  * first, the files are uploaded one by one, and only then the environment is created (Globals: merged).
  */
-import { useEffect } from 'react';
+import { useEscape } from '../../hooks/useEscape';
 import { create } from 'zustand';
 import api from '../../api/axios';
 import { ModalOverlay } from '../common/ModalOverlay';
@@ -113,7 +113,7 @@ export async function startEnvironmentImport(doc: any, noFiles = false): Promise
   const need = uploads.filter((u) => !known.has(u.sha)).reduce((a, u) => a + u.blob.size, 0);
   if (limits.usedBytes + need > limits.quotaBytes) { useFileStore.setState({ quotaRefused: true }); return show({ kind: 'quota', doc, need }); }
 
-  const name = isGlobal ? 'Globals' : String(doc.name || 'Imported Environment');
+  const name = isGlobal ? 'Global' : String(doc.name || 'Imported environment');
   const total = uploads.reduce((a, u) => a + u.blob.size, 0);
   cancelled = false;
   let bytes = 0;
@@ -146,7 +146,7 @@ export async function startEnvironmentImport(doc: any, noFiles = false): Promise
     }
     useTransfer.setState((s) => ({ notImported: new Set([...s.notImported, ...[...lost].map((k) => `${scopeId}:${k}`)]) }));
     const kept = rows.filter((r) => r.type === 'file' && r.file?.sha256);
-    show({ kind: 'done', label: postmanGlobals ? 'Postman globals' : isGlobal ? 'Globals' : `"${made}"`, scopeId, name: isGlobal ? 'Globals' : made, variables: rows.length, files: kept.length, size: kept.reduce((a, r) => a + (r.file!.size ?? 0), 0), notes, isGlobal });
+    show({ kind: 'done', label: postmanGlobals ? 'Postman globals' : isGlobal ? 'Global' : `“${made}”`, scopeId, name: isGlobal ? 'Global' : made, variables: rows.length, files: kept.length, size: kept.reduce((a, r) => a + (r.file!.size ?? 0), 0), notes, isGlobal });
   } catch (e: any) {
     if (cancelled) return;
     if (e?.response?.data?.code === 'FILES_QUOTA') { useFileStore.setState({ quotaRefused: true }); return show({ kind: 'quota', doc, need }); }
@@ -170,12 +170,7 @@ const primary = 'px-4 py-2 text-sm rounded-lg bg-primary-strong text-white hover
 export function EnvTransferHost() {
   const view = useTransfer((s) => s.view);
   const limits = useFileStore((s) => s.limits);
-  useEffect(() => {
-    if (!view || view.kind === 'progress') return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); show(null); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [view]);
+  useEscape(() => show(null), !!view && view.kind !== 'progress');
   if (!view) return null;
   const shell = (testId: string, title: string, children: React.ReactNode, buttons: React.ReactNode) => (
     <ModalOverlay role="presentation">
@@ -192,14 +187,14 @@ export function EnvTransferHost() {
     const unique = [...new Map(rows.map((r) => [r.file!.sha256, r.file!.size ?? 0])).values()];
     const size = unique.reduce((a, n) => a + n, 0);
     if (size > EXPORT_FILES_MAX) {
-      return shell('export-dialog', `Export "${view.name}"`,
+      return shell('export-dialog', `Export “${view.name}”`,
         <p data-testid="export-too-big" className="text-sm">{`Too many files to export this environment (${sizeLabel(size)}). Use the workspace export.`}</p>,
         <>
           <button type="button" data-testid="export-close" className={btn} onClick={() => show(null)}>Close</button>
           <button type="button" data-testid="export-without-files" className={primary} onClick={() => void download(view, false)}>Export without files</button>
         </>);
     }
-    return shell('export-dialog', `Export "${view.name}"`,
+    return shell('export-dialog', `Export “${view.name}”`,
       <label className="flex items-start gap-2 text-sm">
         <input type="checkbox" data-testid="export-include-files" className="mt-1" checked={view.include} onChange={(e) => show({ ...view, include: e.target.checked })} />
         <span>{`Include files (${rows.length} file${rows.length === 1 ? '' : 's'}, ${sizeLabel(size)})`}<small className="block text-xs text-text-muted">Files are written into the JSON as base64. Without them, file variables are exported by name only.</small></span>
@@ -222,18 +217,18 @@ export function EnvTransferHost() {
   }
   if (view.kind === 'progress') {
     const percent = view.total ? Math.round((view.bytes / view.total) * 100) : 100;
-    return shell('import-dialog', `Import "${view.name}"`,
+    return shell('import-dialog', `Import “${view.name}”`,
       <>
-        <div data-testid="import-progress" className="text-sm">{`Uploading files: ${view.i} of ${view.n} (${sizeLabel(view.bytes)} of ${sizeLabel(view.total)})`}</div>
+        <div role="status" data-testid="import-progress" className="text-sm">{`Uploading files: ${view.i} of ${view.n} (${sizeLabel(view.bytes)} of ${sizeLabel(view.total)})`}</div>
         <div role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} className="my-2 h-1.5 rounded bg-border overflow-hidden"><div className="h-full bg-primary" style={{ width: `${percent}%` }} /></div>
         <div className="text-xs text-text-muted">Nothing is created until all files are in.</div>
       </>,
       <button type="button" data-testid="import-cancel" className={btn} onClick={() => { cancelled = true; show(null); useToastStore.getState().addToast('info', 'Nothing was created.', undefined, 'Import stopped'); }}>Cancel</button>);
   }
-  const open = () => { show(null); useRequestStore.getState().openEnvironmentTab(view.scopeId, view.isGlobal ? 'Globals' : view.name); };
+  const open = () => { show(null); useRequestStore.getState().openEnvironmentTab(view.scopeId, view.isGlobal ? 'Global' : view.name); };
   return shell('import-dialog', `Imported ${view.label}`,
     <>
-      <p data-testid="import-summary" className="text-sm">{`${view.variables} variable${view.variables === 1 ? '' : 's'}, ${view.files} file${view.files === 1 ? '' : 's'} (${sizeLabel(view.size)}).${view.isGlobal ? ' Variables with the same name were replaced.' : ''}`}</p>
+      <p role="status" data-testid="import-summary" className="text-sm">{`${view.variables} variable${view.variables === 1 ? '' : 's'}, ${view.files} file${view.files === 1 ? '' : 's'} (${sizeLabel(view.size)}).${view.isGlobal ? ' Variables with the same name were replaced.' : ''}`}</p>
       {view.notes.length > 0 && (
         <div data-testid="import-notes" className="mt-2 flex flex-col gap-1 rounded border border-warning bg-warning-subtle text-warning px-2 py-1.5 text-xs">
           {view.notes.map((t) => <span key={t}>{t}</span>)}

@@ -11,7 +11,7 @@ test.describe('Cookies & Console', () => {
   test('a cookie added in the manager is attached to a matching request', async ({ page }) => {
     await registerAndOpenRequest(page, 'cookie');
 
-    await page.getByLabel('Manage cookies').first().click();
+    await page.getByLabel('Cookies', { exact: true }).first().click();
     const modal = page.getByTestId('cookie-manager-modal');
     await expect(modal).toBeVisible();
 
@@ -56,7 +56,7 @@ test.describe('Cookies & Console', () => {
   test('a cookie for a different domain is not attached', async ({ page }) => {
     await registerAndOpenRequest(page, 'cookie_other');
 
-    await page.getByLabel('Manage cookies').first().click();
+    await page.getByLabel('Cookies', { exact: true }).first().click();
     await page.getByTestId('cookie-add-domain-toggle').click();
     await page.getByTestId('cookie-new-domain-input').fill('somewhere-else.example.org');
     await page.getByTestId('cookie-new-domain-submit').click();
@@ -79,7 +79,7 @@ test.describe('Cookies & Console', () => {
   test('cookies survive a reload, and deleting removes them', async ({ page }) => {
     await registerAndOpenRequest(page, 'cookie_persist');
 
-    await page.getByLabel('Manage cookies').first().click();
+    await page.getByLabel('Cookies', { exact: true }).first().click();
     await page.getByTestId('cookie-add-domain-toggle').click();
     await page.getByTestId('cookie-new-domain-input').fill(DOMAIN);
     await page.getByTestId('cookie-new-domain-submit').click();
@@ -90,13 +90,18 @@ test.describe('Cookies & Console', () => {
 
     // The jar lives in localStorage, so it has to come back after a reload.
     await page.reload();
-    await page.getByLabel('Manage cookies').first().click();
+    await page.getByLabel('Cookies', { exact: true }).first().click();
     await page.getByTestId(`cookie-domain-${DOMAIN}`).click();
     await expect(page.getByTestId('cookie-name-input')).toHaveValue('persisted');
     await expect(page.getByTestId('cookie-value-input')).toHaveValue('yes');
     await expect(page.getByTestId('cookie-path-input')).toHaveValue('/scoped');
 
     // Delete the single cookie — the domain row goes with its last cookie.
+    await page.getByTestId('cookie-delete-btn').click();
+    await expect(page.getByTestId('cookie-row')).toHaveCount(0);
+    // UX-F-f: deleted at once, and Undo puts it back.
+    await page.getByTestId('cookie-undo').click();
+    await expect(page.getByTestId('cookie-row')).toHaveCount(1);
     await page.getByTestId('cookie-delete-btn').click();
     await expect(page.getByTestId('cookie-row')).toHaveCount(0);
     await expect(page.getByTestId('cookie-manager-modal')).toContainText('No cookies for');
@@ -180,7 +185,7 @@ test('[D12.1] Set-Cookie from a response is captured into the jar, shown, and se
   await expect(table).toContainText('dom_c');
 
   // Stored in the jar (visible in the cookie manager, per domain).
-  await page.locator('button[aria-label="Manage cookies"]').click();
+  await page.locator('button[aria-label="Cookies"]').click();
   await expect(page.getByTestId('cookie-manager-modal')).toBeVisible();
   await expect(page.getByTestId('cookie-domain-cookie.test')).toBeVisible();
   await page.getByTestId('cookie-domain-cookie.test').click();
@@ -247,14 +252,15 @@ test('[I2.2] Cookies tab lists Set-Cookie cookies, matches the jar, and drops co
   const sid = panel.locator('tbody tr', { hasText: 'sid' });
   await expect(sid).toContainText('abc123');
   await expect(sid).toContainText('mock.test');
-  await expect(sid).toContainText('✓'); // HttpOnly / Secure flags parsed
+  await expect(sid).toContainText('Yes'); // HttpOnly / Secure flags parsed
   await expect(panel.locator('tbody tr', { hasText: 'theme' })).toContainText('dark');
   // A leading-dot Domain must not produce a duplicate row next to the jar's copy (sync with the jar).
   await expect(panel.locator('tbody tr', { hasText: 'sid' })).toHaveCount(1);
   await expect(panel.locator('tbody tr', { hasText: 'theme' })).toHaveCount(1);
 
-  // The same cookies are in the jar (Manage Cookies).
-  await page.getByRole('button', { name: 'Manage Cookies' }).last().click();
+  // The same cookies are in the jar (Manage cookies).
+  await expect(page.getByRole('button', { name: 'Cookies', exact: true })).toHaveCount(1); // [UX-D6] one way in, the top bar
+  await page.getByRole('button', { name: 'Cookies', exact: true }).click();
   await page.getByTestId('cookie-domain-mock.test').click();
   await expect(page.getByTestId('cookie-name-input')).toHaveCount(2);
   await page.getByTestId('cookie-close-btn').click();
@@ -266,7 +272,7 @@ test('[I2.2] Cookies tab lists Set-Cookie cookies, matches the jar, and drops co
   await page.getByTestId('response-tab-cookies').click();
   await expect(panel.locator('tbody tr', { hasText: 'sid' })).toHaveCount(1);
   await expect(panel.locator('tbody tr', { hasText: 'theme' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Manage Cookies' }).last().click();
+  await page.getByRole('button', { name: 'Cookies', exact: true }).click();
   await page.getByTestId('cookie-domain-mock.test').click();
   await expect(page.getByTestId('cookie-name-input')).toHaveCount(1);
 });
@@ -356,7 +362,7 @@ test.describe('cookies sent from the jar', () => {
   }
 
   async function openCookieManager(page: Page) {
-    await page.locator('button[aria-label="Manage cookies"]').click();
+    await page.locator('button[aria-label="Cookies"]').click();
     await expect(page.getByTestId('cookie-manager-modal')).toBeVisible();
   }
   async function addCookieRow(page: Page, fields: { name: string; value: string; path?: string; expires?: string; secure?: boolean }, rowIdx: number) {
@@ -413,7 +419,14 @@ test.describe('cookies sent from the jar', () => {
     await expect(page.getByTestId('cookie-row')).toHaveCount(1);
     await expect(page.getByTestId('cookie-name-input').first()).toHaveValue('second');
     await addCookieRow(page, { name: 'third', value: 'v3' }, 1);
+    // [UX-I1] Deleting every domain's cookies asks first; Escape closes only the question.
     await page.getByTestId('cookie-delete-all-btn').click();
+    await expect(page.getByRole('alertdialog')).toContainText('Delete all cookies for every domain? This cannot be undone.');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('alertdialog')).toBeHidden();
+    await expect(page.getByTestId('cookie-row')).toHaveCount(2);
+    await page.getByTestId('cookie-delete-all-btn').click();
+    await page.getByTestId('confirm-btn').click();
     await expect(page.getByTestId('cookie-row')).toHaveCount(0);
   });
 

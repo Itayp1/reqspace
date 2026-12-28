@@ -1,5 +1,5 @@
 import { test, expect, type APIRequestContext, type Page, API_URL, request as pwRequest, registerApi } from '../fixtures';
-import { apiAsAdmin, registerUser, createCollectionUi, openNodeMenu, startNewRequest, expandNode } from '../helpers';
+import { apiAsAdmin, registerUser, createCollectionUi, openNodeMenu, startNewRequest, expandNode, acceptInvites } from '../helpers';
 import { makeUser, newCtx, makeWorkspace } from './invite-helpers';
 test.describe('Share links and forks (API + share page)', () => {
   // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
@@ -132,7 +132,7 @@ test.describe('Share links and forks (API + share page)', () => {
     const editor = await newUser('sh1e');
     const wsId = await makeWorkspace(owner.ctx);
     expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: editor.email, role: 'editor' } })).status()).toBe(201);
-    await editor.ctx.get('/api/workspaces'); // pending invite becomes a membership on the invitee's next request
+    await acceptInvites(editor.ctx);
     const { colId } = await mkCollection(owner.ctx, wsId, 'Shared');
     const id = await share(editor.ctx, colId);
     const bad = await editor.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 1e9 } });
@@ -259,7 +259,7 @@ test.describe('Share links and forks (API + share page)', () => {
     expect(plain.variables).toEqual([]);
   });
 
-  // EXPLORE-R2-SHARE-AUTH: a request that inherits the collection's Bearer showed "No Auth" on the page and never asked for the token.
+  // EXPLORE-R2-SHARE-AUTH: a request that inherits the collection's Bearer showed "No auth" on the page and never asked for the token.
   test('[SHARE-public] a request that inherits auth shows its folder\'s or collection\'s auth (placeholders only), and a fork keeps it', async () => {
     const u = await newUser('shpinh');
     const { colId } = await mkCollection(u.ctx, u.wsId, 'Inh', []);
@@ -293,7 +293,7 @@ test.describe('Share links and forks (API + share page)', () => {
     const editor = await newUser('shp2e');
     const wsId = await makeWorkspace(owner.ctx);
     expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: editor.email, role: 'editor' } })).status()).toBe(201);
-    await editor.ctx.get('/api/workspaces');
+    await acceptInvites(editor.ctx);
     const { colId } = await mkCollection(owner.ctx, wsId, 'Shared', [{ name: 'S', url: 'http://x.test' }]);
     const anon = await newCtx();
     const gone = await (await anon.get('/api/share/aaaaaaaaaaaaaaaaaaaa')).json();
@@ -457,7 +457,7 @@ test.describe('Share links and forks (API + share page)', () => {
     const editor = await newUser('shm1e');
     const wsId = await makeWorkspace(owner.ctx);
     expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: editor.email, role: 'editor' } })).status()).toBe(201);
-    await editor.ctx.get('/api/workspaces');
+    await acceptInvites(editor.ctx);
     const { colId } = await mkCollection(owner.ctx, wsId, 'Shared', [{ name: 'S', url: '{{host}}/x' }]);
     const made = await (await editor.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7, label: 'for Acme', accessCode: { enabled: false }, variables: {
       mode: 'custom', items: [{ key: 'host', value: 'https://TOPSECRETHOST.test' }, { key: 'phone', prompt: true }],
@@ -525,13 +525,13 @@ test.describe('Share links and forks (API + share page)', () => {
     await page.goto(`/share/${id}`);
     await expect(page.getByTestId('share-copy-help')).toContainText('A one-time copy: it won’t change when');
     await expect(page.getByTestId('share-copy-help')).toContainText('This link always shows the latest version.');
-    await expect(page.getByTestId('share-page-fork')).toHaveText(/Save a snapshot to my workspace/);
+    await expect(page.getByTestId('share-page-fork')).toHaveText(/Save a copy to my workspace/);
     await page.getByTestId('share-page-fork').click();
     await expect(page.getByText('It won’t get later updates from this link.')).toBeVisible();
     await expandNode(page, 'Snapshot Src');
     await page.getByTestId('node-Snap Req').click();
     const bar = page.getByTestId('copy-info');
-    await expect(bar).toContainText(/^Snapshot of .+ link, saved on .+\. It doesn’t get their later updates\./);
+    await expect(bar).toContainText(/^Copy of .+ link, saved on .+\. It doesn’t get later updates\./);
     await expect(page.getByTestId('copy-follow-icon')).toHaveCount(0);
     await page.getByTestId('copy-open-link').click();
     await expect(page).toHaveURL(new RegExp(`/share/${id}$`));
@@ -683,6 +683,7 @@ test.describe('Share links and forks (API + share page)', () => {
     const viewer = await newUser('snapfv');
     const team = await makeWorkspace(owner.ctx, uniq('snap team'));
     expect((await owner.ctx.post(`/api/workspaces/${team}/members`, { data: { email: viewer.email, role: 'viewer' } })).ok()).toBeTruthy();
+    await acceptInvites(viewer.ctx);
     const { colId, reqs } = await mkCollection(owner.ctx, team, 'SnapSrc', [{ name: 'S', url: 'http://x.test/a' }]);
     const saved = await owner.ctx.post(`/api/requests/${idOf(reqs[0])}/snapshots`, { data: snapshotPayload('Kept secrets', true) });
     expect(saved.status(), await saved.text()).toBe(201);
@@ -791,6 +792,7 @@ test.describe('Share links and forks (API + share page)', () => {
       // The forker becomes a viewer of the shared workspace, then forks it into their own personal one.
       const invited = await owner.ctx.post(`/api/workspaces/${sharedWs}/members`, { data: { email: forker.email, role: 'viewer' } });
       expect(invited.ok(), await invited.text()).toBeTruthy();
+      await acceptInvites(forker.ctx);
       const fork = await forker.ctx.post(`/api/collections/${colId}/fork`, { data: { targetWorkspaceId: forkerWs, name: uniq('fork') } });
       expect(fork.status(), await fork.text()).toBe(201);
       const forkColId = idOf((await fork.json()).fork.collection);
@@ -831,6 +833,7 @@ test.describe('Share links and forks (API + share page)', () => {
       else {
         const inv = await owner.ctx.post(`/api/workspaces/${sharedWs}/members`, { data: { email: forker.email, role: opts.role ?? 'editor' } });
         expect(inv.ok(), await inv.text()).toBeTruthy();
+        await acceptInvites(forker.ctx);
       }
       const colId = idOf(await (await owner.ctx.post(`/api/workspaces/${sharedWs}/collections`, { data: { name: uniq('src') } })).json());
       const folder = await (await owner.ctx.post(`/api/collections/${colId}/folders`, { data: { name: 'Kept Folder' } })).json();
@@ -867,7 +870,7 @@ test.describe('Share links and forks (API + share page)', () => {
       const snaps = await (await forker.ctx.get(`/api/workspaces/${forkerWs}/snapshots`)).json();
       expect(snaps.filter((x: any) => x.requestId === idOf(reqs[0])).map((x: any) => x.name)).toEqual(['Kept Snapshot']);
       const envs = await (await forker.ctx.get(`/api/workspaces/${forkerWs}/environments`)).json();
-      expect(envs.map((e: any) => e.name)).toContain('Kept Env (Fork)');
+      expect(envs.map((e: any) => e.name)).toContain('Kept Env (copy)');
 
       await expect.poll(async () => {
         const acts = await (await forker.ctx.get(`/api/workspaces/${forkerWs}/activity`)).json();
@@ -937,6 +940,7 @@ test.describe('Share links and forks (API + share page)', () => {
       const wsId = idOf(await (await owner.ctx.post('/api/workspaces', { data: { name: `SEC06 ${prefix} ${Date.now()}` } })).json());
       const addViewer = await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewer.email, role: 'viewer' } });
       expect(addViewer.status(), await addViewer.text()).toBe(201);
+      await acceptInvites(viewer.ctx);
 
       const colRes = await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'SEC06 source' } });
       expect(colRes.ok(), await colRes.text()).toBeTruthy();
@@ -954,7 +958,7 @@ test.describe('Share links and forks (API + share page)', () => {
     /** Reads the environment copy created by the fork, from the target workspace. */
     async function forkedEnvVariables(ctx: APIRequestContext, wsId: string) {
       const envs = await (await ctx.get(`/api/workspaces/${wsId}/environments`)).json();
-      const copy = envs.find((e: any) => e.name === 'SEC06 env (Fork)');
+      const copy = envs.find((e: any) => e.name === 'SEC06 env (copy)');
       expect(copy, 'environment copy exists in the fork target').toBeTruthy();
       return copy.variables as Array<Record<string, any>>;
     }
@@ -1237,7 +1241,7 @@ test('[SHARE-dialog] creator picks expiry and variables; a secret needs a confir
   const row = page.getByTestId('my-share-link-row');
   await expect(row).toHaveCount(1);
   await expect(row).toContainText('Vars Shared');
-  await expect(page.getByRole('dialog', { name: 'Global Settings' })).not.toContainText('qa.example.test');
+  await expect(page.getByRole('dialog', { name: 'Global settings' })).not.toContainText('qa.example.test');
   // The link is named by its note, Status says Active, and the opened column is a relative "last opened".
   await expect(row).toContainText('for QA');
   await expect(row).toContainText('Vars Shared');

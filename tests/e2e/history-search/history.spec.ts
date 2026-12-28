@@ -86,7 +86,7 @@ test.describe("History Logging", () => {
     await page.getByTestId("tab-history").click();
 
     // Search for search1
-    await page.getByPlaceholder("Search history...").fill("search1");
+    await page.getByPlaceholder("Search history…").fill("search1");
 
     // Expect search1 to be visible
     await expect(
@@ -98,7 +98,7 @@ test.describe("History Logging", () => {
     ).not.toBeVisible();
   });
 
-  test("Save to Collection from History", async ({ page }) => {
+  test("Save to collection from History", async ({ page }) => {
     await selectWorkspace(page, workspaceId);
 
     // Ensure we have a collection (custom in-app modal, not a native dialog)
@@ -116,12 +116,12 @@ test.describe("History Logging", () => {
     await page.getByTestId("tab-history").click();
 
     // Clear search if any
-    await page.getByPlaceholder("Search history...").fill("");
+    await page.getByPlaceholder("Search history…").fill("");
 
     // Hover and click Save on the first item
     const firstItem = page.locator('[data-testid="history-item"]').first();
     await firstItem.hover();
-    await firstItem.locator('button[title="Save to Collection"]').click();
+    await firstItem.locator('button[title="Save to collection"]').click();
 
     await page.getByTestId("save-req-name-input").fill("Saved from History");
     const saveModal = page
@@ -201,6 +201,20 @@ test('history restore keeps {{baseUrl}} and names the tab after the request', as
 });
 
 
+test('[SEC-L12] history shows a mask for a credential written in the URL, and reopens {{variables}} as typed', async ({ page }) => {
+  await registerUser(page, 'hist_mask');
+  await page.route('http://mask.example.test/**', (route) => route.fulfill({ status: 200, body: 'ok', headers: { 'access-control-allow-origin': '*' } }));
+  await page.getByTestId('create-request-btn').click();
+  await page.getByTestId('request-url-input').fill('http://mask.example.test/a?access_token=LITERALSECRET&q=1');
+  const saved = page.waitForResponse((r) => /\/history$/.test(r.url()) && r.request().method() === 'POST');
+  await page.getByTestId('request-send-btn').click();
+  await saved;
+
+  await page.getByTestId('tab-history').click();
+  await page.getByTestId('history-item').first().click();
+  await expect(page.getByTestId('request-url-input')).toHaveValue('http://mask.example.test/a?access_token=••••••&q=1');
+});
+
 test('[FILE-VARS] history keeps {{name}} of a file variable as written, never the file content or its base64', async ({ page }) => {
   await registerUser(page, 'hist_file');
   let sent = '';
@@ -249,6 +263,31 @@ test('history Save/Delete buttons become visible when keyboard focus lands in th
   await expect(del).toHaveCSS('opacity', '0');
   await del.focus();
   await expect(del).toHaveCSS('opacity', '1');
+});
+
+test.describe('a failed history action says so (UX-A9)', () => {
+  test.use({ allowFpErrors: [/status code 500/] });
+  test('[UX-A9] deleting an entry that the server refuses shows why', async ({ page }) => {
+    await registerUser(page, 'a9hist');
+    await page.route('https://hist.example.test/**', (route) => route.fulfill({ status: 200, body: 'ok' }));
+    await page.getByTestId('new-tab-btn').click();
+    await page.getByTestId('request-url-input').fill('https://hist.example.test/a9');
+    const saved = page.waitForResponse(r => /\/history$/.test(r.url()) && r.request().method() === 'POST');
+    await page.getByTestId('request-send-btn').click();
+    await saved;
+    await page.route(/\/api\/history\/[^/?]+$/, (r) => (r.request().method() === 'DELETE' ? r.fulfill({ status: 500, json: { message: 'Database is busy' } }) : r.fallback()));
+    await page.getByTestId('tab-history').click();
+    await page.getByTestId('history-item').first().getByTitle('Delete').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('No requests sent yet')).toBeVisible();
+    await page.getByTestId('history-undo').click();
+    await expect(page.getByTestId('history-item')).toHaveCount(1);
+    await page.getByTestId('history-item').first().getByTitle('Delete').click();
+    await page.getByTestId('toast-info').filter({ hasText: 'Deleted' }).getByRole('button', { name: 'Close notification' }).click();
+    const toast = page.getByTestId('toast-error');
+    await expect(toast).toContainText('Could not delete the history entry');
+    await expect(toast).toContainText('Database is busy');
+  });
 });
 
 test.describe('History recording and storage', () => {
@@ -334,7 +373,7 @@ test.describe('History recording and storage', () => {
   // UI-HISTORY-NAME: rows showed only the path, so requests to the same path could not be told apart.
   test('[UI-HISTORY-NAME] a named request shows its name above the path and is found by name', async ({ page }) => {
     const u = await newUser('uihn');
-    for (const [name, path] of [['בדיקת לקוח', 'named'], ['New Request', 'unnamed']]) {
+    for (const [name, path] of [['בדיקת לקוח', 'named'], ['New request', 'unnamed']]) {
       await u.ctx.post(`/api/workspaces/${u.wsId}/history`, { data: hist(200, { requestSnapshot: { method: 'GET', url: `http://h.test/${path}`, name, headers: [], body: { mode: 'none' } } }) });
     }
     await loginUi(page, u.email);
@@ -448,7 +487,7 @@ test.describe('History recording and storage', () => {
     expect(JSON.stringify(full).length).toBeLessThan(200 * 1024);
   });
 
-  test('[K4.3] saving history can be switched off in Global Settings', async ({ page }) => {
+  test('[K4.3] saving history can be switched off in Global settings', async ({ page }) => {
     const u = await newUser('k43');
     await page.route('http://off.test/**', (r) => r.fulfill({ status: 200, body: 'ok' }));
     await loginUi(page, u.email);
@@ -724,7 +763,7 @@ test('[K1.3] history search filters by response status code', async ({ page }) =
   await page.getByTestId('tab-history').click();
   await expect(page.getByTestId('history-item')).toHaveCount(2);
 
-  await page.getByPlaceholder('Search history...').fill('404');
+  await page.getByPlaceholder('Search history…').fill('404');
   await expect(page.getByTestId('history-item')).toHaveCount(1);
   await expect(page.getByTestId('history-item').first()).toContainText('missingpath');
 });
@@ -741,7 +780,7 @@ test.describe('K — history', () => {
     await page.getByTestId('tab-history').click();
     await expect(page.getByTestId('history-item')).toHaveCount(4);
 
-    await page.getByPlaceholder('Search history...').fill('drop.test');
+    await page.getByPlaceholder('Search history…').fill('drop.test');
     await expect(page.getByTestId('history-item')).toHaveCount(2);
 
     await page.getByRole('button', { name: /^Clear/ }).first().click();
@@ -784,4 +823,18 @@ test('[HISTORY-FILE-413] a send with a 5 MB form-data file is still recorded, wi
   } finally {
     srv.close();
   }
+});
+
+// UX-E8: the confirm names what is deleted, and the control is a switch.
+test('[UX-E8] turning off history asks in plain words', async ({ page }) => {
+  await registerUser(page, 'e8hist');
+  await page.getByTestId('tab-history').click();
+  const toggle = page.getByRole('switch', { name: 'Save request history' });
+  await toggle.click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('Stop saving history?');
+  await expect(dialog).toContainText("This also deletes the history saved so far. It can't be undone.");
+  await expect(dialog.getByTestId('confirm-btn')).toHaveText('Stop and delete');
+  await dialog.getByTestId('confirm-btn').click();
+  await expect(toggle).not.toBeChecked();
 });

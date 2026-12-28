@@ -9,6 +9,10 @@ on:
     branches: [master, dev]
   workflow_dispatch: # Allows manual trigger from GitHub UI
 
+# The job token only reads the code: nothing here writes to the repository.
+permissions:
+  contents: read
+
 # A newer push to dev cancels the run still going (tests and image) and starts from scratch; master runs are never cancelled.
 concurrency:
   group: publish-${{ github.ref }}
@@ -33,6 +37,7 @@ jobs:
             args: ''
             files: |
               dist-electron/*.exe
+              dist-electron/reqSpace-Windows.zip
           - os: macos-latest
             target: mac
             args: '--mac'

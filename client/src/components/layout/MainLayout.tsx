@@ -1,4 +1,4 @@
-import { useState, useEffect, type CSSProperties } from 'react';
+import { useState, useEffect, useRef, type CSSProperties } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import TopBar from './TopBar';
@@ -7,19 +7,33 @@ import { ExtensionInstallPrompt } from '../common/ExtensionInstallPrompt';
 import { TabLimitDialog } from '../request/TabLimitDialog';
 import { WhatsNewHost } from '../common/WhatsNew';
 import { GuestNotice, GuestSync } from '../common/GuestNotice';
+import { InviteBar } from '../workspace/Invites';
 import { LocalWorkBar } from '../common/LocalMove';
 import { ShareCopyBar } from '../share/ShareCopyBar';
 import { useConsoleStore } from '../../store/consoleStore';
 import { useRequestStore } from '../../store/requestStore';
 import { Terminal, ChevronsRight } from 'lucide-react';
 import { isTopLayerOpen } from '../../utils/escapeLayer';
+import { storedSidebarWidth } from '../../utils/sidebarWidth';
+import { connectionLabel, useConnectionStore } from '../../store/connectionStore';
+import { useIsGuest } from '../../utils/guestMode';
+
+function ConnectionStatus() {
+  const guest = useIsGuest();
+  const { offline, socketDown } = useConnectionStore();
+  return (
+    <span data-testid="connection-status" className={!guest && (offline || socketDown) ? 'text-warning font-semibold' : 'text-text-muted'}>
+      {connectionLabel({ guest, offline, socketDown })}
+    </span>
+  );
+}
 
 export default function MainLayout() {
   const { isOpen, toggleIsOpen, logs } = useConsoleStore();
   const onAdminPage = useLocation().pathname.startsWith('/admin');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('sidebarCollapsed') === '1');
-  const [width, setWidth] = useState(() => Number(localStorage.getItem('sidebarWidth')) || 256);
+  const [width, setWidth] = useState(() => storedSidebarWidth(localStorage.getItem('sidebarWidth')));
   // Tablet widths (768 to 999 px): the sidebar is an overlay, like on a phone. 1000 px and up keeps the inline sidebar.
   const [narrow, setNarrow] = useState(() => window.matchMedia?.('(min-width: 768px) and (max-width: 999px)').matches ?? false);
   useEffect(() => {
@@ -47,14 +61,28 @@ export default function MainLayout() {
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [isSidebarOpen]);
+  // Below 1000 px the sidebar is a drawer: opening it moves focus in, closing it gives focus back to the menu button.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    const before = wasOpen.current;
+    wasOpen.current = isSidebarOpen;
+    if (before === isSidebarOpen || !window.matchMedia?.('(max-width: 999px)').matches) return;
+    const drawer = document.getElementById('sidebar-nav');
+    if (isSidebarOpen) drawer?.querySelector<HTMLElement>('[data-drawer-first]')?.focus();
+    // Only when focus has nowhere else to be: a dialog or a request that closed the drawer keeps it.
+    else if (!document.activeElement || document.activeElement === document.body || drawer?.contains(document.activeElement)) {
+      [...document.querySelectorAll<HTMLElement>('[aria-controls="sidebar-nav"]')].find((b) => b.getClientRects().length)?.focus();
+    }
+  }, [isSidebarOpen]);
   useEffect(() => { localStorage.setItem('sidebarCollapsed', collapsed ? '1' : '0'); }, [collapsed]);
   useEffect(() => { localStorage.setItem('sidebarWidth', String(width)); }, [width]);
 
+  const clampWidth = (w: number) => Math.min(700, Math.max(200, w));
   const startResize = (e: React.MouseEvent) => {
     e.preventDefault();
     const startX = e.clientX;
     const startW = width;
-    const move = (ev: MouseEvent) => setWidth(Math.min(700, Math.max(200, startW + ev.clientX - startX)));
+    const move = (ev: MouseEvent) => setWidth(clampWidth(startW + ev.clientX - startX));
     const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', up);
@@ -65,7 +93,7 @@ export default function MainLayout() {
       {/* Overlay */}
       {isSidebarOpen && (
         <div 
-          className="min-[1000px]:hidden fixed inset-0 bg-black/50 z-30" 
+          className="min-[1000px]:hidden fixed inset-0 bg-(--color-overlay) z-30" 
           onClick={() => setIsSidebarOpen(false)}
           aria-hidden="true"
         />
@@ -90,8 +118,16 @@ export default function MainLayout() {
           aria-orientation="vertical"
           aria-label="Resize sidebar"
           data-testid="sidebar-resize"
+          aria-valuenow={width}
+          aria-valuemin={200}
+          aria-valuemax={700}
+          tabIndex={0}
           onMouseDown={startResize}
-          className="hidden min-[1000px]:block absolute top-0 bottom-0 -right-1 w-2 cursor-col-resize hover:bg-primary/40 z-10"
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowLeft') { e.preventDefault(); setWidth((w) => clampWidth(w - 20)); }
+            if (e.key === 'ArrowRight') { e.preventDefault(); setWidth((w) => clampWidth(w + 20)); }
+          }}
+          className="hidden min-[1000px]:block absolute top-0 bottom-0 -right-1 w-2 cursor-col-resize hover:bg-primary/40 focus-visible:bg-primary/60 focus-visible:outline-none z-10"
         />
       </div>
       {collapsed && (
@@ -112,6 +148,7 @@ export default function MainLayout() {
       <main id="main-content" inert={isSidebarOpen && window.matchMedia?.('(max-width: 999px)').matches ? true : undefined} className="flex-1 flex flex-col min-w-0 h-full relative z-0" tabIndex={-1}>
         <TopBar onMenu={() => setIsSidebarOpen(o => !o)} menuOpen={isSidebarOpen} />
         <GuestNotice />
+        <InviteBar />
         <LocalWorkBar />
         <GuestSync />
         {/* Not on the admin pages: no requests are sent there (UX-031). */}
@@ -131,10 +168,9 @@ export default function MainLayout() {
           <button
             data-testid="console-toggle-btn"
             onClick={toggleIsOpen}
-            aria-label={isOpen ? 'Close console drawer' : 'Open console drawer'}
             aria-expanded={isOpen}
             aria-controls="console-drawer"
-            className={`flex items-center gap-1.5 px-2 py-0.5 max-sm:min-h-8 pointer-coarse:min-h-8 rounded hover:bg-border transition-colors ${
+            className={`flex items-center gap-1.5 px-2 py-0.5 min-h-6 max-sm:min-h-8 pointer-coarse:min-h-11 rounded hover:bg-border transition-colors ${
               isOpen ? 'text-primary-strong dark:text-primary font-semibold' : 'text-text-muted hover:text-text'
             }`}
           >
@@ -149,9 +185,7 @@ export default function MainLayout() {
               );
             })()}
           </button>
-          <div className="flex items-center gap-3 text-text-muted" aria-label="Connection status">
-            <span>Online</span>
-          </div>
+          <ConnectionStatus />
         </div>
       </main>
     </div>

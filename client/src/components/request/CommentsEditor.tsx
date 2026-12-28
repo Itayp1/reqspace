@@ -32,11 +32,18 @@ export function CommentsEditor() {
     }
   };
 
-  const handleDelete = async (commentId: string) => {
+  const handleDelete = async (commentId: string, text: string) => {
     if (!activeRequest._id || !commentId) return;
     try {
       const res = await api.delete(`/requests/${activeRequest._id}/comments/${commentId}`);
       updateActiveRequest({ comments: res.data.comments });
+      const requestId = activeRequest._id;
+      // Undo posts it again (on the same request, also if another one is open by then).
+      useToastStore.getState().addToast('info', 'Comment deleted', { label: 'Undo', run: () => {
+        void api.post(`/requests/${requestId}/comments`, { text })
+          .then((r) => { if (useRequestStore.getState().activeRequest?._id === requestId) updateActiveRequest({ comments: r.data.comments }); })
+          .catch(() => useToastStore.getState().addToast('error', 'Could not post the comment. Try again.'));
+      } });
     } catch (err) {
       console.error('Failed to delete comment', err);
       useToastStore.getState().addToast('error', 'Could not delete the comment. Try again.');
@@ -49,7 +56,7 @@ export function CommentsEditor() {
         {comments.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-32 text-text-muted">
             <MessageSquare size={32} className="mb-2 opacity-50" />
-            <p className="text-sm">No comments yet. Start the conversation!</p>
+            <p className="text-sm">{activeRequest._id ? 'No comments yet. Start the conversation!' : 'Save the request to add comments.'}</p>
           </div>
         ) : (
           comments.map((comment: any) => {
@@ -62,19 +69,19 @@ export function CommentsEditor() {
             <div key={commentId} data-testid="comment-item" className="bg-surface rounded-lg p-3 relative group">
               <div className="flex justify-between items-start mb-1">
                 <span data-testid="comment-author" className="font-medium text-sm text-text">
-                  {isMine ? 'You' : (comment.authorName || 'Unknown user')}
+                  <bdi>{isMine ? 'You' : (comment.authorName || 'Unknown user')}</bdi>
                 </span>
                 <span className="text-xs text-text-muted tabular-nums mr-6">
                   {new Date(comment.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
                 </span>
               </div>
-              <p data-testid="comment-text" className="text-sm text-text-muted whitespace-pre-wrap break-words">{comment.text}</p>
+              <p data-testid="comment-text" dir="auto" className="text-sm text-text-muted whitespace-pre-wrap break-words">{comment.text}</p>
               
               {isMine && (
                 <button 
                   data-testid="comment-delete-btn"
-                  onClick={() => handleDelete(commentId)}
-                  className="absolute top-2 right-2 p-1 rounded text-text-muted hover:text-delete opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+                  onClick={() => handleDelete(commentId, comment.text)}
+                  className="hit absolute top-2 right-2 rounded text-text-muted hover:text-delete opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                   title="Delete comment"
                   aria-label="Delete comment"
                 >
@@ -91,14 +98,14 @@ export function CommentsEditor() {
         <form onSubmit={handleSubmit} className="flex gap-2">
           <input
             type="text"
-            data-testid="comment-input"
+            data-testid="comment-input" dir="auto"
             value={newComment}
             onChange={(e) => setNewComment(e.target.value)}
             aria-label="Add a comment"
             autoComplete="off"
             placeholder="Add a comment…"
-            className="flex-1 p-2 bg-surface text-text border border-border rounded-md focus-visible:ring-1 focus-visible:ring-primary text-sm"
-            disabled={isSubmitting}
+            className="flex-1 p-2 bg-surface text-text border border-border rounded-md focus-visible:ring-1 focus-visible:ring-focus text-sm"
+            disabled={isSubmitting || !activeRequest._id}
           />
           <button
             type="submit"

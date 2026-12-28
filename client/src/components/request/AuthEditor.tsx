@@ -2,15 +2,16 @@ import { useRequestStore } from '../../store/requestStore';
 import type { RequestAuth } from '../../store/requestStore';
 import { Eye, EyeOff } from 'lucide-react';
 import { useState } from 'react';
+import { VariableInput } from '../common/VariableInput';
 import { useCollectionStore } from '../../store/collectionStore';
 import { folderChainClosestFirst, inheritedAuthSource } from '../../utils/requestAuth';
 
-const AUTH_TYPES: Array<{ value: RequestAuth['type']; label: string }> = [
+export const AUTH_TYPES: Array<{ value: RequestAuth['type']; label: string }> = [
   { value: 'inherit', label: 'Inherit auth from parent' },
-  { value: 'none', label: 'No Auth' },
-  { value: 'bearer', label: 'Bearer Token' },
-  { value: 'basic', label: 'Basic Auth' },
-  { value: 'apikey', label: 'API Key' },
+  { value: 'none', label: 'No auth' },
+  { value: 'bearer', label: 'Bearer token' },
+  { value: 'basic', label: 'Basic auth' },
+  { value: 'apikey', label: 'API key' },
   { value: 'oauth2', label: 'OAuth 2.0' },
 ];
 
@@ -29,6 +30,8 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
   const { activeRequest, updateActiveRequest } = useRequestStore();
   const [showToken, setShowToken] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [showOauth, setShowOauth] = useState(false);
   const inheritFrom = useCollectionStore(st => {
     if (onChange !== undefined || activeRequest?.auth?.type !== 'inherit' || !activeRequest.collectionId) return '';
     const folders = st.foldersByCollection[activeRequest.collectionId];
@@ -58,7 +61,7 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
         <select
           id="auth-type-select"
           data-testid="auth-type-select"
-          className="border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary"
+          className="border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-focus"
           value={auth.type}
           onChange={e => update({ type: e.target.value as RequestAuth['type'] })}
         >
@@ -85,7 +88,7 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
           <input
             data-testid="auth-bearer-prefix"
  aria-label="Prefix"
-            className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary font-mono"
+            className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-focus font-mono"
             placeholder="Bearer"
             value={auth.bearer?.prefix || ''}
             onChange={e => update({ bearer: { token: auth.bearer?.token || '', prefix: e.target.value } })}
@@ -98,7 +101,7 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
               data-testid="auth-bearer-token"
  aria-label="Token"
               type={showToken ? 'text' : 'password'}
-              className="w-full border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary font-mono pr-9"
+              className="w-full border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-focus font-mono pr-9"
               placeholder="Enter token…" autoComplete="off" spellCheck={false}
               value={auth.bearer?.token || ''}
               onChange={e => update({ bearer: { ...auth.bearer, token: e.target.value } })}
@@ -126,7 +129,7 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
               data-testid="auth-basic-username"
  aria-label="Username"
               type="text"
-              className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary"
+              className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-focus"
               placeholder="Enter username…" autoComplete="off" spellCheck={false}
               value={auth.basic?.username || ''}
               onChange={e => update({ basic: { username: e.target.value, password: auth.basic?.password || '' } })}
@@ -139,7 +142,7 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
                 data-testid="auth-basic-password"
  aria-label="Password"
                 type={showPassword ? 'text' : 'password'}
-                className="w-full border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary pr-9"
+                className="w-full border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-focus pr-9"
                 placeholder="Enter password…" autoComplete="off"
                 value={auth.basic?.password || ''}
                 onChange={e => update({ basic: { username: auth.basic?.username || '', password: e.target.value } })}
@@ -170,7 +173,7 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
               data-testid="auth-apikey-key"
  aria-label="Key"
               type="text"
-              className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary"
+              className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-focus"
               placeholder="e.g. X-API-Key"
               value={auth.apikey?.key || ''}
               onChange={e => update({ apikey: { key: e.target.value, value: auth.apikey?.value || '', in: auth.apikey?.in || 'header' } })}
@@ -178,15 +181,28 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
           </div>
           <div className="flex items-center gap-3">
             <label className="text-sm font-medium text-text-muted w-28 shrink-0">Value</label>
-            <input
-              data-testid="auth-apikey-value"
- aria-label="Value"
-              type="text"
-              className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary font-mono"
-              placeholder="Enter API key value…" autoComplete="off" spellCheck={false}
-              value={auth.apikey?.value || ''}
-              onChange={e => update({ apikey: { key: auth.apikey?.key || '', value: e.target.value, in: auth.apikey?.in || 'header' } })}
-            />
+            <div className="flex-1 min-w-0 relative">
+              <VariableInput
+                data-testid="auth-apikey-value"
+                aria-label="Value"
+                type={showApiKey ? 'text' : 'password'}
+                mono
+                className="w-full border border-border rounded bg-background has-[input:focus-visible]:border-focus"
+                style={{ padding: '0.375rem 0.75rem', paddingRight: '2.25rem' }}
+                placeholder="Enter API key value…" autoComplete="off" spellCheck={false}
+                value={auth.apikey?.value || ''}
+                onChange={val => update({ apikey: { key: auth.apikey?.key || '', value: val, in: auth.apikey?.in || 'header' } })}
+              />
+              <button
+                type="button"
+                onClick={() => setShowApiKey(v => !v)}
+                title={showApiKey ? 'Hide value' : 'Show value'}
+                aria-label={showApiKey ? 'Hide API key value' : 'Show API key value'}
+                className="absolute right-2 top-1/2 -translate-y-1/2 z-20 text-text-muted hover:text-text rounded"
+              >
+                {showApiKey ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+              </button>
+            </div>
           </div>
           <div className="flex items-center gap-3">
             <label className="text-sm font-medium text-text-muted w-28 shrink-0">Add to</label>
@@ -202,7 +218,7 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
                     onChange={() => update({ apikey: { key: auth.apikey?.key || '', value: auth.apikey?.value || '', in: opt } })}
                     className="accent-primary"
                   />
-                  {opt === 'header' ? 'Header' : 'Query Param'}
+                  {opt === 'header' ? 'Header' : 'Query param'}
                 </label>
               ))}
             </div>
@@ -221,16 +237,29 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
       {auth.type === 'oauth2' && (
         <div className="flex flex-col gap-3">
           <div className="flex items-center gap-3">
-            <label className="text-sm font-medium text-text-muted w-28 shrink-0">Access Token</label>
-            <input
-              data-testid="auth-oauth2-token"
- aria-label="Access token"
-              type="text"
-              className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary font-mono"
-              placeholder="Token"
-              value={auth.oauth2?.token || ''}
-              onChange={e => update({ oauth2: { ...auth.oauth2, token: e.target.value } })}
-            />
+            <label className="text-sm font-medium text-text-muted w-28 shrink-0">Access token</label>
+            <div className="flex-1 min-w-0 relative">
+              <VariableInput
+                data-testid="auth-oauth2-token"
+                aria-label="Access token"
+                type={showOauth ? 'text' : 'password'}
+                mono
+                className="w-full border border-border rounded bg-background has-[input:focus-visible]:border-focus"
+                style={{ padding: '0.375rem 0.75rem', paddingRight: '2.25rem' }}
+                placeholder="Token" autoComplete="off" spellCheck={false}
+                value={auth.oauth2?.token || ''}
+                onChange={val => update({ oauth2: { ...auth.oauth2, token: val } })}
+              />
+              <button
+                type="button"
+                onClick={() => setShowOauth(v => !v)}
+                title={showOauth ? 'Hide value' : 'Show value'}
+                aria-label={showOauth ? 'Hide access token' : 'Show access token'}
+                className="absolute right-2 top-1/2 -translate-y-1/2 z-20 text-text-muted hover:text-text rounded"
+              >
+                {showOauth ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+              </button>
+            </div>
           </div>
           <div className="text-xs text-text-muted">
             More OAuth 2.0 configuration (Client ID, Auth URL, etc.) can be managed via pre-request scripts or by fetching the token manually for now.

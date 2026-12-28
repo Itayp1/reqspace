@@ -55,8 +55,9 @@ Good to know
 - Large file uploads, the timeout and the redirect setting also need an up-to-date reqSpace server.
 - The extension cannot skip SSL certificate checks.
 - Only allow reqSpace sites you trust. A site you allow can ask the extension to send requests to any address your computer can reach, including local and private network addresses.
-- By default, localhost addresses of the reqSpace development server (ports 5173 and 3005) are already in the allowed list. You can remove them.
+- No site is allowed until you allow it, localhost included.
 
+Documentation: https://reqspace-docs.aidigitalservices.org/browser-extension
 Open source: https://github.com/Itayp1/reqspace
 Privacy policy: https://github.com/Itayp1/reqspace/blob/master/PRIVACY.md
 ```
@@ -114,7 +115,6 @@ Verify before submitting: example.com still returns no `Access-Control-Allow-Ori
 |---|---|
 | `<all_urls>` and `proxy` are sensitive permissions and slow review (days to weeks). | The justifications above are accurate and detailed. The allowlist-only content script is a strong point. |
 | The extension is effectively an open HTTP relay for any allowed page, including to private and local addresses. A malicious allowed site could abuse it. | Disclosed in the listing and policy. Only the user can add sites, through the popup or a confirm dialog. |
-| Default localhost origins are pre-allowed. A reviewer may see this as contradicting "only sites you allow". | Disclosed in the listing and policy. Consider an empty default list in production (a small code change: `DEFAULT_ALLOWLIST` appears in four files). |
 | The proxy setting is browser-wide during a request. | Disclosed. The previous setting is restored afterwards. |
 | `declarativeNetRequest` is redundant and may draw a "block content" warning. | Remove it from `manifest.json` (see the audit above). |
 | The reviewer cannot reproduce the flow. | The demo account and the exact steps above. The demo instance must be up and the account stable during review. |

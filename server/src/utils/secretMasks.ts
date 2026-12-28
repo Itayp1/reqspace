@@ -28,31 +28,32 @@ export const unmask = <T>(v: T): T | '' => ((v as unknown) === SNAPSHOT_MASK || 
 export const isVar = (v: unknown) => /^\s*(?:(?:bearer|basic|token|apikey|digest)\s+)?\{\{[^}]+\}\}\s*$/i.test(String(v));
 
 const SECRET_NAME = '(?:password|passwd|pwd|secret|client_?secret|token|access_?token|refresh_?token|id_?token|api_?key|binarysecuritytoken|signature)';
-const XML_SECRET = new RegExp(`(<(?:[\\w.-]+:)?${SECRET_NAME}(?:\\s[^<>]*)?>)([^<]+)(</)`, 'gi');
+const XML_SECRET = new RegExp(`(<(?:[\\w.-]+:)?${SECRET_NAME}(?:\\s[^<>]*)?>)((?:<!\\[CDATA\\[(?:(?!\\]\\]>|<!\\[CDATA\\[)[\\s\\S])*\\]\\]>|[^<])+)(</)`, 'gi');
 const JSON_SECRET = new RegExp(`("${SECRET_NAME}"\\s*:\\s*")((?:[^"\\\\]|\\\\.)+)(")`, 'gi');
 // Query and form fields whose value is a credential by its name.
 const SECRET_FIELD = /^(api[-_]?key|access[-_]?token|refresh[-_]?token|id[-_]?token|token|secret|client[-_]?secret|password|passwd|pwd|signature|sig)$/i;
 
 /** Credentials written out in a body: the text of <wsse:Password>, <token> ... and JSON "password" / "access_token" ... values. */
 export function maskSecretText(text: string, mask = SNAPSHOT_MASK): string {
-  return String(text ?? '').replace(XML_SECRET, (m, open, v, close) => (isVar(v) ? m : `${open}${mask}${close}`))
+  return String(text ?? '').replace(XML_SECRET, (m, open, v, close) => (isVar(v.replace(/^\s*<!\[CDATA\[([\s\S]*)\]\]>\s*$/, '$1')) ? m : `${open}${mask}${close}`))
     .replace(JSON_SECRET, (m, open, v, close) => (isVar(v) ? m : `${open}${mask}${close}`))
     // EXPLORE-R3-ECHOLEAK: an echo service writes the request's credential headers into its body.
     .replace(JSON_CREDENTIAL_HEADER, (m, open, v, close) => (isVar(v) ? m : `${open}${mask}${close}`))
     .replace(SCHEME_CREDENTIAL, (m, scheme, v) => (/^\{\{/.test(v) ? m : `${scheme} ${mask}`));
 }
 const JSON_CREDENTIAL_HEADER = /("(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token)"\s*:\s*")((?:[^"\\]|\\.)+)(")/gi;
-const SCHEME_CREDENTIAL = /(?<=[:"'=]\s*)(Bearer|Basic|Digest)\s+([A-Za-z0-9\-._~+/{}]+=*)/g;
+// The word comes before the look behind: behind first, every position of a long run of spaces scans back over it.
+const SCHEME_CREDENTIAL = /(Bearer|Basic|Digest)(?<=[:"'=]\s*(?:Bearer|Basic|Digest))\s+([A-Za-z0-9\-._~+/{}]+=*)/g;
 
 /** user:password@ in a URL is a credential. */
 export const stripUserinfo = (url: string): string => String(url ?? '').replace(/^([a-z][\w+.-]*:\/\/)[^/?#@]*@/i, '$1');
 
 const decodeSafe = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
 // `&amp;` and the stop at a backslash are for documents: XML text, and a `\"` of the JSON that stores it.
-const maskQuery = (url: string, mask: string): string => url.replace(/([?&](?:amp;)?)([^=&#"'<>\s\\]+)=([^&#"'<>\s\\]*)/g, (m, sep, k, v) => (SECRET_FIELD.test(decodeSafe(k)) && v && !isVar(v) ? `${sep}${k}=${mask}` : m));
+const maskQuery = (url: string, mask: string): string => url.replace(/([?&](?:amp;)?)([^=&?#"'<>\s\\]+)=([^&#"'<>\s\\]*)/g, (m, sep, k, v) => (SECRET_FIELD.test(decodeSafe(k)) && v && !isVar(v) ? `${sep}${k}=${mask}` : m));
 const maskUrl = (url: string, mask: string) => maskQuery(stripUserinfo(url), mask);
 /** URLs written inside a document (a WSDL and its imports): the same two rules. */
-const maskUrlsInText = (text: string) => maskQuery(text.replace(/([a-z][\w+.-]*:\/\/)[^/?#@\s"'<>\\]+@/gi, '$1'), '');
+const maskUrlsInText = (text: string) => maskQuery(text.replace(/(?<![\w+.-])([\w+.-]+:\/\/)[^/?#@\s"'<>\\]+@/gi, '$1'), '');
 
 function maskAuth(auth: any, mask: string): void {
   for (const [type, fields] of Object.entries(AUTH_SECRET_FIELDS)) for (const f of fields) if (auth?.[type]?.[f] && !isVar(auth[type][f])) auth[type][f] = mask;
@@ -74,6 +75,36 @@ export function maskRequest<T extends Record<string, any>>(r: T, mask = SNAPSHOT
   if (typeof out.body?.graphql?.variables === 'string') out.body.graphql.variables = maskSecretText(out.body.graphql.variables, mask);
   for (const list of ['formData', 'urlencoded']) if (Array.isArray(out.body?.[list])) out.body[list] = maskNamed(out.body[list], SECRET_FIELD, mask);
   return out;
+}
+
+const FORM_BODY_RE = /^[\w.%+~-]+=[^&\s<>]*(&[\w.%+~-]+=[^&\s<>]*)*$/;
+
+/** A History body as it was sent: text, a form line, or form-data rows. */
+function maskSentBody(body: any): any {
+  if (typeof body === 'string') return FORM_BODY_RE.test(body) ? maskQuery(`?${body}`, SNAPSHOT_MASK).slice(1) : maskSecretText(body);
+  if (body?._isFormData) return { ...body, items: maskNamed(body.items, SECRET_FIELD, SNAPSHOT_MASK) };
+  return body;
+}
+
+/**
+ * The credentials in a History entry's URL, params and body, by maskRequest's rules (headers are sealed at rest
+ * instead). `rawBody` is the body as typed: it is stored in place of a sent body that held a credential, so a
+ * {{variable}} there still works on re-send. It is never stored on its own.
+ */
+export function maskHistorySnapshot<T extends Record<string, any>>(snapshot: T): T {
+  const { rawBody, ...out } = snapshot as any;
+  for (const k of ['url', 'rawUrl']) {
+    if (typeof out[k] !== 'string') continue;
+    // A user:password@ of {{variables}} stays; written out, it shows as masked.
+    out[k] = maskQuery(out[k].replace(/^([a-z][\w+.-]*:\/\/)([^/?#@]*)@/i, (m: string, scheme: string, info: string) =>
+      (info.split(':').every((p) => !p || isVar(p)) ? m : `${scheme}${SNAPSHOT_MASK}@`)), SNAPSHOT_MASK);
+  }
+  if (out.params) out.params = maskNamed(out.params, SECRET_FIELD, SNAPSHOT_MASK);
+  if (out.body !== undefined) {
+    const masked = maskSentBody(out.body);
+    out.body = rawBody !== undefined && JSON.stringify(masked) !== JSON.stringify(out.body) ? maskSentBody(rawBody) : masked;
+  }
+  return out as T;
 }
 
 export function maskResponseHeaders(h: Record<string, string | string[]>): Record<string, string | string[]> {

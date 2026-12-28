@@ -56,6 +56,24 @@ const requireModule = (name: string) => {
 };
 
 const callbacks = new Map<string, (err: any, res: any) => void>();
+// Variable names the script has read, shown when its request needs the user's approval (a hint, UX-G11).
+const reads = new Set<string>();
+/** The variables whose value appears in the request the script reads: after a Send it holds them resolved. */
+function namesIn(request: any, states: Record<string, any>[]): string[] {
+  const texts: string[] = [];
+  const walk = (v: any) => {
+    if (typeof v === 'string') {
+      texts.push(v);
+      // As the value is written in a URL, a urlencoded body or Basic auth.
+      try { texts.push(decodeURIComponent(v.replace(/\+/g, ' '))); } catch { /* not encoded */ }
+      const basic = /^Basic ([A-Za-z0-9+/=]+)$/.exec(v);
+      if (basic) try { texts.push(atob(basic[1])); } catch { /* not base64 */ }
+    } else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+  };
+  walk(request);
+  // shortcut: values under 3 characters are not matched (they appear in any request by chance).
+  return states.flatMap((s) => Object.keys(s).filter((k) => typeof s[k] === 'string' && s[k].length >= 3 && texts.some((t) => t.includes(s[k]))));
+}
 // Set by the running script: an error thrown after it returned (a pm.sendRequest callback) goes to its Console.
 let reportAsyncError: (err: any) => void = () => {};
 
@@ -63,7 +81,7 @@ let reportAsyncError: (err: any) => void = () => {};
 const net = netApi((request) => new Promise((resolve, reject) => {
   const id = uuidv4();
   callbacks.set(id, (err, res) => (err ? reject(new Error(String(err))) : resolve(res)));
-  postMessage({ type: 'sendRequest', id, request });
+  postMessage({ type: 'sendRequest', id, request, reads: [...reads] });
 }));
 MODULES.axios = net.axios;
 
@@ -94,6 +112,7 @@ self.onmessage = async (e) => {
     const { script, request, response, variables, info } = data;
     
     let testResults: Array<{ name: string; passed: boolean; error?: string }> = [];
+    reads.clear();
     let variableWrites: Array<{ scope: string; action: string; key: string; value: any }> = [];
     let consoleLines: Array<{ level: string; args: any[] }> = [];
     let visualizer: { template: string; data?: any } | undefined;
@@ -122,11 +141,17 @@ self.onmessage = async (e) => {
       if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, replaceDeep(x, lookup)]));
       return v;
     };
+    const readAll = (state: Record<string, any>) => Object.keys(state).forEach((k) => reads.add(k));
+    let requestRead = false;
+    const readRequest = () => {
+      if (!requestRead && request) namesIn(request, chain).forEach((n) => reads.add(n));
+      requestRead = true;
+    };
     const readers = (states: Record<string, any>[]) => ({
-      get: (key: string) => (states.find((s) => has(s, key)) || {})[key],
+      get: (key: string) => { const s = states.find((x) => has(x, key)); if (s) reads.add(key); return s?.[key]; },
       has: (key: string) => states.some((s) => has(s, key)),
-      toObject: () => Object.assign({}, ...[...states].reverse()),
-      replaceIn: (tpl: any) => replaceDeep(tpl, (k) => { const s = states.find((x) => has(x, k)); return s && !isFile(s[k]) ? { found: true, value: s[k] } : { found: false }; }),
+      toObject: () => { states.forEach(readAll); return Object.assign({}, ...[...states].reverse()); },
+      replaceIn: (tpl: any) => replaceDeep(tpl, (k) => { const s = states.find((x) => has(x, k)); if (s) reads.add(k); return s && !isFile(s[k]) ? { found: true, value: s[k] } : { found: false }; }),
     });
     const makeScope = (scope: string, state: Record<string, any>, readFrom: Record<string, any>[] = [state]) => ({
       ...readers(readFrom),
@@ -145,7 +170,7 @@ self.onmessage = async (e) => {
     });
     const iterationData = {
       ...readers([dataState]),
-      toJSON: () => ({ values: Object.entries(dataState).map(([key, value]) => ({ key, value })) }),
+      toJSON: () => { readAll(dataState); return { values: Object.entries(dataState).map(([key, value]) => ({ key, value })) }; },
       unset: (key: string) => { delete dataState[key]; variableWrites.push({ scope: 'data', action: 'unset', key, value: undefined }); },
     };
 
@@ -153,6 +178,7 @@ self.onmessage = async (e) => {
     // pre-request (changes go back to the host as requestMods) and the sent request in post-response.
     const pmRequest = request ? buildRequest(request) : undefined;
     const pmResponse = response ? buildResponse(response, pmRequest) : undefined;
+    if (pmResponse) Object.defineProperty(pmResponse, 'originalRequest', { get: () => { readRequest(); return pmRequest; } });
 
     // A flood of console lines or tests would freeze the app's Console: keep the first ones, count the rest.
     let droppedLines = 0;
@@ -191,7 +217,7 @@ self.onmessage = async (e) => {
       execution: { setNextRequest: (requestNameOrId: string | null) => setNextRequest(requestNameOrId) },
       // No cookie jar in the sandbox: every method says so instead of failing with "undefined".
       cookies: Object.fromEntries(['get', 'set', 'has', 'unset', 'clear', 'jar', 'toObject'].map((m) => [m, () => { throw new Error('pm.cookies is not supported in reqSpace yet'); }])),
-      request: pmRequest,
+      get request() { readRequest(); return pmRequest; },
       response: pmResponse,
       test,
       expect: expect,
@@ -199,7 +225,7 @@ self.onmessage = async (e) => {
       sendRequest: (req: any, callback: (err: any, res: any) => void) => {
          const id = uuidv4();
          callbacks.set(id, callback);
-         postMessage({ type: 'sendRequest', id, request: req });
+         postMessage({ type: 'sendRequest', id, request: req, reads: [...reads] });
       },
       visualizer: {
         set: (template: string, data?: any) => {
@@ -213,6 +239,8 @@ self.onmessage = async (e) => {
     const middlewares: Array<(req: any, res: any, next: (err?: any) => void) => any> = [];
     const use = (fn: any) => {
       if (typeof fn !== 'function') throw new TypeError('use() needs a function (req, res, next) => { ... }');
+      // The middleware gets the request: recorded now, before the script can send anything.
+      readRequest();
       middlewares.push(fn);
     };
 
@@ -240,11 +268,11 @@ self.onmessage = async (e) => {
         headers: {
           set: (name: string, value: any) => variableWrites.push({ scope: 'header', action: 'set', key: name, value }),
           remove: (name: string) => variableWrites.push({ scope: 'header', action: 'remove', key: name, value: undefined }),
-          get: (name: string) => request?.headers?.[name] || request?.header?.[name]
+          get: (name: string) => { readRequest(); return request?.headers?.[name] || request?.header?.[name]; }
         },
         variables: {
           set: (key: string, value: any) => { localState[key] = value; variableWrites.push({ scope: 'local', action: 'set', key, value }); },
-          get: (key: string) => localState[key]
+          get: (key: string) => { if (has(localState, key)) reads.add(key); return localState[key]; }
         }
       },
       console: {

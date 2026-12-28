@@ -1,3 +1,4 @@
+import { useEscape } from '../../hooks/useEscape';
 import { useEffect, useMemo, useState } from 'react';
 import { create } from 'zustand';
 import { File as FileIcon, Globe, Info, Layers } from 'lucide-react';
@@ -48,7 +49,7 @@ export function keepTemp(key: string, after?: () => void) {
 const btn = 'px-4 py-2 text-sm rounded-lg text-text hover:bg-hover border border-border transition-colors max-md:min-h-11 disabled:opacity-50';
 const primary = 'px-4 py-2 text-sm rounded-lg bg-primary-strong text-white hover:bg-primary-strong-hover font-medium transition-colors max-md:min-h-11 disabled:opacity-50';
 const card = 'flex items-start gap-2 rounded border border-border p-2 text-sm has-[:checked]:border-primary has-[:checked]:bg-primary/5 has-[:disabled]:opacity-60';
-const field = 'w-full rounded border border-border bg-background px-2 py-1.5 text-sm font-mono focus:border-primary focus-visible:outline-none';
+const field = 'w-full rounded border border-border bg-background px-2 py-1.5 text-sm font-mono focus:border-focus focus-visible:outline-none';
 
 export function FileDialogHost() {
   const open = useFileDialog((s) => s.open);
@@ -86,11 +87,7 @@ function FileDialog({ file, fileName, opts }: Open) {
   const [another, setAnother] = useState(!!opts.anotherName);
   const [replace, setReplace] = useState(false);
   useEffect(() => { if (!big) void sha256Hex(file).then(setSha, () => {}); }, [file, big]);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, []);
+  useEscape(close);
   const toast = useToastStore.getState().addToast;
   const dup = !another && sha ? all.find((x) => x.file.sha256 === sha) : undefined;
   const title = opts.title ?? `Use ${fileName}`;
@@ -122,7 +119,7 @@ function FileDialog({ file, fileName, opts }: Open) {
     ), (
       <>
         <button type="button" data-testid="save-var-another" className={btn} onClick={() => setAnother(true)}>Use another name</button>
-        <button type="button" data-testid="save-var-use-it" className={primary} onClick={use}>{opts.onUse ? 'Use it' : fits ? `Use it in "${fits}"` : `Copy {{${dup.key}}}`}</button>
+        <button type="button" data-testid="save-var-use-it" className={primary} onClick={use}>{opts.onUse ? 'Use it' : fits ? `Use it in “${fits}”` : `Copy {{${dup.key}}}`}</button>
       </>
     ));
   }
@@ -139,7 +136,7 @@ function FileDialog({ file, fileName, opts }: Open) {
     close();
     const changed = opts.onSaved ? (opts.onSaved(trimmed, scope), true) : useInActiveRequest(trimmed, { name: fileName, size: file.size }, { range: opts.range });
     const request = fitsRequest();
-    if (changed && request) toast('success', `"${request}" now uses it. Send uses it now; save the request to keep it.`, saveRequestAction, `Saved {{${trimmed}}} in ${scopeName(scope)}`);
+    if (changed && request) toast('success', `“${request}” now uses it. Send uses it now; save the request to keep it.`, saveRequestAction, `Saved {{${trimmed}}} in ${scopeName(scope)}`);
     else if (changed || !opts.onSaved) toast('success', 'Use it in a body (right-click, Insert file) or in a file field (Choose file).', undefined, `Saved {{${trimmed}}} in ${scopeName(scope)}`);
   };
   const go = () => {
@@ -173,7 +170,7 @@ function FileDialog({ file, fileName, opts }: Open) {
     ), (
       <>
         <button type="button" data-testid="replace-back" className={btn} disabled={busy} onClick={() => setReplace(false)}>Back</button>
-        <button type="button" data-testid="replace-confirm" className={primary} disabled={busy} onClick={() => void commit()}>Replace</button>
+        <button type="button" data-testid="replace-confirm" className={primary} disabled={busy} onClick={() => void commit()}>{busy ? 'Saving…' : 'Replace'}</button>
       </>
     ));
   }
@@ -184,15 +181,15 @@ function FileDialog({ file, fileName, opts }: Open) {
   const hit = others.filter((x) => x.key === trimmed);
   const chips = [...new Set(others.map((x) => x.key))];
   const showLine = how === 'temp' && !editName;
-  const pill = 'inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1 text-sm has-[:checked]:border-primary has-[:checked]:bg-primary/5 cursor-pointer';
+  const pill = 'inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1 text-sm has-[:checked]:border-primary has-[:checked]:bg-primary/5 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-focus cursor-pointer';
 
   return shell('save-var-dialog', title, (
     <>
       {fileLine}
       {opts.intro && <p data-testid="save-var-intro" className="text-sm mb-3">{opts.intro}</p>}
       <div className="mb-3">
-        <span className="block mb-1 text-sm text-text-muted">Keep it</span>
-        <div role="radiogroup" data-testid="save-how" className="flex flex-col gap-2">
+        <span id="svhow-label" className="block mb-1 text-sm text-text-muted">Keep it</span>
+        <div role="radiogroup" aria-labelledby="svhow-label" data-testid="save-how" className="flex flex-col gap-2">
           <label className={card}>
             <input type="radio" name="svhow" data-testid="save-how-temp" className="mt-1" checked={how === 'temp'} onChange={() => pick('temp')} />
             <span>For now, in this window<small className="block text-xs text-text-muted">Not uploaded. Gone when you close or reload this window.</small></span>
@@ -205,13 +202,13 @@ function FileDialog({ file, fileName, opts }: Open) {
       </div>
       {how === 'var' && (
         <div className="mb-3">
-          <span className="block mb-1 text-sm text-text-muted">Where</span>
-          <div role="radiogroup" data-testid="save-var-scope" className="flex flex-wrap gap-2">
+          <span id="svscope-label" className="block mb-1 text-sm text-text-muted">Where</span>
+          <div role="radiogroup" aria-labelledby="svscope-label" data-testid="save-var-scope" className="flex flex-wrap gap-2">
             {[['global', 'Global (every environment)'], ...environments.map((e) => [e._id, e.name])].map(([id, label]) => (
               <label key={id} className={pill}>
                 <input type="radio" name="svscope" data-testid={`save-var-scope-${id}`} className="sr-only" checked={scope === id} onChange={() => pickScope(id)} />
                 {id === 'global' ? <Globe size={14} aria-hidden="true" /> : <Layers size={14} aria-hidden="true" />}
-                {label}{id === activeEnv && <small className="text-text-muted">(in use)</small>}
+                {label}{id === activeEnv && <small className="text-text-muted">(active)</small>}
               </label>
             ))}
           </div>
@@ -225,7 +222,7 @@ function FileDialog({ file, fileName, opts }: Open) {
             <span className="rounded border border-dashed border-primary px-1.5 py-0.5 font-mono text-xs text-primary-strong dark:text-primary">{`{{temp.${trimmed || 'name'}}}`}</span>
             <button type="button" data-testid="save-var-change-name" className="text-primary-strong dark:text-primary underline text-sm" onClick={() => setEditName(true)}>Change</button>
           </div>
-          <span className="block mt-1 text-xs text-text-muted">"temp." means the file is kept only in this window. Use this name in a body or a file field.</span>
+          <span className="block mt-1 text-xs text-text-muted">“temp.” means the file is kept only in this window. Use this name in a body or a file field.</span>
         </div>
       ) : (
         <label className="block mb-1 text-sm">
@@ -252,8 +249,8 @@ function FileDialog({ file, fileName, opts }: Open) {
       <div data-testid="save-var-error" role="alert" className="min-h-5 text-xs text-danger">{error}</div>
       {!big && (
         <div className="mt-1">
-          <span className="block mb-1 text-sm text-text-muted">{`In a text body, {{${how === 'temp' ? 'temp.' : ''}${trimmed || 'name'}}} gives`}</span>
-          <div className="flex flex-col gap-2">
+          <span id="svm-label" className="block mb-1 text-sm text-text-muted">{`In a text body, {{${how === 'temp' ? 'temp.' : ''}${trimmed || 'name'}}} gives`}</span>
+          <div role="radiogroup" aria-labelledby="svm-label" className="flex flex-col gap-2">
             <label className={card}>
               <input type="radio" name="svm" data-testid="save-var-mode-base64" className="mt-1" checked={mode === 'base64'} onChange={() => setMode('base64')} />
               <span>base64 text<small className="block text-xs text-text-muted">{`For a file inside a JSON, XML or SOAP field. ${sizeLabel(file.size)} becomes ${sizeLabel(base64Size(file.size))}.`}</small></span>
@@ -270,7 +267,7 @@ function FileDialog({ file, fileName, opts }: Open) {
   ), (
     <>
       <button type="button" data-testid="save-var-cancel" className={btn} onClick={close}>Cancel</button>
-      <button type="button" data-testid="save-var-save" className={primary} disabled={busy} onClick={go}>{how === 'temp' ? 'Use for now' : 'Save variable'}</button>
+      <button type="button" data-testid="save-var-save" className={primary} disabled={busy} onClick={go}>{busy ? 'Saving…' : how === 'temp' ? 'Use for now' : 'Save variable'}</button>
     </>
   ));
 }

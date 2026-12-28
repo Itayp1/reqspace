@@ -74,6 +74,9 @@ function isSameServer(url, origin) {
   return port(a) === port(b) && host(a) === host(b);
 }
 
+// Headers that carry a credential by their name. The same rule as SECRET_HEADER in server/src/utils/secretMasks.ts.
+const SECRET_HEADER = /(token|secret|key|auth|signature|password|cookie|session|credential)/i;
+
 /** May a redirect from `from` to `to` keep the credentials? Same host and port, or the upgrade of http to https. */
 function sameHost(from, to) {
   if (from.hostname !== to.hostname) return false;
@@ -224,13 +227,14 @@ async function sendRequest(payload, opts = {}, _redirects = 0) {
   let bodyBlob; // files: streamed into the socket, not read into one buffer
   let b = payload.body;
   if (b != null && method !== 'GET' && method !== 'HEAD') {
-    if (b._isFormData) {
+    if (b._isBinary && b._isFormData) throw new Error('Invalid request body');
+    if (b._isBinary) {
+      bodyBlob = await fileBlob(b);
+    } else if (b._isFormData) {
       const form = await multipart(b.items);
       bodyBlob = form.blob;
       for (const k of Object.keys(headers)) if (/^content-(type|length)$/i.test(k)) delete headers[k];
       headers['Content-Type'] = form.contentType;
-    } else if (b._isBinary) {
-      bodyBlob = await fileBlob(b);
     } else {
       bodyBuf = Buffer.isBuffer(b) ? b : typeof b === 'string' ? Buffer.from(b) : b && b.base64 ? Buffer.from(b.base64, 'base64') : Buffer.from(JSON.stringify(b));
     }
@@ -255,11 +259,11 @@ async function sendRequest(payload, opts = {}, _redirects = 0) {
   if (payload.followRedirects !== false && [301, 302, 303, 307, 308].includes(status) && res.headers.location && _redirects < 10) {
     res.resume();
     const next = { ...payload, url: new URL(res.headers.location, url).href };
-    if (payload.allowedHosts && !scriptHostAllowed(payload.allowedHosts, new URL(next.url))) throw new Error(`Blocked: ${new URL(next.url).host} is not in this workspace's Script allowed hosts (the request was redirected there)`);
+    if (payload.allowedHosts && !scriptHostAllowed(payload.allowedHosts, new URL(next.url))) throw new Error(`Blocked: ${new URL(next.url).host} is not in this workspace's Script hosts list (the request was redirected there)`);
     if (status === 303 || ((status === 301 || status === 302) && method === 'POST')) { next.method = 'GET'; next.body = undefined; }
     if (!sameHost(url, new URL(next.url))) {
       // Another host gets none of the first one's credentials; a certificate picked by hostname is looked up again.
-      next.headers = Object.fromEntries(Object.entries(payload.headers || {}).filter(([k]) => !/^(authorization|cookie|proxy-authorization)$/i.test(k)));
+      next.headers = Object.fromEntries(Object.entries(payload.headers || {}).filter(([k]) => !SECRET_HEADER.test(k)));
       delete next.cert;
     }
     return sendRequest(next, opts, _redirects + 1);

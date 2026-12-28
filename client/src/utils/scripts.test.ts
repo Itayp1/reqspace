@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { runPreRequestScript, runTestScript } from './scripts';
 import { resolveAllVariables } from './variables';
+import { visualizerDoc } from './visualizerDoc';
 
 const { terminate, toWorker, send } = vi.hoisted(() => ({ terminate: vi.fn(), toWorker: [] as any[], send: vi.fn() }));
 
@@ -107,7 +108,7 @@ describe('[BUG-10] a script that never ends', () => {
     const run = runPreRequestScript('while(true){}');
     await vi.advanceTimersByTimeAsync(10_000);
     expect(terminate).toHaveBeenCalled();
-    expect((await run)?.testResults).toEqual([{ name: 'Script Execution', passed: false, error: 'Script timed out after 10 seconds' }]);
+    expect((await run)?.testResults).toEqual([{ name: 'Script execution', passed: false, error: 'Script timed out after 10 seconds' }]);
     vi.useRealTimers();
   });
 
@@ -117,7 +118,7 @@ describe('[BUG-10] a script that never ends', () => {
     const run = runTestScript('while(true){}', undefined, undefined, undefined, undefined, undefined, cancel.signal);
     cancel.abort();
     expect(terminate).toHaveBeenCalled();
-    expect((await run)?.testResults).toEqual([{ name: 'Script Execution', passed: false, error: 'Canceled' }]);
+    expect((await run)?.testResults).toEqual([{ name: 'Script execution', passed: false, error: 'Canceled' }]);
   });
 });
 
@@ -126,7 +127,7 @@ describe('[PENTEST] the host does not trust what a script posts', () => {
     terminate.mockClear();
     const r = await Promise.race([runPreRequestScript('forged-result'), new Promise((res) => setTimeout(() => res('hung'), 500))]);
     expect(r).not.toBe('hung');
-    expect((r as any).testResults[0]).toMatchObject({ name: 'Script Execution', passed: false });
+    expect((r as any).testResults[0]).toMatchObject({ name: 'Script execution', passed: false });
   });
 
   it('a pm.sendRequest that never answers still ends the script (overall limit)', async () => {
@@ -138,7 +139,7 @@ describe('[PENTEST] the host does not trust what a script posts', () => {
     const r = await Promise.race([run, Promise.resolve('hung')]);
     vi.useRealTimers();
     expect(r).not.toBe('hung');
-    expect((r as any).testResults[0]).toMatchObject({ name: 'Script Execution', passed: false });
+    expect((r as any).testResults[0]).toMatchObject({ name: 'Script execution', passed: false });
     expect(send.mock.calls[0][0].timeout).toBeGreaterThan(0);
   });
 });
@@ -248,5 +249,64 @@ describe('[R4-PM-ENV-GET] pm.environment.get after a set in an earlier request',
       expect(seen[1].environment.newPetId).toBe(text);
       if (typeof value === 'number') expect(Number(seen[1].environment.newPetId)).toBe(70);
     }
+  });
+});
+
+describe('[UX-G11] the host check is told who asks', () => {
+  it('passes the phase, the request name and the variables the script read', async () => {
+    const asked: any[] = [];
+    await executeScript({
+      createWorker: () => {
+        const w: any = {
+          terminate() {},
+          postMessage(msg: any) {
+            if (msg.type === 'run') w.onmessage({ data: { type: 'sendRequest', id: '1', request: 'https://api.test/x', reads: ['token', 5] } });
+            else w.onmessage({ data: { type: 'result', testResults: [], variableWrites: [] } });
+          },
+        };
+        return w;
+      },
+      send: async () => ({}), log: () => {}, scopes: () => ({}), readScope: () => undefined, writeScope: () => {},
+      checkHost: async (url: string, who: any) => { asked.push({ url, ...who }); return false; },
+    } as any, 'pre-request', 'x', { request: { url: '', method: 'GET', headers: {}, name: 'Create order' } });
+    expect(asked).toEqual([{ url: 'https://api.test/x', phase: 'pre-request', requestName: 'Create order', reads: [{ name: 'token', secret: false }] }]);
+  });
+});
+
+describe('[UX-F-w] the variables a script read are reported whole, secrets first', () => {
+  it('keeps every name, puts the secret ones first and caps a flood', async () => {
+    const ask = async (reads: string[]) => {
+      let asked: any;
+      await executeScript({
+        createWorker: () => {
+          const w: any = { terminate() {}, postMessage(msg: any) {
+            if (msg.type === 'run') w.onmessage({ data: { type: 'sendRequest', id: '1', request: 'https://api.test/x', reads } });
+            else w.onmessage({ data: { type: 'result', testResults: [], variableWrites: [] } });
+          } };
+          return w;
+        },
+        send: async () => ({}), log: () => {}, scopes: () => ({ environment: [{ key: 'password', value: 'p', type: 'secret', enabled: true }] }), readScope: () => undefined, writeScope: () => {},
+        checkHost: async (_u: string, who: any) => { asked = who; return false; },
+      } as any, 'pre-request', 'x', {});
+      return asked;
+    };
+    expect((await ask(['a', 'b', 'c', 'password'])).reads.map((r: any) => [r.name, r.secret])).toEqual([['password', true], ['a', false], ['b', false], ['c', false]]);
+    const flood = await ask([...Array.from({ length: 300 }, (_, i) => `n${i}`), 'password', 'x'.repeat(500)]);
+    expect(flood.reads).toHaveLength(200);
+    expect(flood.reads[0].name).toBe('password');
+    expect(flood.more).toBe(102);
+    expect(Math.max(...flood.reads.map((r: any) => r.name.length))).toBeLessThanOrEqual(100);
+  });
+});
+
+describe('visualizer frame document (SEC-L8)', () => {
+  it('has its own policy, no inline script, and data that cannot end its block', () => {
+    const doc = new DOMParser().parseFromString(visualizerDoc('<b>{{a}}</b></script>', { a: '</script><script>x()' }, 'https://rs.test'), 'text/html');
+    const csp = doc.querySelector('meta[http-equiv="Content-Security-Policy"]')!.getAttribute('content')!;
+    for (const d of ["default-src 'none'", "connect-src 'none'", "form-action 'none'", 'img-src data:', "script-src https://rs.test 'unsafe-eval'"]) expect(csp).toContain(d);
+    expect(csp).not.toContain("script-src https://rs.test 'unsafe-inline'");
+    const scripts = [...doc.querySelectorAll('script')];
+    expect(scripts.map((s) => s.getAttribute('src'))).toEqual([null, null, 'https://rs.test/handlebars.min.js', 'https://rs.test/visualizer.js']);
+    expect(scripts.slice(0, 2).map((s) => [s.type, JSON.parse(s.textContent!)])).toEqual([['application/json', '<b>{{a}}</b></script>'], ['application/json', { a: '</script><script>x()' }]]);
   });
 });

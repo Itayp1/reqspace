@@ -104,7 +104,7 @@ export function LocalMoveHost() {
           {!signup && (
             <select data-testid="move-ws" aria-label="Workspace" dir="auto" value={target?._id ?? ''} onChange={(e) => { setPicked(e.target.value); setChoice('move'); }}
               className="block w-full p-1.5 border border-border rounded bg-background text-sm">
-              {workspaces.map((w) => <option key={w._id} value={w._id} disabled={w.myRole === 'viewer' || w.myRole === 'limited'}>{w.name}{w.isPersonal ? ' (personal)' : w.myRole === 'viewer' ? ' (view only)' : ''}</option>)}
+              {workspaces.map((w) => <option key={w._id} value={w._id} dir="auto" disabled={w.myRole === 'viewer' || w.myRole === 'limited'}>{w.name}{w.isPersonal ? ' (personal)' : w.myRole === 'viewer' ? ' (view only)' : ''}</option>)}
             </select>
           )}
           <span className="block text-xs text-text-muted" data-testid="move-leaves">{signup ? 'It goes to your personal workspace. It leaves this browser and lives in your account, on every device where you sign in.' : "It leaves this browser and lives in your account. It's added next to what's already there; nothing is replaced."}</span>
@@ -162,14 +162,23 @@ export function LocalWorkNote({ kind }: { kind: 'login' | 'register' }) {
   );
 }
 
+/** A guest who has work in this browser and came to the sign-in or sign-up page. */
+export function useReturningGuest() {
+  const isGuest = useIsGuest();
+  const hasWork = useLocalMove((s) => s.hasWork);
+  useEffect(() => { if (isGuest) void refreshLocalState(); }, [isGuest]);
+  return isGuest && hasWork;
+}
+
 /** "Continue without an account": back to the app as a guest (only while the server has guest mode on). */
 export function ContinueWithoutAccount({ enabled }: { enabled: boolean }) {
   const navigate = useNavigate();
+  const returning = useReturningGuest();
   if (!enabled || !guestModeAllowed()) return null;
   return (
     <button type="button" data-testid="auth-continue-guest" onClick={() => { if (!useAuthStore.getState().user?.isGuest) enterGuestMode(); navigate('/'); }}
-      className="w-full mt-3 text-sm text-text-muted hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">
-      Continue without an account
+      className="w-full mt-3 text-sm text-text-muted hover:underline focus-visible:ring-2 focus-visible:ring-focus rounded">
+      {returning ? 'Back to my work in this browser' : 'Continue without an account'}
     </button>
   );
 }

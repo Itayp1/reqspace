@@ -3,10 +3,10 @@ import { spawn } from 'child_process';
 import { createServer } from 'http';
 import { createServer as createHttpsServer } from 'https';
 import type { AddressInfo } from 'net';
-import { apiAsAdmin } from '../helpers';
+import { apiAsAdmin, registerUser } from '../helpers';
 import { startMockIdp, enableCustomProvider, disableCustomProvider } from '../mock-idp';
 import fs from 'fs';
-import { launchDesktopApp, makeUserDataDir, electronEnv, MAIN_JS, CLIENT_ORIGIN } from '../electron-target';
+import { absolutize, launchDesktopApp, makeUserDataDir, electronEnv, MAIN_JS, CLIENT_ORIGIN } from '../electron-target';
 
 // Desktop-app behaviour that only exists in Electron (MANUAL_TEST_PLAN T5.4, T7.1, T10.1).
 // These launch their own app, so they only run in the electron project.
@@ -52,6 +52,31 @@ test.describe('Electron desktop app', () => {
     await page.evaluate(() => window.open('https://example.com/docs', '_blank'));
     await expect.poll(opened).toEqual(['https://example.com/docs']);
     expect(app.windows()).toHaveLength(1);
+    await app.close();
+  });
+
+  test('[UX-F-a] a page that guards against leaving gets a native Stay / Leave question', async () => {
+    const app = await launchDesktopApp(userData);
+    const page = await app.firstWindow();
+    await page.waitForLoadState('domcontentloaded');
+    await app.evaluate(({ dialog }) => {
+      const g = global as unknown as { __asked: string[]; __answer: number };
+      g.__asked = [];
+      g.__answer = 0;
+      dialog.showMessageBoxSync = ((...args: any[]) => { g.__asked.push(args[args.length - 1].message); return g.__answer; }) as any;
+    });
+    const asked = () => app.evaluate(() => (global as unknown as { __asked: string[] }).__asked);
+    page.on('dialog', () => {}); // main.js answers; Playwright answering too is an error
+    await page.mouse.click(5, 5); // a beforeunload guard counts only after the user touched the page
+    await page.evaluate(() => { (window as any).__mark = 1; window.addEventListener('beforeunload', (e) => e.preventDefault()); });
+
+    await page.evaluate(() => { setTimeout(() => location.reload(), 0); });
+    await expect.poll(asked).toEqual(['Leave reqSpace?']);
+    expect(await page.evaluate(() => (window as any).__mark), 'Stay keeps the page').toBe(1);
+
+    await app.evaluate(() => { (global as unknown as { __answer: number }).__answer = 1; });
+    await page.evaluate(() => { setTimeout(() => location.reload(), 0); });
+    await expect.poll(() => page.evaluate(() => (window as any).__mark).catch(() => 1), { message: 'Leave reloads' }).toBeUndefined();
     await app.close();
   });
 
@@ -197,24 +222,24 @@ test.describe('Electron desktop app', () => {
   });
 
   test('[SEC-OFFLINE] only the offline window carries the launch secret, and requests to the app itself are refused', async () => {
-    // Offline desktop mode: the window loads the embedded server, whose port main.js fixes (3005).
+    // Offline desktop mode: the window loads the embedded server, here a stub on a free port.
     const seen: Record<string, unknown> = {};
     const server = createServer((req, res) => {
       seen[req.url!] = req.headers['x-reqspace-offline'];
       res.setHeader('content-type', 'text/html');
       res.end('<h1>stub</h1>');
     });
-    const free = await new Promise<boolean>((r) => { server.once('error', () => r(false)); server.listen(3005, () => r(true)); });
-    test.skip(!free, 'port 3005 is in use');
+    await new Promise<void>((r) => server.listen(0, r));
+    const { port } = server.address() as AddressInfo;
     fs.writeFileSync(`${userData}/reqspace/config.json`, JSON.stringify({ mode: 'local', offline: true }));
-    const app = await launchDesktopApp(userData);
+    const app = await launchDesktopApp(userData, 'real', true, port);
     try {
       const page = await app.firstWindow();
       await expect(page.getByRole('heading', { name: 'stub' })).toBeVisible();
       await page.evaluate(() => fetch('/api/from-window'));
       expect(seen['/api/from-window']).toMatch(/^[0-9a-f]{64}$/);
 
-      const out: any = await page.evaluate(() => (window as any).electron.sendRequest({ url: 'http://127.0.0.1:3005/api/from-script' }));
+      const out: any = await page.evaluate((p) => (window as any).electron.sendRequest({ url: `http://127.0.0.1:${p}/api/from-script` }), port);
       expect(out.error).toMatch(/own server/);
       expect(seen).not.toHaveProperty('/api/from-script');
     } finally {
@@ -230,10 +255,10 @@ test.describe('Electron desktop app', () => {
       res.setHeader('content-type', 'text/html');
       res.end('<h1>stub</h1>');
     });
-    const free = await new Promise<boolean>((r) => { server.once('error', () => r(false)); server.listen(3005, () => r(true)); });
-    test.skip(!free, 'port 3005 is in use');
+    await new Promise<void>((r) => server.listen(0, r));
+    const { port } = server.address() as AddressInfo;
     fs.writeFileSync(`${userData}/reqspace/config.json`, JSON.stringify({ mode: 'local', offline: true }));
-    const app = await launchDesktopApp(userData);
+    const app = await launchDesktopApp(userData, 'real', true, port);
     try {
       const page = await app.firstWindow();
       await expect(page.getByRole('heading', { name: 'stub' })).toBeVisible();
@@ -282,6 +307,45 @@ test.describe('Electron desktop app', () => {
     }
   });
 
+  test('[SEC-H1] a file path written by the page is never read from disk', async () => {
+    const bodies: string[] = [];
+    const own = createServer((req, res) => {
+      let data = '';
+      req.on('data', (c) => { data += c; });
+      req.on('end', () => {
+        if (req.url === '/upload') bodies.push(data);
+        res.setHeader('content-type', 'text/html');
+        res.end('<h1>app</h1>');
+      });
+    });
+    await new Promise<void>((r) => own.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${(own.address() as AddressInfo).port}`;
+    const secret = `${userData}/h1.txt`;
+    fs.writeFileSync(secret, 'only-on-disk');
+    fs.writeFileSync(`${userData}/reqspace/config.json`, JSON.stringify({ mode: 'remote', url: base }));
+    const app = await launchDesktopApp(userData);
+    try {
+      const page = await app.firstWindow();
+      await expect(page.getByRole('heading', { name: 'app' })).toBeVisible();
+      // The embedded server is not involved: the target is another loopback port than the app's own.
+      const other = createServer((req, res) => { let d = ''; req.on('data', (c) => { d += c; }); req.on('end', () => { bodies.push(d); res.end('ok'); }); });
+      await new Promise<void>((r) => other.listen(0, '127.0.0.1', r));
+      const url = `http://127.0.0.1:${(other.address() as AddressInfo).port}/upload`;
+      const send = (body: object) => page.evaluate(([u, b]) => Promise.resolve()
+        .then(() => (window as any).electron.sendRequest({ method: 'POST', url: u, headers: {}, body: b }))
+        .then((r: any) => r.error || 'sent', (e: Error) => e.message), [url, body] as const);
+      const item = { type: 'file', key: 'f', filename: 'x', filePath: secret };
+      expect(await send({ _isBinary: true, _isFormData: true, items: [item] })).toMatch(/Invalid request body/);
+      expect(await send({ _isFormData: true, items: [item] })).toBe('sent');
+      expect(await send({ _isBinary: true, filePath: secret })).toBe('sent');
+      expect(bodies.join()).not.toContain('only-on-disk');
+      other.close();
+    } finally {
+      await app.close();
+      own.close();
+    }
+  });
+
   test('[SEC-IPC] a foreign page in the window gets no IPC, and the app cannot be redirected to a foreign site', async () => {
     const foreign = createServer((_req, res) => { res.setHeader('content-type', 'text/html'); res.end('<h1>foreign</h1>'); });
     await new Promise<void>((r) => foreign.listen(0, '127.0.0.1', r));
@@ -300,6 +364,8 @@ test.describe('Electron desktop app', () => {
       const opened = await recordExternalOpens(app);
       const ask = () => page.evaluate(() => (window as any).reqspaceSetup.defaultDbDir().then(() => 'answered', (e: Error) => e.message));
       expect(await ask()).toBe('answered');
+      // [SEC-L10] The app's page gets no permission it does not use.
+      expect(await page.evaluate(() => Notification.requestPermission())).toBe('denied');
 
       await page.evaluate(() => { setTimeout(() => { window.location.href = '/go'; }, 0); });
       await expect.poll(opened).toEqual([foreignUrl]);
@@ -403,6 +469,61 @@ test.describe('Electron desktop app', () => {
     } finally { await app.close(); }
   });
 
+  test('[UX-C1] a saved server that cannot be reached is named, with Try again and other ways out', async () => {
+    const down = await closedPort();
+    fs.writeFileSync(configFile(), JSON.stringify({ mode: 'remote', url: down }));
+    const app = await launchWithHosted(CLIENT_ORIGIN);
+    try {
+      const page = await app.firstWindow();
+      const host = new URL(down).host;
+      await expect(page.getByTestId('hosted-error')).toHaveText(`Can't reach ${host}. Check your internet connection and try again, or continue offline.`);
+      await expect(page.getByTestId('down-online')).toBeVisible();
+      await expect(page.getByTestId('block-offline')).toBeVisible();
+      await page.getByTestId('hosted-retry').click();
+      await expect(page.getByTestId('hosted-error')).toContainText(`Still can't reach ${host}.`);
+      expect(readConfig()).toEqual({ mode: 'remote', url: down });
+    } finally { await app.close(); }
+  });
+
+  test('[UX-C2] Settings > About names the connection, and Change… asks before restarting', async () => {
+    const app = await launchDesktopApp(userData);
+    try {
+      const page = await app.firstWindow();
+      await page.waitForLoadState('domcontentloaded');
+      absolutize(page);
+      await registerUser(page, 'conn');
+      await page.getByTestId('settings-btn').click();
+      await expect(page.getByTestId('connection-row')).toContainText('Self-hosted server');
+      await page.getByTestId('connection-change').click();
+      await expect(page.getByTestId('connection-dialog')).toContainText('reqSpace restarts and shows the start screen, where you choose again.');
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('connection-dialog')).toHaveCount(0);
+      await expect(page.getByTestId('connection-row')).toBeVisible();
+    } finally { await app.close(); }
+  });
+
+  test('[UX-C5] the could-not-start screen gives the cause, the raw text under Details and the ways out', async () => {
+    const app = await launchDesktopApp(userData);
+    try {
+      const page = await app.firstWindow();
+      await page.waitForLoadState('domcontentloaded');
+      // An unpackaged app has no local server of its own to fail, so the page is opened the way main.js opens it.
+      await app.evaluate(({ BrowserWindow }, file) => BrowserWindow.getAllWindows()[0].loadFile(file, { query: { fail: 'stopped', raw: 'The server stopped with code 1. <img src=x>' } }),
+        MAIN_JS.replace(/main\.js$/, 'setup.html'));
+      await expect(page.getByTestId('start-error')).toContainText('stopped before it was ready. Your saved work is not affected.');
+      await expect(page.getByTestId('block-offline')).toBeHidden();
+      await page.getByTestId('start-details-toggle').click();
+      await expect(page.getByTestId('start-details')).toHaveText('The server stopped with code 1. <img src=x>');
+      for (const id of ['start-retry', 'start-online', 'start-copy', 'start-report']) await expect(page.getByTestId(id)).toBeVisible();
+      // UX-F-g: this file page may write to the clipboard.
+      await page.getByTestId('start-copy').click();
+      await expect(page.getByTestId('start-copy')).toHaveText('Copied');
+      expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toBe('The server stopped with code 1. <img src=x>');
+      // UX-F-h: each button stays on one line.
+      for (const id of ['start-online', 'start-copy']) expect((await page.getByTestId(id).boundingBox())!.height, id).toBeLessThanOrEqual(42);
+    } finally { await app.close(); }
+  });
+
   test('[GUEST-4] Continue offline (on the hosted login page) saves the local, offline config', async () => {
     fs.rmSync(configFile());
     const app = await launchWithHosted(CLIENT_ORIGIN);
@@ -456,9 +577,15 @@ test.describe('Electron desktop app', () => {
         await expect(error).toContainText(`Can't reach ${new URL(good.url).host}.`);
         expect(fs.existsSync(configFile())).toBe(false);
 
+        // [SEC-L10] A web page asking to move the app to another server: a native question first (setup.html is our own file).
+        await app.evaluate(({ dialog }) => {
+          (globalThis as any).__asked = [];
+          (dialog as any).showMessageBoxSync = (_w: unknown, o: { message: string }) => { (globalThis as any).__asked.push(o.message); return 1; };
+        });
         await tryAddress(good.url + '/');
         await expect(page.getByRole('heading', { name: 'stub server' })).toBeVisible();
         expect(readConfig()).toMatchObject({ mode: 'remote', url: good.url });
+        expect(await app.evaluate(() => (globalThis as any).__asked)).toEqual(label === 'the hosted login page' ? [`Connect reqSpace to ${new URL(good.url).host}?`] : []);
       } finally { await app.close(); notReqspace.srv.close(); good.srv.close(); }
     });
   }
@@ -471,6 +598,8 @@ test.describe('Electron desktop app', () => {
     try {
       const page = await app.firstWindow();
       await expect(page.getByTestId('self-connected')).toContainText(new URL(other.url).host);
+      // UX-C3: nothing is down, so the way back online is the first block.
+      await expect(page.getByTestId('use-online')).toHaveText('Use reqSpace online');
       await page.getByTestId('self-change').click();
       await expect(page.getByTestId('self-url')).toHaveValue(other.url);
       expect(readConfig()).toEqual({ pick: 'self', selfUrl: other.url });
@@ -508,9 +637,9 @@ test.describe('Electron desktop app', () => {
     const other = await stubServer();
     const checked = (items: { label: string; checked: boolean }[]) => items.filter((i) => i.checked).map((i) => i.label);
     const cases: [object, string, boolean][] = [
-      [{ mode: 'remote', url: hosted.url }, 'Sign in / Register…', false],
+      [{ mode: 'remote', url: hosted.url }, 'reqSpace online…', false],
       [{ mode: 'remote', url: other.url }, 'Self-hosted server…', false],
-      [{ mode: 'local', offline: true }, 'Continue offline…', true],
+      [{ mode: 'local', offline: true }, 'Offline…', true],
     ];
     try {
       for (const [config, current, dbEnabled] of cases) {
@@ -519,7 +648,7 @@ test.describe('Electron desktop app', () => {
         try {
           await (await app.firstWindow()).waitForLoadState('domcontentloaded');
           const items = await fileMenu(app);
-          expect(items.slice(0, 4).map((i) => i.label)).toEqual(['Connection', 'Sign in / Register…', 'Continue offline…', 'Self-hosted server…']);
+          expect(items.slice(0, 4).map((i) => i.label)).toEqual(['Connection', 'reqSpace online…', 'Offline…', 'Self-hosted server…']);
           expect(checked(items)).toEqual([current]);
           expect(items.find((i) => i.label === 'Database location…')!.enabled).toBe(dbEnabled);
         } finally { await app.close(); }

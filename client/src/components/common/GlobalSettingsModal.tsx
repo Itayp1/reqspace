@@ -1,4 +1,5 @@
 import { LockPanel } from './GuestLock';
+import { ConnectionRow } from './ConnectionRow';
 import { LocalDataPanel } from './LocalDataPanel';
 import { useLocalMove } from '../../utils/localMove';
 import { useIsGuest } from '../../utils/guestMode';
@@ -14,10 +15,11 @@ import { MySharedLinksTab } from '../workspace/MySharedLinksTab';
 import { useSettingsStore, isValidProxyUrl, proxyModeOf, getMaxOpenTabs, DEFAULT_MAX_OPEN_TABS } from '../../store/settingsStore';
 import { useRequestStore } from '../../store/requestStore';
 import { isExtensionInstalled } from '../../transport';
-import { DEFAULT_SHORTCUTS, validateShortcut, normalizeShortcut, formatShortcut } from '../../utils/shortcuts';
+import { DEFAULT_SHORTCUTS, NOT_SET, SHORTCUT_LABELS, validateShortcut, shortcutFromEvent, setShortcutRecording, formatShortcut } from '../../utils/shortcuts';
 import type { ShortcutName } from '../../utils/shortcuts';
-import { useState, useEffect } from 'react';
-import { AccessTokensTab } from './AccessTokensTab';
+import { useState, useEffect, useRef } from 'react';
+import { ConfirmModal } from './ConfirmModal';
+import { SAVE_TOKEN_FIRST, AccessTokensTab } from './AccessTokensTab';
 import api from '../../api/axios';
 import { useAuthStore } from '../../store/authStore';
 import { useToastStore } from '../../store/toastStore';
@@ -26,7 +28,6 @@ import { useToastStore } from '../../store/toastStore';
 // controls the connection; a plain browser fetch() cannot (P3.3, P4.10).
 const isPureBrowser = () => !(window as any).electron && !isExtensionInstalled();
 
-const SHORTCUT_LABELS: Record<ShortcutName, string> = { search: 'Global search', save: 'Save request', send: 'Send request', validate: 'Validate against WSDL', validateResponse: 'Validate the response', saveSnapshot: 'Save response', objectToJson: 'Convert object to JSON', moveTabLeft: 'Move tab left', moveTabRight: 'Move tab right' };
 
 /** TABS-LIMIT: "Maximum open tabs" (5-50). Lowering it closes nothing; the next open asks. */
 function MaxOpenTabsField() {
@@ -55,7 +56,7 @@ function MaxOpenTabsField() {
             if (/^\d+$/.test(e.target.value.trim()) && v >= 5 && v <= 50 && v !== saved) updateSettings({ maxOpenTabs: v });
           }}
           onBlur={() => { if (!valid) setDraft(String(saved)); }}
-          className={`w-20 px-2 py-1 bg-background border rounded text-sm outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 ${valid ? 'border-border' : 'border-danger'}`}
+          className={`w-20 px-2 py-1 bg-background border rounded text-sm outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus ${valid ? 'border-border' : 'border-danger'}`}
         />
       </div>
       {!valid && <p role="alert" className="text-xs text-danger mt-1">Enter a whole number from 5 to 50.</p>}
@@ -68,43 +69,75 @@ function MaxOpenTabsField() {
   );
 }
 
+/** A button that records the next key press; typing a combination as text is gone (UX-N1). */
 function ShortcutField({ name }: { name: ShortcutName }) {
   const { settings, updateSettings } = useSettingsStore();
   const saved = settings.shortcuts?.[name] || DEFAULT_SHORTCUTS[name];
-  const [draft, setDraft] = useState(saved);
+  const [recording, setRecording] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [focused, setFocused] = useState(false);
+  const [held, setHeld] = useState('');
+  const [justSaved, setJustSaved] = useState(false);
 
-  // Keep in sync when the stored value changes elsewhere (e.g. Reset to default).
-  useEffect(() => { setDraft(saved); setError(null); }, [saved]);
+  useEffect(() => {
+    if (!recording) return;
+    setShortcutRecording(true);
+    return () => setShortcutRecording(false);
+  }, [recording]);
+  useEffect(() => {
+    if (!justSaved) return;
+    const timer = setTimeout(() => setJustSaved(false), 2000);
+    return () => clearTimeout(timer);
+  }, [justSaved]);
 
-  const onChange = (value: string) => {
-    setDraft(value);
-    const err = validateShortcut(value, name, settings.shortcuts || {});
-    setError(err);
-    if (!err) updateSettings({ shortcuts: { ...DEFAULT_SHORTCUTS, ...settings.shortcuts, [name]: normalizeShortcut(value) } });
+  const stop = () => { setRecording(false); setError(null); setHeld(''); };
+  const save = (value: string) => {
+    updateSettings({ shortcuts: { ...DEFAULT_SHORTCUTS, ...settings.shortcuts, [name]: value } });
+    stop();
+    setJustSaved(true);
+  };
+  /** The modifiers that are down, written as the shortcut will read. */
+  const heldText = (e: React.KeyboardEvent) => {
+    const mods = [(e.ctrlKey || e.metaKey) && 'ctrl', e.altKey && 'alt', e.shiftKey && 'shift'].filter(Boolean).join('+');
+    return mods ? `${formatShortcut(`${mods}+…`)}` : '';
+  };
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (!recording || e.key === 'Tab') return; // Tab moves on, and leaving the field cancels
+    e.preventDefault(); // neither the browser's own action nor the dialog's Escape
+    e.stopPropagation();
+    if (e.key === 'Escape') { stop(); return; }
+    const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+    if (plain && (e.key === 'Backspace' || e.key === 'Delete')) { save(NOT_SET); return; }
+    const value = shortcutFromEvent(e.nativeEvent);
+    if (!value) { setHeld(heldText(e)); return; }
+    setHeld('');
+    const why = validateShortcut(value, name, settings.shortcuts || {});
+    if (why) setError(why); else save(value);
   };
 
   return (
     <div>
-      <div className="flex items-center justify-between gap-6">
-        <label className="text-sm font-medium block">{SHORTCUT_LABELS[name]}</label>
-        <span className="relative">
-        <input
-          type="text"
-          data-testid={`shortcut-${name}-input`}
-          aria-label={SHORTCUT_LABELS[name]}
-          aria-invalid={!!error}
-          value={draft}
-          onFocus={() => setFocused(true)}
-          onChange={(e) => onChange(e.target.value)}
-          onBlur={() => { setFocused(false); if (error) { setDraft(saved); setError(null); } }}
-          className={`w-32 p-1 border rounded bg-background text-sm text-center ${error ? 'border-danger' : 'border-border'} ${focused || error ? '' : 'text-transparent'}`}
-        />
-          {!focused && !error && <span data-testid={`shortcut-${name}-label`} aria-hidden="true" className="absolute inset-0 flex items-center justify-center text-sm pointer-events-none">{formatShortcut(draft)}</span>}
+      <div className="flex items-center justify-between gap-3">
+        <span id={`shortcut-${name}-name`} className="text-sm font-medium">{SHORTCUT_LABELS[name]}</span>
+        <span className="flex items-center gap-2">
+          <span role="status" className="text-xs text-success">{justSaved ? 'Saved' : ''}</span>
+          <button
+            type="button"
+            data-testid={`shortcut-${name}-input`}
+            aria-labelledby={`shortcut-${name}-name shortcut-${name}-value`}
+            aria-describedby={error ? `shortcut-${name}-why` : undefined}
+            onClick={(e) => { e.currentTarget.focus(); setRecording(true); }}
+            onKeyDown={onKeyDown}
+            onKeyUp={(e) => { if (recording) { e.preventDefault(); setHeld(heldText(e)); } }}
+            onBlur={stop}
+            className={`min-w-36 h-8 px-2 border rounded bg-background text-sm text-center focus-visible:ring-2 focus-visible:ring-focus ${error ? 'border-danger' : recording ? 'border-primary' : 'border-border'}`}
+          >
+            <span id={`shortcut-${name}-value`} data-testid={`shortcut-${name}-label`} className={recording || saved === NOT_SET ? 'text-text-muted' : ''}>
+              {recording ? held || 'Press the new keys…' : formatShortcut(saved)}
+            </span>
+          </button>
         </span>
       </div>
-      {error && <p role="alert" data-testid={`shortcut-${name}-error`} className="text-xs text-danger mt-1">{error}</p>}
+      {error && <p id={`shortcut-${name}-why`} role="alert" data-testid={`shortcut-${name}-error`} className="text-xs text-danger mt-1">{error}</p>}
     </div>
   );
 }
@@ -119,10 +152,11 @@ function ClientCertificatesManager() {
   const [key, setKey] = useState('');
   const [passphrase, setPassphrase] = useState('');
   const [error, setError] = useState('');
+  const [toDelete, setToDelete] = useState<any>(null);
 
   const handleAdd = async () => {
     if (!hostname || !cert || !key) {
-      setError('Hostname, Cert, and Key are required');
+      setError('Host, certificate and key are required.');
       return;
     }
     setError('');
@@ -167,11 +201,21 @@ function ClientCertificatesManager() {
             <div data-testid="cert-hostname" className="font-mono text-sm text-info">{c.hostname}</div>
             <div className="text-xs text-text-muted mt-1">Added: {new Date(c.createdAt).toLocaleDateString()}</div>
           </div>
-          <button data-testid="cert-delete-btn" onClick={() => handleDelete(c._id)} className="p-2 text-danger hover:bg-danger-subtle rounded" title="Delete Certificate">
+          <button data-testid="cert-delete-btn" onClick={() => setToDelete(c)} aria-label={`Delete certificate for ${c.hostname}`} className="p-2 text-danger hover:bg-danger-subtle rounded" title="Delete certificate">
             <Trash2 size={16} />
           </button>
         </div>
       ))}
+
+      {toDelete && (
+        <ConfirmModal
+          title="Delete certificate"
+          message={<>Delete the certificate for <bdi className="font-semibold text-text">{toDelete.hostname}</bdi>? Requests to this host will be sent without it.</>}
+          confirmLabel="Delete"
+          onConfirm={() => { setToDelete(null); void handleDelete(toDelete._id); }}
+          onCancel={() => setToDelete(null)}
+        />
+      )}
 
       {certs.length === 0 && !isAdding && (
         <div className="text-xs text-text-muted italic">No client certificates configured.</div>
@@ -179,35 +223,35 @@ function ClientCertificatesManager() {
 
       {isAdding ? (
         <div className="bg-background border border-border p-4 rounded space-y-3">
-          {error && <div className="text-danger text-xs">{error}</div>}
+          {error && <div role="alert" className="text-danger text-xs">{error}</div>}
           <div>
-            <label className="block text-xs mb-1">Hostname (Supports Wildcards e.g. *.example.com)</label>
-            <input autoComplete="off" type="text" data-testid="cert-hostname-input" value={hostname} onChange={e => setHostname(e.target.value)} placeholder="api.company.local" className="w-full bg-surface border border-border p-1.5 rounded text-sm font-mono" />
+            <label htmlFor="cert-hostname" className="block text-xs mb-1">Hostname (supports wildcards, e.g. *.example.com)</label>
+            <input id="cert-hostname" autoComplete="off" type="text" data-testid="cert-hostname-input" value={hostname} onChange={e => setHostname(e.target.value)} placeholder="api.company.local" className="w-full bg-surface border border-border p-1.5 rounded text-sm font-mono" />
           </div>
           <div className="flex gap-2">
             <div className="flex-1">
-              <div className="text-xs mb-1">Certificate (.pem / .crt)</div>
+              <label htmlFor="cert-pem" className="block text-xs mb-1">Certificate (.pem / .crt)</label>
                 <FilePicker id="cert-cert-file" testId="cert-cert-file" accept=".pem,.crt" label="Upload certificate file" onChange={e => handleFileUpload(e, setCert)} />
-              <textarea data-testid="cert-cert-input" value={cert} onChange={e => setCert(e.target.value)} placeholder="-----BEGIN CERTIFICATE-----..." className="w-full h-20 bg-surface border border-border p-1.5 rounded text-2xs font-mono resize-none" />
+              <textarea id="cert-pem" data-testid="cert-cert-input" value={cert} onChange={e => setCert(e.target.value)} placeholder="-----BEGIN CERTIFICATE-----…" className="w-full h-20 bg-surface border border-border p-1.5 rounded text-2xs font-mono resize-none" />
             </div>
             <div className="flex-1">
-              <div className="text-xs mb-1">Private key (.key)</div>
+              <label htmlFor="cert-key" className="block text-xs mb-1">Private key (.key)</label>
                 <FilePicker id="cert-key-file" testId="cert-key-file" accept=".pem,.key" label="Upload private key file" onChange={e => handleFileUpload(e, setKey)} />
-              <textarea data-testid="cert-key-input" value={key} onChange={e => setKey(e.target.value)} placeholder="-----BEGIN PRIVATE KEY-----..." className="w-full h-20 bg-surface border border-border p-1.5 rounded text-2xs font-mono resize-none" />
+              <textarea id="cert-key" data-testid="cert-key-input" value={key} onChange={e => setKey(e.target.value)} placeholder="-----BEGIN PRIVATE KEY-----…" className="w-full h-20 bg-surface border border-border p-1.5 rounded text-2xs font-mono resize-none" />
             </div>
           </div>
           <div>
-            <label className="block text-xs mb-1">Passphrase (Optional)</label>
-            <input autoComplete="new-password" type="password" data-testid="cert-passphrase-input" value={passphrase} onChange={e => setPassphrase(e.target.value)} className="w-full bg-surface border border-border p-1.5 rounded text-sm" />
+            <label htmlFor="cert-passphrase" className="block text-xs mb-1">Passphrase (Optional)</label>
+            <input id="cert-passphrase" autoComplete="new-password" type="password" data-testid="cert-passphrase-input" value={passphrase} onChange={e => setPassphrase(e.target.value)} className="w-full bg-surface border border-border p-1.5 rounded text-sm" />
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <button onClick={() => setIsAdding(false)} className="px-3 py-1 text-xs hover:bg-hover rounded">Cancel</button>
-            <button data-testid="cert-save-btn" onClick={handleAdd} className="px-3 py-1 text-xs bg-primary-strong hover:bg-primary-strong-hover text-white rounded font-medium">Save Certificate</button>
+            <button data-testid="cert-save-btn" onClick={handleAdd} className="px-3 py-1 text-xs bg-primary-strong hover:bg-primary-strong-hover text-white rounded font-medium">Save certificate</button>
           </div>
         </div>
       ) : (
         <button data-testid="cert-add-btn" onClick={() => setIsAdding(true)} className="flex items-center gap-1 text-sm text-primary-strong dark:text-primary hover:underline font-medium">
-          <Plus size={16} /> Add Certificate
+          <Plus size={16} /> Add certificate
         </button>
       )}
     </div>
@@ -220,7 +264,16 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
   // While a new access token value is on screen it can't be closed away: it is shown only once.
   const [tokenShown, setTokenShown] = useState(false);
   useEscape(() => { if (!tokenShown) onClose(); });
-  const { settings, updateSettings } = useSettingsStore();
+  const { settings, updateSettings, savedAt } = useSettingsStore();
+  const [justSaved, setJustSaved] = useState(false);
+  // Only saves made while the dialog is open.
+  const openedAt = useRef(savedAt);
+  useEffect(() => {
+    if (savedAt === openedAt.current) return;
+    setJustSaved(true);
+    const timer = setTimeout(() => setJustSaved(false), 2000);
+    return () => clearTimeout(timer);
+  }, [savedAt]);
   // Super admins can't use access tokens (server rejects them), so they get no tab.
   const canUseTokens = !useAuthStore(state => state.user?.isSuperAdmin);
   const isGuest = useIsGuest();
@@ -236,11 +289,11 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
   const proxyUrlInvalid = proxyMode === 'custom' && !isValidProxyUrl(settings.proxyUrl || '');
 
   return (
-    <ModalOverlay role="dialog" aria-modal="true" aria-label="Global Settings">
+    <ModalOverlay role="dialog" aria-modal="true" aria-label="Global settings">
       <DialogPanel className="max-w-[560px] h-[min(640px,90dvh)]">
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
-          <h2 className="text-lg font-bold">Global Settings</h2>
-          <button data-testid="global-settings-close-btn" onClick={onClose} disabled={tokenShown} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
+          <h2 className="text-lg font-bold">Global settings</h2>
+          <button data-testid="global-settings-close-btn" onClick={onClose} disabled={tokenShown} title={tokenShown ? SAVE_TOKEN_FIRST : undefined} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
 
         <Tabs ariaLabel="Settings sections" value={tab} onChange={(id) => setTab(id as SettingsTab)} className="px-4"
@@ -266,7 +319,10 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
 
         {tab === 'general' && (
         <div role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general" className="flex-1 overflow-y-auto p-6 space-y-6">
-          <p className="text-xs text-text-muted -mt-2">Changes are saved automatically.</p>
+          <div className="sticky -top-6 z-10 -mt-2 py-1 bg-background flex items-center justify-between gap-2 text-xs">
+            <p className="text-text-muted">Changes are saved automatically.</p>
+            <span role="status" data-testid="settings-saved" className="text-success">{justSaved ? 'Saved' : ''}</span>
+          </div>
           
           <div>
             <h3 className="font-semibold mb-3">Request configuration</h3>
@@ -314,9 +370,9 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
               <div className="flex items-center justify-between gap-6">
                 <div>
                   <label htmlFor="sendCookies" className="text-sm font-medium block">Send cookies automatically</label>
-                  <p className="text-xs text-text-muted">Attach matching cookies from the Cookie Jar to outgoing requests.</p>
+                  <p className="text-xs text-text-muted">Attach matching cookies from stored cookies to outgoing requests.</p>
                   {isPureBrowser() && (
-                    <p data-testid="cookies-browser-warning" className="text-xs text-warning">A plain browser can't send jar cookies or read Set-Cookie. This needs the Desktop App or the browser extension.</p>
+                    <p data-testid="cookies-browser-warning" className="text-xs text-warning">A plain browser can't send stored cookies or read Set-Cookie. This needs the desktop app or the browser extension.</p>
                   )}
                 </div>
                 <input
@@ -346,7 +402,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
 
               <div className="flex items-center justify-between gap-6">
                 <div>
-                  <label htmlFor="askSaveFileAsVar" className="text-sm font-medium block">Ask "Save this file as a variable too?" after I pick a file</label>
+                  <label htmlFor="askSaveFileAsVar" className="text-sm font-medium block">Ask “Save this file as a variable too?” after I pick a file</label>
                   <p className="text-xs text-text-muted">Kept in this browser only.</p>
                 </div>
                 <input
@@ -360,7 +416,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
               <div className="flex items-center justify-between gap-6">
                 <div>
                   <label htmlFor="validateResponses" className="text-sm font-medium block">Validate responses against the WSDL</label>
-                  <p className="text-xs text-text-muted">After every send of a request imported from a WSDL, check the response. A request can override this in its Settings.</p>
+                  <p className="text-xs text-text-muted">After every send of a request imported from a WSDL, check the response. To override it for one request, use “Validate every response” in its Body tab.</p>
                 </div>
                 <input
                   type="checkbox" role="switch" className="ui-switch"
@@ -386,14 +442,14 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
                   step={1000}
                   value={settings.timeout || ''}
                   onChange={(e) => updateSettings({ timeout: Math.max(0, parseInt(e.target.value, 10) || 0) })}
-                  className="w-28 px-2 py-1 bg-background border border-border rounded text-sm outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40"
+                  className="w-28 px-2 py-1 bg-background border border-border rounded text-sm outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus"
                 />
               </div>
 
               
 
               <div className="pt-4 mt-4 border-t border-border">
-                <h3 className="font-semibold mb-3">Client Certificates (mTLS)</h3>
+                <h3 className="font-semibold mb-3">Client certificates (mTLS)</h3>
                 {/* Only the desktop app can present a certificate; a browser (with or without the extension) can't */}
                 {isGuest ? <LockPanel feature="certs" /> : (window as any).electron ? (
                   <>
@@ -401,7 +457,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
                     <ClientCertificatesManager />
                   </>
                 ) : (
-                  <p data-testid="cert-desktop-only" className="text-xs text-text-muted">Needs the Desktop App: a web browser, with or without the extension, cannot attach a client certificate to a request.</p>
+                  <p data-testid="cert-desktop-only" className="text-xs text-text-muted">Needs the desktop app: a web browser, with or without the extension, cannot attach a client certificate to a request.</p>
                 )}
               </div>
             </div>
@@ -420,7 +476,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
               <div className="flex items-center justify-between gap-6">
                 <div>
                   <label htmlFor="quoteTextVariables" className="text-sm font-medium block">Add quotes around text variables in JSON</label>
-                  <p className="text-xs text-text-muted">When you pick a variable whose value is text, it goes in as "{'{{name}}'}". Numbers, true/false and names that are not set stay without quotes.</p>
+                  <p className="text-xs text-text-muted">When you pick a variable whose value is text, it goes in as “{'{{name}}'}”. Numbers, true/false and names that are not set stay without quotes.</p>
                 </div>
                 <input
                   type="checkbox" role="switch" className="ui-switch"
@@ -446,11 +502,11 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
               <ShortcutField name="moveTabLeft" />
               <ShortcutField name="moveTabRight" />
               <div className="flex items-center justify-between pt-1">
-                <p className="text-xs text-text-muted">Click a shortcut and press the new keys. Browser-reserved keys and duplicates are rejected.</p>
+                <p className="text-xs text-text-muted">Click a shortcut, then press the new keys. Esc cancels, Backspace removes the shortcut.</p>
                 <button
                   type="button"
                   data-testid="shortcuts-reset-btn"
-                  onClick={() => updateSettings({ shortcuts: { ...DEFAULT_SHORTCUTS } })}
+                  onClick={() => { updateSettings({ shortcuts: { ...DEFAULT_SHORTCUTS } }); useToastStore.getState().addToast('success', 'Shortcuts are back to default'); }}
                   className="px-2 py-1 text-xs border border-border rounded hover:bg-hover whitespace-nowrap"
                 >Reset to default</button>
               </div>
@@ -458,8 +514,8 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
           </div>
 
           <div>
-            <h3 className="font-semibold mb-3">Local proxy configuration</h3>
-            <p className="text-xs text-text-muted mb-2">Apply these settings only to this browser session.</p>
+            <h3 className="font-semibold mb-1">Proxy</h3>
+            <p data-testid="proxy-where" className="text-xs text-text-muted mb-2">{isGuest ? 'Saved in this browser only.' : 'Saved in your account and used on your other devices too. Other people are not affected.'}</p>
             <div className="space-y-3 bg-surface p-4 rounded border border-border">
               <div>
                 <label htmlFor="proxyMode" className="block text-xs font-medium mb-1">Proxy</label>
@@ -479,8 +535,9 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
               {proxyMode !== 'none' && (
                 <>
                   {proxyMode === 'custom' && (<div>
-                    <label className="block text-xs font-medium mb-1">Proxy URL (e.g. http://127.0.0.1:8080)</label>
+                    <label htmlFor="proxyUrl" className="block text-xs font-medium mb-1">Proxy URL (e.g. http://127.0.0.1:8080)</label>
                     <input
+                      id="proxyUrl"
                       data-testid="proxy-url-input"
                       type="text"
                       value={settings.proxyUrl}
@@ -519,8 +576,9 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium mb-1">No proxy (comma-separated hosts that bypass the proxy)</label>
+                    <label htmlFor="noProxy" className="block text-xs font-medium mb-1">No proxy (comma-separated hosts that bypass the proxy)</label>
                     <input
+                      id="noProxy"
                       data-testid="proxy-noproxy-input"
                       type="text"
                       value={settings.noProxy || ''}
@@ -534,7 +592,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
                   )}
                   {proxyMode === 'custom' && isPureBrowser() && (
                     <p data-testid="proxy-browser-warning" className="text-xs text-warning">
-                      A plain browser can't route requests through a proxy. The proxy applies only with the reqSpace Desktop app or browser extension transport.
+                      A plain browser can't route requests through a proxy. The proxy applies only with the reqSpace desktop app or browser extension transport.
                     </p>
                   )}
 
@@ -550,10 +608,11 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
                   </div>
 
                   {settings.proxyAuthEnabled && (
-                    <div className="grid grid-cols-2 gap-2 mt-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
                       <div>
-                        <label className="block text-xs font-medium mb-1">Username</label>
+                        <label htmlFor="proxyUsername" className="block text-xs font-medium mb-1">Username</label>
                         <input
+                          id="proxyUsername"
                           data-testid="proxy-username-input"
                           type="text"
                           value={settings.proxyUsername || ''}
@@ -562,8 +621,9 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium mb-1">Password</label>
+                        <label htmlFor="proxyPassword" className="block text-xs font-medium mb-1">Password</label>
                         <input
+                          id="proxyPassword"
                           data-testid="proxy-password-input"
                           type="password"
                           value={settings.proxyPassword || ''}
@@ -590,8 +650,9 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
                 <span data-testid="desktop-version" className="font-mono text-text-muted">{desktopVer}</span>
               </div>
             )}
+            <ConnectionRow />
             <button type="button" data-testid="settings-whats-new" disabled={tokenShown} onClick={() => { onClose(); openWhatsNew(); }}
-              className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded border border-border bg-surface text-text hover:bg-hover pointer-coarse:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50">
+              className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded border border-border bg-surface text-text hover:bg-hover pointer-coarse:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50">
               <Sparkles className="w-4 h-4" aria-hidden="true" /> What's new
             </button>
           </div>

@@ -44,7 +44,7 @@ describe('pre-request script errors', () => {
     addLog.mockClear();
     const result = await runPreRequestScript('this throws');
     expect(result?.testResults).toEqual([
-      { name: 'Script Execution', passed: false, error: 'boom' },
+      { name: 'Script execution', passed: false, error: 'boom' },
     ]);
     expect(addLog).toHaveBeenCalledWith({ type: 'error', message: 'boom' });
   });

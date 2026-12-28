@@ -61,13 +61,13 @@ export default function RecycleBinModal({ workspaceId, canRestore, canPurge, onC
     const store = useCollectionStore.getState();
     await store.loadWorkspace(workspaceId);
     await store.refreshCollectionChildren(entry.collectionId);
-  }, `Restored "${entry.name}"`, `Can't restore "${entry.name}"`);
+  }, `Restored “${entry.name}”`, `Can't restore “${entry.name}”`);
 
   const purge = (target: Entry | 'all') => {
     setConfirm(null);
     void (target === 'all'
       ? run(() => api.delete(base), 'Recycle bin emptied', 'Could not empty the recycle bin')
-      : run(() => api.delete(`${base}/${target._id}`), `"${target.name}" deleted permanently`, `Could not delete "${target.name}"`));
+      : run(() => api.delete(`${base}/${target._id}`), `“${target.name}” deleted permanently`, `Could not delete “${target.name}”`));
   };
 
   return (
@@ -127,7 +127,7 @@ export default function RecycleBinModal({ workspaceId, canRestore, canPurge, onC
           enterConfirms={false}
           message={confirm === 'all'
             ? `Permanently delete all ${entries?.length ?? 0} items in the recycle bin? This can't be undone.`
-            : <>Delete "<bdi className="font-semibold text-text">{confirm.name}</bdi>" permanently? This can't be undone.</>}
+            : <>Delete “<bdi className="font-semibold text-text">{confirm.name}</bdi>” permanently? This can't be undone.</>}
           onConfirm={() => purge(confirm)}
           onCancel={() => setConfirm(null)}
         />

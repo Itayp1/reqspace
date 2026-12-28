@@ -1,7 +1,7 @@
 import { test, expect, API_URL, registerApi } from '../fixtures';
 import { request as pwRequest, type APIRequestContext, type Page } from '@playwright/test';
 import { io, type Socket } from 'socket.io-client';
-import { registerUser, apiAs, apiAsAdmin, treeNode, selectWorkspace, expandNode } from '../helpers';
+import { registerUser, apiAs, apiAsAdmin, treeNode, selectWorkspace, expandNode, acceptInvites } from '../helpers';
 test.describe('workspace access over the socket', () => {
   let seq = 0;
   const uniq = (p: string) => `${p}_${Date.now()}_${seq++}_${Math.floor(Math.random() * 1e5)}`;
@@ -61,6 +61,7 @@ test.describe('workspace access over the socket', () => {
       const victim = await newUser('a93v');
       const wsId = await seedWorkspace(owner.ctx);
       expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: victim.email, role: 'viewer' } })).status()).toBe(201);
+      await acceptInvites(victim.ctx);
       const sock = await connectSocket(await cookieFor(victim.email), wsId);
       try {
         let disconnected = false;
@@ -82,6 +83,7 @@ test.describe('workspace access over the socket', () => {
       const wsName = uniq('Doomed');
       const wsId = await seedWorkspace(owner.ctx, wsName);
       expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: memberEmail, role: 'editor' } })).status()).toBe(201);
+      await acceptInvites(page.request);
       await page.reload();
       await selectWorkspace(page, wsId);
       await expect(page.getByTestId('workspace-select')).toHaveAttribute('data-value', wsId);
@@ -101,6 +103,7 @@ test.describe('workspace access over the socket', () => {
       const memberEmail = await registerUser(page, 'b21m');
       const wsId = await seedWorkspace(owner.ctx, uniq('OldName'));
       expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: memberEmail, role: 'editor' } })).status()).toBe(201);
+      await acceptInvites(page.request);
       await page.reload();
       await selectWorkspace(page, wsId);
       await page.waitForTimeout(800);
@@ -116,7 +119,7 @@ test.describe('workspace access over the socket', () => {
       const member = await newUser('b66m');
       const wsId = await seedWorkspace(owner.ctx);
       expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: member.email, role: 'editor' } })).status()).toBe(201);
-      await member.ctx.get('/api/workspaces'); // a pending invite becomes a membership on the invitee's next request
+      await acceptInvites(member.ctx);
       const col = await (await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'C' } })).json();
       const sock = await connectSocket(await cookieFor(member.email), wsId);
       try {
@@ -157,7 +160,7 @@ test.describe('workspace access over the socket', () => {
       const member = await newUser('m1m');
       const wsId = await seedWorkspace(owner.ctx);
       expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: member.email, role: 'viewer' } })).status()).toBe(201);
-      await member.ctx.get('/api/workspaces');
+      await acceptInvites(member.ctx);
       const cookie = await cookieFor(member.email);
       const evil = io(API_URL, { path: '/ws', extraHeaders: { Cookie: cookie, Origin: 'https://evil.example' }, transports: ['websocket'], reconnection: false });
       try {
@@ -213,7 +216,7 @@ test.describe('workspace access over the socket', () => {
       const member = await newUser('sec12m');
       const wsId = await seedWorkspace(owner.ctx);
       expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: member.email, role: 'editor' } })).status()).toBe(201);
-      await member.ctx.get('/api/workspaces'); // a pending invite becomes a membership on the invitee's next request
+      await acceptInvites(member.ctx);
       const col = await (await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'C' } })).json();
       const oldCookie = await cookieFor(member.email);
       const before = await connectSocket(oldCookie, wsId);
@@ -260,7 +263,7 @@ test.describe('workspace access over the socket', () => {
       const outsider = await newUser('wdbx');
       const wsId = await seedWorkspace(owner.ctx);
       expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: member.email, role: 'viewer' } })).status()).toBe(201);
-      await member.ctx.get('/api/workspaces'); // a pending invite becomes a membership on the invitee's next request
+      await acceptInvites(member.ctx);
       // Connected but never joined to the workspace room, like a client whose active workspace is another one.
       const mSock = await connectSocket(await cookieFor(member.email));
       const xSock = await connectSocket(await cookieFor(outsider.email));
@@ -311,6 +314,7 @@ test.describe('realtime access changes', () => {
     const memberEmail = await registerUser(mpage, 'n112mem');
     expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: memberEmail, role } })).ok()).toBeTruthy();
     const member = await apiAs(memberEmail);
+    await acceptInvites(member);
     const me = await (await member.get('/api/auth/me')).json();
     const memberId: string = me.user?.id ?? me.user?._id ?? me.id ?? me._id;
     await mpage.reload();
@@ -327,6 +331,8 @@ test.describe('realtime access changes', () => {
     await mpage.getByTestId('workspace-select').click();
     await expect(mpage.getByTestId(`workspace-option-${wsId}`)).toHaveCount(0);
     await mpage.keyboard.press('Escape');
+    // [UX-M3] the notice names the workspace and where they are now, and stays.
+    await expect(mpage.getByTestId('toast-info').filter({ hasText: /You were removed from “N112 \d+”\. You are now in .+\./ })).toBeVisible();
     await mctx.close();
   });
 
@@ -368,7 +374,7 @@ test.describe('realtime access changes', () => {
     // To Limited: the tree reloads with nothing shared yet.
     await expect(treeNode(mpage, 'Live Col')).toHaveCount(0, { timeout: 8000 });
     await expect(mpage.getByTestId('tree-empty')).toContainText('Collections shared with you show up here. Ask a workspace owner to share one.');
-    await expect(mpage.getByTestId('me-role')).toHaveText('Limited member');
+    await expect(mpage.getByTestId('me-role')).toHaveText('Limited');
     await expect(mpage.getByTestId('workspace-share-btn')).toHaveCount(0);
     const col = await colId(owner, wsId, 'Partner Col');
     expect((await owner.post(`/api/collections/${col}/requests`, { data: { name: 'Ping', method: 'GET', url: 'https://x.test/p' } })).ok()).toBeTruthy();
@@ -382,7 +388,7 @@ test.describe('realtime access changes', () => {
     expect((await owner.put(`/api/collections/${col}/access/people`, { data: { userId: memberId, role: 'viewer' } })).ok()).toBeTruthy();
     await expect(mpage.getByTestId('toast-info').filter({ hasText: 'You can now only view “Partner Col”' }).first()).toBeVisible({ timeout: 8000 });
     await expect(mpage.getByTestId('request-save-btn')).toHaveCount(0);
-    await expect(mpage.getByTestId('crumb-view-only')).toBeVisible();
+    await expect(mpage.getByTestId('view-only-note')).toBeVisible();
     await expect(mpage.getByTestId(`col-viewonly-${col}`)).toBeVisible();
     await mctx.close();
   });
@@ -587,6 +593,7 @@ test.describe('realtime access changes', () => {
       headers: { Cookie: owner.cookie, ...owner.forwarded },
     });
     expect(add.ok(), `add viewer: ${add.status()} ${await add.text()}`).toBeTruthy();
+    await acceptInvites(await apiAs(viewer.email));
     // A pending invite becomes a membership on the invitee's next authenticated request.
     const accept = await request.get(`${API_URL}/api/workspaces`, { headers: { Cookie: viewer.cookie, ...viewer.forwarded } });
     expect(accept.ok()).toBeTruthy();

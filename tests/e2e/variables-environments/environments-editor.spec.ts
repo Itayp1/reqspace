@@ -1,5 +1,5 @@
 import { test, expect, API_URL, registerApi } from '../fixtures';
-import { pickOption, registerUser, expectToast, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, apiAs, expandNode, openNodeMenu, openEmailForm } from '../helpers';
+import { pickOption, registerUser, expectToast, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, apiAs, expandNode, openNodeMenu, openEmailForm, acceptInvites } from '../helpers';
 import { mockServer, scene, envVar, fileVar } from '../scene';
 import { request as pwRequest } from '@playwright/test';
 import fs from 'fs';
@@ -154,7 +154,7 @@ test.describe('Environments Operations', () => {
 
     // 5. Export Environment
     const downloadPromise = page.waitForEvent('download');
-    await page.getByTitle('Export Environment JSON').click();
+    await page.getByTitle('Export environment JSON').click();
     const download = await downloadPromise;
     expect(download.suggestedFilename()).toBe('Precedence Env.reqspace_environment.json');
   });
@@ -375,7 +375,7 @@ test('[G1.6] an unsaved edit in the environment editor is flagged and closing th
   const tab = page.locator('[data-testid^="tab-"]:not([role="tab"])', { hasText: 'EnvA' });
   await tab.hover();
   await tab.getByRole('button').last().click();
-  await expect(page.getByText('Unsaved Changes').first()).toBeVisible();
+  await expect(page.getByText('Unsaved changes').first()).toBeVisible();
 });
 
 test('QA-Q5: Initial and Current value headers explain the difference', async ({ page }) => {
@@ -470,10 +470,10 @@ test.describe('Environment sidebar actions', () => {
     await selectWorkspace(page, { index: 0 });
 
     await createEnv(page, 'Portable', 'region', 'eu');
-    await envMenu(page, 'Portable', 'Copy to Workspace');
+    await envMenu(page, 'Portable', 'Copy to workspace…');
     await page.getByTestId('copy-target-workspace-select').selectOption(targetId);
     await page.getByTestId('copy-submit-btn').click();
-    await expectToast(page, 'success', 'Copied "Portable"');
+    await expectToast(page, 'success', /Copied “Portable” to /);
 
     const api = await apiAs(email);
     const envs = await (await api.get(`/api/workspaces/${targetId}/environments`)).json();
@@ -496,9 +496,11 @@ test.describe('Environment sidebar actions', () => {
     await selectWorkspace(page, { index: 0 });
 
     await createEnv(page, 'From Editor', 'x', 'y');
+    // [UX-H10] the current workspace is not a target, and the toast names what went where.
+    await expect(page.getByTestId('env-copy-target').locator(`option[value="${await activeWorkspaceId(page)}"]`)).toHaveCount(0);
     await page.getByTestId('env-copy-target').selectOption(targetId);
     await page.getByTestId('env-copy-btn').click();
-    await expectToast(page, 'success', 'copied to workspace');
+    await expectToast(page, 'success', `Copied From Editor to ${target}`);
 
     const api = await apiAs(email);
     const envs = await (await api.get(`/api/workspaces/${targetId}/environments`)).json();
@@ -581,6 +583,7 @@ test.describe('Environments API: duplicate names and secrets', () => {
     const ws = (await (await owner.ctx.post('/api/workspaces', { data: { name: uniq('ws') } })).json());
     const wsId = ws.id ?? ws._id;
     expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewer.email, role: 'viewer' } })).ok()).toBeTruthy();
+    await acceptInvites(viewer.ctx);
     await owner.ctx.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'S', variables: [v('sec', 'TOPSECRET', { isSecret: true, type: 'secret' })] } });
     const asViewer = await (await viewer.ctx.get(`/api/workspaces/${wsId}/environments`)).text();
     expect(asViewer).not.toContain('TOPSECRET');
@@ -736,15 +739,16 @@ test.describe('ENV-PERSIST-ALL: Persist all current values', () => {
       ev('usesInitial', 'keep', ''),
     ]);
     const btn = page.getByTestId('env-persist-all-btn');
-    await expect(btn).toHaveAttribute('title', 'Copies every Current value into its Initial value. Text variables only; files are not touched.');
+    await expect(btn).toHaveAttribute('title', 'Makes every Current value the Initial value too. Files are not touched.');
+    // UX-H7: which value is sent is written on the page.
+    await expect(page.getByTestId('env-values-help')).toHaveText('Current value is what requests send. When it is empty, the Initial value is used.');
     await expect(btn).toBeEnabled();
 
     // Cancel changes nothing.
     await btn.click();
     await expect(page.locator('#confirm-modal-description')).toHaveText(
-      'Copy the current value into the initial value for 3 variables (a, sec, off; including 1 secret)? ' +
-      'The initial value is the fallback used when a current value is empty. Both values are saved to the workspace; ' +
-      'secret values stay hidden from viewers. Save the environment to keep the change.');
+      'The Current value of 3 variables (a, sec, off) replaces the Initial value, including 1 secret (sec). ' +
+      'The Initial value is shared with the workspace. Press Save after that to keep the change.');
     await page.getByTestId('confirm-cancel-btn').click();
     await expect(page.getByTestId('env-var-initial-0')).toHaveValue('i1');
     await expect(page.getByTestId('env-save-btn')).toBeDisabled();
@@ -776,14 +780,14 @@ test.describe('ENV-PERSIST-ALL: Persist all current values', () => {
     await registerUser(page, 'persistsame');
     await seedEnv(page, [ev('a', 'v', 'v'), ev('b', 'w', '')]);
     await expect(page.getByTestId('env-persist-all-btn')).toBeDisabled();
-    await expect(page.getByTestId('env-persist-all-btn')).toHaveAttribute('title', 'Nothing to persist: every current value is empty or already equals its initial value.');
+    await expect(page.getByTestId('env-persist-all-btn')).toHaveAttribute('title', 'Nothing to copy: every Current value is empty or the same as Initial.');
   });
 
   test('the confirm lists at most 5 names, then "+k more"', async ({ page }) => {
     await registerUser(page, 'persistmany');
     await seedEnv(page, ['v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7'].map(k => ev(k, 'i', 'c', k === 'v1' || k === 'v7' ? { isSecret: true, type: 'secret' } : {})));
     await page.getByTestId('env-persist-all-btn').click();
-    await expect(page.locator('#confirm-modal-description')).toContainText('for 7 variables (v1, v2, v3, v4, v5, +2 more; including 2 secrets)? ');
+    await expect(page.locator('#confirm-modal-description')).toContainText('7 variables (v1, v2, v3, v4, v5, +2 more) replaces the Initial value, including 2 secrets (v1, v7).');
     await page.getByTestId('confirm-cancel-btn').click();
   });
 
@@ -907,7 +911,7 @@ test.describe('environment conflicts across client sessions', () => {
     await expect(page.getByTestId('env-var-initial-0')).toHaveValue('mine');
 
     await page.getByTestId('env-save-btn').click();
-    await expect(page.getByText('Conflict Detected')).toBeVisible();
+    await expect(page.getByText('Conflict detected')).toBeVisible();
     // CONFLICT-UX P2c + P3: says it was this user from another session, and shows the variables that differ.
     const msg = page.locator('#confirm-modal-description');
     await expect(msg).toContainText('updated by you in another browser, the desktop app or another device');
@@ -955,7 +959,7 @@ test.describe('environment conflicts across client sessions', () => {
     expect(await stored(page, wsId)).toBe('one'); // the text edit is still a draft; only the file was saved
     await page.getByTestId('env-save-btn').click();
     await expectToast(page, 'success', 'Environment saved');
-    await expect(page.getByText('Conflict Detected')).toHaveCount(0);
+    await expect(page.getByText('Conflict detected')).toHaveCount(0);
     const env = (await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json()).find((e: any) => e.name === 'Shared');
     expect(env.variables.map((x: any) => [x.key, x.type === 'file' ? x.file.name : x.initialValue])).toEqual([['host', 'mine'], ['contract', 'contract.xml']]);
   });
@@ -972,7 +976,7 @@ test.describe('environment conflicts across client sessions', () => {
     expect(await stored(page, wsId)).toBe('theirs');
     // Save still asks: the patch did not move this buffer past the other save.
     await page.getByTestId('env-save-btn').click();
-    await expect(page.getByText('Conflict Detected')).toBeVisible();
+    await expect(page.getByText('Conflict detected')).toBeVisible();
     await page.getByTestId('confirm-btn').click(); // Overwrite
     await expect.poll(() => stored(page, wsId)).toBe('mine');
     const env = (await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json()).find((e: any) => e.name === 'Shared');
@@ -997,7 +1001,7 @@ test.describe('environment conflicts across client sessions', () => {
     await expect(page.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
     await expect(page.getByTestId('env-var-initial-0')).toHaveValue('mine');
     await page.getByTestId('env-save-btn').click();
-    await expect(page.getByText('Conflict Detected')).toBeVisible();
+    await expect(page.getByText('Conflict detected')).toBeVisible();
     // CONFLICT-UX P2a: Globals have a real save time.
     const msg = page.locator('#confirm-modal-description');
     await expect(msg).toContainText('last saved');
@@ -1126,7 +1130,7 @@ test.describe('[FILE-VARS] file variables in the editor', () => {
 
   test('Add variable > File variable: chosen, saved at once, then mode, rename, disable, replace, download and delete', async ({ page }) => {
     const { wsId } = await open(page, 'fvedit');
-    await expect(page.getByTestId('env-save-help')).toHaveText('Press Save to keep your changes. File variables are saved as soon as you add them.');
+    await expect(page.getByTestId('env-save-help')).toHaveText('File variables are saved as soon as you change them. Text variables are saved with Save.');
 
     // A new File row is empty until a file is chosen; it is never an unsaved change.
     await page.getByTestId('add-env-var-btn').click();
@@ -1286,7 +1290,7 @@ test.describe('[FILE-VARS] file variables in the editor', () => {
     await page.getByTestId('env-node-dev').click();
     const row = page.getByTestId('env-file-row-contract');
     await expect(row).toContainText('contract.xml');
-    await expect(page.getByTestId('env-viewer-note')).toHaveText('You can view and download files. Only editors can add or change them.');
+    await expect(page.getByTestId('env-viewer-note')).toHaveText('You can view variables and download files. Only editors can change them.');
     await expect(row.getByTestId('env-var-mode-ro')).toHaveText('In a text body: as is');
     await expect(row.getByTestId('env-var-download-1')).toBeVisible();
     await expect(row.getByTestId('env-var-replace-1')).toHaveCount(0);
@@ -1307,7 +1311,7 @@ test.describe('[FILE-VARS] file variables in the editor', () => {
     await expect(row.getByTestId('env-var-replace-1')).toBeHidden();
     await row.getByTestId('env-var-more-1').click();
     const menu = page.getByTestId('env-var-more-menu');
-    await expect(menu.getByRole('menuitem')).toHaveText(['Replace file', 'Download', 'Delete variable']);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Replace file…', 'Download', 'Delete variable']);
     await menu.getByRole('menuitem', { name: 'Delete variable' }).click();
     await expect(page.getByText('Delete {{contract}}?')).toBeVisible();
     const box = await row.boundingBox();
@@ -1315,7 +1319,7 @@ test.describe('[FILE-VARS] file variables in the editor', () => {
   });
 });
 
-test('UI-ENV-TOOLBAR: the environment toolbar reads Save, Persist all, Export, then Copy', async ({ page }) => {
+test('UI-ENV-TOOLBAR: the environment toolbar reads Save, Copy current to initial, Export, then Copy', async ({ page }) => {
   await scene(page, {}, [envVar('a', '1')]);
   // A second workspace, so "Copy to workspace" is offered.
   expect((await page.request.post('/api/workspaces', { data: { name: 'Second' } })).ok()).toBeTruthy();
@@ -1406,6 +1410,7 @@ test.describe('[COLLECTION-ENV] environments attached to a collection', () => {
 
     // On prod: the hint under the URL offers the default; Switch goes back to it.
     await expect(page.getByTestId('env-mismatch-hint')).toHaveText(/Col runs on dev or staging\. You're on prod\./);
+    await expect(page.getByTestId('env-mismatch-dismiss')).toHaveText("Don't show again"); // [UX-H11]
     await page.getByTestId('env-mismatch-switch').click();
     await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', dev);
     await expect(page.getByTestId('env-mismatch-hint')).toHaveCount(0);
@@ -1437,5 +1442,20 @@ test.describe('[COLLECTION-ENV] environments attached to a collection', () => {
     await page.getByTestId('runner-env').selectOption('');
     await expect(page.getByTestId('runner-cli-export-env')).toBeDisabled();
     await expect(page.getByTestId('runner-cli-export-env')).toHaveAttribute('title', 'Select an environment first');
+  });
+});
+
+test.describe('a failed environment action says so (UX-A9)', () => {
+  test.use({ allowFpErrors: [/status code 500/] });
+  test('[UX-A9] creating an environment that the server refuses shows why', async ({ page }) => {
+    await registerUser(page, 'a9env');
+    await page.route(/\/api\/workspaces\/[^/]+\/environments$/, (r) => (r.request().method() === 'POST' ? r.fulfill({ status: 500, json: { message: 'Database is busy' } }) : r.fallback()));
+    await page.getByTestId('tab-environments').click();
+    await page.getByTestId('new-env-btn').click();
+    await page.getByTestId('prompt-input').fill('Nope');
+    await page.getByTestId('prompt-input').press('Enter');
+    const toast = page.getByTestId('toast-error');
+    await expect(toast).toContainText('Could not create the environment');
+    await expect(toast).toContainText('Database is busy');
   });
 });

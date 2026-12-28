@@ -14,6 +14,45 @@ test.describe('App shell', () => {
     await expect(page.getByTestId('workspace-select')).toBeVisible();
   });
 
+  test('[UX-A13] a long Hebrew user name keeps its direction and does not push Admin and Log out off the sidebar', async ({ page }) => {
+    await registerUser(page, 'shell_rtl');
+    await page.route('**/api/auth/me', async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      (body.user ?? body).name = 'ישראל ישראלי בן אברהם הכהן מתל אביב יפו';
+      await route.fulfill({ response: res, json: body });
+    });
+    await page.reload();
+    const name = page.getByTestId('me-name');
+    await expect(name).toHaveAttribute('dir', 'auto');
+    expect(await name.evaluate((el) => getComputedStyle(el).direction)).toBe('rtl');
+    expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    const side = (await page.getByTestId('sidebar').boundingBox())!;
+    const out = (await page.getByTestId('logout-btn').boundingBox())!;
+    expect(out.x + out.width).toBeLessThanOrEqual(side.x + side.width);
+  });
+
+  test('[UX-A14] the tree menu and the tab close are at least 24 px with a mouse and 44 px with a finger', async ({ page, browser }) => {
+    await registerUser(page, 'shell_hit');
+    await page.getByTestId('new-collection-btn').click();
+    await page.getByTestId('prompt-input').fill('Hit Col');
+    await page.getByTestId('prompt-input').press('Enter');
+    const menu = page.getByRole('button', { name: 'Actions for Hit Col' });
+    await expect(menu).toBeAttached();
+    const mouse = (await menu.boundingBox())!;
+    expect(Math.min(mouse.width, mouse.height)).toBeGreaterThanOrEqual(24);
+
+    const touch = await browser.newContext({ viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true, storageState: await page.context().storageState() });
+    const phone = await touch.newPage();
+    await phone.goto(page.url());
+    await phone.getByRole('button', { name: 'Open navigation menu' }).click();
+    const finger = phone.getByRole('button', { name: 'Actions for Hit Col' });
+    await expect(finger).toBeInViewport();
+    const box = (await finger.boundingBox())!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    await touch.close();
+  });
+
   test('[UX6-5] at 900 px the sidebar is an overlay opened by Show sidebar; at 1280 px it stays inline', async ({ page }) => {
     await registerUser(page, 'shell_narrow');
     await page.getByTestId('new-collection-btn').click();
@@ -96,9 +135,9 @@ test('UI-P0-3: mobile has a single header row with a More menu', async ({ page }
   expect(box.y + box.height).toBeLessThanOrEqual(60);
   await expect(page.getByTestId('env-select')).toBeVisible();
   await expect(page.getByTestId('settings-btn')).toBeVisible();
-  await expect(page.getByLabel('Manage cookies')).toBeHidden();
+  await expect(page.getByLabel('Cookies', { exact: true })).toBeHidden();
   await toolbar.getByRole('button', { name: 'More actions' }).click();
-  await expect(page.getByRole('menuitem', { name: /Manage cookies/ })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /Cookies/ })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: /mode/ })).toBeVisible();
 });
 
@@ -184,7 +223,7 @@ test('UI-SEND-WRAP: mobile more menu works from the keyboard', async ({ page }) 
 test('UI-P1-3: URL bar action buttons are uniform ghost icon buttons', async ({ page }) => {
   await registerUser(page, 'uip13');
   await page.getByTestId('create-request-btn').click();
-  for (const loc of [page.getByTestId('load-test-open-btn'), page.getByTestId('gen-code'), page.locator('button[title="Manage Cookies"]')]) {
+  for (const loc of [page.getByTestId('load-test-open-btn'), page.getByTestId('gen-code')]) {
     await expect(loc).toBeVisible();
     const st = await loc.evaluate((el) => { const c = getComputedStyle(el); return { bg: c.backgroundColor, bw: c.borderTopWidth, h: c.height }; });
     expect(st.bg).toBe('rgba(0, 0, 0, 0)');
@@ -225,7 +264,7 @@ test('Ctrl+S saves profile variables', async ({ page }) => {
   await editor.getByPlaceholder('New variable').last().fill('ctrlsvar');
   await editor.getByPlaceholder('Value').last().fill('1');
   await page.keyboard.press('Control+s');
-  await expect(page.getByText('Profile variables saved')).toBeVisible();
+  await expect(page.getByText('Personal variables saved')).toBeVisible();
 });
 
 test('Ctrl+S saves Workspace Settings', async ({ page }) => {
@@ -254,9 +293,9 @@ test.describe('Modal and menu keyboard handling (source checks)', () => {
   const ROOT = path.join(__dirname, '..', '..', '..');
   const src = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
-  test('[V3.4] ContextMenu closes on Escape, outside click and scroll, and clamps to the viewport', async () => {
-    const s = src('client/src/components/common/ContextMenu.tsx');
-    expect(s).toMatch(/key === 'Escape'/);
+  test('[V3.4] Menu closes on Escape, outside click and scroll, and clamps to the viewport', async () => {
+    const s = src('client/src/components/common/Menu.tsx');
+    expect(s).toMatch(/'Escape'/);
     expect(s).toMatch(/mousedown|click/);
     expect(s).toMatch(/scroll/);
     expect(s).toMatch(/innerWidth|innerHeight/);
@@ -264,7 +303,7 @@ test.describe('Modal and menu keyboard handling (source checks)', () => {
 
   test('[V3.5] Confirm modal and inline name field: Enter confirms, Escape cancels, double submit is blocked', async () => {
     const c = src('client/src/components/common/ConfirmModal.tsx');
-    expect(c).toMatch(/key === 'Escape'/);
+    expect(c).toMatch(/useEscape\(onCancel\)/);
     expect(c).toMatch(/key === 'Enter'/);
     expect(c).toMatch(/double/i);
     const p = src('client/src/components/common/InlineNameInput.tsx');
@@ -275,7 +314,7 @@ test.describe('Modal and menu keyboard handling (source checks)', () => {
 });
 
 /** UX-005: a modal opened from the top bar covers the sidebar, so the sidebar cannot be clicked behind it. */
-test('Global Settings modal covers the sidebar', async ({ page }) => {
+test('Global settings modal covers the sidebar', async ({ page }) => {
   await registerUser(page, 'uxcover');
   await page.getByTestId('settings-btn').click();
   await expect(page.getByRole('dialog')).toBeVisible();
@@ -298,6 +337,25 @@ test('UI-P0-1: mobile drawer closes when a modal opens and main stays usable', a
   await expect(page.getByLabel('Workspace Name')).toBeHidden();
   await expect(page.locator('#main-content')).not.toHaveAttribute('inert', /.*/);
   await page.getByTestId('settings-btn').click();
+});
+
+/** UX-A1: a dialog takes focus and keeps Tab inside it; the page behind cannot be reached. */
+test('[UX-A1] dialogs take focus, keep Tab inside, and give focus back', async ({ page }) => {
+  await registerUser(page, 'a1trap');
+  await page.getByTestId('create-request-btn').click();
+  await page.getByTestId('gen-code').click();
+  const dialog = page.getByTestId('codegen-dialog');
+  await expect(dialog).toBeVisible();
+  const inside = () => dialog.evaluate((el) => el.contains(document.activeElement));
+  await expect.poll(inside).toBe(true);
+  for (const key of ['Tab', 'Shift+Tab']) {
+    for (let i = 0; i < 8; i++) {
+      await page.keyboard.press(key);
+      expect(await inside(), `${key} #${i + 1}`).toBe(true);
+    }
+  }
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
 });
 
 /** UI-SHEETS: below md a modal is a full-width bottom sheet (rounded top, capped at 90dvh); on desktop it stays centred. */
@@ -487,7 +545,7 @@ test.describe('Tab close and context menu', () => {
   test('closing a dirty tab asks first; Cancel keeps it, confirming closes it', async ({ page }) => {
     await openTabs(page, ['https://one.example.test']);
     await tabs(page).first().getByTestId('close-tab-btn').click();
-    await expect(page.getByRole('heading', { name: 'Unsaved Changes' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Unsaved changes' })).toBeVisible();
     await page.getByTestId('confirm-cancel-btn').click();
     await expect(tabs(page)).toHaveCount(1);
 
@@ -505,7 +563,7 @@ test.describe('Tab close and context menu', () => {
     const tab = tabs(page).filter({ hasText: 'Req' });
     await tab.getByTestId('close-tab-btn').click();
     const dialog = page.getByRole('alertdialog');
-    await expect(dialog).toContainText('"Req" has changes that are not saved.');
+    await expect(dialog).toContainText('“Req” has changes that are not saved.');
     await expect(dialog.getByTestId('confirm-btn')).toHaveText('Close without saving');
     await expect(dialog.getByTestId('confirm-save-btn')).toBeFocused();
     await page.keyboard.press('Enter');
@@ -515,18 +573,18 @@ test.describe('Tab close and context menu', () => {
     // Never saved: the Save dialog opens; cancelling it keeps the tab, saving closes it.
     await page.getByTestId('new-tab-btn').click();
     await urlBox.fill('https://mock.test/new');
-    const fresh = tabs(page).filter({ hasText: 'New Request' });
+    const fresh = tabs(page).filter({ hasText: 'New request' });
     await fresh.getByTestId('close-tab-btn').click();
     await dialog.getByTestId('confirm-save-btn').click();
-    await page.getByRole('dialog', { name: 'Save Request' }).getByRole('button', { name: 'Close' }).click();
+    await page.getByRole('dialog', { name: 'Save request' }).getByRole('button', { name: 'Close' }).click();
     await expect(fresh).toHaveCount(1);
     await fresh.getByTestId('close-tab-btn').click();
     await dialog.getByTestId('confirm-save-btn').click();
-    const save = page.getByRole('dialog', { name: 'Save Request' });
+    const save = page.getByRole('dialog', { name: 'Save request' });
     await save.getByTestId('save-req-name-input').fill('Saved on close');
     await save.getByRole('button', { name: 'Col', exact: true }).click();
     await save.getByTestId('save-req-submit-btn').click();
-    // The tab closes only after the save lands (it is still called "New Request" until then).
+    // The tab closes only after the save lands (it is still called "New request" until then).
     await expect(fresh).toHaveCount(0);
     await expect(tabs(page).filter({ hasText: 'Saved on close' })).toHaveCount(0);
     const rows = await (await page.request.get(`/api/collections/${colId}/requests`)).json();
@@ -539,7 +597,7 @@ test.describe('Tab close and context menu', () => {
     // Close All to the Right of the 2nd tab -> a, b remain.
     await tabs(page).nth(1).click({ button: 'right' });
     await page.getByTestId('tab-menu-close-right').click();
-    await expect(page.getByRole('heading', { name: 'Unsaved Changes' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Unsaved changes' })).toBeVisible();
     await page.getByTestId('confirm-btn').click();
     await expect(tabs(page)).toHaveCount(2);
 
@@ -738,7 +796,7 @@ test.describe('Tab reorder and limit', () => {
     // Delete on the dirty tab asks first.
     await barTabs(page).nth(1).focus();
     await page.keyboard.press('Delete');
-    await expect(page.getByRole('heading', { name: 'Unsaved Changes' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Unsaved changes' })).toBeVisible();
     await page.getByTestId('confirm-cancel-btn').click();
     await expect(barTabs(page)).toHaveCount(3);
     await barTabs(page).nth(2).focus();
@@ -754,7 +812,7 @@ test.describe('Tab reorder and limit', () => {
     await expect.poll(() => names(page)).toEqual(['A1', 'C3', 'B2']);
     await page.keyboard.press('Alt+Shift+PageUp');
     await expect.poll(() => names(page)).toEqual(['C3', 'A1', 'B2']);
-    await expect(page.getByTestId('tabs-live')).toHaveText('Moved "C3" to position 1 of 3');
+    await expect(page.getByTestId('tabs-live')).toHaveText('Moved “C3” to position 1 of 3');
     await page.keyboard.press('Alt+Shift+PageUp');
     await expect.poll(() => names(page)).toEqual(['C3', 'A1', 'B2']);
     await page.keyboard.press('Alt+Shift+PageDown');
@@ -851,7 +909,7 @@ test.describe('Tab reorder and limit', () => {
     const next = await tabId(3);
     await page.getByTestId('new-tab-btn').click();
     await expect(dialog(page)).toBeHidden();
-    await expect(page.getByText('Closed New Request to stay under 20 tabs.')).toBeVisible();
+    await expect(page.getByText('Closed New request to stay under 20 tabs.')).toBeVisible();
     await expect(barTabs(page)).toHaveCount(20);
     await expect(barTabs(page).last()).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId(`tab-${oldest}`)).toHaveCount(0);
@@ -886,7 +944,7 @@ test.describe('Tab reorder and limit', () => {
     await expect(dialog(page)).toBeHidden();
     await expect(barTabs(page)).toHaveCount(20);
     await expect(page.locator('[data-testid="dirty-indicator"]')).toHaveCount(20);
-    await expect(barTabs(page).filter({ hasText: 'New Connection' })).toHaveCount(0);
+    await expect(barTabs(page).filter({ hasText: 'New connection' })).toHaveCount(0);
   });
 
   test('T9b Select all ticks every tab, unsaved ones too, and is tri-state', async ({ page }) => {
@@ -983,6 +1041,9 @@ test.describe('Tab reorder and limit', () => {
     await page.getByPlaceholder('Search collections, folders, requests, or URLs…').fill('Not open');
     await page.getByRole('option', { name: /Not open/ }).first().click();
     await gate();
+    // Scrolling the strip closes a menu, so scroll to the tab first.
+    await barTabs(page).first().scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
     await barTabs(page).first().click({ button: 'right' });
     await page.getByTestId('tab-menu-duplicate').click();
     await gate();
@@ -1047,7 +1108,7 @@ test('tab bar hides its scrollbar and tabs carry a title tooltip', async ({ page
   const bar = page.getByRole('tablist', { name: 'Open tabs' });
   await expect(bar).toHaveCSS('scrollbar-width', 'none');
   // TABS-LIMIT: the title has the full name and says the tab can be dragged.
-  await expect(page.getByTestId('close-tab-btn').locator('xpath=..')).toHaveAttribute('title', /New Request[\s\S]*Drag to reorder/);
+  await expect(page.getByTestId('close-tab-btn').locator('xpath=..')).toHaveAttribute('title', /New request[\s\S]*Drag to reorder/);
 });
 
 test('request tab method label uses the theme method token', async ({ page }) => {
@@ -1111,6 +1172,7 @@ test.describe('Tabs, history and theme', () => {
     // The row's actions only show on hover.
     await items.filter({ hasText: '/first' }).hover();
     await items.filter({ hasText: '/first' }).getByTitle('Delete').click();
+    await page.getByTestId('toast-info').filter({ hasText: 'Deleted' }).getByRole('button', { name: 'Close notification' }).click();
     expect((await del).status()).toBe(200);
     await expect(items).toHaveCount(1);
     await expect(items.first()).toContainText('/second');
@@ -1123,7 +1185,7 @@ test.describe('Tabs, history and theme', () => {
     await expect(page.getByTestId('history-item')).toHaveCount(0);
   });
 
-  test('turning off "Save Request History" stops logging new sends', async ({ page }) => {
+  test('turning off "Save request History" stops logging new sends', async ({ page }) => {
     await page.route('https://nohist.example.test/**', (route) => route.fulfill({ status: 200, body: 'ok' }));
     await page.getByTestId('tab-history').click();
     // Controlled checkbox: it only flips once the confirmation is accepted.
@@ -1262,4 +1324,75 @@ test('[FILE-VARS] the top bar says which environment requests are sent with, and
   await expect(page.getByTestId('env-manage')).toHaveText('Edit environments…');
   await page.getByTestId('env-select-list').getByTestId('env-select-option-none').click();
   await expect(page.getByTestId('env-using-dot')).not.toHaveClass(/bg-success/);
+});
+
+test('[UX-D8] the sidebar is resized with the arrows, and a confirm dialog fits a short window', async ({ page }) => {
+  await registerUser(page, 'shell_d8');
+  const handle = page.getByTestId('sidebar-resize');
+  const before = Number(await handle.getAttribute('aria-valuenow'));
+  await handle.press('ArrowRight');
+  await expect(handle).toHaveAttribute('aria-valuenow', String(before + 20));
+  await handle.press('ArrowLeft');
+  await expect(handle).toHaveAttribute('aria-valuenow', String(before));
+  await page.setViewportSize({ width: 1100, height: 260 });
+  await page.getByTestId('tab-history').click();
+  await page.locator('#saveHistoryToggle').click(); // asks before deleting the history
+  const box = (await page.getByRole('alertdialog').boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(260);
+});
+
+// UX-D1: the status bar follows the network.
+test.describe('offline browser', () => {
+  test.use({ allowFpErrors: [/Network Error/] }); // going offline can cut a load that is still running
+  test('[UX-D1] the status bar says when the browser is offline', async ({ page, context }) => {
+    await registerUser(page, 'statusbar');
+    await expect(page.getByTestId('connection-status')).toHaveText('Online');
+    await context.setOffline(true);
+    await expect(page.getByTestId('connection-status')).toHaveText('Offline: changes are not saved');
+    await context.setOffline(false);
+    await expect(page.getByTestId('connection-status')).toHaveText('Online');
+  });
+});
+
+// UX-D2: at the width the sidebar opens with, Import and Recycle bin are named, not icon-only.
+test('[UX-D2] the default sidebar names Import and Recycle bin', async ({ page }) => {
+  await registerUser(page, 'sidelabels');
+  await expect(page.getByTestId('import-btn').getByText('Import')).toBeVisible();
+  await expect(page.getByTestId('recycle-bin-btn').getByText('Recycle bin')).toBeVisible();
+});
+
+// UX-D3: the phone drawer closes with a button, and focus goes in and comes back.
+test('[UX-D3] the phone drawer has a close button and keeps focus', async ({ page }) => {
+  await registerUser(page, 'drawer');
+  await page.setViewportSize({ width: 390, height: 800 });
+  const menu = page.getByRole('button', { name: 'Open navigation menu' });
+  await menu.click();
+  const close = page.getByTestId('sidebar-collapse');
+  await expect(close).toBeFocused();
+  await close.click();
+  await expect(menu).toBeFocused();
+});
+
+// UX-D4: the console's error count is part of the button's name.
+test('[UX-D4] the console button says how many errors there are', async ({ page }) => {
+  await registerUser(page, 'consolea11y');
+  await expect(page.getByRole('button', { name: 'Console No errors' })).toBeVisible();
+});
+
+// F-j: the action row fits the sidebar at the default and at the smallest width.
+test('[F-j] the sidebar action row never spills past the sidebar', async ({ page }) => {
+  await registerUser(page, 'rowfit');
+  const fits = async () => (await page.getByTestId('workspace-settings-btn').boundingBox())!.x + 32
+    <= (await page.locator('#sidebar-nav').boundingBox())!.width;
+  await expect.poll(fits).toBe(true);
+  await expect(page.getByTestId('recycle-bin-btn').getByText('Recycle bin')).toBeVisible();
+  await page.getByTestId('sidebar-resize').press('ArrowLeft');
+  await expect.poll(fits).toBe(true);
+  for (let i = 0; i < 6; i++) await page.getByTestId('sidebar-resize').press('ArrowLeft'); // down to the minimum
+  await expect.poll(fits).toBe(true);
+  await expect(page.getByTestId('recycle-bin-btn').getByText('Recycle bin')).toBeHidden();
+  // UX-F-s: the three sidebar tabs fit at the minimum width too.
+  const tabs = page.getByRole('tablist', { name: 'Sidebar panels' });
+  await expect.poll(() => tabs.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
 });

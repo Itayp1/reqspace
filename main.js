@@ -4,6 +4,9 @@ const path = require('path');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const { fileURLToPath } = require('url');
+const { dbDirCandidates, updatesItself, unreachableQuery, connectionOf, connectionInfo, startFailedQuery } = require('./electron/startScreen');
+
+const updater = require('./electron/updater');
 
 let mainWindow;
 // Port of the embedded server: the one it used last time when free, else 3005, 3006, ... (see freePort).
@@ -39,6 +42,14 @@ for (const m of ['handle', 'on', 'once']) {
     return fn(e, ...a);
   });
 }
+const { permissionAllowed, repointQuestion } = require('./electron/guards');
+// Permissions are refused unless the app needs them, for every window and session (electron/guards.js).
+// A file: page's origin is only "file:///", so the check looks at the page itself.
+const isStartScreen = (url) => String(url).startsWith('file:') && isTrustedPage(url);
+app.on('web-contents-created', (_e, contents) => {
+  contents.session.setPermissionRequestHandler((_wc, permission, done, details) => done(permissionAllowed(permission, isAppUrl(details.requestingUrl), isStartScreen(details.requestingUrl))));
+  contents.session.setPermissionCheckHandler((wc, permission, origin) => permissionAllowed(permission, isAppUrl(origin), String(origin).startsWith('file:') && !!wc && isStartScreen(wc.getURL())));
+});
 let serverProcess;
 // Offline mode: the embedded server signs in only requests carrying this (server/src/middleware/auth.ts).
 // New on every launch, never written to disk; only the app's own window gets it attached.
@@ -62,8 +73,8 @@ function openApiDocs() {
 function attachOfflineSecret(session) {
   session.webRequest.onBeforeSendHeaders({ urls: ['<all_urls>'] }, (details, callback) => {
     const wc = mainWindow && mainWindow.webContents;
-    // Not for sub-frames: a previewed response must not act as the signed-in user.
-    if (wc && details.webContentsId === wc.id && (!details.frame || details.frame === wc.mainFrame) && localServerOrigin() && details.url.startsWith(appOrigin() + '/')) {
+    // Only the main frame: not a previewed response in a sub-frame, and not a worker (no frame), which runs scripts.
+    if (wc && details.webContentsId === wc.id && details.frame === wc.mainFrame && localServerOrigin() && details.url.startsWith(appOrigin() + '/')) {
       details.requestHeaders['X-Reqspace-Offline'] = OFFLINE_SECRET;
     }
     // The API docs window reads the API description and nothing else: "Try it out" there stays refused.
@@ -198,8 +209,9 @@ function defaultDbDir() {
 
 function resolveDbDir(cfg) {
   if (cfg && cfg.dbDir) return cfg.dbDir;
-  if (fs.existsSync(path.join(configDir, DB_FILE_NAME))) return configDir;
-  return defaultDbDir();
+  const found = dbDirCandidates({ configDir, exeDir: exeDir(), downloads: app.getPath('downloads'), desktop: app.getPath('desktop') })
+    .find((dir) => fs.existsSync(path.join(dir, DB_FILE_NAME)) && (dir === configDir || isWritableDir(dir)));
+  return found || configDir;
 }
 
 function writeConfig(cfg) {
@@ -240,20 +252,23 @@ async function freePort(candidates) {
   return 0;
 }
 
+// Set when the server failed before there was a window to say so.
+let earlyError = null;
+// The start screen says it (setup.html is the one local page that may talk to this process).
 function showStartupError(detail) {
+  if (!app.isReady() || !mainWindow) { earlyError = detail; return; }
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-  const html = '<body style="font-family:Segoe UI,sans-serif;background:#0f172a;color:#e2e8f0;padding:2rem">' +
-    '<h2>reqSpace could not start its local server</h2><pre style="white-space:pre-wrap;color:#fca5a5">' + esc(detail) + '</pre>' +
-    '<p>Close the app and open it again. If it keeps failing, send this text to support.</p></body>';
-  mainWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
+  mainWindow.loadFile(path.join(__dirname, 'setup.html'), { query: startFailedQuery(detail) }).catch(() => {});
 }
 
 async function startLocalServer(onReady) {
   const isDev = !app.isPackaged;
 
   if (isDev) {
-    // In dev mode the server is started externally; just use it
+    // In dev mode the server is started externally; just use it.
+    // Test hook (tests/e2e/electron-target.ts): --e2e-local-port=N points at a stub on a free port, since the e2e API may hold 3005.
+    const testPort = Number((process.argv.find((a) => a.startsWith('--e2e-local-port=')) || '').split('=')[1]);
+    if (testPort) localPort = testPort;
     onReady(`http://localhost:${localPort}`);
     return;
   }
@@ -269,6 +284,8 @@ async function startLocalServer(onReady) {
   if (port !== saved) writeConfig({ ...(readConfig() || {}), localPort: port });
   const dbDir = resolveDbDir(readConfig());
   const sqliteDbPath = path.join(dbDir, DB_FILE_NAME);
+  // A database found outside the data folder is remembered: the next version may run from another folder and not find it.
+  if (dbDir !== configDir && !(readConfig() || {}).dbDir) writeConfig({ ...(readConfig() || {}), dbDir });
   const keys = loadServerKeys(dbDir);
   const serverEntry = path.join(process.resourcesPath, 'server', 'dist', 'index.js');
 
@@ -279,7 +296,7 @@ async function startLocalServer(onReady) {
   // so no .env on a normal server can ever switch sign-in off.
   const offlineArgs = (readConfig() || {}).offline ? ['--offline'] : [];
   let errTail = '';
-  serverProcess = spawn(process.execPath, [serverEntry, ...offlineArgs], {
+  const child = serverProcess = spawn(process.execPath, [serverEntry, ...offlineArgs], {
     windowsHide: true,
     env: {
       ...process.env,
@@ -292,9 +309,13 @@ async function startLocalServer(onReady) {
       NODE_ENV: 'production',
       CLIENT_DIST_PATH: path.join(process.resourcesPath, 'client', 'dist'),
       DB_STORAGE_PATH: sqliteDbPath,
+      // Always the SQLite file: a DB_CONNECTION_STRING set on this computer for another program must not redirect it.
+      DB_CONNECTION_STRING: '',
       JWT_SECRET: keys.jwtSecret,
       CERT_ENCRYPTION_KEY: keys.certKey,
       REQSPACE_OFFLINE_SECRET: OFFLINE_SECRET,
+      // V8 keeps the compiled server code here, so the next starts skip compiling it.
+      NODE_COMPILE_CACHE: path.join(app.getPath('userData'), 'server-code-cache'),
     },
   });
 
@@ -319,23 +340,24 @@ async function startLocalServer(onReady) {
   serverProcess.stdout.on('data', (d) => {
     const msg = d.toString();
     console.log('[server]', msg.trim());
-    if (msg.includes('Server running')) fireReady();
   });
   serverProcess.stderr.on('data', (d) => {
     console.error('[server-err]', d.toString().trim());
     errTail = (errTail + d.toString()).slice(-2000);
   });
   serverProcess.on('error', (e) => fail('Could not launch the server: ' + e.message));
-  serverProcess.on('exit', (code) => { serverProcess = null; fail('The server stopped with code ' + code + '.'); });
+  // A retry may already have started the next one by the time this one's exit arrives.
+  serverProcess.on('exit', (code) => { if (serverProcess === child) serverProcess = null; fail('The server stopped with code ' + code + '.'); });
 
-  // The message can be missed (buffering); the health endpoint cannot.
+  // Not at the server's "running" line: the database is not open yet then, and the page would show "starting" and load twice.
   const poll = setInterval(() => {
     // Ready only when it says so: a 503 while the database starts, or another program's page, is not ready.
-    net.fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(1500) })
+    // Node's fetch: this can run before Electron is ready, when net.fetch is not available yet.
+    fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(1500) })
       .then((res) => (res.ok ? res.json() : null))
       .then((body) => { if (body && body.status === 'ok') fireReady(); })
       .catch(() => {});
-  }, 500);
+  }, 40);
   const giveUp = setTimeout(() => fail('The server did not answer within 60 seconds.'), 60000);
 }
 
@@ -418,10 +440,20 @@ function createWindow() {
   mainWindow.webContents.on('did-navigate-in-page', adoptHosted);
 
   mainWindow.on('closed', () => { mainWindow = null; docsWindow?.close(); });
+  // The page's beforeunload guard (a running collection, unsaved edits) shows nothing by itself here: the
+  // window would just refuse to close. Ask; preventDefault on this event lets the page unload.
+  mainWindow.webContents.on('will-prevent-unload', (event) => {
+    const choice = dialog.showMessageBoxSync(mainWindow, {
+      type: 'question', title: 'reqSpace', buttons: ['Stay', 'Leave'], defaultId: 0, cancelId: 0,
+      message: 'Leave reqSpace?', detail: 'A run is still going, or there are unsaved changes.',
+    });
+    if (choice === 1) event.preventDefault();
+  });
   // A reload / navigation / renderer crash skips React's unmount cleanup, so close the live
   // connections here; a Kafka consumer left running would auto-commit messages the page never shows.
-  mainWindow.webContents.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => { if (isMainFrame && !isInPlace) void require('./electron/connections').closeAll(); });
-  mainWindow.webContents.on('render-process-gone', () => { void require('./electron/connections').closeAll(); });
+  const closeConnections = () => { if (connectionsUsed) void conns().closeAll(); };
+  mainWindow.webContents.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => { if (isMainFrame && !isInPlace) closeConnections(); });
+  mainWindow.webContents.on('render-process-gone', closeConnections);
 }
 
 // ── Start screen ─────────────────────────────────────────────────────────────
@@ -469,7 +501,7 @@ ipcMain.handle('reqspace:default-db-dir', () => defaultDbDir());
 async function changeDbFolder() {
   const cfg = readConfig();
   if (!cfg || cfg.mode !== 'local') {
-    dialog.showMessageBox(mainWindow, { type: 'info', message: 'The database folder only applies to Local mode.' });
+    dialog.showMessageBox(mainWindow, { type: 'info', message: 'The database folder only applies to Offline.' });
     return;
   }
   const picked = await dialog.showOpenDialog(mainWindow, {
@@ -504,12 +536,8 @@ async function changeDbFolder() {
 }
 
 // The three connections of the start screen. The hosted one is the config whose address is HOSTED_URL.
-const CONNECTIONS = { hosted: 'Sign in / Register', offline: 'Continue offline', self: 'Self-hosted' };
-function currentConnection(cfg) {
-  if (!cfg || !cfg.mode) return undefined;
-  if (cfg.mode === 'local') return 'offline';
-  try { return new URL(cfg.url).origin === new URL(HOSTED_URL).origin ? 'hosted' : 'self'; } catch { return 'self'; }
-}
+const SWITCH_TO = { hosted: 'reqSpace online', offline: 'offline', self: 'a self-hosted server' };
+const currentConnection = (cfg) => connectionOf(cfg, HOSTED_URL);
 
 // Switching does not move any data: each connection has its own. Tell the user before it happens.
 function confirmSwitch(to, cfg) {
@@ -523,13 +551,8 @@ function confirmSwitch(to, cfg) {
     buttons: ['Cancel', 'Restart'],
     defaultId: 0,
     cancelId: 0,
-    message: `Switch to ${CONNECTIONS[to]}?`,
-    detail: `reqSpace restarts and shows the start screen. ${where}Nothing is copied.\n\n`
-      + 'Your data is not moved automatically between connections. '
-      + 'To keep what you have built, first export all your workspaces (and collections) here, '
-      + 'then switch and import them in the other one. '
-      + 'Offline data stays on this computer and comes back when you switch back.\n\n'
-      + 'Tip: export a workspace from the Admin page, or a single collection from its menu in the sidebar.',
+    message: `Switch to ${SWITCH_TO[to]}?`,
+    detail: `reqSpace restarts and shows the start screen. ${where}Nothing is copied.`,
   });
   return choice === 1;
 }
@@ -550,6 +573,12 @@ function switchConnection(to) {
   if (cfg.mode && !confirmSwitch(to, cfg)) return;
   restartAtStartScreen(to);
 }
+// "Try again" on the could-not-start screen.
+ipcMain.on('reqspace:retry-start', () => {
+  if (serverProcess) { serverProcess.kill(); serverProcess = null; }
+  const cfg = readConfig();
+  if (cfg && cfg.mode) launchApp(cfg);
+});
 ipcMain.on('reqspace:change-connection', () => restartAtStartScreen(currentConnection(readConfig()) || 'hosted'));
 
 // Straight to offline (no setup question); the database folder choice is kept.
@@ -568,7 +597,7 @@ ipcMain.on('reqspace:work-offline', () => {
 ipcMain.handle('reqspace:hosted-url', () => HOSTED_URL);
 // The start screen's choice (offline + database folder, or a server address), from setup.html or from the login page of the
 // hosted / self-hosted server ("Connect", "Disconnect, use reqSpace online"). Only these two shapes are accepted.
-ipcMain.on('setup-choice', (_e, choice) => {
+ipcMain.on('setup-choice', (e, choice) => {
   const c = choice && typeof choice === 'object' ? choice : {};
   const { pick: _pick, selfUrl: _selfUrl, ...kept } = readConfig() || {};
   let next;
@@ -580,6 +609,9 @@ ipcMain.on('setup-choice', (_e, choice) => {
   } else if (c.mode === 'remote' && typeof c.url === 'string' && /^https?:\/\/[^/]/i.test(c.url)) {
     const { offline: _offline, ...rest } = kept;
     next = { ...rest, mode: 'remote', url: c.url };
+    let question;
+    try { question = repointQuestion(e.senderFrame.url, c.url, HOSTED_URL); } catch { return; } // not an address
+    if (question && dialog.showMessageBoxSync(mainWindow, { type: 'warning', title: 'reqSpace', buttons: ['Cancel', 'Connect'], defaultId: 0, cancelId: 0, ...question }) !== 1) return;
   } else return;
   if (serverProcess) { serverProcess.kill(); serverProcess = null; }
   writeConfig(next);
@@ -617,8 +649,8 @@ function buildMenu() {
       label: 'File',
       submenu: [
         { label: 'Connection', enabled: false },
-        choice('hosted', 'Sign in / Register…'),
-        choice('offline', 'Continue offline…'),
+        choice('hosted', 'reqSpace online…'),
+        choice('offline', 'Offline…'),
         choice('self', 'Self-hosted server…'),
         { type: 'separator' },
         { label: 'Database location…', enabled: cur === 'offline', click: changeDbFolder },
@@ -629,23 +661,32 @@ function buildMenu() {
     { role: 'editMenu' },
     { role: 'viewMenu' },
     { role: 'windowMenu' },
+    { role: 'help', submenu: [{ label: 'Check for updates…', click: updater.checkNow }] },
   ]));
 }
 
 // ── Launch the app based on config ───────────────────────────────────────────
 function launchApp(config) {
   if (config.mode === 'local') {
+    const start = earlyStart || ((onReady) => startLocalServer(onReady));
+    earlyStart = null;
+    if (earlyError) { const detail = earlyError; earlyError = null; showStartupError(detail); return; }
     // Show loading screen while server starts
     mainWindow.loadFile(path.join(__dirname, 'loading.html')).catch(() => {});
-    startLocalServer((url) => {
+    start((url) => {
       if (mainWindow) mainWindow.loadURL(url);
     });
   } else {
     // Test hook (tests/e2e/electron-target.ts): UI specs open their own page, so the window starts blank. Loading the
     // app here raced the spec's first navigation and sometimes hung it for 30 s, and cost a full app load per test.
     if (process.argv.includes('--e2e-no-autoload')) { mainWindow.loadURL('about:blank'); return; }
-    // Remote server
-    mainWindow.loadURL(config.url);
+    // Remote server. One that does not answer leaves an empty window, so say so and offer a way out.
+    mainWindow.loadURL(config.url).catch((e) => {
+      // -3 = navigation superseded by another one (not a failure).
+      if ((e && e.errno === -3) || !mainWindow || mainWindow.isDestroyed()) return;
+      const query = unreachableQuery(config.url, HOSTED_URL, resolveDbDir(config));
+      mainWindow.loadFile(path.join(__dirname, 'setup.html'), { query }).catch(() => {});
+    });
   }
 }
 
@@ -673,7 +714,10 @@ async function withClientCertificates(payload) {
   return { ...payload, clientCertificates: await loadCertificates(`${origin} ${token[0] ? token[0].value : ''}`) };
 }
 // Settings > About and What's new: the desktop app's own version, and whether it shows a remote server's client.
-ipcMain.handle('reqspace:desktop-info', () => ({ version: app.getVersion(), remote: (readConfig() || {}).mode === 'remote' }));
+ipcMain.handle('reqspace:desktop-info', () => {
+  const cfg = readConfig() || {};
+  return { version: app.getVersion(), remote: cfg.mode === 'remote', ...connectionInfo(cfg, HOSTED_URL, resolveDbDir(cfg)) };
+});
 ipcMain.on('reqspace:certificates-changed', () => loadCertificates.forget());
 // 'System proxy': ask the operating system (through Chromium) which proxy this URL uses, e.g. "PROXY host:8080; DIRECT".
 async function withSystemProxy(payload) {
@@ -734,22 +778,31 @@ ipcMain.on('reqspace:abort-request', (_e, requestId) => {
 });
 
 // Live connections (Kafka, authenticated WebSocket) live in the main process; see electron/connections.js.
-const conns = require('./electron/connections');
+// Loaded on first use: it brings the Kafka client, which a start does not need.
+let connectionsUsed = false;
+const conns = () => { connectionsUsed = true; return require('./electron/connections'); };
 const wrap = (fn) => async (_e, ...args) => {
   try { return { ok: true, data: await fn(...args) }; } catch (err) { return { ok: false, error: err && err.message ? err.message : String(err) }; }
 };
 ipcMain.handle('reqspace:conn-open', async (e, id, kind, cfg) =>
-  wrap(() => conns.open(id, kind, cfg, (cid, ev) => { if (!e.sender.isDestroyed()) e.sender.send('reqspace:conn-event', cid, ev); }))(e));
-ipcMain.handle('reqspace:conn-close', wrap((id) => conns.close(id)));
-ipcMain.handle('reqspace:conn-send', wrap((id, payload) => conns.send(id, payload)));
-ipcMain.handle('reqspace:conn-commit', wrap((id, m) => conns.commit(id, m)));
-ipcMain.handle('reqspace:kafka-list', wrap((cfg) => conns.kafkaList(cfg)));
+  wrap(() => conns().open(id, kind, cfg, (cid, ev) => { if (!e.sender.isDestroyed()) e.sender.send('reqspace:conn-event', cid, ev); }))(e));
+ipcMain.handle('reqspace:conn-close', wrap((id) => conns().close(id)));
+ipcMain.handle('reqspace:conn-send', wrap((id, payload) => conns().send(id, payload)));
+ipcMain.handle('reqspace:conn-commit', wrap((id, m) => conns().commit(id, m)));
+ipcMain.handle('reqspace:kafka-list', wrap((cfg) => conns().kafkaList(cfg)));
+
+// Offline: the server is the slowest part of a start, so it starts now, while Electron itself is still getting ready.
+// launchApp picks it up; "Try again" and a change of connection start a new one.
+let earlyStart = null;
+if (app.isPackaged && app.hasSingleInstanceLock() && (readConfig() || {}).mode === 'local') {
+  const ready = new Promise((resolve) => { void startLocalServer(resolve); });
+  earlyStart = (onReady) => { void ready.then(onReady); };
+}
 
 app.whenReady().then(() => {
   attachOfflineSecret(require('electron').session.defaultSession);
   buildMenu(); createWindow();
-  // Packaged builds only; downloads a new GitHub Release in the background and installs it on quit.
-  if (app.isPackaged) require('electron-updater').autoUpdater.checkForUpdatesAndNotify().catch(() => {});
+  updater.init(() => mainWindow, updatesItself(process.platform, app.getPath('exe'), fs.existsSync));
 });
 
 app.on('window-all-closed', () => {

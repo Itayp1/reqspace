@@ -13,6 +13,8 @@ describe('sandbox worker', () => {
   beforeAll(async () => {
     (globalThis as any).self = globalThis;
     (globalThis as any).postMessage = (m: any) => posted.push(m);
+    // A notification's icon is fetched with the user's cookie: the sandbox must not keep it.
+    (globalThis as any).Notification = class {};
     await import('./worker');
   });
 
@@ -102,10 +104,10 @@ describe('sandbox worker', () => {
     expect(r.testResults).toEqual([{ name: 't', passed: true }]);
   });
   it('gives scripts no network access (fetch, XHR, WebSocket, importScripts) even through globalThis', async () => {
-    const r = await run(`console.log(typeof fetch, typeof self.fetch, typeof globalThis.fetch, typeof XMLHttpRequest, typeof WebSocket, typeof importScripts);`);
+    const r = await run(`console.log(typeof fetch, typeof self.fetch, typeof globalThis.fetch, typeof XMLHttpRequest, typeof WebSocket, typeof importScripts, typeof self.Notification);`);
     expect(r.type).toBe('result');
     // The bare fetch is the scripts' own (sent by the host, see [SCRIPT-NET]); the worker's is gone.
-    expect(r.consoleLines[0].args).toEqual(['function', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined']);
+    expect(r.consoleLines[0].args).toEqual(['function', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined']);
   });
 
   const SOAP = `<?xml version="1.0" encoding="UTF-8"?>
@@ -295,5 +297,32 @@ describe('sandbox worker', () => {
     expect(r.consoleLines.length).toBe(1001);
     expect(r.consoleLines[1000].args[0]).toMatch(/more console lines not shown/);
     expect(r.testResults.length).toBe(1000);
+  });
+});
+
+describe('[UX-F-w] every way a script gets a variable value is reported with its request', () => {
+  const variables = { environment: { token: 'sk-123456', other: 'plain-value' }, globals: { g: 'global-value' }, collection: {}, profile: {}, data: { row: 'data-value' }, local: {} };
+  const readsOf = async (script: string, extra: any = {}) => {
+    posted.length = 0;
+    void (globalThis as any).self.onmessage({ data: { type: 'run', script: `${script}; pm.sendRequest('https://api.test/x', () => {});`, variables, ...extra } });
+    await new Promise((r) => setTimeout(r, 10));
+    const sent = posted.find((m) => m.type === 'sendRequest');
+    await (globalThis as any).self.onmessage({ data: { type: 'sendRequestResult', id: sent.id, response: {} } });
+    return [...sent.reads].sort();
+  };
+
+  it('bulk reads record all names', async () => {
+    expect(await readsOf('pm.environment.toObject()')).toEqual(['other', 'token']);
+    expect(await readsOf('pm.variables.toObject()')).toEqual(['g', 'other', 'row', 'token']);
+    expect(await readsOf('pm.iterationData.toJSON()')).toEqual(['row']);
+    expect(await readsOf('pm.iterationData.toObject()')).toEqual(['row']);
+  });
+
+  it('the sent request with its resolved values records the variables in it', async () => {
+    const request = { url: 'https://api.test/?q=global-value', method: 'GET', headers: { Authorization: 'Basic ' + btoa('u:sk-123456') } };
+    expect(await readsOf('pm.request.headers.toObject()', { request })).toEqual(['g', 'token']);
+    expect(await readsOf('req.headers.get("Authorization")', { request })).toEqual(['g', 'token']);
+    expect(await readsOf('use((r, s, n) => n())', { request })).toEqual(['g', 'token']);
+    expect(await readsOf('1', { request })).toEqual([]);
   });
 });

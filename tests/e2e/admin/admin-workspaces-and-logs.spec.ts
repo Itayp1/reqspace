@@ -1,11 +1,11 @@
 import { test, expect, API_URL, registerApi } from '../fixtures';
-import { pickOption, loginAdminUi, apiAs, apiAsAdmin, registerUser } from '../helpers';
+import { pickOption, loginAdminUi, apiAs, apiAsAdmin, registerUser, acceptInvites } from '../helpers';
 import { request as playwrightRequest, type APIRequestContext } from '@playwright/test';
 
 /**
  * The Super Admin Workspaces and Logs tabs:
  *  - Workspaces: the tab crashed the whole page (the paginated response object was rendered as if it
- *    were an array), and Manage Permissions offered roles the server rejects.
+ *    were an array), and Manage permissions offered roles the server rejects.
  *  - Audit logs: showed "undefined (undefined)" and raw user ids.
  */
 async function openAdminTab(page: import('@playwright/test').Page, tab: string) {
@@ -59,7 +59,7 @@ test('[QP-3] Open in Admin > Workspaces switches the app to a workspace the admi
   await expect(page.getByTestId('workspace-select')).toHaveText(name);
 });
 
-test('the Workspaces tab renders and Manage Permissions adds, re-roles and removes a member', async ({ page }) => {
+test('the Workspaces tab renders and Manage permissions adds, re-roles and removes a member', async ({ page }) => {
   const ts = Date.now();
   const EMAIL = `managed_ws_${ts}@example.com`;
   const anon = await playwrightRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.251.0.11' } });
@@ -80,9 +80,10 @@ test('the Workspaces tab renders and Manage Permissions adds, re-roles and remov
   await page.getByTestId('admin-perm-user-input').fill(EMAIL);
   await pickOption(page, 'admin-perm-invite-role', { value: 'editor' });
   await page.getByTestId('admin-perm-add-btn').click();
+  await expect(page.getByTestId('admin-perm-pending')).toContainText(EMAIL);
   // The invite is pending until the invitee's next request; then reopen the modal to see the membership.
   const check = await apiAs(EMAIL);
-  await check.get('/api/workspaces');
+  await acceptInvites(check);
   await page.getByTestId('admin-perm-close').click();
   await page.getByTestId(`admin-manage-permissions-${wsName}`).click();
   const memberRow = page.locator('tr', { hasText: EMAIL });
@@ -94,7 +95,12 @@ test('the Workspaces tab renders and Manage Permissions adds, re-roles and remov
   const mine = await (await check.get('/api/workspaces')).json();
   expect(mine.find((w: any) => w._id === ws._id)?.myRole).toBe('viewer');
 
+  // [UX-O2] Limited is offered and shown; the remove dialog says who and from where.
+  await memberRow.locator('select').selectOption('limited');
+  await expect(memberRow.locator('select')).toHaveValue('limited');
   await memberRow.getByRole('button').click();
+  await expect(page.getByRole('alertdialog')).toContainText(`Remove Managed WS ${ts} (${EMAIL}) from ${wsName}? They lose access to its collections and environments.`);
+  await expect(page.getByTestId('confirm-btn')).toHaveText('Remove');
   await page.getByTestId('confirm-btn').click();
   await expect(memberRow).toHaveCount(0);
   const after = await (await check.get('/api/workspaces')).json();
@@ -104,7 +110,7 @@ test('the Workspaces tab renders and Manage Permissions adds, re-roles and remov
 });
 
 /** ADMIN-ADD-OWNER: adding a registered user as owner did nothing visible (the invite stayed pending, no feedback). */
-test('ADMIN-ADD-OWNER: Manage Permissions shows an added owner at once and says when an invite is pending', async ({ page }) => {
+test('ADMIN-ADD-OWNER: Manage permissions shows the waiting invite, and the owner once they accept', async ({ page }) => {
   const ts = Date.now();
   const EMAIL = `add_owner_${ts}@example.com`;
   const anon = await playwrightRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.251.0.12' } });
@@ -120,6 +126,11 @@ test('ADMIN-ADD-OWNER: Manage Permissions shows an added owner at once and says 
   await page.getByTestId('admin-perm-user-input').fill(EMAIL);
   await pickOption(page, 'admin-perm-invite-role', { value: 'owner' });
   await page.getByTestId('admin-perm-add-btn').click();
+  // Security L13: a waiting invite until they accept, registered or not.
+  await expect(page.getByTestId('admin-perm-pending')).toContainText(EMAIL);
+  await expect(page.getByTestId('admin-perm-viewer-note')).toBeVisible();
+  // F-q: the open dialog follows the answer, no reopening.
+  await acceptInvites(await apiAs(EMAIL));
   const memberRow = page.locator('tr', { hasText: EMAIL });
   await expect(memberRow).toBeVisible();
   await expect(memberRow.locator('select')).toHaveValue('owner');
@@ -140,8 +151,8 @@ async function namedUser(ts: number, tag: string, name: string, ipTail: number) 
   return email;
 }
 
-/** ADMIN-PEOPLE-SEARCH: Manage Permissions finds people by typing part of a name or email. */
-test('ADMIN-PEOPLE-SEARCH: Manage Permissions type-ahead picks a person, marks members, and offers an email invite', async ({ page }) => {
+/** ADMIN-PEOPLE-SEARCH: Manage permissions finds people by typing part of a name or email. */
+test('ADMIN-PEOPLE-SEARCH: Manage permissions type-ahead picks a person, marks members, and offers an email invite', async ({ page }) => {
   const ts = Date.now();
   const name = `Zelda${ts} Finder`;
   const email = await namedUser(ts, 'finder', name, 21);
@@ -165,6 +176,11 @@ test('ADMIN-PEOPLE-SEARCH: Manage Permissions type-ahead picks a person, marks m
   await input.press('Enter');
   await expect(page.getByTestId('admin-perm-selected-user')).toContainText(email);
   await page.getByTestId('admin-perm-add-btn').click();
+  // A super admin's add is an invite like any other (security plan L13): a member only after they accept.
+  await expect(page.getByTestId('admin-perm-pending')).toContainText(email);
+  await acceptInvites(await apiAs(email));
+  await page.getByTestId('admin-perm-close').click();
+  await page.getByTestId(`admin-manage-permissions-${wsName}`).click();
   await expect(page.locator('tr', { hasText: email })).toBeVisible();
 
   // Already a member: the row is shown, disabled, and cannot be picked.
@@ -177,12 +193,12 @@ test('ADMIN-PEOPLE-SEARCH: Manage Permissions type-ahead picks a person, marks m
   // A valid address nobody has registered: no match, but an invite by email is offered.
   const unknown = `nobody_${ts}@example.com`;
   await input.fill(unknown);
-  await expect(page.getByText(`No user matches '${unknown}'.`)).toBeVisible();
+  await expect(page.getByText(`No user matches “${unknown}”.`)).toBeVisible();
   await page.getByTestId('admin-perm-invite-email-option').click();
   await expect(page.getByTestId('admin-perm-selected-user')).toContainText(unknown);
   await page.getByTestId('admin-perm-add-btn').click();
   await expect(page.getByTestId('admin-perm-pending')).toContainText(unknown);
-  await page.getByRole('button', { name: `Cancel invitation for ${unknown}` }).click();
+  await page.getByRole('button', { name: `Cancel invite for ${unknown}` }).click();
   await expect(page.getByTestId('admin-perm-pending')).toHaveCount(0);
   await page.getByTestId('admin-perm-close').click();
 });
@@ -294,7 +310,7 @@ test('QA-31: audit log Resource shows the workspace name, not its id', async ({ 
   expect((await api.put(`/api/workspaces/${id}`, { data: { description: 'touched' } })).ok()).toBeTruthy();
 
   await openAdminTab(page, 'logs');
-  await page.getByTestId('audit-filter-action').fill('workspace.update');
+  await page.getByTestId('audit-filter-action').selectOption('workspace.update');
   await page.getByTestId('audit-filter-apply').click();
   const row = page.getByTestId('audit-log-row').filter({ hasText: name });
   await expect(row.first()).toBeVisible();
@@ -377,7 +393,7 @@ test.describe('Admin workspaces (API)', () => {
     const name = uniq('r3handover');
     const wsId = await newWorkspace(creator.ctx, name);
     expect((await creator.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: heir.email, role: 'owner' } })).status()).toBe(201);
-    await heir.ctx.get('/api/workspaces'); // redeems the pending invite
+    await acceptInvites(heir.ctx);
     expect((await creator.ctx.put(`/api/workspaces/${wsId}/members/${creator.id}`, { data: { role: 'editor' } })).status()).toBe(200);
     expect((await creator.ctx.delete(`/api/workspaces/${wsId}/members/${creator.id}`)).status()).toBe(200);
     const admin = await apiAsAdmin();
@@ -451,8 +467,8 @@ test('Admin workspaces table uses singular for a count of 1', async ({ page }) =
   expect(text).not.toMatch(/\b1 collections\b/);
 });
 
-/** QA-76: Escape must close the admin Manage Permissions modal even when focus is outside it; an inner confirm closes first. */
-test('Escape closes the Manage Permissions modal, inner confirm first', async ({ page }) => {
+/** QA-76: Escape must close the admin Manage permissions modal even when focus is outside it; an inner confirm closes first. */
+test('Escape closes the Manage permissions modal, inner confirm first', async ({ page }) => {
   const admin = await apiAsAdmin();
   const wsName = `QA76 WS ${Date.now()}`;
   await admin.post('/api/workspaces', { data: { name: wsName } });
@@ -468,8 +484,8 @@ test('Escape closes the Manage Permissions modal, inner confirm first', async ({
   await expect(page.getByTestId('admin-perm-close')).toHaveCount(0);
 });
 
-// QA-115 (follow-up of QA-71): Manage Permissions never explains Viewer / Editor / Owner.
-test('QA-115: Manage Permissions dialog explains the roles', async ({ page }) => {
+// QA-115 (follow-up of QA-71): Manage permissions never explains Viewer / Editor / Owner.
+test('QA-115: Manage permissions dialog explains the roles', async ({ page }) => {
   const wsName = `Role Help WS ${Date.now()}`;
   const admin = await apiAsAdmin();
   await admin.post('/api/workspaces', { data: { name: wsName } });
@@ -480,4 +496,12 @@ test('QA-115: Manage Permissions dialog explains the roles', async ({ page }) =>
   await page.getByTestId('admin-tab-workspaces').click();
   await page.getByTestId(`admin-manage-permissions-${wsName}`).click();
   await expect(page.getByTestId('admin-perm-role-help')).toContainText(/Viewer.*Editor.*Owner/);
+});
+
+test('[UX-O11] the log filter offers actions by name and the tabs have readable names', async ({ page }) => {
+  await openAdminTab(page, 'logs');
+  await expect(page.getByTestId('admin-tab-logs')).toHaveText('Audit log');
+  await page.getByTestId('audit-filter-action').selectOption({ label: 'Auth login' });
+  await page.getByTestId('audit-filter-apply').click();
+  await expect(page.getByTestId('audit-log-row').first().getByText('auth.login', { exact: true })).toBeVisible();
 });

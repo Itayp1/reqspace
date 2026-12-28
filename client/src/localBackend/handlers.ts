@@ -120,7 +120,7 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
   const newRequest = async (collectionId: string, body: any): Promise<any> => {
     const now = clock();
     const row = withId({
-      _id: newId(), collectionId, folderId: body.folderId ?? null, name: body.name || 'New Request', method: body.method || 'GET', url: body.url ?? '',
+      _id: newId(), collectionId, folderId: body.folderId ?? null, name: body.name || 'New request', method: body.method || 'GET', url: body.url ?? '',
       params: body.params || [], headers: body.headers || [], auth: body.auth || { type: 'inherit' }, body: body.body || { mode: 'none' },
       settings: body.settings || {}, preRequestScript: body.preRequestScript || '', testScript: body.testScript || '', description: body.description || '',
       order: body.order ?? await countIn('requests', collectionId, body.folderId ?? null, 'folderId'), comments: [],
@@ -443,7 +443,7 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
     });
     return ok(null, 204);
   });
-  const globalRow = async () => (await store.get('kv', 'globalEnvironment')) ?? withId({ _id: 'globalEnvironment', workspaceId: LOCAL_WORKSPACE_ID, name: 'Globals (Common)', variables: [], version: 0, updatedBy: null, updatedBySession: null });
+  const globalRow = async () => (await store.get('kv', 'globalEnvironment')) ?? withId({ _id: 'globalEnvironment', workspaceId: LOCAL_WORKSPACE_ID, name: 'Global', variables: [], version: 0, updatedBy: null, updatedBySession: null });
   on('GET', '/workspaces/:id/global-environment', async () => ok(await globalRow()));
   on('PUT', '/workspaces/:id/global-environment', async (c) => {
     const cur = await globalRow();
@@ -502,7 +502,8 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
     let body: string = b.responseBody;
     let bodyTruncated = false;
     if (new TextEncoder().encode(body).length > HISTORY_BODY_BYTES) { body = body.substring(0, HISTORY_BODY_BYTES) + '... [truncated]'; bodyTruncated = true; }
-    const requestSnapshot = sanitizeRequestSnapshot(b.requestSnapshot, HISTORY_BODY_BYTES);
+    const { rawBody: _serverOnly, ...sent } = b.requestSnapshot; // the server's masking uses it; History here does not
+    const requestSnapshot = sanitizeRequestSnapshot(sent, HISTORY_BODY_BYTES);
     const now = clock();
     await store.tx(async () => {
       await store.put('history', withId({
@@ -614,7 +615,7 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
   on('POST', '/requests/import/raw-http', async (c) => {
     if (typeof c.body?.raw !== 'string' || !c.body.raw) return fail(400, 'raw HTTP string required');
     const parsed = parseRawHttp(c.body.raw);
-    return parsed ? ok({ name: 'Imported Raw HTTP', ...parsed }) : fail(400, 'Empty input');
+    return parsed ? ok({ name: 'Imported raw HTTP', ...parsed }) : fail(400, 'Empty input');
   });
 
   // ── profile variables and settings ──
@@ -655,7 +656,7 @@ export const unavailable = (c: Pick<LocalCall, 'method' | 'path'>): LocalReply =
 /** "GET /users" from a method and a URL; an empty URL keeps the default name. */
 export function autoName(method: string, url: string): string {
   const u = url.trim();
-  if (!u) return 'New Request';
+  if (!u) return 'New request';
   const path = u.replace(/^\{\{[^}]+\}\}/, '').replace(/^[a-z]+:\/\/[^/]+/i, '').split(/[?#]/)[0] || '/';
   return `${method} ${path}`;
 }

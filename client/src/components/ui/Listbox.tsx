@@ -45,6 +45,9 @@ interface ListboxProps {
   'aria-labelledby'?: string;
 }
 
+/** Shown wherever the Viewer role is given. */
+export const VIEWER_SECRETS_NOTE = 'Viewers can see passwords and tokens saved in requests. Keep secrets in secret variables.';
+
 export const ROLE_OPTIONS: ListboxOption[] = [
   { value: 'viewer', label: 'Viewer', description: 'Send requests and comment' },
   { value: 'limited', label: 'Limited', description: 'Sees only the collections shared with them' },
@@ -166,7 +169,13 @@ export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'da
       return;
     }
     if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
-    if (k === 'Tab') { close(false); return; }
+    if (k === 'Tab') {
+      if (asSheet) return; // the sheet keeps its own Tab loop
+      // The pinned actions under the list are next in the Tab order.
+      const first = !e.shiftKey ? popRef.current?.querySelector<HTMLElement>('[data-footer]') : null;
+      if (first) { e.preventDefault(); first.focus(); } else close(false);
+      return;
+    }
     if (k === 'ArrowDown') { e.preventDefault(); setActive(a => Math.min(shown.length - 1, a + 1)); return; }
     if (k === 'ArrowUp') { e.preventDefault(); setActive(a => Math.max(0, a - 1)); return; }
     if (k === 'Home') { e.preventDefault(); setActive(0); return; }
@@ -193,6 +202,17 @@ export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'da
       const i = shown.findIndex(o => o.label.toLowerCase().startsWith(t.text));
       if (i >= 0) setActive(i);
     }
+  };
+
+  /** Tab inside the pinned actions; leaving them downwards closes the popup and goes on from the trigger. */
+  const onFooterKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
+    if (e.key !== 'Tab' || asSheet) return;
+    const all = [...popRef.current!.querySelectorAll<HTMLElement>('[data-footer]')];
+    const next = all[all.indexOf(e.currentTarget) + (e.shiftKey ? -1 : 1)];
+    if (next) { e.preventDefault(); next.focus(); }
+    else if (e.shiftKey) { e.preventDefault(); (searchRef.current ?? btnRef.current)?.focus(); }
+    else close(); // focus is on the trigger now, and the Tab moves on from there
   };
 
   const body = (
@@ -260,6 +280,8 @@ export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'da
           key={f.testId ?? n}
           type="button"
           data-testid={f.testId}
+          data-footer
+          onKeyDown={onFooterKeyDown}
           onClick={() => { close(false); f.onSelect(); }}
           className={`w-full text-left px-3 py-2.5 text-sm text-primary-strong dark:text-primary hover:bg-hover ${n === 0 ? 'border-t border-border' : ''}`}
         >
@@ -293,13 +315,13 @@ export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'da
         disabled={disabled}
         onClick={() => (open ? close() : openList())}
         onKeyDown={onKeyDown}
-        className={`rounded-md cursor-pointer text-sm text-text text-left truncate disabled:opacity-50 pointer-coarse:h-11 outline-none focus-visible:ring-2 focus-visible:ring-primary ${look} ${className}`}
+        className={`rounded-md cursor-pointer text-sm text-text text-left truncate disabled:opacity-50 pointer-coarse:h-11 outline-none focus-visible:ring-2 focus-visible:ring-focus ${look} ${className}`}
       >
         {selected?.label ?? ''}
       </button>
       <ChevronDown aria-hidden="true" className={`pointer-events-none absolute w-3.5 h-3.5 text-text-muted ${variant === 'bordered' ? 'right-2' : 'right-1.5'}`} />
       {open && (asSheet ? (
-        <ModalOverlay onMouseDown={e => { if (e.target === e.currentTarget) close(false); }}>
+        <ModalOverlay outsideAlways onMouseDown={e => { if (e.target === e.currentTarget) close(false); }}>
           <div
             ref={popRef}
             data-testid={testId ? `${testId}-sheet` : undefined}

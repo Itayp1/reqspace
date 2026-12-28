@@ -205,6 +205,8 @@ test.describe('bundle size', () => {
       const assets = fs.readdirSync(path.join(out, 'assets'));
       expect(assets.some((f) => /^monacoEditorImpl-.*\.js$/.test(f))).toBe(true);
       for (const r of refs) expect(path.basename(r)).not.toMatch(/monaco|editor\.api/);
+      // [SEC-L5] The content policy takes fonts from files only, so none is inlined into the stylesheets.
+      for (const f of assets.filter((n) => n.endsWith('.css'))) expect(fs.readFileSync(path.join(out, 'assets', f), 'utf8'), f).not.toContain('data:font');
     } finally {
       fs.rmSync(out, { recursive: true, force: true });
     }
@@ -214,6 +216,20 @@ test.describe('bundle size', () => {
 test.describe('server and build source checks', () => {
   const ROOT = path.join(__dirname, '..', '..', '..');
   const src = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+
+  test('[SEC-L15] the build context leaves out local secrets and data, images are pinned, Redis needs a password', async () => {
+    for (const p of ['**/.env', '**/*.sqlite*', '**/*.jsonl', '**/test-results*']) expect(src('.dockerignore')).toContain(p);
+    for (const from of src('Dockerfile').match(/^FROM .*/gm)!) expect(from).toMatch(/@sha256:[0-9a-f]{64}/);
+    for (const f of ['k8s/deployment.yaml', 'k8s/redis.yaml']) expect(src(f)).not.toContain(':latest');
+    expect(src('k8s/redis.yaml')).toContain('--requirepass');
+    expect(src('k8s/redis.yaml')).toContain('kind: NetworkPolicy');
+  });
+
+  test('[SEC-L14] every workflow limits its job token', async () => {
+    for (const f of fs.readdirSync(path.join(ROOT, '.github', 'workflows'))) {
+      expect(src(`.github/workflows/${f}`), f).toMatch(/^\s*permissions:\s*\n\s+contents: (read|write)/m);
+    }
+  });
 
   test('[R3.7] concurrent servers on one DB are protected by a migration lock', async () => {
     expect(src('server/src/db/connect.ts')).toContain('reqspace_migration_lock');
@@ -225,5 +241,31 @@ test.describe('server and build source checks', () => {
     expect(lazy).toContain('monacoEditorImpl');
     expect(lazy).not.toMatch(/^import .* from ['"]\.\/monacoEditorImpl['"]/m);
     expect(lazy).not.toMatch(/^import (?!type).* from ['"]@monaco-editor\/react['"]/m);
+  });
+});
+
+test.describe('interface wording', () => {
+  // UX-A11: one name per thing, sentence case, a real ellipsis. Exact phrases only, so code, comments and
+  // Postman's own terms (Pre-request Script, x-www-form-urlencoded) are not flagged.
+  const BANNED = [
+    'Manage Cookies', 'Manage cookies', 'Domain Cookies', 'Code snippet', 'Generate code', 'Desktop App', 'Electron desktop app',
+    'Browser Extension', 'Open Globals', 'in Globals.', 'Log out of', 'Back to login', 'Collection Settings',
+    'Global Settings', 'Bearer Token', 'Basic Auth', 'No Auth', 'New Request', 'New Collection', 'New Folder', 'Save Request',
+    'Unsaved Changes', 'Conflict Detected', 'Copy to Workspace', 'Target Workspace', 'Delete Workspace', 'Leave Workspace',
+    'Duplicate Workspace', 'Save Changes', 'Join Workspace', 'Open Workspace', 'Try Again', 'Create Link', 'Move Here',
+    'Script allowed hosts', 'Loading...', 'Filter requests...', 'Search history...',
+  ];
+
+  test('[UX-A11] no old wording in the client source', () => {
+    const root = path.join(__dirname, '..', '..', '..', 'client', 'src');
+    const found: string[] = [];
+    for (const file of fs.readdirSync(root, { recursive: true }) as string[]) {
+      if (!/\.tsx?$/.test(file) || /\.test\./.test(file)) continue;
+      fs.readFileSync(path.join(root, file), 'utf8').split('\n').forEach((line, i) => {
+        const code = line.replace(/^\s*(\/\/|\/\*|\*|\{\/\*).*$/, '').replace(/\s\/\/\s.*$|\{?\/\*.*?\*\/\}?/g, '');
+        for (const phrase of BANNED) if (code.includes(phrase)) found.push(`${file}:${i + 1} ${phrase}`);
+      });
+    }
+    expect(found).toEqual([]);
   });
 });

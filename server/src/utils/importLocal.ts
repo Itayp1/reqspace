@@ -14,6 +14,7 @@ import { createCollectionSchema, createFolderSchema, createRequestSchema, create
 import { updateSettingsSchema } from '../schemas/auth.schemas';
 import { isValidId } from './ids';
 import { sanitizeRequestSnapshot } from './historySnapshot';
+import { maskHistorySnapshot } from './secretMasks';
 
 /**
  * A move of what a guest made in the browser (no account) into a workspace of the account.
@@ -176,14 +177,15 @@ export async function importLocal(userId: string, workspaceId: string, body: Imp
     if (account.saveHistory !== false && historyRows.length) {
       let bytes = 0;
       const rows = historyRows.map((h) => {
-        const requestData = JSON.stringify(sanitizeRequestSnapshot(h.requestSnapshot, maxBodyBytes));
+        const snapshot = maskHistorySnapshot(h.requestSnapshot);
+        const requestData = JSON.stringify(sanitizeRequestSnapshot(snapshot, maxBodyBytes));
         let { body: text, ...response } = h.responseSnapshot as any;
         const cut = Buffer.byteLength(text, 'utf8') > maxBodyBytes;
         if (cut) text = text.substring(0, maxBodyBytes) + '... [truncated]';
         const responseData = JSON.stringify({ ...response, body: text, bodyTruncated: cut || !!response.bodyTruncated });
         const size = Buffer.byteLength(requestData, 'utf8') + Buffer.byteLength(responseData, 'utf8');
         bytes += size;
-        return { id: historyIds.get(h.id), userId, workspaceId, method: String(h.method || h.requestSnapshot.method || 'GET').slice(0, 10), url: String(h.url ?? h.requestSnapshot.url ?? ''), statusCode: h.statusCode ?? null, duration: h.duration != null ? Math.round(h.duration) : null, requestData, responseData, responseSizeBytes: size, createdAt: h.createdAt ? new Date(h.createdAt) : new Date() };
+        return { id: historyIds.get(h.id), userId, workspaceId, method: String(h.method || h.requestSnapshot.method || 'GET').slice(0, 10), url: String(snapshot.url ?? ''), statusCode: h.statusCode ?? null, duration: h.duration != null ? Math.round(h.duration) : null, requestData, responseData, responseSizeBytes: size, createdAt: h.createdAt ? new Date(h.createdAt) : new Date() };
       });
       await SqlHistory.bulkCreate(rows, { transaction });
       await SqlUser.increment('historyUsedBytes', { by: bytes, where: { id: userId }, transaction });

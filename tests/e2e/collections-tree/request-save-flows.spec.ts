@@ -68,7 +68,7 @@ test('QA-64b: tree Duplicate and Duplicate Tab keep {{baseUrl}}', async ({ page 
 
 /**
  * The Save split-button's dropdown ("Save" / "Save As...") and the Save
- * modal's own "New Collection" / "New Folder" shortcuts were unreferenced by
+ * modal's own "New collection" / "New folder" shortcuts were unreferenced by
  * any test. requests.spec.ts only ever exercises the plain Save button
  * against a collection the sidebar created first.
  */
@@ -114,7 +114,7 @@ test.describe('Save As & in-modal creation', () => {
     await page.getByRole('button', { name: 'Create', exact: true }).click();
 
     // Creating a collection selects it, which enables both submit and the
-    // New Folder button (that one needs a selected parent).
+    // New folder button (that one needs a selected parent).
     await expect(page.getByTestId('save-req-submit-btn')).toBeEnabled();
     await expect(page.getByTestId('save-req-new-folder')).toBeEnabled();
 
@@ -256,7 +256,7 @@ test('undo after a save does not make the next save conflict with that save', as
   await page.keyboard.press('Control+s');
   // Saved straight away: no "newer version on the server" prompt about our own earlier save.
   await expect.poll(async () => (await (await page.request.get(`/api/requests/${id}`)).json()).url).toBe('{{host}}/a/{{other}}');
-  await expect(page.getByText('Conflict Detected')).toHaveCount(0);
+  await expect(page.getByText('Conflict detected')).toHaveCount(0);
   await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
 });
 
@@ -314,7 +314,7 @@ test.describe('Tree operations', () => {
       ? route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ message: 'Simulated rejection' }) })
       : route.continue());
     await page.getByTestId('request-save-btn').click();
-    await expectToast(page, 'error', 'Save failed: Simulated rejection');
+    await expectToast(page, 'error', 'Not saved: Simulated rejection');
     await expect(page.getByTestId('dirty-indicator')).toHaveCount(1);
     await expect(page.getByTestId('request-save-btn')).toHaveText('Save');
 
@@ -338,7 +338,7 @@ test.describe('Tree operations', () => {
       ? route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ message: 'Simulated rejection' }) })
       : route.continue());
     await page.getByTestId('request-save-btn').click();
-    await expectToast(page, 'error', 'Save failed: Simulated rejection');
+    await expectToast(page, 'error', 'Not saved: Simulated rejection');
     await page.unroute('**/api/requests/*');
     await url.click();
     await page.keyboard.press('End');
@@ -364,4 +364,19 @@ test.describe('Tree operations', () => {
     await expect(page.getByTestId('dirty-indicator')).toHaveCount(1);
   });
 });
+});
+
+test('[UX-G14] the Save dialog names its fields; the code dialog says variable values are in the snippet', async ({ page }) => {
+  await registerUser(page, 'g14');
+  await createCollectionUi(page, 'A very long collection name that the save dialog has to cut short');
+  await page.getByTestId('new-tab-btn').click();
+  await page.getByTestId('request-url-input').fill('https://example.test/x');
+  await page.getByTestId('request-save-btn').click();
+  await expect(page.getByTitle('A very long collection name that the save dialog has to cut short').last()).toBeVisible();
+  await page.getByTestId('save-req-new-collection').click();
+  await expect(page.getByRole('textbox', { name: 'Collection name' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await page.getByTestId('gen-code').click();
+  await expect(page.getByTestId('snippet-note')).toHaveText('Includes the current values of your variables.');
 });

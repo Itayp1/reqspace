@@ -2,7 +2,7 @@ import { useLocalStorageInfo } from '../../localBackend/storage';
 import { exportEverything } from '../../utils/localBackup';
 import { useState, useEffect, useRef } from 'react';
 import { useAuthStore } from '../../store/authStore';
-import { ServerCog, Settings2, DownloadCloud, LogOut, ChevronsLeft, UserPlus, Users, Trash2 } from 'lucide-react';
+import { ServerCog, Settings2, DownloadCloud, LogOut, ChevronsLeft, UserPlus, Users, Trash2, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import CollectionExplorer from '../collection/CollectionExplorer';
 import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
@@ -11,22 +11,24 @@ import ImportModal from '../collection/ImportModal';
 import RecycleBinModal from '../workspace/RecycleBinModal';
 import EnvironmentSidebar from '../environment/EnvironmentSidebar';
 import api, { beginSignOut } from '../../api/axios';
-import { InlineNameInput } from '../common/InlineNameInput';
+import { InlineCreateRow } from '../common/InlineNameInput';
 import { WorkspacePicker } from '../common/WorkspacePicker';
 import { JoinWithLinkModal } from '../workspace/JoinWithLinkModal';
-import { useToastStore } from '../../store/toastStore';
+import { useInviteStore } from '../../store/inviteStore';
 import { Tabs } from '../ui/Tabs';
 import { Button, IconButton } from '../ui/Button';
-import { unlessGuest } from '../common/GuestLock';
+import { unlessGuest, NEED_INVITE } from '../common/GuestLock';
 import { ModalOverlay } from '../common/ModalOverlay';
-import { useIsGuest } from '../../utils/guestMode';
+import { useIsGuest, useRegistrationOpen } from '../../utils/guestMode';
 import { signOutDestination, openMove } from '../../utils/localMove';
 import { useLocalWork } from '../common/LocalMove';
-import { workspaceRoleLabel } from '../../utils/collectionAccess';
+import { roleLabel } from '../../utils/collectionAccess';
 
 export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   const { activeWorkspace, workspaces, setActiveWorkspace, user } = useAuthStore();
   const isGuest = useIsGuest();
+  const invites = useInviteStore((s) => s.invites.length);
+  const canRegister = useRegistrationOpen();
   // A guest sees Invite (it asks them to sign in); a member who is not an owner sees who is in the workspace.
   const canInvite = isGuest || !activeWorkspace || activeWorkspace.myRole === 'owner' || !!user?.isSuperAdmin;
   const localWork = useLocalWork();
@@ -39,8 +41,13 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
     return () => window.removeEventListener('open-where-saved', open);
   }, []);
   const [showWorkspaceModal, setShowWorkspaceModal] = useState(false);
-  const [wsModalTab, setWsModalTab] = useState<'general' | 'members'>('general');
-  const openWsModal = (tab: 'general' | 'members') => { setWsModalTab(tab); setShowWorkspaceModal(true); };
+  const [wsModalTab, setWsModalTab] = useState<'general' | 'members' | 'script-hosts'>('general');
+  const openWsModal = (tab: 'general' | 'members' | 'script-hosts') => { setWsModalTab(tab); setShowWorkspaceModal(true); };
+  useEffect(() => {
+    const open = () => openWsModal('script-hosts');
+    window.addEventListener('open-script-hosts', open);
+    return () => window.removeEventListener('open-script-hosts', open);
+  }, []);
   useEffect(() => {
     const openEnvs = () => setActiveTab('environments');
     window.addEventListener('reqspace:open-environments', openEnvs);
@@ -138,72 +145,69 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   };
 
   const handleCreateWorkspace = async (name: string) => {
-    try {
-      const res = await api.post('/workspaces', { name });
-      const newWs = { ...res.data, myRole: 'owner' };
-      useAuthStore.getState().setWorkspaces([...useAuthStore.getState().workspaces, newWs]);
-      setActiveWorkspace(newWs);
-    } catch (err) {
-      console.error('Failed to create workspace', err);
-      useToastStore.getState().addToast('error', 'Failed to create workspace');
-    }
+    const res = await api.post('/workspaces', { name });
+    const newWs = { ...res.data, myRole: 'owner' };
+    useAuthStore.getState().setWorkspaces([...useAuthStore.getState().workspaces, newWs]);
+    setActiveWorkspace(newWs);
   };
 
   return (
     <nav aria-label="Application sidebar" className="flex flex-col w-full bg-surface border-r border-border h-full text-sm select-none">
       {/* Row 1: logo, workspace switcher, collapse. Row 2: Share and the icon actions. */}
       <div className="p-2 pt-3 flex items-center gap-2">
-        <Link to="/" className="shrink-0 hover:opacity-80 transition-opacity" aria-label="reqSpace home" title="reqSpace home">
-          <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-8 w-8 rounded-md object-cover border border-border" />
+        <Link to="/" className="hit hover:opacity-80 transition-opacity" aria-label="reqSpace home" title="reqSpace home">
+          <img src="/reqspace-logo.jpg" alt="reqSpace logo" className="h-8 w-8 rounded-md object-cover border border-border" />
         </Link>
-        <WorkspacePicker items={workspaces} activeId={activeWorkspace?._id || ''} current={activeWorkspace} onSelect={setActiveWorkspace} onJoinWithLink={unlessGuest('join', () => setJoiningByLink(true))} onCreate={unlessGuest('newws', () => setCreatingWs(true))} locked={isGuest} onLocalWork={localWork ? () => openMove('later') : undefined} />
+        <WorkspacePicker items={workspaces} activeId={activeWorkspace?._id || ''} current={activeWorkspace} onSelect={setActiveWorkspace} onJoinWithLink={unlessGuest('join', () => setJoiningByLink(true))} onCreate={unlessGuest('newws', () => setCreatingWs(true))} locked={isGuest} onLocalWork={localWork ? () => openMove('later') : undefined} invites={invites} onInvites={() => useInviteStore.getState().setDialog(true)} />
         {onCollapse && <IconButton
           data-testid="sidebar-collapse"
           size="sm"
-          className="max-md:hidden text-text-muted hover:text-text shrink-0"
+          data-drawer-first
+          className="text-text-muted hover:text-text shrink-0 max-md:min-w-10 max-md:min-h-10 pointer-coarse:min-w-11 pointer-coarse:min-h-11"
           title="Close sidebar"
           aria-label="Close sidebar"
           onClick={onCollapse}
         >
-          <ChevronsLeft className="w-4 h-4" aria-hidden="true" />
+          <ChevronsLeft className="w-4 h-4 max-md:hidden" aria-hidden="true" />
+          <X className="w-5 h-5 md:hidden" aria-hidden="true" />
         </IconButton>}
       </div>
 
       {/* The labels show only when the sidebar has room for them, so the row never spills over the tab bar. */}
-      <div className="@container p-2 pt-0 border-b border-border flex items-center gap-1">
-        {activeWorkspace?.myRole !== 'limited' && <Button variant="secondary" data-testid={isGuest ? 'invite-btn' : 'workspace-share-btn'} onClick={unlessGuest('invite', () => openWsModal('members'))} title={canInvite ? 'Invite people to this workspace' : 'Who is in this workspace (only owners invite)'} className="shrink-0">
-          {canInvite ? <><UserPlus className="w-4 h-4" aria-hidden="true" /> Invite</> : <><Users className="w-4 h-4" aria-hidden="true" /> Members</>}
+      <div className="@container px-1 pb-2 border-b border-border flex items-center gap-1">
+        {activeWorkspace?.myRole !== 'limited' && <Button variant="secondary" data-testid={isGuest ? 'invite-btn' : 'workspace-share-btn'} onClick={unlessGuest('invite', () => openWsModal('members'))} title={canInvite ? 'Invite people to this workspace' : 'Who is in this workspace (only owners invite)'} className="shrink-0 !px-2">
+          {canInvite ? <><UserPlus className="w-4 h-4" aria-hidden="true" /> Invite</> : <><Users className="w-4 h-4" aria-hidden="true" /> <span className="@max-[200px]:sr-only">Members</span></>}
         </Button>}
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex items-center gap-0.5">
         {(!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || user?.isSuperAdmin) && <Button
           variant="ghost"
           size="sm"
           data-testid="import-btn"
-          className="text-text-muted hover:text-text shrink-0"
+          className="text-text-muted hover:text-text shrink-0 !px-1.5"
           title="Import"
           aria-label="Import"
           onClick={() => setShowImportModal(true)}
         >
           <DownloadCloud className="w-4 h-4" aria-hidden="true" />
-          <span className="hidden @[300px]:inline">Import</span>
+          <span className="hidden @[310px]:inline">Import</span>
         </Button>}
         {/* R4-LIMITED-UI: the bin is refused to limited members (it lists the workspace's deletions). */}
         {activeWorkspace && (activeWorkspace.myRole !== 'limited' || user?.isSuperAdmin) && <Button
           variant="ghost"
           size="sm"
           data-testid="recycle-bin-btn"
-          className="text-text-muted hover:text-text shrink-0"
+          className="text-text-muted hover:text-text shrink-0 !px-1.5"
           title="Recycle bin: deleted collections"
           aria-label="Recycle bin: deleted collections"
           onClick={unlessGuest('recycle', () => setShowRecycleBin(true))}
         >
           <Trash2 className="w-4 h-4" aria-hidden="true" />
-          <span className="hidden @[300px]:inline">Recycle bin</span>
+          <span className="hidden @[310px]:inline">Recycle bin</span>
         </Button>}
         <IconButton
           data-testid="workspace-settings-btn"
           onClick={() => openWsModal('general')}
-          className="text-text-muted hover:text-text shrink-0"
+          className="hit text-text-muted hover:text-text"
           title="Workspace settings"
           aria-label="Workspace settings"
         >
@@ -220,21 +224,15 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         />
       )}
       {creatingWs && (
-        <div className="px-2 py-1.5 border-b border-border flex items-center">
-          <InlineNameInput
-            testId="prompt-input"
-            label="Workspace name"
-            placeholder="Workspace name"
-            onCancel={() => setCreatingWs(false)}
-            onSave={(name) => { setCreatingWs(false); void handleCreateWorkspace(name); }}
-          />
+        <div className="px-2 py-1.5 border-b border-border">
+          <InlineCreateRow icon={null} label="Workspace name" onCreate={handleCreateWorkspace} onDone={() => setCreatingWs(false)} />
         </div>
       )}
 
-      <Tabs ariaLabel="Sidebar panels" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} triggerClassName="flex-auto justify-center text-xs px-1.5!"
+      <Tabs ariaLabel="Sidebar panels" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} className="@container" triggerClassName="flex-auto justify-center text-xs px-1.5! @max-[230px]:px-0! @max-[230px]:text-2xs!"
         items={[
           { id: 'collections', domId: 'tab-collections', controls: 'panel-collections', testId: 'tab-collections', label: 'Collections' },
-          { id: 'environments', domId: 'tab-environments', controls: 'panel-environments', testId: 'tab-environments', label: <span title="Edit Globals and environments">Environments</span> },
+          { id: 'environments', domId: 'tab-environments', controls: 'panel-environments', testId: 'tab-environments', label: <span title="Edit environments and Global variables">Environments</span> },
           { id: 'history', domId: 'tab-history', controls: 'panel-history', testId: 'tab-history', label: 'History' },
         ]} />
 
@@ -252,29 +250,26 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
 
       {isGuest ? (
         <div data-testid="guest-identity" className="p-4 border-t border-border">
-          <div className="flex items-center justify-between gap-2">
-            <div className="text-sm min-w-0">
-              <div className="font-semibold">Guest</div>
-              <button data-testid="guest-where-saved" onClick={() => setShowWhereSaved(true)} className="text-xs text-text-muted underline hover:text-text">Saved in this browser</button>
-            </div>
-            <Button size="sm" variant="secondary" data-testid="side-signin" onClick={() => window.location.assign('/login')}>Sign in</Button>
+          <div className="text-sm min-w-0">
+            <div className="font-semibold">Guest</div>
+            <button data-testid="guest-where-saved" onClick={() => setShowWhereSaved(true)} className="text-xs text-text-muted underline hover:text-text">Saved in this browser</button>
           </div>
         </div>
       ) : (
       <div className="p-4 border-t border-border">
         <div className="flex items-center justify-between">
-          <div className="flex items-center space-x-2">
-            <div className="w-8 h-8 rounded-full bg-primary-strong flex items-center justify-center text-white font-bold" aria-hidden="true">
+          <div className="flex items-center space-x-2 min-w-0">
+            <div className="w-8 h-8 rounded-full bg-primary-strong shrink-0 flex items-center justify-center text-white font-bold" aria-hidden="true">
               {user?.name.charAt(0).toUpperCase()}
             </div>
-            <div className="text-sm">
-              <div className="font-semibold">{user?.name}</div>
-              {activeWorkspace?.myRole && <div className="text-xs text-text-muted" data-testid="me-role">{workspaceRoleLabel(activeWorkspace.myRole)}</div>}
+            <div className="text-sm min-w-0">
+              <div data-testid="me-name" dir="auto" title={user?.name} className="font-semibold truncate text-left">{user?.name}</div>
+              {activeWorkspace?.myRole && <div className="text-xs text-text-muted" data-testid="me-role">{roleLabel(activeWorkspace.myRole)}</div>}
             </div>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 shrink-0">
             {user?.isSuperAdmin && (
-              <Link data-testid="admin-dashboard-link" to="/admin" className="flex items-center gap-1 px-1.5 py-1 max-md:py-1.5 pointer-coarse:py-1.5 hover:bg-border rounded text-xs font-medium text-text-muted hover:text-text transition-colors" title="System Settings (admin)" aria-label="System administration settings">
+              <Link data-testid="admin-dashboard-link" to="/admin" className="flex items-center gap-1 px-1.5 py-1 max-md:py-1.5 pointer-coarse:min-h-11 hover:bg-border rounded text-xs font-medium text-text-muted hover:text-text transition-colors" title="System settings (admin)" aria-label="System administration settings">
                 <ServerCog className="w-4 h-4" aria-hidden="true" />
                 <span>Admin</span>
               </Link>
@@ -282,9 +277,9 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
             <button 
               data-testid="logout-btn"
               onClick={handleLogout}
-              className="p-1 max-md:p-1.5 pointer-coarse:p-1.5 hover:bg-danger-subtle rounded text-text-muted hover:text-danger transition-colors"
-              title="Logout"
-              aria-label="Log out of your account"
+              className="hit p-1 max-md:p-1.5 hover:bg-danger-subtle rounded text-text-muted hover:text-danger transition-colors"
+              title="Sign out"
+              aria-label="Sign out"
             >
               <LogOut className="w-5 h-5" aria-hidden="true" />
             </button>
@@ -294,7 +289,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
       )}
 
       {showWhereSaved && (
-        <ModalOverlay onKeyDown={(e) => { if (e.key === 'Escape') setShowWhereSaved(false); }}>
+        <ModalOverlay onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); setShowWhereSaved(false); } }}>
           <div role="dialog" aria-modal="true" aria-labelledby="where-saved-title" data-testid="learn-more" className="bg-surface border border-border rounded-lg shadow-xl w-full max-w-sm p-5">
             <h2 id="where-saved-title" className="text-lg font-semibold text-text">Where your work is saved</h2>
             <ul className="mt-3 text-sm text-text-muted list-disc pl-5 space-y-1.5">
@@ -304,11 +299,12 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
               {browser === 'private' && <li>This is a private window: it's deleted when you close the window.</li>}
               <li>Anyone who uses this browser profile can open it, including passwords and tokens in your requests.</li>
               <li>To keep it safe, save it to an account, or export a backup from Settings.</li>
+              {!canRegister && <li>{NEED_INVITE}</li>}
             </ul>
             <div className="mt-5 flex justify-end gap-2">
               <Button variant="ghost" autoFocus data-testid="learn-close" onClick={() => setShowWhereSaved(false)}>Close</Button>
               <Button variant="secondary" data-testid="learn-export" onClick={exportEverything}>Export backup</Button>
-              <Button data-testid="learn-save" onClick={() => window.location.assign('/register')}>Save to account</Button>
+              <Button data-testid="learn-save" onClick={() => window.location.assign(canRegister ? '/register' : '/login')}>{canRegister ? 'Save to account' : 'Sign in'}</Button>
             </div>
           </div>
         </ModalOverlay>

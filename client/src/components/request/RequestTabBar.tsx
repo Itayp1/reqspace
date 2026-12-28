@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useLayoutEffect, useCallback } from 'react';
+import { Menu, type MenuItem } from '../common/Menu';
 import { useShallow } from 'zustand/react/shallow';
 import { useRequestStore, type ActiveRequest } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
@@ -6,7 +7,7 @@ import { useSaveCloseStore } from '../../hooks/useSaveAndClose';
 import { useSettingsStore, getMaxOpenTabs } from '../../store/settingsStore';
 import { DEFAULT_SHORTCUTS, formatShortcut, matchesShortcut } from '../../utils/shortcuts';
 import { Plus, X, Settings, Plug, AlertTriangle, Loader2, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
-import { canEditCollection } from '../../utils/collectionAccess';
+import { canEditCollection, isUnsavedTab } from '../../utils/collectionAccess';
 
 const getMethodColor = (method?: string) => {
   switch (method?.toUpperCase()) {
@@ -23,7 +24,7 @@ const getMethodColor = (method?: string) => {
 export const tabKindLabel = (t: ActiveRequest) =>
   t.tabType === 'environment' ? 'ENV' : t.tabType === 'snapshot' ? 'SAVED' : t.tabType === 'connection' ? (t.method || 'WS') : (t.method || 'GET');
 export const tabKindColor = (t: ActiveRequest) =>
-  t.tabType === 'environment' ? 'text-primary' : t.tabType === 'request' || !t.tabType ? getMethodColor(t.method) : 'text-text-muted';
+  t.tabType === 'environment' ? 'text-primary-strong dark:text-primary' : t.tabType === 'request' || !t.tabType ? getMethodColor(t.method) : 'text-text-muted';
 
 const EDGE = 48; // px: auto-scroll zone at each end of the strip while dragging
 
@@ -33,7 +34,7 @@ async function confirmDirty(count: number) {
   const msg = count === 1
     ? 'A tab you are closing has unsaved changes. Close it without saving?'
     : `${count} tabs you are closing have unsaved changes. Close them without saving?`;
-  return customConfirm('Unsaved Changes', msg, 'Close anyway');
+  return customConfirm('Unsaved changes', msg, 'Close anyway');
 }
 
 export const RequestTabBar: React.FC = () => {
@@ -69,27 +70,12 @@ export const RequestTabBar: React.FC = () => {
   const [listOpen, setListOpen] = useState(false);
   const [announce, setAnnounce] = useState('');
   const stripRef = useRef<HTMLDivElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: string; x: number; rawX: number; raf: number } | null>(null);
   // A move the next render should finish: scroll the tab into view, flash it, refocus it if it had focus.
   const pendingMove = useRef<{ id: string; focus: boolean } | null>(null);
 
   const tabEl = (id: string) => stripRef.current?.querySelector<HTMLElement>(`[data-testid="tab-${CSS.escape(id)}"]`) ?? null;
   const tabFocusEl = (id: string) => tabEl(id)?.querySelector<HTMLElement>('[role="tab"]') ?? null;
-
-  useEffect(() => {
-    const handleClickOutside = () => setContextMenu(null);
-    const handleEscape = (e: KeyboardEvent) => { if (e.key === 'Escape') setContextMenu(null); };
-    window.addEventListener('click', handleClickOutside);
-    // Capture phase: any other right-click (e.g. the URL field's menu) closes this one first; a tab's own handler then reopens it.
-    window.addEventListener('contextmenu', handleClickOutside, true);
-    window.addEventListener('keydown', handleEscape);
-    return () => {
-      window.removeEventListener('click', handleClickOutside);
-      window.removeEventListener('contextmenu', handleClickOutside, true);
-      window.removeEventListener('keydown', handleEscape);
-    };
-  }, []);
 
   // On a narrow screen the active tab can sit outside the scrolled strip.
   useEffect(() => {
@@ -142,7 +128,7 @@ export const RequestTabBar: React.FC = () => {
     if (from === -1 || from === to) return;
     pendingMove.current = { id, focus };
     moveTab(id, to);
-    setAnnounce(`Moved "${st.tabs[from].name}" to position ${to + 1} of ${st.tabs.length}`);
+    setAnnounce(`Moved “${st.tabs[from].name}” to position ${to + 1} of ${st.tabs.length}`);
   }, [moveTab]);
 
   // moveTabLeft / moveTabRight: the focused tab, else the active one (window, capture phase).
@@ -252,7 +238,7 @@ export const RequestTabBar: React.FC = () => {
   // same way the x button does for a single tab.
   const runCloseAction = async (tabIdsToClose: string[], action: () => void) => {
     setContextMenu(null);
-    const dirty = tabs.filter(t => t.tabId && tabIdsToClose.includes(t.tabId) && t.isDirty);
+    const dirty = tabs.filter(t => t.tabId && tabIdsToClose.includes(t.tabId) && isUnsavedTab(t));
     if (!(await confirmDirty(dirty.length))) return;
     action();
   };
@@ -265,14 +251,16 @@ export const RequestTabBar: React.FC = () => {
   // A saved response has nothing to save. An environment's edits live in its editor, so only the shown one can save.
   const canSaveTab = (tab: ActiveRequest) => {
     if (tab.tabType === 'snapshot') return false;
+    // Personal variables are the user's own, whatever the role.
+    if (tab.environmentId === 'profile-variables') return tab.tabId === activeTabId;
     if (tab.tabType === 'environment') { const { activeWorkspace, user } = useAuthStore.getState(); if (activeWorkspace && !['editor', 'owner'].includes(activeWorkspace.myRole) && !user?.isSuperAdmin) return false; }
     else if (!canEditCollection(tab.collectionId) || tab.lostAccess) return false;
-    if (tab.tabType === 'environment') return tab.tabId === activeTabId && tab.environmentId !== 'profile-variables';
+    if (tab.tabType === 'environment') return tab.tabId === activeTabId;
     return true;
   };
 
   const closeOne = async (tab: ActiveRequest) => {
-    if (tab.isDirty) {
+    if (isUnsavedTab(tab)) {
       const { unsavedChoice } = await import('../../utils/dialog');
       const choice = await unsavedChoice(tab.name, canSaveTab(tab));
       if (choice === 'save') {
@@ -300,7 +288,10 @@ export const RequestTabBar: React.FC = () => {
     el.focus();
     el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };
-  const openMenuFor = (tabId: string, x: number, y: number) => setContextMenu({ x, y, tabId });
+  const openMenuFor = (tabId: string, x: number, y: number) => {
+    tabFocusEl(tabId)?.focus({ preventScroll: true }); // Escape gives the focus back to this tab
+    setContextMenu({ x, y, tabId });
+  };
   const handleTabKeyDown = (e: React.KeyboardEvent, tab: ActiveRequest, index: number) => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.key === 'ArrowRight') { e.preventDefault(); focusTabAt(index + 1); }
@@ -319,27 +310,25 @@ export const RequestTabBar: React.FC = () => {
     }
   };
 
-  // Context menu: focus the first enabled item; ↑/↓ move between items.
-  useEffect(() => {
-    if (contextMenu) menuRef.current?.querySelector<HTMLElement>('button:not([disabled])')?.focus();
-  }, [contextMenu]);
-  const handleMenuKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-    e.preventDefault();
-    const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('button:not([disabled])') ?? []);
-    const k = items.indexOf(document.activeElement as HTMLElement);
-    items[(k + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
-  };
-
   const count = tabs.length;
   const level = count >= limit ? 'full' : count >= limit - 2 ? 'near' : 'normal';
   const menuIndex = contextMenu ? tabs.findIndex((t) => t.tabId === contextMenu.tabId) : -1;
   const menuTab = menuIndex >= 0 ? tabs[menuIndex] : undefined;
   const lastIndex = tabs.length - 1;
-  const menuItem = 'w-full flex items-center justify-between gap-6 px-3 py-1.5 text-left hover:bg-surface focus-visible:bg-surface focus-visible:outline-none disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-transparent';
+  const tabItems = (id: string): MenuItem[] => [
+    ...(menuTab?.tabType !== 'environment' ? [{ label: 'Duplicate tab', testId: 'tab-menu-duplicate', onClick: () => duplicateTab(id) }] : []),
+    { label: 'Move left', testId: 'tab-menu-move-left', kbd: formatShortcut(keyLeft), separator: true, disabled: menuIndex === 0, onClick: () => doMove(id, menuIndex - 1) },
+    { label: 'Move right', testId: 'tab-menu-move-right', kbd: formatShortcut(keyRight), disabled: menuIndex === lastIndex, onClick: () => doMove(id, menuIndex + 1) },
+    { label: 'Move to start', testId: 'tab-menu-move-start', disabled: menuIndex === 0, onClick: () => doMove(id, 0) },
+    { label: 'Move to end', testId: 'tab-menu-move-end', disabled: menuIndex === lastIndex, onClick: () => doMove(id, lastIndex) },
+    { label: 'Close tab', testId: 'tab-menu-close', separator: true, onClick: () => { void runCloseAction([id], () => closeTab(id)); } },
+    { label: 'Close other tabs', testId: 'tab-menu-close-others', disabled: tabs.length < 2, onClick: () => { void runCloseAction(tabIdsWhere((i, p) => i !== p, id), () => closeOtherTabs(id)); } },
+    { label: 'Close all to the right', testId: 'tab-menu-close-right', disabled: menuIndex === lastIndex, onClick: () => { void runCloseAction(tabIdsWhere((i, p) => i > p, id), () => closeAllToRight(id)); } },
+    { label: 'Close all to the left', testId: 'tab-menu-close-left', disabled: menuIndex === 0, onClick: () => { void runCloseAction(tabIdsWhere((i, p) => i < p, id), () => closeAllToLeft(id)); } },
+  ];
   const scrollBy = (dir: 1 | -1) => { const el = stripRef.current; if (el) el.scrollBy({ left: dir * el.clientWidth * 0.8, behavior: 'smooth' }); };
   const arrowCls = 'shrink-0 w-6 h-7 inline-flex items-center justify-center rounded text-text-muted hover:not-disabled:bg-border hover:not-disabled:text-text disabled:opacity-40 max-sm:hidden';
-  const toolBtn = 'p-1 pointer-coarse:p-2.5 max-sm:p-2.5 text-text-muted hover:text-text hover:bg-border rounded transition-colors';
+  const toolBtn = 'hit p-1 max-sm:p-2.5 text-text-muted hover:text-text hover:bg-border rounded transition-colors';
 
   return (
     <div
@@ -371,7 +360,7 @@ export const RequestTabBar: React.FC = () => {
             const dropPos = drop && draggedTabId && draggedTabId !== tab.tabId
               ? (drop.index === index ? 'before' : drop.index === tabs.length && index === lastIndex ? 'after' : undefined)
               : undefined;
-            const title = `${tab.name}${tab.isDirty ? ' · unsaved changes' : ''}\nDrag to reorder · ${formatShortcut(keyLeft)} / ${formatShortcut(keyRight)}`;
+            const title = `${tab.name}${isUnsavedTab(tab) ? ' · Unsaved' : ''}\nDrag to reorder · ${formatShortcut(keyLeft)} / ${formatShortcut(keyRight)}`;
 
             return (
               <div
@@ -392,7 +381,7 @@ export const RequestTabBar: React.FC = () => {
                   openMenuFor(tab.tabId!, e.clientX, e.clientY);
                 }}
                 onClick={() => selectTab(tab.tabId!)}
-                className={`scroll-mx-8 group relative flex items-center gap-2 pl-3 pr-1 py-1 text-xs rounded-t border-t-2 transition-colors max-w-[180px] min-w-24 shrink-0 has-[[role=tab]:focus-visible]:ring-2 has-[[role=tab]:focus-visible]:ring-primary ${
+                className={`scroll-mx-8 group relative flex items-center gap-2 pl-3 pr-1 py-1 text-xs rounded-t border-t-2 transition-colors max-w-[180px] min-w-24 shrink-0 has-[[role=tab]:focus-visible]:ring-2 has-[[role=tab]:focus-visible]:ring-focus ${
                   draggedTabId ? 'cursor-grabbing' : 'cursor-grab'
                 } ${draggedTabId === tab.tabId ? 'opacity-40' : ''} ${
                   isActive
@@ -410,18 +399,18 @@ export const RequestTabBar: React.FC = () => {
                   className="flex items-center gap-2 min-w-0 flex-1 outline-none"
                 >
                   {tab.tabType === 'environment' ? (
-                    <Settings className="w-3 h-3 text-primary shrink-0" aria-hidden="true" />
+                    <Settings className="w-3 h-3 text-primary-strong dark:text-primary shrink-0" aria-hidden="true" />
                   ) : (
                     <span className={`text-2xs font-bold ${tabKindColor(tab)} shrink-0`}>
                       {tabKindLabel(tab)}
                     </span>
                   )}
-                  {sendingTabs[tab.tabId!] && <Loader2 data-testid="tab-sending-indicator" role="img" aria-label="Sending" className="w-3 h-3 animate-spin text-primary shrink-0" />}
+                  {sendingTabs[tab.tabId!] && <Loader2 data-testid="tab-sending-indicator" role="img" aria-label="Sending" className="w-3 h-3 animate-spin text-primary-strong dark:text-primary shrink-0" />}
                   <span dir="auto" className="truncate flex-1 text-left font-sans">{tab.name}</span>
                   {tab.isConflicted && (
                     <AlertTriangle data-testid="conflict-indicator" aria-label="Conflicted with server version" className="w-3 h-3 text-warning shrink-0"><title>Conflicted with server version</title></AlertTriangle>
                   )}
-                  {tab.isDirty && !tab.isConflicted && (
+                  {isUnsavedTab(tab) && !tab.isConflicted && (
                     <div data-testid="dirty-indicator" role="img" aria-label="Unsaved" className="w-1.5 h-1.5 rounded-full bg-warning shrink-0" title="Unsaved" />
                   )}
                 </div>
@@ -429,7 +418,7 @@ export const RequestTabBar: React.FC = () => {
                   data-testid="close-tab-btn"
                   tabIndex={-1}
                   onClick={(e) => handleClose(e, tab)}
-                  className="opacity-60 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary p-0.5 pointer-coarse:p-2 max-sm:p-2 pointer-coarse:min-w-8 pointer-coarse:min-h-8 max-sm:min-w-8 max-sm:min-h-8 inline-flex items-center justify-center pointer-coarse:opacity-100 hover:bg-border rounded text-text-muted hover:text-text transition-opacity shrink-0"
+                  className="opacity-80 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-focus hit pointer-fine:max-sm:min-w-8 pointer-fine:max-sm:min-h-8 inline-flex items-center justify-center pointer-coarse:opacity-100 hover:bg-border rounded text-text-muted hover:text-text transition-opacity shrink-0"
                   title="Close tab"
                   aria-label="Close tab"
                 >
@@ -499,33 +488,7 @@ export const RequestTabBar: React.FC = () => {
       <div data-testid="tabs-live" aria-live="polite" className="sr-only">{announce}</div>
 
       {contextMenu && menuTab && (
-        <div
-          ref={menuRef}
-          role="menu"
-          aria-label="Tab actions"
-          onKeyDown={handleMenuKeyDown}
-          onClick={(e) => e.stopPropagation()}
-          className="fixed z-50 bg-background border border-border rounded shadow-lg py-1 min-w-[220px] whitespace-nowrap text-sm text-text"
-          style={{ top: Math.min(contextMenu.y, window.innerHeight - 330), left: Math.min(contextMenu.x, window.innerWidth - 240) }}
-        >
-          {menuTab.tabType !== 'environment' && (
-            <button type="button" role="menuitem" data-testid="tab-menu-duplicate" className={menuItem} onClick={() => { const id = contextMenu.tabId; setContextMenu(null); duplicateTab(id); }}>Duplicate Tab</button>
-          )}
-          <div role="separator" className="my-1 border-t border-border" />
-          <button type="button" role="menuitem" data-testid="tab-menu-move-left" className={menuItem} disabled={menuIndex === 0} onClick={() => { setContextMenu(null); doMove(contextMenu.tabId, menuIndex - 1); }}>
-            <span>Move Left</span><kbd className="font-mono text-2xs text-text-muted">{formatShortcut(keyLeft)}</kbd>
-          </button>
-          <button type="button" role="menuitem" data-testid="tab-menu-move-right" className={menuItem} disabled={menuIndex === lastIndex} onClick={() => { setContextMenu(null); doMove(contextMenu.tabId, menuIndex + 1); }}>
-            <span>Move Right</span><kbd className="font-mono text-2xs text-text-muted">{formatShortcut(keyRight)}</kbd>
-          </button>
-          <button type="button" role="menuitem" data-testid="tab-menu-move-start" className={menuItem} disabled={menuIndex === 0} onClick={() => { setContextMenu(null); doMove(contextMenu.tabId, 0); }}>Move to Start</button>
-          <button type="button" role="menuitem" data-testid="tab-menu-move-end" className={menuItem} disabled={menuIndex === lastIndex} onClick={() => { setContextMenu(null); doMove(contextMenu.tabId, lastIndex); }}>Move to End</button>
-          <div role="separator" className="my-1 border-t border-border" />
-          <button type="button" role="menuitem" data-testid="tab-menu-close" className={menuItem} onClick={() => { const id = contextMenu.tabId; void runCloseAction([id], () => closeTab(id)); }}>Close Tab</button>
-          <button type="button" role="menuitem" data-testid="tab-menu-close-others" className={menuItem} disabled={tabs.length < 2} onClick={() => { const id = contextMenu.tabId; void runCloseAction(tabIdsWhere((i, p) => i !== p, id), () => closeOtherTabs(id)); }}>Close Other Tabs</button>
-          <button type="button" role="menuitem" data-testid="tab-menu-close-right" className={menuItem} disabled={menuIndex === lastIndex} onClick={() => { const id = contextMenu.tabId; void runCloseAction(tabIdsWhere((i, p) => i > p, id), () => closeAllToRight(id)); }}>Close All to the Right</button>
-          <button type="button" role="menuitem" data-testid="tab-menu-close-left" className={menuItem} disabled={menuIndex === 0} onClick={() => { const id = contextMenu.tabId; void runCloseAction(tabIdsWhere((i, p) => i < p, id), () => closeAllToLeft(id)); }}>Close All to the Left</button>
-        </div>
+        <Menu key={`${contextMenu.tabId},${contextMenu.x},${contextMenu.y}`} at={contextMenu} label="Tab actions" onClose={() => setContextMenu(null)} items={tabItems(contextMenu.tabId)} />
       )}
     </div>
   );
@@ -539,6 +502,16 @@ function OpenTabsList({ limit, onClose, closeOne }: { limit: number; onClose: ()
   const ref = useRef<HTMLDivElement>(null);
   const shown = tabs.filter((t) => t.name.toLowerCase().includes(q.trim().toLowerCase()));
   const pick = (id: string) => { onClose(); useRequestStore.getState().selectTab(id); };
+  // Up/Down move through the list while the focus stays in the filter.
+  const [at, setAt] = useState(0);
+  const current = shown[Math.min(at, shown.length - 1)];
+  const optionId = (id: string) => `open-tab-option-${id}`;
+  const move = (dir: 1 | -1) => {
+    if (!current) return;
+    const next = (shown.indexOf(current) + dir + shown.length) % shown.length;
+    setAt(next);
+    document.getElementById(optionId(shown[next].tabId!))?.scrollIntoView?.({ block: 'nearest' });
+  };
 
   useEffect(() => {
     const down = (e: MouseEvent) => {
@@ -546,7 +519,11 @@ function OpenTabsList({ limit, onClose, closeOne }: { limit: number; onClose: ()
       if (ref.current?.contains(t) || t.closest?.('[data-testid="open-tabs-btn"]') || t.closest?.('[data-modal-overlay]')) return;
       onClose();
     };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      document.querySelector<HTMLElement>('[data-testid="open-tabs-btn"]')?.focus();
+      onClose();
+    };
     document.addEventListener('mousedown', down);
     document.addEventListener('keydown', esc);
     return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', esc); };
@@ -569,32 +546,41 @@ function OpenTabsList({ limit, onClose, closeOne }: { limit: number; onClose: ()
           aria-label="Filter open tabs"
           placeholder={`Filter ${tabs.length} open tabs`}
           value={q}
-          onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && shown[0]?.tabId) { e.preventDefault(); pick(shown[0].tabId); } }}
-          className="h-[30px] w-full px-2 rounded-md border border-border bg-background text-sm outline-none focus:border-primary"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="open-tabs-listbox"
+          aria-activedescendant={current ? optionId(current.tabId!) : undefined}
+          onChange={(e) => { setQ(e.target.value); setAt(0); }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1); }
+            else if (e.key === 'Enter' && current?.tabId) { e.preventDefault(); pick(current.tabId); }
+          }}
+          className="h-[30px] w-full px-2 rounded-md border border-border bg-background text-sm outline-none focus:border-focus"
         />
         <span className="text-2xs text-text-muted">{tabs.length} of {limit} tabs open · limit in Settings › General</span>
       </div>
-      <ul role="listbox" aria-label="Open tabs" className="overflow-auto py-1">
+      <ul id="open-tabs-listbox" role="listbox" aria-label="Open tabs" className="overflow-auto py-1">
         {shown.map((t) => (
           <li
             key={t.tabId}
-            role="option"
-            aria-selected={t.tabId === activeTabId}
+            role="presentation"
             data-testid="open-tabs-row"
             onClick={() => pick(t.tabId!)}
-            className={`flex items-center gap-2 px-2.5 py-1 cursor-pointer hover:bg-hover ${t.tabId === activeTabId ? 'font-semibold' : ''}`}
+            className={`flex items-center gap-2 px-2.5 py-1 cursor-pointer hover:bg-hover ${t.tabId === activeTabId ? 'font-semibold' : ''} ${t === current ? 'bg-hover' : ''}`}
           >
+            {/* The option holds only text: the close button sits beside it. */}
+            <div role="option" id={optionId(t.tabId!)} aria-selected={t.tabId === activeTabId} className="flex flex-1 min-w-0 items-center gap-2">
             <span className={`text-2xs font-bold w-10 shrink-0 ${tabKindColor(t)}`}>{tabKindLabel(t)}</span>
             <span dir="auto" className="flex-1 min-w-0 truncate text-left">{t.name}</span>
-            {t.isDirty && <span className="shrink-0 inline-flex items-center rounded-md px-1.5 h-[18px] text-2xs font-medium bg-warning-subtle text-warning">Unsaved</span>}
+            {isUnsavedTab(t) && <span className="shrink-0 inline-flex items-center rounded-md px-1.5 h-[18px] text-2xs font-medium bg-warning-subtle text-warning">Unsaved</span>}
+            </div>
             <button
               type="button"
               data-testid="open-tabs-close"
               aria-label={`Close ${t.name}`}
               title="Close tab"
               onClick={(e) => { e.stopPropagation(); void closeOne(t); }}
-              className="shrink-0 p-0.5 rounded text-text-muted hover:text-text hover:bg-border"
+              className="hit rounded text-text-muted hover:text-text hover:bg-border"
             >
               <X size={12} aria-hidden="true" />
             </button>

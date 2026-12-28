@@ -1,4 +1,7 @@
 
+# Screenshots dropped in the repo root
+/*.png
+
 # Playwright
 node_modules
 /test-results/
@@ -18,6 +21,7 @@ fperrors-fallback.jsonl
 
 # Compiled TypeScript output — rebuilt from source, never committed.
 server/dist/
+server/dist-desktop/
 client/dist/
 
 .env

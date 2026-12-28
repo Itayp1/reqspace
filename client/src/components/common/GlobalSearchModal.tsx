@@ -1,4 +1,6 @@
-import { useState, useEffect, useRef } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { useEscape } from '../../hooks/useEscape';
+import { useState, useRef } from 'react';
 import { ModalOverlay } from './ModalOverlay';
 import { useCollectionStore, useLoadedTree } from '../../store/collectionStore';
 import { useRequestStore } from '../../store/requestStore';
@@ -19,7 +21,11 @@ interface GlobalSearchModalProps {
 
 export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
   const [query, setQuery] = useState('');
-  const [activeIndex, setActiveIndex] = useState(-1);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const navigate = useNavigate();
+  const onAdmin = useLocation().pathname.startsWith('/admin');
+  // A result opens in the app, so leave the admin page first (UX-E6).
+  const leaveAdmin = () => { if (onAdmin) navigate('/'); };
   const { collections, openCollectionIds, toggleCollectionOpen } = useCollectionStore();
   const { folders, requests } = useLoadedTree();
   const setActiveRequest = useRequestStore(s => s.setActiveRequest);
@@ -83,7 +89,7 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
       .map(f => ({ collectionId: f.collectionId, folderId: f._id as string | null, label: `${collections.find(c => c._id === f.collectionId)?.name} › ${f.name}` })),
   ].slice(0, 5).flatMap(s => (['text', 'bulk'] as const).map(mode => ({
     ...s, mode, type: 'action' as const, _id: `action-${mode}-${s.folderId ?? s.collectionId}`,
-    name: mode === 'text' ? `Find and replace in ${s.label}…` : `Bulk edit requests in ${s.label}…`,
+    name: mode === 'text' ? `Find and replace in ${s.label}…` : `Find and replace in ${s.label}: set, add or remove…`,
   })));
   const found = !q ? [] : [
     ...collections.filter(c => c.name.toLowerCase().includes(q)).map(c => ({ ...c, type: 'collection' })),
@@ -93,6 +99,7 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
   const results = [...found, ...actions];
 
   const pick = (item: any) => {
+    leaveAdmin();
     if (item.type === 'request') handleOpenRequest(item._id);
     else if (item.type === 'action') {
       onClose();
@@ -100,18 +107,7 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
     } else handleReveal(item);
   };
 
-  useEffect(() => {
-    // Reset active index when results change
-    setActiveIndex(-1);
-  }, [query]);
-
-  useEffect(() => {
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); onClose(); }
-    };
-    window.addEventListener('keydown', handleEsc);
-    return () => window.removeEventListener('keydown', handleEsc);
-  }, [onClose]);
+  useEscape(onClose);
 
   // Keyboard navigation for result list
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -152,6 +148,7 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
   // Portal: rendered inside the TopBar the backdrop sat under the sidebar's stacking context.
   return (
     <ModalOverlay
+      outsideAlways
       top
       onClick={onClose}
       role="presentation"
@@ -165,25 +162,25 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
       >
         <div className="p-4 border-b border-border flex items-center relative">
           <Search className="w-5 h-5 text-text-muted absolute left-6" aria-hidden="true" />
-          <input
+          <input dir="auto"
             ref={inputRef}
             autoFocus
             type="text" autoComplete="off" spellCheck={false}
             role="combobox"
             aria-expanded={results.length > 0}
             aria-controls={resultsId}
-            aria-activedescendant={activeIndex >= 0 ? `search-result-${activeIndex}` : undefined}
+            aria-activedescendant={activeIndex < results.length ? `search-result-${activeIndex}` : undefined}
             aria-autocomplete="list"
             aria-label="Search collections, folders, requests, or URLs"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => { setQuery(e.target.value); setActiveIndex(0); }}
             onKeyDown={handleKeyDown}
             placeholder="Search collections, folders, requests, or URLs…"
-            className="w-full pl-10 pr-12 py-3 bg-surface text-text border-none rounded-md focus:ring-2 focus:ring-primary text-lg outline-none"
+            className="w-full pl-10 pr-12 py-3 bg-surface text-text border-none rounded-md focus:ring-2 focus:ring-focus text-lg outline-none"
           />
           <button
             onClick={onClose}
-            className="absolute right-4 p-2 text-text-muted hover:text-text rounded focus-visible:ring-2 focus-visible:ring-primary"
+            className="absolute right-4 p-2 text-text-muted hover:text-text rounded focus-visible:ring-2 focus-visible:ring-focus"
             aria-label="Close search"
           >
             <X size={20} aria-hidden="true" />
@@ -207,7 +204,7 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
               aria-selected={index === activeIndex}
               onClick={() => pick(item)}
               data-testid={item.type === 'action' ? 'gs-action' : undefined}
-              className={`p-3 mx-2 my-1 rounded-md flex items-center gap-3 cursor-pointer ${index === activeIndex ? 'bg-primary/15 ring-2 ring-primary' : 'hover:bg-surface'}`}
+              className={`p-3 mx-2 my-1 rounded-md flex items-center gap-3 cursor-pointer ${index === activeIndex ? 'bg-primary/15 ring-2 ring-focus' : 'hover:bg-surface'}`}
               aria-label={`${item.type}: ${item.name}${item.url ? ` — ${item.url}` : ''}`}
             >
               {item.type === 'action' && <Replace className="text-text-muted w-5 h-5" aria-hidden="true" />}

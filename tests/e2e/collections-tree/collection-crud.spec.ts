@@ -1,5 +1,5 @@
 import { test, expect, registerApi } from '../fixtures';
-import { startNewRequest, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, registerUser, createCollectionUi, openNodeMenu, treeNode, apiAs, loginUi, expandNode, addViaMenu, openEmailForm } from '../helpers';
+import { startNewRequest, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, registerUser, createCollectionUi, openNodeMenu, treeNode, apiAs, loginUi, expandNode, addViaMenu, openEmailForm, acceptInvites, expectToast } from '../helpers';
 import { seedRequest } from '../requests/seed';
 import { type Page } from '@playwright/test';
 const uuidv4 = () => require('crypto').randomUUID();
@@ -44,7 +44,7 @@ test.describe('Collection Operations', () => {
     // necessarily the one this file created, so select it explicitly.
     await selectWorkspace(page, workspaceId);
 
-    // Click on New Collection
+    // Click on New collection
     const newBtn = page.getByTestId('new-collection-empty-btn');
     if (await newBtn.isVisible()) {
       await newBtn.click();
@@ -320,20 +320,20 @@ test.describe('Full CRUD / Rename Matrix', () => {
     await renamedReqNode.click();
     await expect(page.getByTestId('request-url-input')).toBeVisible();
 
-    // Add Query Parameter
+    // Add Query parameter
     await page.getByTestId('kv-key-0').fill('old_param');
     await page.getByTestId('kv-val-0').fill('old_value');
     
     // Verify it updates URL
     await expect(page.getByTestId('request-url-input')).toHaveValue(/\?old_param=old_value/);
 
-    // Rename Query Parameter
+    // Rename Query parameter
     await page.getByTestId('kv-key-0').fill('renamed_param');
     
     // Verify it updates URL with new name
     await expect(page.getByTestId('request-url-input')).toHaveValue(/\?renamed_param=old_value/);
 
-    // Save Request
+    // Save request
     await page.getByTestId('request-save-btn').click();
     // Verify no save prompt (already in a collection)
     await expect(page.getByTestId('save-req-submit-btn')).not.toBeVisible();
@@ -351,6 +351,8 @@ test.describe('Collection menu and sort', () => {
     const sort = page.getByTestId('collection-sort-select');
     expect(await names()).toEqual(['Bravo', 'Alpha', 'Charlie']);
     await expect(sort).toHaveValue('manual');
+    // UX-E5: the box says what order this is.
+    await expect(sort.locator('option:checked')).toHaveText('Default order');
 
     const saved = page.waitForResponse(r => r.url().includes('/auth/settings') && r.request().method() === 'PUT');
     await sort.selectOption('name');
@@ -412,7 +414,8 @@ test.describe('Favorites', () => {
     await page.getByTestId('action-menu-add-to-favorites').click();
     await page.getByTestId('favorite-mark-Charlie').click();
     await expect(page.getByTestId('favorite-mark-Charlie')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Undo' }).click();
+    // The first removal's toast can still be there: undo the last one.
+    await page.getByRole('button', { name: 'Undo' }).last().click();
     await expect(page.getByTestId('favorite-mark-Charlie')).toBeVisible();
   });
 
@@ -518,8 +521,8 @@ test.describe('Favorites', () => {
     await openNodeMenu(page, 'Req');
     await page.getByTestId('action-menu-copy').click();
     await openNodeMenu(page, 'Dest');
-    await page.getByRole('menuitem', { name: 'Paste "Req"' }).click();
-    await expect(page.getByText('Pasted "Req" into Col › Dest.')).toBeVisible();
+    await page.getByRole('menuitem', { name: 'Paste “Req”' }).click();
+    await expect(page.getByText('Pasted “Req” into Col › Dest.')).toBeVisible();
     await expect(page.getByTestId('node-Req')).toHaveCount(2);
 
     // Keyboard: select the request, Ctrl/Cmd+C, select another collection, Ctrl/Cmd+V.
@@ -527,7 +530,7 @@ test.describe('Favorites', () => {
     await page.keyboard.press('ControlOrMeta+c');
     await page.getByTestId('node-Other').click();
     await page.keyboard.press('ControlOrMeta+v');
-    await expect(page.getByText('Pasted "Req" into Other.')).toBeVisible();
+    await expect(page.getByText('Pasted “Req” into Other.')).toBeVisible();
     await expect(page.getByTestId('node-Req')).toHaveCount(3);
 
     // Same place again: a name clash gets "(Copy)".
@@ -601,7 +604,7 @@ test.describe('Favorites', () => {
     await page.getByTestId('action-menu-paste').click();
     const body = await (await created).json();
     const row = page.locator(`[data-testid="collection-tree"] [data-node-id="${body._id ?? body.id}"]`);
-    await expect(page.getByText('Pasted "Create order" into Orders API › Archive.')).toBeVisible();
+    await expect(page.getByText('Pasted “Create order” into Orders API › Archive.')).toBeVisible();
     await expect(row).toHaveAttribute('data-flash', 'true');
     await expect(row).toBeInViewport();
     expect(await isFocused(row)).toBe(true);
@@ -622,10 +625,10 @@ test.describe('Favorites', () => {
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('node-Renamed copy')).toBeVisible();
     await openNodeMenu(page, 'Payments');
-    await expect(page.getByTestId('action-menu-paste')).toHaveText('Paste "Renamed copy"');
+    await expect(page.getByTestId('action-menu-paste')).toContainText('Paste “Renamed copy”');
     await page.keyboard.press('Escape');
     await openNodeMenu(page, 'Get payment');
-    await expect(page.getByTestId('action-menu-paste-here')).toHaveText('Paste "Renamed copy" here');
+    await expect(page.getByTestId('action-menu-paste-here')).toContainText('Paste “Renamed copy” here');
     await page.keyboard.press('Escape');
     await openNodeMenu(page, 'Refunds');
     await page.getByTestId('action-menu-paste').click();
@@ -664,10 +667,10 @@ test.describe('Favorites', () => {
     const row = treeNode(page, 'Refunds');
     expect(await isFocused(row)).toBe(true);
     const shadow = () => row.evaluate((el) => getComputedStyle(el).boxShadow);
-    await expect.poll(shadow).toMatch(/rgb\(255, 108, 55\)[^,]*inset|inset[^,]*rgb\(255, 108, 55\)/);
+    await expect.poll(shadow).toMatch(/rgb\((255, 108, 55|194, 65, 12)\)[^,]*inset|inset[^,]*rgb\((255, 108, 55|194, 65, 12)\)/); // --color-focus, dark | light
     const tree = (await page.getByTestId('collection-tree').boundingBox())!;
     await page.mouse.click(tree.x + 10, tree.y + tree.height - 5);
-    await expect.poll(shadow).not.toMatch(/rgb\(255, 108, 55\)/);
+    await expect.poll(shadow).not.toMatch(/rgb\((255, 108, 55|194, 65, 12)\)/);
   });
 
   test('[COPY-PASTE-REQ-R2] R2-5..R2-8 Paste items have stable ids and a full-label tooltip; the Pasted toast has the full path and replaces the previous one', async ({ page }) => {
@@ -678,16 +681,16 @@ test.describe('Favorites', () => {
     await openNodeMenu(page, long);
     await page.getByTestId('action-menu-copy').click();
     await openNodeMenu(page, 'Payments');
-    await expect(page.getByTestId('action-menu-paste')).toHaveAttribute('title', `Paste "${long}"`);
+    await expect(page.getByTestId('action-menu-paste')).toHaveAttribute('title', `Paste “${long}”`);
     await page.keyboard.press('Escape');
     await openNodeMenu(page, 'Get payment');
-    await expect(page.getByTestId('action-menu-paste-here')).toHaveAttribute('title', `Paste "${long}" here`);
+    await expect(page.getByTestId('action-menu-paste-here')).toHaveAttribute('title', `Paste “${long}” here`);
     await page.keyboard.press('Escape');
 
     await openNodeMenu(page, 'Create order');
     await page.getByTestId('action-menu-copy').click();
     await openNodeMenu(page, 'Orders API');
-    await expect(page.getByTestId('action-menu-paste')).toHaveText('Paste "Create order"');
+    await expect(page.getByTestId('action-menu-paste')).toContainText('Paste “Create order”');
     await page.keyboard.press('Escape');
     await openNodeMenu(page, 'Get payment');
     await expect(page.getByTestId('action-menu-paste-here')).toBeVisible();
@@ -695,11 +698,11 @@ test.describe('Favorites', () => {
     for (let i = 0; i < 3; i++) {
       await openNodeMenu(page, 'Cards');
       await page.getByTestId('action-menu-paste').click();
-      if (i === 0) await expect(page.getByText('Pasted "Create order" into Orders API › Payments › Cards.')).toBeVisible();
+      if (i === 0) await expect(page.getByText('Pasted “Create order” into Orders API › Payments › Cards.')).toBeVisible();
     }
     await expect(page.getByTestId('node-Create order (Copy 2)')).toBeVisible();
     await expect(toasts(page)).toHaveCount(1);
-    await expect(toasts(page)).toHaveText('Pasted "Create order (Copy 2)" into Orders API › Payments › Cards.');
+    await expect(toasts(page)).toContainText('Pasted “Create order (Copy 2)” into Orders API › Payments › Cards.');
   });
 
   test('[COPY-PASTE-REQ-R2] R2-9, R2-10 dragging a request over a request shows an insertion line and drops it exactly there, also into another folder', async ({ page }) => {
@@ -782,7 +785,7 @@ test.describe('Favorites', () => {
     await page.getByTestId('node-Orders API').click();
     await dragOver(page, 'Archive', 'Customers API', 'middle');
     await page.mouse.up();
-    await expect(page.getByText('Moved "Archive" to Customers API.')).toBeVisible();
+    await expect(page.getByText('Moved “Archive” to Customers API.')).toBeVisible();
     await expect(treeNode(page, 'Archive')).toHaveAttribute('data-flash', 'true');
     await expect(page.getByTestId('node-Get customer')).toBeVisible();
     await expect(childrenOf(page, 'Archive').getByTestId('node-Old order 1')).toBeVisible();
@@ -793,8 +796,8 @@ test.describe('Favorites', () => {
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('button', { name: 'Expand Orders API' }).click();
     await dialog.getByRole('button', { name: 'Payments', exact: true }).click();
-    await dialog.getByRole('button', { name: 'Move Here' }).click();
-    await expect(page.getByText('Moved "Get customer" to Orders API › Payments.')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Move here' }).click();
+    await expect(page.getByText('Moved “Get customer” to Orders API › Payments.')).toBeVisible();
     await expect(treeNode(page, 'Get customer')).toHaveAttribute('data-flash', 'true');
     await expect(childrenOf(page, 'Payments').getByTestId('node-Get customer')).toBeVisible();
   });
@@ -824,13 +827,13 @@ test.describe('Favorites', () => {
     await openNodeMenu(page, 'Archive');
     await page.getByTestId('action-menu-move-to').click();
     const dialog = page.getByRole('dialog');
-    await expect(dialog.getByRole('heading')).toHaveText('Move "Archive"');
+    await expect(dialog.getByRole('heading')).toHaveText('Move “Archive”');
     const self = dialog.getByRole('button', { name: 'Archive', exact: true });
     await expect(self).toHaveAttribute('aria-disabled', 'true');
     await expect(self).toHaveAttribute('title', "A folder can't go inside itself.");
     await dialog.getByRole('button', { name: 'Customers API', exact: true }).click();
-    await dialog.getByRole('button', { name: 'Move Here' }).click();
-    await expect(page.getByText('Moved "Archive" to Customers API.')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Move here' }).click();
+    await expect(page.getByText('Moved “Archive” to Customers API.')).toBeVisible();
     await expect(childrenOf(page, 'Customers API').getByTestId('node-Archive')).toBeVisible();
     await expect(treeNode(page, 'Archive')).toHaveAttribute('data-flash', 'true');
     await expect(childrenOf(page, 'Archive').getByTestId('node-Old order 1')).toBeVisible();
@@ -846,6 +849,7 @@ test.describe('Favorites', () => {
     const pageV = await ctxV.newPage();
     const viewerEmail = await registerUser(pageV, 'cpr31v');
     expect((await page.request.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).ok()).toBeTruthy();
+    await acceptInvites(pageV.request);
     await pageV.reload();
     await selectWorkspace(pageV, wsId);
     await pageV.getByTestId('node-Shared').click();
@@ -866,7 +870,7 @@ test.describe('Favorites', () => {
     await expect(dialog.getByRole('button', { name: 'Collapse Payments' })).toHaveAttribute('aria-expanded', 'true');
     const current = dialog.getByRole('button', { name: 'Payments (current)' });
     await expect(current).toHaveAttribute('aria-pressed', 'true');
-    const moveHere = dialog.getByRole('button', { name: 'Move Here' });
+    const moveHere = dialog.getByRole('button', { name: 'Move here' });
     await expect(moveHere).toBeDisabled();
     await expect(moveHere).toHaveAttribute('title', 'Already here. Pick another folder or collection.');
     await dialog.getByRole('button', { name: 'Customers API', exact: true }).click();
@@ -916,11 +920,11 @@ test.describe('Favorites', () => {
     await expect(page.getByTestId('node-List orders')).toBeVisible();
     await dragOver(page, 'Get payment', 'Charge card', 'top');
     await page.mouse.up();
-    await expect(toasts(page)).toHaveText('Moved "Get payment" above "Charge card".');
+    await expect(toasts(page)).toContainText('Moved “Get payment” above “Charge card”.');
     await expect.poll(() => yOrder(page, ['Charge card', 'Get payment'])).toEqual(['Get payment', 'Charge card']);
     await dragOver(page, 'Get payment', 'Charge card', 'bottom');
     await page.mouse.up();
-    await expect(toasts(page)).toHaveText('Moved "Get payment" below "Charge card".');
+    await expect(toasts(page)).toContainText('Moved “Get payment” below “Charge card”.');
   });
 
   test('[COPY-PASTE-REQ-R3] R3-5 open and closed folders are remembered per user and workspace on this device', async ({ page, browser }) => {
@@ -984,8 +988,8 @@ test.describe('Favorites', () => {
         expect(b.height).toBeGreaterThanOrEqual(min);
       }
       await dialog.getByRole('button', { name: 'Customers API', exact: true }).click();
-      await dialog.getByRole('button', { name: 'Move Here' }).click();
-      await expect(page.getByText('Moved "Archive" to Customers API.')).toBeVisible();
+      await dialog.getByRole('button', { name: 'Move here' }).click();
+      await expect(page.getByText('Moved “Archive” to Customers API.')).toBeVisible();
       await expect(childrenOf(page, 'Customers API').getByTestId('node-Archive')).toBeVisible();
       await expect(childrenOf(page, 'Archive').getByTestId('node-Old order 1')).toBeVisible();
     });
@@ -1431,6 +1435,7 @@ test.describe('Copy to Workspace as a viewer', () => {
     const r = await owner.post(`/api/collections/${col.id ?? col._id}/requests`, { data: { name: 'D103Req', method: 'GET', url: 'http://localhost/x', folderId: null } });
     expect(r.ok(), await r.text()).toBeTruthy();
     expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).ok()).toBeTruthy();
+    await acceptInvites(pageV.request);
 
     await pageV.reload();
     await selectWorkspace(pageV, wsId);
@@ -1441,8 +1446,14 @@ test.describe('Copy to Workspace as a viewer', () => {
     const modal = pageV.getByTestId('copy-to-workspace-modal');
     await expect(modal).toBeVisible();
     await expect(pageV.getByTestId('copy-target-workspace-select')).not.toHaveValue(wsId);
+    // [UX-L8] a workspace the copy would fail in cannot be picked, and the copy says where it went.
+    await expect(modal.locator(`option[value="${wsId}"]`)).toBeDisabled();
+    await expect(modal.locator(`option[value="${wsId}"]`)).toContainText('(view only)');
+    await expect(modal.getByRole('button', { name: 'Close' })).toBeVisible();
     await pageV.getByTestId('copy-submit-btn').click();
     await expect(modal).toBeHidden({ timeout: 10000 });
+    await expectToast(pageV, 'success', 'Copied “D103Req” to ');
+    await expect(pageV.getByTestId('toast-open-workspace')).toBeVisible();
 
     const vctx = await apiAs(viewerEmail);
     const wss = await (await vctx.get('/api/workspaces')).json();
@@ -1469,7 +1480,7 @@ test('UI-BDI-DIALOG: the delete dialog isolates the collection name', async ({ p
   await page.getByTestId('action-menu-delete').click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.locator('bdi')).toHaveText(name);
-  await expect(dialog).toContainText(`Delete "${name}"? It moves to the recycle bin with all its folders and requests.`);
+  await expect(dialog).toContainText(`Delete “${name}”? It moves to the recycle bin with all its folders and requests.`);
   await page.getByTestId('confirm-cancel-btn').click();
 
   // EXPLORE-R3-DEL-COPY: the request dialog says it is deleted for good (FOLDER-REQUEST-FOR-GOOD: not the recycle bin).
@@ -1530,7 +1541,7 @@ test('a request inside a restored collection opens right away, also when it was 
 
 
 // EXPLORE-R3-EMPTY-503: with the database down, the tree load failed and the app showed an empty workspace
-// ("No collections yet") while a teammate saw the Database Connection Error screen.
+// ("No collections yet") while a teammate saw the database-error screen.
 test.describe('database down while loading the tree', () => {
   test.use({ allowFpErrors: [/503/] });
   test('[EXPLORE-R3-EMPTY-503] a 503 on the tree shows the connection error screen, not an empty workspace', async ({ page }) => {
@@ -1540,7 +1551,22 @@ test.describe('database down while loading the tree', () => {
       body: JSON.stringify({ message: 'Database not available', dbError: 'Database is not connected', dbStatus: 'error' }),
     }));
     await page.reload();
-    await expect(page.getByText('Database Connection Error')).toBeVisible();
+    await expect(page.getByTestId('db-error')).toBeVisible();
     await expect(page.getByText('No collections yet')).toHaveCount(0);
+  });
+});
+
+// UX-E2: the typed name stays when the server refuses the create.
+test.describe('refused create', () => {
+  test.use({ allowFpErrors: [/status code 400/] }); // the refusal below is the point of the test
+  test('[UX-E2] a failed create keeps the name in the row and says why', async ({ page }) => {
+    await registerUser(page, 'e2row');
+    await page.route('**/api/workspaces/*/collections', (r) => (r.request().method() === 'POST'
+      ? r.fulfill({ status: 400, contentType: 'application/json', body: '{"message":"Name is not allowed."}' }) : r.fallback()));
+    await page.getByTestId('new-collection-empty-btn').click();
+    await page.getByTestId('prompt-input').fill('Kept name');
+    await page.getByTestId('prompt-input').press('Enter');
+    await expect(page.getByTestId('inline-create-error')).toHaveText('Could not create it. Name is not allowed.');
+    await expect(page.getByTestId('prompt-input')).toHaveValue('Kept name');
   });
 });

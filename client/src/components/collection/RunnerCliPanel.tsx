@@ -18,7 +18,7 @@ interface RunnerSettings { envId?: string; dataFile?: string; iterations?: numbe
 
 const secretKeys = (variables?: any[]) => (variables ?? []).filter((v) => v.isSecret && v.key && v.enabled !== false).map((v) => String(v.key));
 
-const Command: React.FC<{ testId: string; command: string }> = ({ testId, command }) => {
+const Command: React.FC<{ testId: string; command: string; name: string }> = ({ testId, command, name }) => {
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(command);
@@ -30,7 +30,7 @@ const Command: React.FC<{ testId: string; command: string }> = ({ testId, comman
   return (
     <div className="flex items-start gap-2">
       <code data-testid={testId} dir="ltr" className="flex-1 min-w-0 break-all rounded border border-border bg-background p-2 font-mono text-text">{command}</code>
-      <button type="button" className={button} onClick={() => void copy()}>Copy</button>
+      <button type="button" className={button} aria-label={`Copy ${name}`} onClick={() => void copy()}>Copy</button>
     </div>
   );
 };
@@ -61,7 +61,7 @@ export const RunnerCliPanel: React.FC<{ id: string; collectionId: string; collec
   return (
     <div id={id} data-testid="collection-runner-cli-panel" className="shrink-0 max-h-72 overflow-y-auto border-t border-border bg-surface p-3 text-xs space-y-2">
       <h3 className="font-semibold text-text">Run this collection without the browser</h3>
-      <p className="text-text-muted">1. Export the collection{environment ? <>, the environment <bdi>{environment.name}</bdi>{isDefault ? ' (the default of this collection)' : ''}</> : ''}{hasGlobals ? ' and the globals' : ''} as <bdi>{collectionFile}</bdi>{envFile ? `, ${envFile}` : ''}{hasGlobals ? ', globals.json' : ''}{dataFile ? ` (keep ${dataFile} next to them)` : ''}. 2. Run the command in that folder.</p>
+      <p className="text-text-muted">1. Export the collection{environment ? <>, the environment <bdi>{environment.name}</bdi>{isDefault ? ' (the default of this collection)' : ''}</> : ''}{hasGlobals ? ' and the Global variables' : ''} as <bdi>{collectionFile}</bdi>{envFile ? `, ${envFile}` : ''}{hasGlobals ? ', globals.json' : ''}{dataFile ? ` (keep ${dataFile} next to them)` : ''}. 2. Run the command in that folder.</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={button} onClick={() => void exportCollection(collectionId, collectionName, canEdit)}>Export collection</button>
         <button type="button" data-testid="runner-cli-export-env" className={button} disabled={!environment} title={environment ? undefined : 'Select an environment first'}
@@ -71,10 +71,10 @@ export const RunnerCliPanel: React.FC<{ id: string; collectionId: string; collec
             if (!seesSecrets && environment.variables.some((v) => v.isSecret)) useToastStore.getState().addToast('info', 'Secret values are left empty: you can\'t see them.');
           }}>Export environment</button>
         {hasGlobals && <button type="button" data-testid="collection-runner-cli-export-globals" className={button}
-          onClick={() => startEnvironmentExport(globals!.name || 'Globals', true, globals!.variables)}>Export globals</button>}
+          onClick={() => startEnvironmentExport(globals!.name || 'Global', true, globals!.variables)}>Export Global</button>}
       </div>
       <h4 className="font-semibold text-text">With Newman (Node.js), Postman's command-line runner</h4>
-      <Command testId="collection-runner-cli-newman" command={NEWMAN} />
+      <Command name="Newman command" testId="collection-runner-cli-newman" command={NEWMAN} />
       {ciNames.length > 0 && (
         <p data-testid="collection-runner-cli-secrets" className="text-text-muted">
           Secret variables come from your CI's secrets: set <code dir="ltr" className="font-mono">{ciNames.join(', ')}</code> there (<code dir="ltr" className="font-mono">--env-var</code> / <code dir="ltr" className="font-mono">--global-var</code> override the file), and you can leave their values out of the exported files.
@@ -95,7 +95,7 @@ export const RunnerCliPanel: React.FC<{ id: string; collectionId: string; collec
         </p>
       )}
       <h4 className="font-semibold text-text">Without Node.js: Docker</h4>
-      <Command testId="collection-runner-cli-command" command={DOCKER} />
+      <Command name="Docker command" testId="collection-runner-cli-command" command={DOCKER} />
       <p className="text-text-muted">The exit code is 0 when every request passes and 1 when any fails (with Newman, a failed test). <code dir="ltr" className="font-mono">--bail</code> stops at the first failed request.</p>
       <a href={DOCS_URL} target="_blank" rel="noopener noreferrer" className="inline-block underline text-primary-strong dark:text-primary">Command-line runner docs</a>
     </div>

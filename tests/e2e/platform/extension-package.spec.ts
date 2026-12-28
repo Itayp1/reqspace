@@ -77,9 +77,13 @@ test.describe('Get App download', () => {
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('link', { name: 'Add from Chrome Web Store' })).toHaveAttribute('href', STORE_URL);
-    await expect(dialog.getByRole('link', { name: /\.zip/ })).toHaveCount(0);
-    await expect(dialog.getByRole('link', { name: /Desktop app \(Windows\)/ })).toHaveAttribute('href', /reqSpace-Setup\.exe$/);
-    await expect(dialog.getByRole('link', { name: /standalone/ })).toHaveAttribute('href', /reqSpace-Portable\.exe$/);
+    // The extension comes from the store only; the desktop app's own .zip further down is fine.
+    await expect(dialog.locator('a[href*="reqspace-transport.zip"]')).toHaveCount(0);
+    // The download for this system comes first; the others are under "Other downloads" (the runner's OS differs per machine).
+    if (await dialog.getByTestId('gx-other-toggle').count()) await dialog.getByTestId('gx-other-toggle').click();
+    await expect(dialog.getByTestId('gx-desktop-win')).toHaveAttribute('href', /reqSpace-Setup\.exe$/);
+    await expect(dialog.getByTestId('gx-desktop-port')).toHaveAttribute('href', /reqSpace-Windows\.zip$/);
+    await expect(dialog.getByTestId('gx-desktop-mac')).toHaveAttribute('href', /reqSpace-Mac-arm64\.dmg$/);
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
   });
@@ -223,17 +227,20 @@ test.describe('browser extension source checks', () => {
 test.describe('extension install prompt', () => {
   test.use({ allowFpErrors: [/server-auth|status code 40[013]/] });
 
-  test('[P6.1] first visit without the extension prompts, and Get extension opens the Chrome Web Store', async ({ page }) => {
+  test('[P6.1] first visit without the extension prompts, and How to install leads to the Chrome Web Store', async ({ page }) => {
     // The banner only shows once a request has failed because of CORS.
     const srv = http.createServer((_q, r) => { r.end('ok'); });
     await new Promise<void>((res) => srv.listen(0, '127.0.0.1', res));
     await seedRequest(page, 'p61', `http://127.0.0.1:${(srv.address() as any).port}/x`);
     await page.getByTestId('request-send-btn').click();
-    await expect(page.getByRole('dialog', { name: /Install reqSpace Extension/ })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: /Get the reqSpace extension or app/ })).toBeVisible();
     srv.close();
     const prompt = page.getByTestId('extension-install-prompt');
     await expect(prompt).toBeVisible({ timeout: 10000 });
-    await expect(prompt.getByTestId('ext-get-extension')).toHaveAttribute('href', STORE_URL);
-    await expect(prompt.getByTestId('ext-get-extension')).toHaveAttribute('target', '_blank');
+    await page.keyboard.press('Escape');
+    await prompt.getByRole('button', { name: 'How to install' }).click();
+    await expect(page.getByTestId('ext-store-btn')).toHaveAttribute('href', STORE_URL);
+    await expect(page.getByTestId('ext-store-btn')).toHaveAttribute('target', '_blank');
+    await page.keyboard.press('Escape');
   });
 });

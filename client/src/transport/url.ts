@@ -10,7 +10,7 @@ import type { TransportRequest } from './types';
 export function normalizeRequestUrl(raw: string): string {
   const out = normalizeUrlText(raw);
   // EXPLORE-R3-BADHOST: an address the URL parser refuses (a space in the host...) is the user's to fix, not a network error.
-  try { new URL(out); } catch { throw Object.assign(new Error(`"${out}" is not a valid address`), { code: 'INVALID_URL' }); }
+  try { new URL(out); } catch { throw Object.assign(new Error(`“${out}” is not a valid address`), { code: 'INVALID_URL' }); }
   return out;
 }
 
@@ -21,7 +21,7 @@ function normalizeUrlText(raw: string): string {
     ?? /^(javascript|data|file|ftp|vbscript|blob|mailto):/i.exec(url)?.[1];
   if (scheme) {
     if (!/^https?$/i.test(scheme)) {
-      throw Object.assign(new Error(`Unsupported protocol "${scheme.toLowerCase()}:" - only http:// and https:// URLs can be sent`), { code: 'UNSUPPORTED_PROTOCOL' });
+      throw Object.assign(new Error(`Unsupported protocol “${scheme.toLowerCase()}:” - only http:// and https:// URLs can be sent`), { code: 'UNSUPPORTED_PROTOCOL' });
     }
     return url;
   }
@@ -126,4 +126,15 @@ export function checkUrl(resolved: string, kind: AddressKind = 'HTTP'): UrlProbl
   try { new URL(target); } catch { parses = false; }
   if (bad !== null || !parses) return { level: 'error', kind: 'invalid', bad: bad || undefined, message: `This is not a valid address: ${url}.` };
   return hint;
+}
+
+/** Whether a live connection points at the app itself, where the browser would attach the signed-in session.
+ * `bareHost`: a URL with no scheme starts with a host (Socket.IO), else it is relative to the page (fetch, WebSocket). */
+export function isAppOrigin(url: string, appOrigin: string, bareHost = false): boolean {
+  try {
+    const app = new URL(appOrigin);
+    return new URL(bareHost && !/^(\/|[a-z][\w+.-]*:\/\/)/i.test(url) ? `//${url}` : url, app).host === app.host;
+  } catch {
+    return false;
+  }
 }

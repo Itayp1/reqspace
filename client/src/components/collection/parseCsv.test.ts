@@ -42,7 +42,7 @@ describe('run reports', () => {
       { requestId: '1', name: 'ok', method: 'GET', url: '{{base}}/a', status: 200, time: 1500, passed: true, tests: [] },
       { requestId: '2', name: '<script>alert(1)</script>', method: 'GET', url: 'http://x/?a="b"&c', status: 200, time: 10, passed: false, tests: [{ name: 'fine', passed: true }, { name: 'body', passed: false, error: 'expected \u0000"a"\n<b>' }] },
       { requestId: '3', name: 'down', method: 'GET', status: 500, time: 0, passed: false, error: 'ECONNREFUSED', tests: [] },
-      { requestId: '4', name: 'broken script', method: 'GET', status: 200, time: 5, passed: false, tests: [{ name: 'Script Execution', passed: false, error: 'x is not defined' }] },
+      { requestId: '4', name: 'broken script', method: 'GET', status: 200, time: 5, passed: false, tests: [{ name: 'Script execution', passed: false, error: 'x is not defined' }] },
       { requestId: '5', name: 'no tests, 401', method: 'GET', status: 401, time: 5, passed: false },
       { requestId: '6', name: 'later', method: 'GET' },
     ],
@@ -57,7 +57,7 @@ describe('run reports', () => {
     const cases = [...doc.querySelectorAll('testcase')].map((c) => `${c.getAttribute('classname')}|${c.getAttribute('name')}|${c.firstElementChild?.tagName ?? 'ok'}`);
     expect(cases).toEqual([
       'ok|HTTP status is 2xx or 3xx|ok', '<script>alert(1)</script>|fine|ok', '<script>alert(1)</script>|body|failure',
-      'down|Request|error', 'broken script|Script Execution|error', 'no tests, 401|HTTP status is 2xx or 3xx|failure', 'later|Not run|skipped',
+      'down|Request|error', 'broken script|Script execution|error', 'no tests, 401|HTTP status is 2xx or 3xx|failure', 'later|Not run|skipped',
     ]);
     expect(doc.querySelector('failure')!.getAttribute('message')).toBe('expected "a"\n<b>');
   });
@@ -106,7 +106,7 @@ describe('run reports', () => {
   });
 
   it('passes and jumps by the runner rules', () => {
-    expect([requestPassed(500, []), requestPassed(500, [{ name: 't', passed: true }]), requestPassed(200, [], [{ name: 'Script Execution', passed: false }])]).toEqual([false, true, false]);
+    expect([requestPassed(500, []), requestPassed(500, [{ name: 't', passed: true }]), requestPassed(200, [], [{ name: 'Script execution', passed: false }])]).toEqual([false, true, false]);
     const list = [{ name: 'a', _id: '1' }, { name: 'b', _id: '2' }];
     expect([jumpIndex(list, 0, 'b'), jumpIndex(list, 1, '1'), jumpIndex(list, 1, 'nope'), jumpIndex(list, 1, undefined)]).toEqual([0, -1, 1, 1]);
   });
@@ -158,6 +158,19 @@ describe('NEWMAN: the exported files run under Newman, Postman\'s command-line r
     expect(takeBlockedHosts()).toEqual(['192.168.1.5:8080']);
     expect(takeBlockedHosts()).toEqual([]);
     useScriptHostStore.setState({ prompts: true });
+  });
+
+  it('[UX-G11] a prompt says who asked and what it read, and a host the user blocks is remembered', async () => {
+    useScriptHostStore.setState({ hosts: [], prompts: true, questions: [] });
+    takeBlockedHosts();
+    const asked = askScriptHost('http://b\u00fccher.example/x', { phase: 'pre-request', requestName: 'Create order', reads: [{ name: 'token', secret: true }] });
+    const q = useScriptHostStore.getState().questions[0] as any;
+    expect(q.host).toBe('xn--bcher-kva.example');
+    expect(q.url).toBe('http://xn--bcher-kva.example/x');
+    expect(q.source).toEqual({ phase: 'pre-request', requestName: 'Create order', reads: [{ name: 'token', secret: true }] });
+    await useScriptHostStore.getState().answer(q.host, false, false);
+    expect(await asked).toBe(false);
+    expect(takeBlockedHosts()).toEqual(['xn--bcher-kva.example']);
   });
 
   it('lists the requests that use what only reqSpace has', () => {
@@ -466,5 +479,12 @@ describe('R6 runner and export fixes', () => {
     const doc = new DOMParser().parseFromString(toHtml(report), 'text/html');
     expect(doc.querySelector('body > p')!.textContent).toContain('Environment: Staging · Data file: users.csv · Iterations: 3');
     expect(JSON.parse(toJson(report))).toMatchObject({ environment: 'Staging', dataFile: 'users.csv', iterations: 3 });
+  });
+
+  it('[UX-K5] the report writes its time for a person', () => {
+    const report = { collection: 'Col', exportedAt: '2026-12-14T00:00:00.000Z', iterations: 1, results: [] } as RunReport;
+    const line = new DOMParser().parseFromString(toHtml(report), 'text/html').querySelector('body > p')!.textContent!;
+    expect(line).not.toContain('2026-12-14T00:00:00.000Z');
+    expect(line).toContain(new Date(report.exportedAt).toLocaleString());
   });
 });

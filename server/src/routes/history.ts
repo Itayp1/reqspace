@@ -9,6 +9,7 @@ import { visibleCollections } from '../utils/collectionAccess';
 import { Op } from 'sequelize';
 import { SqlHistory, SqlUser } from '../db/sql-models';
 import { sanitizeRequestSnapshot } from '../utils/historySnapshot';
+import { maskHistorySnapshot } from '../utils/secretMasks';
 import { UserRepository } from '../repositories/UserRepository';
 import { RequestRepository } from '../repositories/RequestRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
@@ -269,7 +270,8 @@ export async function saveHistoryEntry(
     bodyTruncated = true;
   }
 
-  const requestSnapshot = sanitizeRequestSnapshot(data.requestSnapshot, maxBodyKB);
+  // Masked before it is cut to size, so a cut cannot hide where a credential ends.
+  const requestSnapshot = sanitizeRequestSnapshot(maskHistorySnapshot(data.requestSnapshot), maxBodyKB);
   const requestJson = JSON.stringify(requestSnapshot);
   const responseJson = JSON.stringify({
     status: data.responseStatus,
@@ -329,7 +331,7 @@ export async function saveHistoryEntry(
       userId,
       workspaceId,
       method: data.requestSnapshot.method as string || 'GET',
-      url: data.requestSnapshot.url as string || '',
+      url: requestSnapshot.url as string || '',
       statusCode: data.responseStatus,
       duration: data.responseTime,
       requestData: requestJson,

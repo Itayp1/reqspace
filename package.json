@@ -1,6 +1,6 @@
 {
   "name": "reqspace",
-  "version": "1.14.58",
+  "version": "1.14.68",
   "description": "reqSpace Desktop App",
   "main": "main.js",
   "scripts": {
@@ -36,21 +36,14 @@
       "loading.html",
       "build/icon.png"
     ],
+    "beforePack": "scripts/bundle-server-desktop.js",
     "extraResources": [
       {
-        "from": "server/dist",
-        "to": "server/dist"
+        "from": "server/dist-desktop",
+        "to": "server"
       },
       {
-        "from": "server/assets",
-        "to": "server/assets"
-      },
-      {
-        "from": "server/package.json",
-        "to": "server/package.json"
-      },
-      {
-        "from": "server/node_modules",
+        "from": "server/dist-desktop/node_modules",
         "to": "server/node_modules"
       },
       {
@@ -60,9 +53,11 @@
     ],
     "win": {
       "requestedExecutionLevel": "asInvoker",
+      "icon": "build/icon.png",
+      "artifactName": "reqSpace-Windows.${ext}",
       "target": [
         "nsis",
-        "portable"
+        "zip"
       ]
     },
     "mac": {
@@ -81,9 +76,6 @@
       "perMachine": false,
       "artifactName": "reqSpace-Setup.exe"
     },
-    "portable": {
-      "artifactName": "reqSpace-Portable.exe"
-    },
     "publish": {
       "provider": "github",
       "owner": "Itayp1",
@@ -101,7 +93,7 @@
     "concurrently": "^10.0.5",
     "electron": "^44.11.6",
     "electron-builder": "^26.15.3",
-    "mysql2": "^3.24.4",
+    "mysql2": "^3.25.0",
     "socket.io-client": "^4.8.4",
     "wait-on": "^9.1.0"
   },

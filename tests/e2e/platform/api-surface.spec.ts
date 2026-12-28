@@ -1,6 +1,6 @@
 import { test, expect, API_URL, fetchFpErrorsSince, registerApi } from '../fixtures';
 import net, { type AddressInfo } from 'net';
-import { apiAsAdmin } from '../helpers';
+import { apiAsAdmin, acceptInvites } from '../helpers';
 import fs from 'fs';
 import path from 'path';
 import { newCtx } from '../workspaces-rbac-share/invite-helpers';
@@ -128,10 +128,13 @@ test.describe('App shell', () => {
       body: JSON.stringify({ status: 'error', dbType: 'sqlite', dbError: 'SQLITE_CANTOPEN: unable to open database file' }),
     }));
     await page.goto('/');
-    await expect(page.getByText('Database Connection Error')).toBeVisible();
-    await expect(page.getByText('SQLITE_CANTOPEN: unable to open database file')).toBeVisible();
-    await page.getByText('How to fix this').click();
-    await expect(page.getByText('Common fixes:')).toBeVisible();
+    // UX-B8: plain words first; what the server said is under Details.
+    await expect(page.getByRole('heading', { name: "reqSpace can't reach its database" })).toBeVisible();
+    await expect(page.getByTestId('db-error-text')).toHaveCount(0);
+    await page.getByTestId('details-toggle').click();
+    await expect(page.getByTestId('db-error-text')).toHaveText('SQLITE_CANTOPEN: unable to open database file');
+    await page.getByTestId('db-retry').click();
+    await expect(page.getByTestId('db-still')).toHaveText('Still not working. Checked just now.');
 
     // The failed health poll is noise (a restart in progress), so nothing reaches fperrors (ERR-NOISE).
     expect((await fetchFpErrorsSince(fpErrorsApi, since)).filter(g => g.route === '/api/health')).toEqual([]);
@@ -144,9 +147,9 @@ test.describe('Server health gate', () => {
   const ROOT = path.join(__dirname, '..', '..', '..');
   const src = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
-  test('[R1.1] a DB connection failure shows a "Database Connection Error" gate while /api/health keeps answering', async () => {
+  test('[R1.1] a DB connection failure shows a database-error gate while /api/health keeps answering', async () => {
     expect(src('server/src/index.ts')).toMatch(/dbGate|503/);
-    expect(src('client/src/App.tsx')).toContain('Database Connection Error');
+    expect(src('client/src/App.tsx')).toContain('DbErrorScreen');
     const health = await (await (await newCtx()).get('/api/health')).json();
     expect(health.status).toBe('ok');
   });
@@ -202,6 +205,7 @@ test.describe('server API behaviour', () => {
       const viewer = await newUser('b81v');
       const wsId = await newWorkspace(owner.ctx);
       await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewer.email, role: 'viewer' } });
+      await acceptInvites(viewer.ctx);
       const col = await (await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'C' } })).json();
       const colId = col.id ?? col._id;
       expect((await viewer.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'X' } })).status()).toBe(403);

@@ -3,7 +3,7 @@ import { request as pwRequest, type APIRequestContext, type Page } from '@playwr
 import fs from 'fs';
 import { createHash } from 'crypto';
 import { scene, fileVar } from '../scene';
-import { registerUser, treeNode, openNodeMenu, expectToast, apiAsAdmin } from '../helpers';
+import { registerUser, treeNode, openNodeMenu, expectToast, apiAsAdmin, acceptInvites } from '../helpers';
 import http from 'http';
 import os from 'os';
 import path from 'path';
@@ -215,7 +215,7 @@ test.describe('Import', () => {
       return d;
     }, JSON.stringify(env));
     await page.dispatchEvent('main', 'drop', { dataTransfer: dt });
-    await expect(page.getByTestId('import-detected-format')).toHaveText('reqSpace environment');
+    await expect(page.getByTestId('import-detected-format')).toHaveText('Postman environment');
     await page.getByTestId('import-submit').click();
     await page.getByTestId('tab-environments').click();
     await expect(page.getByTestId('env-node-Dropped Env')).toHaveCount(1);
@@ -2189,6 +2189,7 @@ ${body}
       const mate = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': ip() } });
       expect((await registerApi(mate, { name: 'Mate', email: mateEmail, password: 'password123' })).status()).toBe(201);
       expect((await u.ctx.post(`/api/workspaces/${u.wsId}/members`, { data: { email: mateEmail, role: 'editor' } })).ok()).toBeTruthy();
+      await acceptInvites(mate);
       const before = await schemaRow(u, collectionId);
       const reviewed = (p: any) => p.requests.map((r: any) => ({ id: r.id, updatedAt: r.updatedAt }));
       const p = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files(refreshWsdl(V2)) })).json();
@@ -2317,6 +2318,7 @@ ${body}
       await expect(opts).toContainText('cannot be restored');
       await expect(opts.getByTestId('wsdl-refresh-opt-keep-values')).toBeChecked();
       await expect(opts.getByTestId('wsdl-refresh-opt-backup')).toBeChecked();
+      await expect(opts).toContainText('Save a copy of each request before overwriting it (as a saved response named “Before WSDL refresh”)'); // [UX-J7]
       const line = dlg.getByTestId('wsdl-refresh-summary-line');
       await expect(line).toContainText('2 updated');
       await expect(line).toContainText('1 created');
@@ -2401,13 +2403,13 @@ ${body}
     test('UI: UX P3 the collection WSDL tab says what is stored (N operations · N files); its footer only closes', async ({ page }) => {
       await seedUi(page, 'wsdl_refresh_tab');
       await page.getByTestId('node-RefreshSvc').click({ button: 'right' });
-      await page.getByRole('menuitem', { name: 'Edit Settings' }).click();
+      await page.getByRole('menuitem', { name: 'Settings…' }).click();
       await page.getByTestId('group-edit-wsdl-tab').click();
       const card = page.getByTestId('collection-wsdl-sources').getByTestId('wsdl-source-card');
       await expect(card.getByTestId('wsdl-source-counts')).toHaveText('3 operations · 1 file');
       await expect(page.getByTestId('group-edit-save-btn'), 'nothing to save on this tab: changes here apply at once').toHaveCount(0);
       await page.getByTestId('group-edit-close-btn').click();
-      await expect(page.getByRole('dialog', { name: /Edit collection/ })).toHaveCount(0);
+      await expect(page.getByRole('dialog', { name: /^Settings: / })).toHaveCount(0);
     });
 
     test('UI: RF-8 a request edited by a teammate after the review stops Apply; nothing is changed', async ({ page }) => {
@@ -2443,7 +2445,7 @@ ${body}
     test('UI: paste a WSDL from the WSDL tab of the collection; errors change nothing, the same WSDL is up to date; the Body link refreshes too @electron', async ({ page }) => {
       const ids = await seedUi(page, 'wsdl_refresh_paste');
       await page.getByTestId('node-RefreshSvc').click({ button: 'right' });
-      await page.getByRole('menuitem', { name: 'Edit Settings' }).click();
+      await page.getByRole('menuitem', { name: 'Settings…' }).click();
       await page.getByTestId('group-edit-wsdl-tab').click();
       const card = page.getByTestId('collection-wsdl-sources').getByTestId('wsdl-source-card');
       await expect(card).toHaveCount(1);
@@ -2462,7 +2464,7 @@ ${body}
       await dlg.getByRole('button', { name: 'Close', exact: true }).last().click();
       await expect(dlg).toHaveCount(0);
       await expect(card.getByTestId('wsdl-source-refreshed')).not.toContainText('Never');
-      await page.getByRole('dialog', { name: /Edit collection/ }).getByRole('button', { name: 'Close' }).click();
+      await page.getByRole('dialog', { name: /^Settings: / }).getByRole('button', { name: 'Close' }).click();
 
       // From the Body tab of the edited request.
       await page.getByTestId('node-GetQuote (2)').click();
@@ -2486,7 +2488,7 @@ ${body}
       await page.getByTestId('req-tab-body').click();
       await expect(page.getByTestId('body-schema-not-in-wsdl')).toBeVisible();
       await page.getByTestId('body-validate-btn').click();
-      await expect(page.getByTestId('body-validation-chip')).toHaveText('Not checked');
+      await expect(page.getByTestId('body-validation-chip')).toHaveText('Not checked · not in WSDL');
       await expect(page.getByText('Not checked · operation not in WSDL')).toBeVisible();
     });
   });
@@ -2656,7 +2658,7 @@ test.describe('[FILE-VARS] environment export and import with files', () => {
     };
     await importEnv(page, doc);
     const dialog = page.getByTestId('import-dialog');
-    await expect(dialog).toContainText('Imported "staging"', { timeout: 30_000 });
+    await expect(dialog).toContainText('Imported “staging”', { timeout: 30_000 });
     await expect(page.getByTestId('import-summary')).toHaveText('4 variables, 1 file (19 B).');
     await expect(page.getByTestId('import-notes')).toContainText('{{huge}}: the file is 6.0 MB. A file variable can be up to 6 MB. Imported without its file.');
     await expect(page.getByTestId('import-notes')).toContainText('{{broken}}: the file in the export cannot be read. Imported without its file.');
@@ -2669,8 +2671,8 @@ test.describe('[FILE-VARS] environment export and import with files', () => {
     await expect(page.getByTestId('env-var-error')).toHaveCount(2);
 
     await importEnv(page, doc);
-    await expect(dialog).toContainText('Imported "staging (2)"', { timeout: 30_000 });
-    await expect(page.getByTestId('import-open')).toHaveText('Open "staging (2)"');
+    await expect(dialog).toContainText('Imported “staging (2)”', { timeout: 30_000 });
+    await expect(page.getByTestId('import-open')).toHaveText('Open “staging (2)”');
     await page.getByTestId('import-close').click();
     await expect(page.getByTestId('env-node-staging (2)')).toBeVisible();
   });
@@ -2733,7 +2735,7 @@ test.describe('[FILE-VARS] environment export and import with files', () => {
     await expect(page.getByTestId('workspace-select')).toBeVisible();
     await page.getByTestId('tab-environments').click();
     await importEnv(page, withFiles);
-    await expect(page.getByTestId('import-dialog')).toContainText('Imported Globals', { timeout: 30_000 });
+    await expect(page.getByTestId('import-dialog')).toContainText('Imported Global', { timeout: 30_000 });
     await expect(page.getByTestId('import-summary')).toHaveText('1 variable, 1 file (19 B). Variables with the same name were replaced.');
     const globals = await (await page.request.get(`/api/workspaces/${wsId}/global-environment`)).json();
     expect(globals.variables.map((v: any) => [v.key, v.type === 'file' ? 'file' : 'text', v.file?.sha256 ?? null])).toEqual([['keep', 'text', null], ['logo', 'file', sha(xml)]]);
@@ -2772,4 +2774,18 @@ test.describe('[FILE-VARS] environment export and import with files', () => {
       expect(JSON.parse(dump.globals[0].variables)[0]).toMatchObject({ key: 'logo', type: 'file', file: { sha256: sha(xml) } });
     } finally { await admin.dispose(); }
   });
+});
+
+// UX-J4: one bad file does not stop the others, and pressing Import again sends only the bad one.
+test('[UX-J4] each file of a multi-file import has its own status', async ({ page }) => {
+  await registerUser(page, 'multiimport');
+  const col = (name: string) => ({ name: `${name}.json`, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ info: { name, schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' }, item: [] })) });
+  await page.getByTestId('import-btn').click();
+  await page.getByTestId('import-file-input').setInputFiles([col('First'), { name: 'broken.json', mimeType: 'application/json', buffer: Buffer.from('{"nothing":true}') }, col('Last')]);
+  await page.getByTestId('import-submit').click();
+  await expect(page.getByTestId('import-status-0')).toHaveText('Imported');
+  await expect(page.getByTestId('import-status-1')).toHaveText('Not imported');
+  await expect(page.getByTestId('import-status-2')).toHaveText('Imported');
+  await expect(page.getByTestId('import-summary')).toContainText('2 of 3 files imported.');
+  await expect(page.getByTestId('import-submit')).toHaveText('Try again');
 });

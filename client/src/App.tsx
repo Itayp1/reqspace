@@ -1,4 +1,5 @@
 import { ScriptHostPrompt } from './components/script/ScriptHostPrompt';
+import { DbErrorScreen, ServerStartingScreen } from './components/common/ServerStateScreens';
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import api from './api/axios';
@@ -16,6 +17,7 @@ import AppScreen from './pages/AppScreen';
 import { ContextMenuProvider } from './components/common/ContextMenuProvider';
 import ForcePasswordChangeModal from './components/auth/ForcePasswordChangeModal';
 import InvitePage from './pages/InvitePage';
+import { InvitesGate } from './components/workspace/Invites';
 import { rememberReturnTo } from './utils/returnTo';
 import { ToastContainer } from './components/common/ToastContainer';
 import { FileDialogHost } from './components/request/FileDialog';
@@ -35,70 +37,11 @@ import { LocalMoveHost } from './components/common/LocalMove';
 // Their own chunks: most sessions never open either.
 const AdminPage = lazy(() => import('./pages/AdminPage'));
 const SharedCollectionPage = lazy(() => import('./pages/SharedCollectionPage'));
-const pageLoading = <div role="status" className="p-8 text-text-muted">Loading...</div>;
+const pageLoading = <div role="status" className="p-8 text-text-muted">Loading…</div>;
 
 // Bind before the first commit. A 401 during the loading shell (or in the
 // gap before this component's effect runs) must still reach /login.
 installUnauthorizedSessionListener();
-
-// ── DB Error Banner ───────────────────────────────────────────────────────────
-function DbErrorScreen({ dbType, dbError }: { dbType: string; dbError: string }) {
-  const [showFix, setShowFix] = useState(false);
-
-  return (
-    <div className="min-h-screen bg-background flex flex-col items-center justify-center p-8 font-sans text-text">
-      <div className="bg-surface border border-danger rounded-2xl p-10 max-w-xl w-full shadow-2xl">
-        <div className="text-4xl text-center mb-4">🚨</div>
-        <h2 className="text-2xl font-bold text-center mb-2 text-danger">
-          Database Connection Error
-        </h2>
-        <p className="text-center text-text-muted mb-6 text-sm">
-          The server could not connect to the database. The application is unavailable until this is fixed.
-        </p>
-
-        <div className="bg-background border border-border rounded-lg p-4 mb-6">
-          <div className="flex gap-4 mb-2">
-            <span className="text-text-muted text-xs font-semibold min-w-[80px]">DB TYPE</span>
-            <code className="text-warning text-sm">{dbType || 'unknown'}</code>
-          </div>
-          <div className="flex gap-4">
-            <span className="text-text-muted text-xs font-semibold min-w-[80px]">ERROR</span>
-            <code className="text-danger text-xs break-all whitespace-pre-wrap">{dbError}</code>
-          </div>
-        </div>
-
-        <button
-          onClick={() => setShowFix(!showFix)}
-          className="w-full p-2.5 bg-primary-strong text-white border-none rounded-lg font-bold text-sm cursor-pointer mb-3"
-        >
-          {showFix ? '▲ Hide Fix Instructions' : '▼ How to fix this'}
-        </button>
-
-        {showFix && (
-          <div className="bg-background border border-border rounded-lg p-4 text-xs text-text-muted leading-relaxed">
-            <p className="font-bold text-text mb-2">Common fixes:</p>
-            <ul className="pl-5 flex flex-col gap-1.5 list-disc">
-              <li><strong>SQLite:</strong> Check that the file path is writable and the folder exists</li>
-              <li><strong>MySQL/PostgreSQL:</strong> Verify host, port, credentials, and that the DB exists</li>
-              <li><strong>SQL Server:</strong> Verify server name, credentials and firewall rules</li>
-            </ul>
-            <p className="mt-3 text-text-muted">
-              Super admins can update the DB config at{' '}
-              <code className="text-primary-strong dark:text-primary">/admin → 🗄️ Database</code>
-            </p>
-          </div>
-        )}
-
-        <button
-          onClick={() => window.location.reload()}
-          className="w-full p-2.5 bg-transparent text-text-muted border border-border rounded-lg font-semibold text-sm cursor-pointer mt-2"
-        >
-          🔄 Retry Connection
-        </button>
-      </div>
-    </div>
-  );
-}
 
 // ── Auth Guard ────────────────────────────────────────────────────────────────
 // `account`: the page needs a real account (an invite link, the admin page), so a guest is treated as signed out.
@@ -123,6 +66,7 @@ function GuestGuard({ children }: { children: React.ReactNode }) {
 function App() {
   const [loading, setLoading] = useState(true);
   const [dbError, setDbError] = useState<{ dbType: string; dbError: string } | null>(null);
+  const [starting, setStarting] = useState(false);
   const setUser = useAuthStore((state) => state.setUser);
   const setWorkspaces = useAuthStore((state) => state.setWorkspaces);
   const setActiveWorkspace = useAuthStore((state) => state.setActiveWorkspace);
@@ -147,21 +91,9 @@ function App() {
   useEffect(() => {
     const initApp = async () => {
       try {
-        // 1. Check server health + DB status first
-        const healthRes = await api.get('/health');
-        const health = healthRes.data;
-
-        if (health.status === 'error') {
-          setDbError({ dbType: health.dbType || 'unknown', dbError: health.dbError || 'Unknown DB error' });
-          setLoading(false);
-          return;
-        }
-
-        if (health.status === 'starting') {
-          // Server still starting — retry after a moment
-          setTimeout(() => window.location.reload(), 2000);
-          return;
-        }
+        // 1. Check server health + DB status first. It answers 503 while starting or without a database,
+        // so both arrive in the catch below.
+        await api.get('/health');
 
         // 2. DB is OK — load user session. The httpOnly token is invisible to
         // the page, so the server also sets a script-readable `logged_in` flag.
@@ -218,7 +150,9 @@ function App() {
         // A 503 from the '/api' gate means the server is up but its database is
         // not. The body is deliberately generic in production, so don't require
         // it to carry a message — without this fallback the screen never shows.
-        if (err.response?.status === 503) {
+        if (err.response?.data?.status === 'starting') {
+          setStarting(true);
+        } else if (err.response?.status === 503) {
           setDbError({
             dbType: err.response.data?.dbType || 'unknown',
             dbError: err.response.data?.dbError
@@ -235,12 +169,14 @@ function App() {
 
   if (loading) {
     return (
-      <div className="flex h-screen items-center justify-center flex-col gap-4 bg-background text-text-muted font-sans">
+      <div role="status" className="flex h-screen items-center justify-center flex-col gap-4 bg-background text-text-muted font-sans">
         <div className="w-10 h-10 border-3 border-border border-t-primary rounded-full animate-spin" />
-        <span>Loading...</span>
+        <span>Loading…</span>
       </div>
     );
   }
+
+  if (starting) return <ServerStartingScreen />;
 
   // Show DB error screen if DB is unavailable
   if (dbError) {
@@ -277,7 +213,7 @@ function App() {
             
             <Route path="/invite/:token" element={<AuthGuard account><InvitePage /></AuthGuard>} />
 
-            <Route path="/" element={<AuthGuard><MainLayout /></AuthGuard>}>
+            <Route path="/" element={<AuthGuard><InvitesGate><MainLayout /></InvitesGate></AuthGuard>}>
               <Route index element={<AppScreen />} />
               <Route path="admin" element={<AuthGuard requireSuperAdmin><Suspense fallback={pageLoading}><AdminPage /></Suspense></AuthGuard>} />
             </Route>

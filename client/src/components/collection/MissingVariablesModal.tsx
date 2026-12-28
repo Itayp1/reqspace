@@ -61,7 +61,7 @@ function PublicMissingVariables({ missing, requestName, onSave, onRunAnyway, onC
     <div key={m.name} data-testid={`missing-var-${m.name}`}>
     <label htmlFor={`pub-mv-${m.name}`} className="block text-sm font-mono mb-1" translate="no">{m.name}{m.value ? <span className="font-sans text-xs text-text-muted"> · {m.from === 'you' ? 'your value' : 'from the link'}</span> : null}</label>
     <div className="flex gap-2">
-      <input id={`pub-mv-${m.name}`} data-testid={`missing-var-value-${m.name}`} autoFocus={m.name === firstEmpty} type={secretish(m.name) && !show[m.name] ? 'password' : 'text'} autoComplete="off" data-1p-ignore data-lpignore="true" spellCheck={false}
+      <input id={`pub-mv-${m.name}`} data-testid={`missing-var-value-${m.name}`} dir="auto" autoFocus={m.name === firstEmpty} type={secretish(m.name) && !show[m.name] ? 'password' : 'text'} autoComplete="off" data-1p-ignore data-lpignore="true" spellCheck={false}
         value={values[m.name] ?? ''} onChange={e => setValues(v => ({ ...v, [m.name]: e.target.value }))}
         className="w-full p-2 pointer-coarse:min-h-11 border border-border rounded bg-surface font-mono" />
       {secretish(m.name) && <button type="button" aria-label={`${show[m.name] ? 'Hide' : 'Show'} value of ${m.name}`} onClick={() => setShow(s => ({ ...s, [m.name]: !s[m.name] }))} className="px-2 text-sm underline pointer-coarse:min-h-11">{show[m.name] ? 'Hide' : 'Show'}</button>}
@@ -79,7 +79,7 @@ function PublicMissingVariables({ missing, requestName, onSave, onRunAnyway, onC
             <h2 id="missing-vars-title" className="text-lg font-bold">{title}</h2>
             <p id="missing-vars-sub" className="text-sm text-text-muted">Values are kept in this browser tab only and never sent to reqSpace.</p>
           </div>
-          <button type="button" onClick={onCancel} aria-label="Close" className="p-1 pointer-coarse:p-3 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
+          <button type="button" onClick={onCancel} aria-label="Close" className="p-1 pointer-coarse:p-3 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-focus"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
         <form className="p-4 overflow-y-auto space-y-3" onSubmit={e => { e.preventDefault(); onSave(changed); }}>
           {empty.map(renderRow)}
@@ -197,11 +197,11 @@ function WorkspaceMissingVariables({ missing, used = [], collectionId, requestNa
     try {
       await saveScope(scope, names.map(n => [n, { scope, envId: activeEnvironmentId || '', value: values[n], secret }] as [string, Row]));
       setBusy(false);
-      useToastStore.getState().addToast('success', `${names.join(', ')} saved to ${scopeLabel(scope)}.`, undefined, 'Saved and sent');
+      useToastStore.getState().addToast('success', `${names.join(', ')} saved to ${scopeLabel(scope)}.`, undefined, verb === 'run' ? 'Saved and run' : 'Saved and sent');
       onCreated();
     } catch {
       setBusy(false);
-      setError(`Couldn't save ${single ? 'this variable' : 'these variables'}. They weren't saved and the ${verb} didn't start. Try again or choose another scope.`);
+      setError(`Could not save there, so the ${verb} did not start. Choose another place.`);
     }
   };
 
@@ -213,19 +213,19 @@ function WorkspaceMissingVariables({ missing, used = [], collectionId, requestNa
   const withoutLabel = `${verb === 'run' ? 'Run' : 'Send'} without ${single ? 'it' : 'them'}`;
   const title = single ? `${names[0]} is not set` : `${names.length} values are not set`;
   const lead = requestName
-    ? <>Enter {single ? 'the value' : 'these values'} to {verb} <strong>{requestName}</strong>.</>
+    ? <>Enter {single ? 'the value' : 'these values'} to {verb} <strong><bdi>{requestName}</bdi></strong>.</>
     : <>Enter {single ? 'the value' : 'these values'} to {verb}.</>;
 
   return (
     <ModalOverlay>
-      <div role="dialog" aria-modal="true" aria-labelledby="missing-vars-title" aria-describedby="missing-vars-sub" data-testid="missing-vars-dialog"
+      <div role="dialog" aria-modal="true" aria-labelledby="missing-vars-title" aria-describedby={single ? 'missing-vars-sub' : undefined} data-testid="missing-vars-dialog"
         className="bg-background rounded-lg shadow-xl w-full max-w-[720px] max-h-full flex flex-col border border-border">
         <div className="flex items-center justify-between p-4 border-b border-border">
           <div>
             <h2 id="missing-vars-title" className="text-lg font-bold">{title}</h2>
             {single && <p id="missing-vars-sub" className="text-sm text-text-muted">used in {missingUsedIn(missing[0].usedIn)}</p>}
           </div>
-          <button type="button" onClick={onCancel} disabled={busy} aria-label="Close" data-testid="dialog-close" className="p-1 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
+          <button type="button" onClick={onCancel} disabled={busy} aria-label="Close" data-testid="dialog-close" className="p-1 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-focus"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
         <div className="p-4 overflow-y-auto space-y-3">
           {hiddenSecrets.map(({ name, env }) => (
@@ -238,12 +238,12 @@ function WorkspaceMissingVariables({ missing, used = [], collectionId, requestNa
             <div data-testid="missing-var-best" className="bg-surface border border-border rounded-lg p-3 flex items-center gap-3 max-sm:flex-col max-sm:items-stretch">
               <div className="min-w-0 flex-1 text-sm">
                 <div>
-                  <strong>{best.env.name}</strong>{collection && attachedIds.includes(best.env._id) && <> is attached to <bdi>{collection.name}</bdi> and</>} defines {best.names.length === names.length ? (single ? <>
+                  <strong><bdi>{best.env.name}</bdi></strong>{collection && attachedIds.includes(best.env._id) && <> is attached to <bdi>{collection.name}</bdi> and</>} defines {best.names.length === names.length ? (single ? <>
                     <span className="font-mono" translate="no">{best.names[0]}</span></> : (names.length === 2 ? 'both variables' : `all ${names.length} variables`)) : <>{best.names.length} of {names.length} variables: {best.names.map((n, i) => <span key={n}>{i > 0 && ', '}<span className="font-mono" translate="no">{n}</span></span>)}</>}
                 </div>
-                <div className="text-xs text-text-muted">{activeEnvName ? `Active environment: ${activeEnvName}.` : 'You have no active environment.'}</div>
+                <div className="text-xs text-text-muted">{activeEnvName ? <>Active environment: <bdi>{activeEnvName}</bdi>.</> : 'You have no active environment.'}</div>
                 {bestLost.length > 0 && <div className="text-xs text-text-muted" data-testid="missing-var-copy-note">
-                  {best.env.name} has no {bestLost.map((n, i) => <span key={n}>{i > 0 && ', '}<span className="font-mono" translate="no">{n}</span></span>)}, so {activeEnvName} stays active and the {best.names.length > 1 ? 'values are' : 'value is'} copied into {canWrite ? activeEnvName : 'your Personal variables'}.
+                  <bdi>{best.env.name}</bdi> has no {bestLost.map((n, i) => <span key={n}>{i > 0 && ', '}<span className="font-mono" translate="no">{n}</span></span>)}, so <bdi>{activeEnvName}</bdi> stays active and the {best.names.length > 1 ? 'values are' : 'value is'} copied into {canWrite ? activeEnvName : 'your Personal variables'}.
                 </div>}
               </div>
               <Button variant="primary" data-testid={bestLost.length ? 'missing-var-copy-env' : 'missing-var-activate-env'} autoFocus disabled={busy} onClick={() => activate(best.env._id)}
@@ -266,7 +266,7 @@ function WorkspaceMissingVariables({ missing, used = [], collectionId, requestNa
                     {!single && <span className="text-xs text-text-muted"> used in {missingUsedIn(m.usedIn)}</span>}
                   </label>
                   <div className="flex gap-2">
-                    <input id={`mv-value-${m.name}`} data-testid={`mv-value-${m.name}`} placeholder="Type the value" type={secret && !show[m.name] ? 'password' : 'text'} autoComplete="off" spellCheck={false}
+                    <input id={`mv-value-${m.name}`} data-testid={`mv-value-${m.name}`} dir="auto" placeholder="Type the value" type={secret && !show[m.name] ? 'password' : 'text'} autoComplete="off" spellCheck={false}
                       value={values[m.name] ?? ''} disabled={busy} onChange={e => setValues(v => ({ ...v, [m.name]: e.target.value }))}
                       className="w-full p-2 border border-border rounded bg-surface font-mono" />
                     {secret && <button type="button" aria-label={`${show[m.name] ? 'Hide' : 'Show'} value of ${m.name}`} onClick={() => setShow(s => ({ ...s, [m.name]: !s[m.name] }))} className="px-2 text-sm underline">{show[m.name] ? 'Hide' : 'Show'}</button>}

@@ -1,3 +1,4 @@
+import { useEscape } from '../../hooks/useEscape';
 import { useState, useEffect } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { GitFork, X } from 'lucide-react';
@@ -19,7 +20,7 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
   // own personal workspace (see routes/forks.ts) — there's exactly one valid
   // target, so there's nothing to pick.
   const personalWorkspace = workspaces?.find((ws: any) => ws.isPersonal);
-  const [forkName, setForkName] = useState(`${collectionName} (Fork)`);
+  const [forkName, setForkName] = useState(`${collectionName} (copy)`);
   const [environments, setEnvironments] = useState<{ _id: string; name: string }[]>([]);
   const [copyEnvId, setCopyEnvId] = useState('');
   // The collection's attached environments: one checkbox each, all checked; the copies are attached to the fork.
@@ -40,15 +41,11 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
       .catch(() => setEnvironments([]));
   }, [activeWorkspace?._id]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEscape(onClose);
 
   const handleFork = async () => {
-    if (!personalWorkspace) { setError('Could not find your personal workspace'); return; }
-    if (!forkName.trim()) { setError('Please enter a name for the fork'); return; }
+    if (!personalWorkspace) { setError('Your personal workspace was not found'); return; }
+    if (!forkName.trim()) { setError('Enter a name for the copy'); return; }
     setLoading(true);
     setError('');
     try {
@@ -60,20 +57,15 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
           : { copyEnvironmentId: copyEnvId || undefined }),
         copyVariables: copyVars,
       });
-      // SocketSync only joins the currently-active workspace's room, so a fork
-      // created in some other workspace won't refresh that workspace's tree
-      // live — the user has to switch to it. Tell them explicitly instead of
-      // leaving it looking like nothing happened. (The target is always the
-      // personal workspace, and forking is only ever done from a shared one,
-      // so this is always true — kept as an explicit check rather than
-      // hard-coded in case that invariant ever loosens.)
+      // The copy is in another workspace (only the open one's tree is live): say so, with a way there.
       if (personalWorkspace._id !== activeWorkspace?._id) {
-        useToastStore.getState().addToast('success', `Forked into ${personalWorkspace.name}. Switch workspaces to see it.`);
+        useToastStore.getState().addToast('success', `Saved a synced copy in ${personalWorkspace.name}`,
+          { label: 'Open workspace', testId: 'toast-open-workspace', run: () => useAuthStore.getState().setActiveWorkspace(personalWorkspace) });
       }
       onForked?.(res.data.fork.collection._id);
       onClose();
     } catch (e: any) {
-      setError(e?.response?.data?.message || 'Fork failed');
+      setError(e?.response?.data?.message || 'Could not save the copy. Try again.');
     } finally {
       setLoading(false);
     }
@@ -92,40 +84,40 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-2">
             <GitFork className="w-5 h-5 text-primary-strong dark:text-primary" aria-hidden="true" />
-            <h2 id="fork-title" className="text-base font-semibold">Fork Collection</h2>
+            <h2 id="fork-title" className="text-base font-semibold">Save a synced copy</h2>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" className="text-text-muted hover:text-text rounded focus-visible:ring-2 focus-visible:ring-primary">
+          <button type="button" onClick={onClose} aria-label="Close" className="text-text-muted hover:text-text rounded focus-visible:ring-2 focus-visible:ring-focus">
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
         <p className="text-sm text-text-muted mb-4">
-          Forking <strong className="text-text">{collectionName}</strong> creates a copy you can modify independently.
-          Changes to the original will automatically propagate to items you haven&apos;t edited.
+          Saves a copy of <strong className="text-text" dir="auto">{collectionName}</strong> in your own workspace.
+          When the original changes, the items you have not edited in the copy are updated too.
         </p>
 
         {/* Fork name */}
         <div className="mb-4">
-          <label htmlFor="fork-name" className="block text-sm font-medium mb-1">Fork name</label>
+          <label htmlFor="fork-name" className="block text-sm font-medium mb-1">Name</label>
           <input
             id="fork-name"
             autoComplete="off"
-            data-testid="fork-name-input"
-            className="w-full bg-background border border-border rounded px-3 py-1.5 text-sm outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40"
+            data-testid="fork-name-input" dir="auto"
+            className="w-full bg-background border border-border rounded px-3 py-1.5 text-sm outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus"
             value={forkName}
             onChange={e => setForkName(e.target.value)}
-            placeholder="My fork name…"
+            placeholder="Name of the copy…"
           />
         </div>
 
         {/* Target workspace — always the fork owner's personal workspace */}
         <div className="mb-4">
-          <label className="block text-sm font-medium mb-1">Target workspace</label>
+          <label className="block text-sm font-medium mb-1">Workspace</label>
           <div
             data-testid="fork-target-workspace"
             className="w-full bg-background border border-border rounded px-3 py-1.5 text-sm text-text-muted"
           >
-            {personalWorkspace ? personalWorkspace.name : 'Personal workspace not found'}
+            {personalWorkspace ? personalWorkspace.name : 'Your personal workspace was not found'}
           </div>
         </div>
 
@@ -140,7 +132,7 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
                 Copy <bdi>{env.name}</bdi>
               </label>
             ))}
-            <p className="text-xs text-text-muted mt-1">The copies are attached to the fork. Secret values are copied only if you can see them.</p>
+            <p className="text-xs text-text-muted mt-1">The environments are attached to your copy. Secret values are copied only if you can see them.</p>
           </fieldset>
         ) : (
         <div className="mb-4">
@@ -148,7 +140,7 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
           <select
             id="fork-env"
             data-testid="fork-copy-env-select"
-            className="w-full bg-background border border-border rounded px-3 py-1.5 text-sm outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="w-full bg-background border border-border rounded px-3 py-1.5 text-sm outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus"
             value={copyEnvId}
             onChange={e => setCopyEnvId(e.target.value)}
           >
@@ -171,7 +163,7 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
               onChange={e => setCopyVars(e.target.checked)}
               className="rounded border-border text-primary-strong dark:text-primary accent-primary"
             />
-            Copy Collection Variables
+            Collection variables
           </label>
         </div>
 
@@ -195,7 +187,7 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
             className="flex items-center gap-2 px-4 py-1.5 text-sm rounded bg-primary-strong text-white hover:bg-primary-strong-hover disabled:opacity-50"
           >
             <GitFork className="w-4 h-4" aria-hidden="true" />
-            {loading ? 'Forking…' : 'Create Fork'}
+            {loading ? 'Saving…' : 'Save a synced copy'}
           </button>
         </div>
       </div>

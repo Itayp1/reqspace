@@ -18,7 +18,8 @@ spec:
         runAsGroup: 1000
       containers:
       - name: reqspace-web
-        image: reqspace-web:latest
+        # The version you built and loaded: an explicit tag, so pods never pick up another build by surprise.
+        image: reqspace-web:1.14.58
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false
@@ -26,6 +27,15 @@ spec:
             drop: [ALL]
         ports:
         - containerPort: 3005
+        env:
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: reqspace-web-secret
+              key: REDIS_PASSWORD
+        # Shared rate limits and realtime across pods (the Redis Service in redis.yaml).
+        - name: REDIS_URL
+          value: "redis://:$(REDIS_PASSWORD)@redis:6379"
         envFrom:
         - configMapRef:
             name: reqspace-web-config

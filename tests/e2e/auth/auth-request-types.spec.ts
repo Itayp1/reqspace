@@ -113,6 +113,10 @@ test.describe('Auth types', () => {
     await expect(page.getByTestId('auth-type-select')).toHaveValue('apikey');
     await expect(page.getByTestId('auth-apikey-key')).toHaveValue('X-Api-Key');
     await expect(page.getByTestId('auth-apikey-value')).toHaveValue('secret-key-value');
+    // UX-G9: masked until the eye is pressed.
+    await expect(page.getByTestId('auth-apikey-value')).toHaveAttribute('type', 'password');
+    await page.getByRole('button', { name: 'Show API key value' }).click();
+    await expect(page.getByTestId('auth-apikey-value')).toHaveAttribute('type', 'text');
 
     await page.route('**/echo', (route) => route.fulfill({ status: 200, body: 'ok' }));
     const sent = page.waitForRequest((r) => r.url().includes('/echo'));
@@ -161,6 +165,7 @@ test.describe('Auth types', () => {
     await reloadAndOpen(page, 'OAuth Req');
     await expect(page.getByTestId('auth-type-select')).toHaveValue('oauth2');
     await expect(page.getByTestId('auth-oauth2-token')).toHaveValue('oauth-access-token');
+    await expect(page.getByTestId('auth-oauth2-token')).toHaveAttribute('type', 'password');
 
     await page.route('**/echo', (route) => route.fulfill({ status: 200, body: 'ok' }));
     const sent = page.waitForRequest((r) => r.url().includes('/echo'));
@@ -197,7 +202,7 @@ test.describe('Auth types', () => {
     await page.keyboard.press('Escape');
   });
 
-  // EXPLORE-R2-AUTH: a request added in the tree was "No Auth", so the collection's Bearer was silently not sent.
+  // EXPLORE-R2-AUTH: a request added in the tree was "No auth", so the collection's Bearer was silently not sent.
   test('a new request starts as Inherit auth from parent, like in Postman', async ({ page }) => {
     await registerUser(page, 'inhdef');
     const ws = await (await page.request.get('/api/workspaces')).json();
@@ -247,7 +252,10 @@ test.describe('Auth types', () => {
     await page.getByTestId('auth-type-select').selectOption('basic');
     await page.getByTestId('auth-basic-username').fill('folderuser');
     await page.getByTestId('auth-basic-password').fill('folderpass');
+    // Wait for the save to land: reloading mid-request would abort it.
+    const saved = page.waitForResponse(r => r.request().method() !== 'GET' && r.url().includes('/folders/'));
     await page.getByTestId('group-edit-save-btn').click();
+    await saved;
 
     await reloadAndOpen(page, 'Inherit Req');
     await expect(page.getByTestId('auth-type-select')).toHaveValue('inherit');

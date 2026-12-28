@@ -1,5 +1,5 @@
 import { test, expect } from '../fixtures';
-import { registerUser, treeNode, startNewRequest, createCollectionUi, expandNode, apiAs, expectToast, selectWorkspace } from '../helpers';
+import { registerUser, treeNode, startNewRequest, createCollectionUi, expandNode, apiAs, expectToast, selectWorkspace, acceptInvites } from '../helpers';
 import { makeUser, makeWorkspace } from '../workspaces-rbac-share/invite-helpers';
 import { mockServer, scene, fileVar } from '../scene';
 
@@ -51,7 +51,7 @@ test.describe('request editor UX', () => {
   });
 
   test('[UI-F01] URL bar icon buttons keep a 16x16 glyph (padding never squashes it)', async ({ page }) => {
-    for (const loc of [page.getByTestId('gen-code'), page.getByTestId('load-test-open-btn'), page.locator('button[title="Manage Cookies"]')]) {
+    for (const loc of [page.getByTestId('gen-code'), page.getByTestId('load-test-open-btn')]) {
       const box = (await loc.locator('svg').boundingBox())!;
       expect(Math.round(box.width)).toBe(16);
       expect(Math.round(box.height)).toBe(16);
@@ -76,6 +76,38 @@ test.describe('request editor UX', () => {
       expect(box.top, `${id}: focus mark starts above the tab row`).toBeGreaterThanOrEqual(0);
       expect(box.bottom, `${id}: focus mark ends below the tab row`).toBeGreaterThanOrEqual(0);
     }
+  });
+
+  test('[UX-G6] the request name is renamed from the keyboard with Enter or F2', async ({ page }) => {
+    const name = page.locator('[aria-current="page"]');
+    await name.focus();
+    await page.keyboard.press('Enter');
+    const input = page.getByRole('textbox', { name: 'Request name' });
+    await input.fill('By keyboard');
+    await input.press('Enter');
+    await expect(name).toContainText('By keyboard');
+    await expect(name).toBeFocused();
+    await page.keyboard.press('F2');
+    await expect(input).toHaveValue('By keyboard');
+    await input.press('Escape');
+    await expect(name).toBeFocused();
+  });
+
+  test('[UX-F1] the open-tabs list and the tab menu work from the keyboard', async ({ page }) => {
+    await page.getByTestId('new-tab-btn').click();
+    const tabs = page.getByRole('tab', { name: /New request/ });
+    await tabs.last().focus();
+    await page.keyboard.press('Shift+F10');
+    await expect(page.getByRole('menu', { name: 'Tab actions' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(tabs.last()).toBeFocused();
+    await page.getByTestId('open-tabs-btn').click();
+    const filter = page.getByTestId('open-tabs-filter');
+    await page.keyboard.press('ArrowDown');
+    const second = page.getByTestId('open-tabs-row').nth(1).getByRole('option');
+    await expect(filter).toHaveAttribute('aria-activedescendant', (await second.getAttribute('id'))!);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('open-tabs-btn')).toBeFocused();
   });
 
   test('code generation language picker shows the C# snippet', async ({ page }) => {
@@ -141,12 +173,11 @@ test('QA-15: Ctrl+Enter in the URL bar sends exactly once', async ({ page }) => 
 test.describe('per-request settings', () => {
   const uniq = (p: string) => `${p}_${Date.now()}_${Math.floor(Math.random() * 1e5)}`;
 
-  test('the request Settings tab has no per-request redirect, SSL, encode or timeout overrides', async ({ page }) => {
+  test('[UX-G7] there is no request Settings tab', async ({ page }) => {
     await registerUser(page, 'p25');
     await page.getByTestId('new-tab-btn').click();
-    await page.getByTestId('req-tab-settings').click();
-    await expect(page.getByTestId('req-settings-panel')).toBeVisible();
-    for (const k of ['followRedirects', 'verifySsl', 'encodeUrl', 'timeout']) await expect(page.getByTestId(`req-setting-${k}`)).toHaveCount(0);
+    await expect(page.getByTestId('req-tab-params')).toBeVisible();
+    await expect(page.getByTestId('req-tab-settings')).toHaveCount(0);
   });
 });
 
@@ -190,7 +221,7 @@ test.describe('Runner, empty URL, code snippets', () => {
 });
 
 /** KV1: in the Params table a focused Key box was taller than the Value box of the same row and the texts sat at different heights. */
-test('[KV1] Key and Value boxes of a params row have the same height and top', async ({ page }) => {
+test('[KV1] Key and Value texts of a params row sit at the same height', async ({ page }) => {
   await registerUser(page, 'kvalign');
   await page.getByTestId('new-tab-btn').click();
   await page.getByTestId('kv-key-0').fill('alpha');
@@ -198,8 +229,8 @@ test('[KV1] Key and Value boxes of a params row have the same height and top', a
   await page.getByTestId('kv-key-0').focus();
   const key = (await page.getByTestId('kv-key-0').boundingBox())!;
   const val = (await page.getByTestId('kv-val-0').boundingBox())!;
-  expect(Math.abs(key.height - val.height), `same height ${key.height} vs ${val.height}`).toBeLessThanOrEqual(1);
-  expect(Math.abs(key.y - val.y), 'same top').toBeLessThanOrEqual(1);
+  // The Key input fills its cell; the Value input sits inside a wrapper that does. The texts are centred in both.
+  expect(Math.abs((key.y + key.height / 2) - (val.y + val.height / 2)), 'same middle').toBeLessThanOrEqual(1);
 });
 
 /** WSDL-VALIDATE: "Validate against WSDL" on a request imported from a WSDL (client-side XSD check in a worker). */
@@ -551,6 +582,8 @@ test.describe('[FILE-VARS] file intake in the request editor', () => {
     await expect(dialog).toContainText('Not uploaded. Gone when you close or reload this window.');
     await expect(dialog).toContainText('As a variable');
     await expect(dialog).toContainText('Stored in the workspace. Every request and teammate can use it.');
+    // UX-G13: the choices are named groups.
+    await expect(dialog.getByRole('radiogroup', { name: 'Keep it' })).toBeVisible();
     await dialog.getByTestId('save-how-temp').check();
     await expect(dialog.getByTestId('save-var-temp-name')).toContainText('{{temp.dropped}}');
     await expect(dialog.getByTestId('save-var-save')).toHaveText('Use for now');
@@ -602,7 +635,7 @@ test.describe('[FILE-VARS] file intake in the request editor', () => {
     const prompt = page.getByTestId('save-prompt');
     await expect(prompt).toContainText('Save this file as a variable too?');
     await expect(prompt).toContainText('Then every request can use it.');
-    await expect(page.getByTestId('save-prompt-never-help')).toHaveText('"Don\'t ask" stops only this question. Save as variable stays on the file\'s status line.');
+    await expect(page.getByTestId('save-prompt-never-help')).toHaveText('“Don\'t ask” stops only this question. Save as variable stays on the file\'s status line.');
     await page.getByTestId('save-prompt-never').check();
     await page.getByTestId('save-prompt-no').click();
     await expect(prompt).toBeHidden();
@@ -747,6 +780,7 @@ test.describe('[DESCRIPTIONS] request description', () => {
     const viewerEmail = await registerUser(page, 'descvv');
     const wsId = await makeWorkspace(owner.ctx);
     expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).status()).toBe(201);
+    await acceptInvites(page.request);
     const col = await (await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Viewer Docs' } })).json();
     await owner.ctx.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Described', method: 'GET', url: 'https://acme.test/a', description: '## What it does\nReturns **one** order.' } });
     await owner.ctx.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Bare', method: 'GET', url: 'https://acme.test/b' } });
@@ -787,3 +821,44 @@ test.describe('[DESCRIPTIONS] request description', () => {
     await expect(page.getByTestId('desc-input')).toHaveValue('My local edit.');
   });
 });
+
+// UX-G8: one name for the tool that changes many requests, and it is reachable on a phone.
+test('[UX-G8] find and replace has its own name and is in the phone More menu', async ({ page }) => {
+  await registerUser(page, 'frname');
+  await createCollectionUi(page, 'FrCol');
+  await startNewRequest(page, 'FrCol');
+  await page.getByTestId('prompt-input').fill('FrReq');
+  await page.getByTestId('prompt-input').press('Enter');
+  await treeNode(page, 'FrReq').click();
+  await page.getByTestId('req-tab-headers').click();
+  await expect(page.getByTestId('bulk-edit-link')).toHaveText('Find and replace headers in FrCol…');
+  await page.setViewportSize({ width: 390, height: 844 });
+  // UX-F-y: in a narrow editor the link is an icon, so the tab strip is not pushed out.
+  expect((await page.getByTestId('bulk-edit-link').boundingBox())!.width).toBeLessThan(60);
+  await page.getByTestId('url-more-btn').click();
+  await page.getByTestId('url-more-find-replace').click();
+  await expect(page.getByTestId('find-replace-dialog')).toBeVisible();
+});
+
+test('[UX-J9] bulk auth: a password is dots until shown', async ({ page }) => {
+  await registerUser(page, 'frpass');
+  await createCollectionUi(page, 'FrCol');
+  await startNewRequest(page, 'FrCol');
+  await page.getByTestId('prompt-input').fill('FrReq');
+  await page.getByTestId('prompt-input').press('Enter');
+  await treeNode(page, 'FrReq').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId('url-more-btn').click();
+  await page.getByTestId('url-more-find-replace').click();
+  await page.getByTestId('fr-tab-bulk').click();
+  await page.getByTestId('bulk-pick-auth').click();
+  await page.getByLabel('Set auth to').selectOption('basic');
+  const password = page.getByRole('textbox', { name: 'Password' }).or(page.locator('input[aria-label="Password"]'));
+  await expect(password.first()).toHaveAttribute('type', 'password');
+  await page.getByRole('button', { name: 'Show password' }).click();
+  await expect(password.first()).toHaveAttribute('type', 'text');
+  // [F-dd] on a phone the selects are as wide as each other.
+  const widths = await page.getByTestId('find-replace-dialog').locator('select').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().width)));
+  expect(new Set(widths).size).toBe(1);
+});
+

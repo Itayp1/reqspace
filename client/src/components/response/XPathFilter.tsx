@@ -34,11 +34,11 @@ export function XPathFilter({ value, onChange, namespaces }: { value: string; on
     return () => document.removeEventListener('mousedown', outside);
   }, [help]);
   return (
-    <div ref={root} className="relative flex items-center border border-border rounded px-1.5 py-0.5 w-[340px] max-w-full @max-[560px]:w-full pointer-coarse:min-h-8 max-sm:min-h-8 focus-within:border-primary">
+    <div ref={root} className="relative flex items-center border border-border rounded px-1.5 py-0.5 w-[340px] max-w-full @max-[560px]:w-full pointer-coarse:min-h-8 max-sm:min-h-8 focus-within:border-focus">
       <Search className="w-3 h-3 shrink-0 text-text-muted mr-1" aria-hidden="true" />
       <input
         type="text"
-        placeholder="Filter XML (XPath)..."
+        placeholder="Filter XML (XPath)…"
         aria-label="Filter XML by XPath"
         autoComplete="off"
         spellCheck={false}

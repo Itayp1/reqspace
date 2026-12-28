@@ -72,7 +72,7 @@ test('[UI-P1-14] the admin page has a one-line title and no env selector or cook
   await openAdminTab(page, 'users');
   await expect(page.getByTestId('admin-dashboard-title')).toHaveCSS('font-size', '20px');
   await expect(page.getByTestId('env-select')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Manage cookies' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Cookies', exact: true })).toHaveCount(0);
   await expect(page.getByTestId('settings-btn')).toBeVisible();
 });
 
@@ -132,6 +132,7 @@ test('[PUBLIC-URL-DIRECTORY-SETTINGS] Public URL and Global user search are save
   expect((await save).status()).toBe(200);
   try {
     expect(await found()).toContain(strangerEmail);
+    await expect(page.getByTestId('admin-save-config')).toHaveCount(0); // until then the page asks before leaving
     await page.reload();
     await page.getByTestId('admin-tab-settings').click();
     await expandAdminSections(page);
@@ -150,7 +151,7 @@ test('[PUBLIC-URL-DIRECTORY-SETTINGS] Public URL and Global user search are save
 });
 
 test.describe('Q9.6 SMTP test connection double click', () => {
-  test('[Q9.6] double-clicking Test Connection sends a single request', async ({ page }) => {
+  test('[Q9.6] double-clicking Test connection sends a single request', async ({ page }) => {
     let calls = 0;
     await page.route('**/api/admin/test-smtp', async (route) => {
       calls++;
@@ -166,7 +167,7 @@ test.describe('Q9.6 SMTP test connection double click', () => {
     await btn.dblclick({ delay: 0 });
     // Also fire two clicks in the same task, before React can re-render the disabled state.
     await btn.evaluate((el: HTMLButtonElement) => { el.click(); el.click(); });
-    await expect(btn).toHaveText('Test Connection', { timeout: 10_000 });
+    await expect(btn).toHaveText('Test connection', { timeout: 10_000 });
     expect(calls).toBe(1);
   });
 });
@@ -197,20 +198,21 @@ test.describe('Admin settings that change the saved config', () => {
     await expandAdminSections(page);
 
     // Update configuration
-    const historyInput = page.locator('label:has-text("Max Total History per User MB") + input');
+    const historyInput = page.locator('label:has-text("Max total history per user MB") + input');
     const original = await historyInput.inputValue();
     await historyInput.fill('25');
 
     // Save
     const savePromise = page.waitForResponse(res => res.url().includes('/admin/config') && res.request().method() === 'PUT');
-    await page.getByRole('button', { name: 'Save system config' }).click();
+    await page.getByRole('button', { name: 'Save settings' }).click();
     const saveRes = await savePromise;
     if (saveRes.status() !== 200) {
       console.error('SAVE CONFIG FAILED:', saveRes.status(), await saveRes.text());
     }
     expect(saveRes.status()).toBe(200);
 
-    // Reload and verify
+    // Reload and verify, once the page knows it is saved: until then it asks before leaving.
+    await expect(page.getByTestId('admin-save-config')).toHaveCount(0);
     await page.reload();
     await page.click('[data-testid="admin-tab-settings"]');
     await expect(page.getByTestId('admin-settings-title')).toBeVisible();
@@ -220,7 +222,7 @@ test.describe('Admin settings that change the saved config', () => {
     // Revert to the value it had before
     await historyInput.fill(original);
     const revertPromise = page.waitForResponse(res => res.url().includes('/admin/config') && res.request().method() === 'PUT');
-    await page.getByRole('button', { name: 'Save system config' }).click();
+    await page.getByRole('button', { name: 'Save settings' }).click();
     await revertPromise;
   });
 
@@ -237,7 +239,7 @@ test.describe('Admin settings that change the saved config', () => {
     await expect(port).toHaveValue('587');
   });
 
-  test('SMTP and Google OAuth settings are saved; Test Connection reports a failure', async ({ page }) => {
+  test('SMTP and Google OAuth settings are saved; Test connection reports a failure', async ({ page }) => {
     const ts = Date.now();
     await openAdminTab(page, 'settings');
     await expandAdminSections(page);
@@ -288,6 +290,7 @@ test.describe('Admin settings that change the saved config', () => {
     await page.getByTestId('admin-save-config').click();
     expect((await save).status()).toBe(200);
 
+    await expect(page.getByTestId('admin-save-config')).toHaveCount(0); // until then the page asks before leaving
     await page.reload();
     await page.getByTestId('admin-tab-settings').click();
     await expandAdminSections(page);
@@ -326,7 +329,7 @@ test.describe('Admin settings that change the saved config', () => {
   });
 
   // allowPrivateTargets switch (SMTP test; the server no longer fetches URLs for users)
-  test('[Q8.6] SMTP Test Connection to a private address is blocked when off and reaches the host when on', async () => {
+  test('[Q8.6] SMTP Test connection to a private address is blocked when off and reaches the host when on', async () => {
     // Minimal SMTP responder: greets, answers EHLO, accepts QUIT.
     let hits = 0;
     const CRLF = String.fromCharCode(13, 10);
@@ -386,8 +389,15 @@ test.describe('Admin settings that change the saved config', () => {
     await page.getByTestId('admin-dashboard-title').click(); // focus off the checkbox
     await page.keyboard.press('ControlOrMeta+z');
     await expect(box).toBeChecked({ checked: before });
+    // [UX-O4] the undone change left nothing to save; a new one brings the bar back.
+    await expect(page.getByTestId('admin-save-bar')).toHaveCount(0);
+    await box.click();
+    await expect(page.getByTestId('admin-save-bar')).toContainText('You have unsaved changes');
     await page.keyboard.press('Control+s');
-    await expect(page.getByText('Config saved')).toBeVisible();
+    await expect(page.getByText('Settings saved')).toBeVisible();
+    await expect(page.getByTestId('admin-save-bar')).toHaveCount(0);
+    await box.click(); // back as it was
+    await page.getByTestId('admin-save-config').click();
   });
 
   // HEBREW-UNDO: on a Hebrew layout Z gives e.key 'ז' and S gives 'ד'; the admin shortcuts checked e.key only.
@@ -406,8 +416,15 @@ test.describe('Admin settings that change the saved config', () => {
     }, [key, code]);
     expect(await press('ז', 'KeyZ')).toBe(true);
     await expect(box).toBeChecked({ checked: before });
+    // [UX-O4] the undone change left nothing to save; a new one brings the bar back.
+    await expect(page.getByTestId('admin-save-bar')).toHaveCount(0);
+    await box.click();
+    await expect(page.getByTestId('admin-save-bar')).toContainText('You have unsaved changes');
     expect(await press('ד', 'KeyS')).toBe(true);
-    await expect(page.getByText('Config saved')).toBeVisible();
+    await expect(page.getByText('Settings saved')).toBeVisible();
+    await expect(page.getByTestId('admin-save-bar')).toHaveCount(0);
+    await box.click(); // back as it was
+    await page.getByTestId('admin-save-config').click();
   });
 });
 
@@ -422,7 +439,7 @@ test.describe('Admin settings (API validation)', () => {
     }
   });
 
-  test('[Q9.6] a double click on SMTP Test Connection does not run two checks', async () => {
+  test('[Q9.6] a double click on SMTP Test connection does not run two checks', async () => {
     const admin = await apiAsAdmin();
     const [a, b] = await Promise.all([
       admin.post('/api/admin/test-smtp', { data: { host: '127.0.0.1', port: 25 } }),
@@ -465,7 +482,7 @@ test.describe('Admin settings (API history and SMTP)', () => {
 });
 
 test.describe('Manual-pass bugs (admin settings)', () => {
-  test('BUG-04: SMTP Test Connection with an empty host names the missing field', async ({ page }) => {
+  test('BUG-04: SMTP Test connection with an empty host names the missing field', async ({ page }) => {
     await loginAdminUi(page);
     await page.goto('/admin');
     await page.getByTestId('admin-tab-settings').click();
@@ -523,7 +540,7 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
 
     test('a superadmin backup upload is still read and previewed', async () => {
       const admin = await apiAsAdmin();
-      const exp = await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1' } });
+      const exp = await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1', currentPassword: 'admin123456' } });
       expect(exp.status()).toBe(200);
       const file = await exp.body();
       const prev = await admin.post('/api/admin/system/import/preview?mode=merge', {
@@ -640,7 +657,7 @@ test.describe('Full system backup (admin)', () => {
   test.use({ allowFpErrors: [/system\/export responded 401/] });
   test('an encrypted export can be checked and merged back; a wrong password is refused', async () => {
     const admin = await apiAsAdmin();
-    const exp = await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1' } });
+    const exp = await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1', currentPassword: 'admin123456' } });
     expect(exp.status()).toBe(200);
     expect(exp.headers()['content-disposition']).toContain('.rqsx');
     const file = await exp.body();
@@ -662,7 +679,7 @@ test.describe('Full system backup (admin)', () => {
 
   test('a backup whose authentication tag was shortened is refused', async () => {
     const admin = await apiAsAdmin();
-    const exp = await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1' } });
+    const exp = await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1', currentPassword: 'admin123456' } });
     expect(exp.status()).toBe(200);
     // The tag is the last 16 bytes of the file: leave 4 of them.
     const shortened = (await exp.body()).subarray(0, -12);
@@ -675,7 +692,7 @@ test.describe('Full system backup (admin)', () => {
 
   test('[STREAM-BACKUP] the previewed file is imported by its upload id without being sent again', async () => {
     const admin = await apiAsAdmin();
-    const file = await (await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1' } })).body();
+    const file = await (await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1', currentPassword: 'admin123456' } })).body();
     const headers = { 'content-type': 'application/octet-stream', 'x-transfer-password': pw('backup-pass-1') };
     const prev = await admin.post('/api/admin/system/import/preview?mode=merge', { data: file, headers });
     expect(prev.status()).toBe(200);
@@ -699,12 +716,12 @@ test.describe('Full system backup (admin)', () => {
     const email = `bk-admin-${Date.now()}@example.com`;
     const created = await admin.post('/api/admin/users', { data: { name: 'Backup Admin', email, password: 'backup-old-pw-1', isSuperAdmin: true } });
     expect(created.ok(), await created.text()).toBeTruthy();
-    const exp = await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1' } });
+    const exp = await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1', currentPassword: 'admin123456' } });
     const file = await exp.body();
     const mine = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.251.1.1' } });
     expect((await mine.post('/api/auth/login', { data: { email, password: 'backup-old-pw-1' } })).ok()).toBeTruthy();
     expect((await mine.post('/api/auth/change-password', { data: { currentPassword: 'backup-old-pw-1', newPassword: 'target-pw-22' } })).ok()).toBeTruthy();
-    const send = (query: string) => admin.post(`/api/admin/system/import?mode=merge${query}`, { data: file, headers: { 'content-type': 'application/octet-stream', 'x-transfer-password': pw('backup-pass-1') } });
+    const send = (query: string) => admin.post(`/api/admin/system/import?mode=merge${query}`, { data: file, headers: { 'content-type': 'application/octet-stream', 'x-transfer-password': pw('backup-pass-1'), 'x-account-password': pw('admin123456') } });
     const login = async (password: string) => (await (await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.251.2.2' } })).post('/api/auth/login', { data: { email, password } })).status();
     return { admin, email, file, send, login, old: mine, mine }; // `mine` holds the session that must die on overwrite
   }
@@ -733,8 +750,7 @@ test.describe('Full system backup (admin)', () => {
     const { file } = await backupWithChangedAdmin();
     await loginAdminUi(page);
     await page.getByTestId('admin-dashboard-link').click();
-    await page.getByTestId('admin-tab-settings').click();
-    await expandAdminSections(page);
+    await page.getByTestId('admin-tab-backup').click();
     await page.getByTestId('system-import-file').setInputFiles({ name: 'b.rqsx', mimeType: 'application/octet-stream', buffer: file });
     await page.getByTestId('system-import-password').fill('backup-pass-1');
     await page.getByTestId('system-import-preview-btn').click();
@@ -743,6 +759,9 @@ test.describe('Full system backup (admin)', () => {
     await page.getByTestId('system-import-on-conflict-keep').check();
     await expect(page.getByTestId('system-import-btn')).toBeEnabled();
     await page.getByTestId('system-import-on-conflict-overwrite').check();
+    // [UX-O9] overwriting asks for the admin's own password first.
+    await expect(page.getByTestId('system-import-btn')).toBeDisabled();
+    await page.getByTestId('system-import-account-password').fill('admin123456');
     await page.getByTestId('system-import-btn').click();
     await expect(page.getByRole('alertdialog')).toContainText('Overwrite');
     await page.getByTestId('confirm-cancel-btn').click();
@@ -756,6 +775,32 @@ test.describe('Full system backup (admin)', () => {
     expect(response.status()).toBe(200);
     expect(response.url()).toContain('uploadId=');
     expect(response.request().postDataBuffer()?.length ?? 0).toBe(0);
+  });
+
+  test('[UX-O9] the export password is typed twice, and Replace everything needs REPLACE typed', async ({ page }) => {
+    const { file } = await backupWithChangedAdmin();
+    await loginAdminUi(page);
+    await page.getByTestId('admin-dashboard-link').click();
+    await page.getByTestId('admin-tab-backup').click();
+    await page.getByTestId('system-export-password').fill('backup-pass-1');
+    await page.getByTestId('system-export-password-confirm').fill('backup-pass-2');
+    await page.getByTestId('system-export-account-password').fill('admin123456');
+    await expect(page.getByText('The passwords do not match.')).toBeVisible();
+    await expect(page.getByTestId('system-export-btn')).toBeDisabled();
+    await page.getByTestId('system-export-password-confirm').fill('backup-pass-1');
+    await expect(page.getByTestId('system-export-btn')).toBeEnabled();
+
+    await page.getByTestId('system-import-file').setInputFiles({ name: 'b.rqsx', mimeType: 'application/octet-stream', buffer: file });
+    await page.getByTestId('system-import-password').fill('backup-pass-1');
+    await page.getByTestId('system-import-replace').check();
+    await page.getByTestId('system-import-preview-btn').click();
+    await page.getByTestId('system-import-account-password').fill('admin123456');
+    await expect(page.getByTestId('system-import-btn')).toHaveText('Replace everything');
+    await page.getByTestId('system-import-btn').click();
+    await expect(page.getByTestId('confirm-btn')).toBeDisabled();
+    await page.getByTestId('confirm-type-input').fill('REPLACE');
+    await expect(page.getByTestId('confirm-btn')).toBeEnabled();
+    await page.getByTestId('confirm-cancel-btn').click(); // never run it here: it would replace the suite's data
   });
 });
 });
@@ -810,14 +855,13 @@ test.describe('Import / Export', () => {
     await adminLink.waitFor({ state: 'visible' });
     await adminLink.click();
 
-    // Go to Settings tab in Admin Dashboard
-    const settingsTab = page.getByTestId('admin-tab-settings');
-    await settingsTab.waitFor({ state: 'visible' });
-    await settingsTab.click();
-    await expandAdminSections(page);
+    // [UX-O4] Backup has its own tab
+    const backupTab = page.getByTestId('admin-tab-backup');
+    await backupTab.waitFor({ state: 'visible' });
+    await backupTab.click();
 
     // Export Data: the screen says it covers the active workspace only
-    await expect(page.getByText('Exports the active workspace only')).toBeVisible();
+    await expect(page.getByText('Only the workspace that is open now')).toBeVisible();
     const downloadPromise = page.waitForEvent('download');
     await page.getByTestId('export-data-btn').click();
     const download = await downloadPromise;
@@ -836,26 +880,23 @@ test.describe('Import / Export', () => {
     const importPath = path + '_import.json';
     fs.writeFileSync(importPath, JSON.stringify(dumpData));
 
-    // Import Data. The confirmation is a custom in-app modal (ConfirmModal),
-    // not a native dialog — it opens only after the file's been read, and
-    // the POST only fires once the user confirms it.
+    // [UX-O8] one dialog says what is here and asks once: add (preselected) or replace.
     await page.getByTestId('import-data-input').setInputFiles(importPath);
-    await expect(page.locator('#confirm-modal-description')).toContainText('This will import the dumped collections and environments');
-
-    // The workspace already has data, so the server asks for an explicit
-    // choice: add alongside (append) or replace (overwrite).
+    const dialog = page.getByTestId('ws-import-dialog');
+    await expect(dialog).toContainText(/This workspace already has 1 collection/);
+    await expect(page.getByTestId('ws-import-append')).toBeChecked();
+    await page.getByTestId('ws-import-overwrite').check();
+    await expect(page.getByTestId('ws-import-go')).toHaveText('Delete and import');
+    await page.getByTestId('ws-import-append').check();
     const importResponse = page.waitForResponse(resp =>
       resp.url().includes('/api/admin/import/') && resp.url().includes('mode=append') && resp.request().method() === 'POST'
     );
-    await page.getByTestId('confirm-btn').click();
-    await expect(page.locator('#confirm-modal-description')).toContainText('already has');
-    await page.getByTestId('confirm-btn').click();
+    await page.getByTestId('ws-import-go').click();
     const response = await importResponse;
     expect(response.status()).toBe(200);
-    
-    // Wait for toast
-    await expect(page.locator('text=Import successful! Reloading…')).toBeVisible();
-    
+
+    await expect(page.getByText(/Imported into/)).toBeVisible();
+
     // Give it a moment to reload
     await page.waitForTimeout(2000);
     
@@ -951,4 +992,37 @@ test.describe('Admin dump import / export (API)', () => {
     expect(text).not.toContain('S3CR3T-VALUE');
   });
 });
+});
+
+test.describe('[UX-O4] unsaved settings', () => {
+  test('the Save bar shows only with changes; another tab asks first; Discard puts the settings back', async ({ page }) => {
+    await openAdminTab(page, 'settings');
+    await expandAdminSections(page);
+    await expect(page.getByTestId('admin-save-bar')).toHaveCount(0);
+    const box = page.getByTestId('admin-disable-admin-login');
+    const before = await box.isChecked();
+    await box.click();
+    await expect(page.getByTestId('admin-save-bar')).toBeInViewport();
+    await page.getByTestId('admin-tab-users').click();
+    await expect(page.getByTestId('admin-leave-dialog')).toContainText('Save your changes?');
+    await page.getByTestId('leave-stay').click();
+    await expect(box).toBeChecked({ checked: !before });
+    // Back asks every time, not only the first.
+    for (let i = 0; i < 2; i++) {
+      await page.goBack();
+      await expect(page.getByTestId('admin-leave-dialog')).toBeVisible();
+      await page.getByTestId('leave-stay').click();
+    }
+    await page.getByTestId('admin-discard').click();
+    await expect(box).toBeChecked({ checked: before });
+    await expect(page.getByTestId('admin-save-bar')).toHaveCount(0);
+  });
+});
+
+test('[UX-O5] settings fields are tied to their labels', async ({ page }) => {
+  await openAdminTab(page, 'settings');
+  await expandAdminSections(page);
+  await expect(page.getByLabel('Session cookie “Secure” flag')).toHaveAttribute('data-testid', 'admin-server-cookie-secure');
+  await expect(page.getByLabel('Sign-in attempts per 15 min (per IP)')).toHaveAttribute('data-testid', 'admin-server-login-max');
+  await expect(page.getByLabel('History retention days (0 = keep forever)')).toHaveAttribute('data-testid', 'admin-history-retention-days');
 });

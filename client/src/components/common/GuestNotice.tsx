@@ -46,13 +46,15 @@ export function GuestNotice() {
   };
   const n = { ...N[kind], acts: N[kind].acts.filter(a => canRegister || a !== save) };
   return (
-    <div role="status" data-testid={`notice-${kind}`} className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 text-xs border-b border-border ${n.warn ? 'bg-warning-subtle' : 'bg-info-subtle'}`}>
+    <div role="status" data-testid={`notice-${kind}`} className={`flex items-start gap-2 px-3 py-1.5 text-xs border-b border-border ${n.warn ? 'bg-warning-subtle' : 'bg-info-subtle'}`}>
       {n.warn ? <TriangleAlert className="w-4 h-4 shrink-0 text-warning" aria-hidden="true" /> : <Info className="w-4 h-4 shrink-0 text-info" aria-hidden="true" />}
-      <span className="flex-1 min-w-[12rem]">{n.text}</span>
-      <span className="flex gap-1.5">
-        {n.acts.map(([act, label, run]) => <Button key={act} size="sm" variant="secondary" data-testid={`notice-${kind}-${act}`} onClick={run}>{label}</Button>)}
+      <span className="flex-1 min-w-0">
+        {n.text}
+        <span className="max-sm:block">
+          {n.acts.map(([act, label, run]) => <button key={act} type="button" data-testid={`notice-${kind}-${act}`} onClick={run} className="sm:ml-3 max-sm:mr-3 hit underline font-medium whitespace-nowrap rounded focus-visible:ring-2 focus-visible:ring-focus">{label}</button>)}
+        </span>
       </span>
-      <button type="button" data-testid="notice-dismiss" aria-label="Dismiss" title="Dismiss" className="p-1 rounded hover:bg-hover"
+      <button type="button" data-testid="notice-dismiss" aria-label="Dismiss" title="Dismiss" className="hit rounded hover:bg-hover"
         onClick={() => { dismissNotice(kind); setDismissed(dismissedNotices()); }}><X className="w-4 h-4" aria-hidden="true" /></button>
     </div>
   );

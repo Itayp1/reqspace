@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useId } from 'react';
-import { ChevronDown, Search, Link2, Plus, Lock, Monitor } from 'lucide-react';
+import { ChevronDown, Search, Link2, Plus, Lock, Monitor, User } from 'lucide-react';
 import clsx from 'clsx';
 
 interface Item { _id: string; name: string }
@@ -16,10 +16,13 @@ interface Props<T extends Item> {
   locked?: boolean;
   /** Work kept in this browser is waiting: an extra item opens the move dialog. */
   onLocalWork?: () => void;
+  /** Workspace invites waiting for an answer: a dot by the name, and "Invites (N)…" on top of the list. */
+  invites?: number;
+  onInvites?: () => void;
 }
 
 /** Searchable single-select (combobox + listbox) used for the workspace switcher. */
-export function WorkspacePicker<T extends Item>({ items, activeId, current, onSelect, onJoinWithLink, onCreate, locked, onLocalWork }: Props<T>) {
+export function WorkspacePicker<T extends Item>({ items, activeId, current, onSelect, onJoinWithLink, onCreate, locked, onLocalWork, invites = 0, onInvites }: Props<T>) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [hi, setHi] = useState(0);
@@ -54,7 +57,7 @@ export function WorkspacePicker<T extends Item>({ items, activeId, current, onSe
     else if (e.key === 'ArrowUp') { e.preventDefault(); setHi(h => Math.max(h - 1, 0)); }
     else if (e.key === 'Enter') { e.preventDefault(); if (shown[hi]) pick(shown[hi]); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
-    else if (e.key === 'Tab' && (e.shiftKey || !(onJoinWithLink || onCreate))) close(false);
+    else if (e.key === 'Tab' && (e.shiftKey ? !invites : !(onJoinWithLink || onCreate))) close(false);
   };
 
   return (
@@ -73,18 +76,29 @@ export function WorkspacePicker<T extends Item>({ items, activeId, current, onSe
         onKeyDown={(e) => {
           if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); openList(); }
         }}
-        className="w-full flex items-center justify-between gap-1 px-2 py-1.5 pointer-coarse:min-h-11 bg-transparent rounded text-[15px] font-semibold text-left hover:bg-hover outline-none focus-visible:ring-1 focus-visible:ring-primary"
+        className="w-full flex items-center justify-between gap-1 px-2 py-1.5 pointer-coarse:min-h-11 bg-transparent rounded text-[15px] font-semibold text-left hover:bg-hover outline-none focus-visible:ring-1 focus-visible:ring-focus"
       >
-        <span className="truncate" title={active?.name}>{active?.name ?? ''}</span>
+        <span dir="auto" className="truncate" title={active?.name}>{active?.name ?? ''}</span>
+        {invites > 0 && <span role="img" aria-label={`${invites} workspace invite${invites > 1 ? 's' : ''} waiting`} title="Workspace invites waiting" data-testid="workspace-invites-dot" className="w-2 h-2 ml-1 mr-auto shrink-0 rounded-full bg-primary-strong" />}
         <ChevronDown className="w-4 h-4 shrink-0 text-text-muted" aria-hidden="true" />
       </button>
       {open && (
         <div className="absolute z-50 left-0 min-w-full w-max max-w-72 mt-1 bg-surface border border-border rounded shadow-lg">
+          {invites > 0 && onInvites && (
+            <button
+              type="button"
+              data-testid="workspace-menu-invites"
+              onClick={() => { close(true); onInvites(); }}
+              className="w-full flex items-center gap-2 px-2 py-2 text-sm font-medium border-b border-border hover:bg-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
+            >
+              <User className="w-4 h-4" aria-hidden="true" /> Invites ({invites})…
+            </button>
+          )}
           <div className="relative p-1">
             <Search className="absolute left-3 top-3 w-4 h-4 text-text-muted" aria-hidden="true" />
             <input
               autoFocus
-              data-testid="workspace-search"
+              data-testid="workspace-search" dir="auto"
               type="text"
               role="combobox"
               aria-label="Search workspaces"
@@ -97,7 +111,7 @@ export function WorkspacePicker<T extends Item>({ items, activeId, current, onSe
               value={query}
               onChange={(e) => { setQuery(e.target.value); setHi(0); }}
               onKeyDown={onKeyDown}
-              className="w-full pl-7 p-1.5 bg-background border border-border rounded text-sm outline-none focus-visible:ring-1 focus-visible:ring-primary"
+              className="w-full pl-7 p-1.5 bg-background border border-border rounded text-sm outline-none focus-visible:ring-1 focus-visible:ring-focus"
             />
           </div>
           <ul id={listId} role="listbox" aria-label="Workspaces" className="max-h-60 overflow-y-auto py-1">
@@ -109,10 +123,11 @@ export function WorkspacePicker<T extends Item>({ items, activeId, current, onSe
                 aria-selected={ws._id === activeId}
                 data-testid={`workspace-option-${ws._id}`}
                 title={ws.name}
+                dir="auto"
                 onMouseEnter={() => setHi(i)}
                 onClick={() => pick(ws)}
                 className={clsx(
-                  'px-2 py-1.5 text-sm cursor-pointer truncate',
+                  'px-2 py-1.5 text-sm cursor-pointer truncate text-left',
                   i === hi && 'bg-hover',
                   ws._id === activeId && 'font-semibold text-primary-strong dark:text-primary'
                 )}
@@ -128,7 +143,7 @@ export function WorkspacePicker<T extends Item>({ items, activeId, current, onSe
               data-testid="workspace-new-btn"
               onClick={() => { close(true); onCreate(); }}
               onBlur={(e) => { if (!rootRef.current?.contains(e.relatedTarget as Node)) setOpen(false); }}
-              className="w-full flex items-center gap-2 px-2 py-2 text-sm text-text-muted border-t border-border hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+              className="w-full flex items-center gap-2 px-2 py-2 text-sm text-text-muted border-t border-border hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
             >
               <Plus className="w-4 h-4" aria-hidden="true" /> New workspace…{locked && <Lock className="w-3 h-3 ml-auto" aria-hidden="true" />}
             </button>
@@ -139,9 +154,9 @@ export function WorkspacePicker<T extends Item>({ items, activeId, current, onSe
               data-testid="workspace-join-link-btn"
               onClick={() => { close(true); onJoinWithLink(); }}
               onBlur={(e) => { if (!rootRef.current?.contains(e.relatedTarget as Node)) setOpen(false); }}
-              className={clsx('w-full flex items-center gap-2 px-2 py-2 text-sm text-text-muted hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary', !onCreate && 'border-t border-border')}
+              className={clsx('w-full flex items-center gap-2 px-2 py-2 text-sm text-text-muted hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus', !onCreate && 'border-t border-border')}
             >
-              <Link2 className="w-4 h-4" aria-hidden="true" /> Join with Invite Link…{locked && <Lock className="w-3 h-3 ml-auto" aria-hidden="true" />}
+              <Link2 className="w-4 h-4" aria-hidden="true" /> Join with invite link…{locked && <Lock className="w-3 h-3 ml-auto" aria-hidden="true" />}
             </button>
           )}
           {onLocalWork && (
@@ -150,7 +165,7 @@ export function WorkspacePicker<T extends Item>({ items, activeId, current, onSe
               data-testid="ws-local-waiting"
               onClick={() => { close(true); onLocalWork(); }}
               onBlur={(e) => { if (!rootRef.current?.contains(e.relatedTarget as Node)) setOpen(false); }}
-              className="w-full flex items-center gap-2 px-2 py-2 text-sm text-text-muted border-t border-border hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+              className="w-full flex items-center gap-2 px-2 py-2 text-sm text-text-muted border-t border-border hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
             >
               <Monitor className="w-4 h-4" aria-hidden="true" /> Work saved in this browser…
             </button>

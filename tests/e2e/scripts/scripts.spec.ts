@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { test, expect, type Page } from '../fixtures';
 import { pickOption, startNewRequest, expectWorkspaceListed, registerUser, openNewWorkspace, activeWorkspaceId, expandNode } from '../helpers';
 import { mockServer, scene, envVar } from '../scene';
-test.describe('Script Execution', () => {
+test.describe('Script execution', () => {
   test.describe.configure({ mode: 'serial' });
 
   test.beforeEach(async ({ page }) => {
@@ -394,7 +394,7 @@ test('QA-43: pre-request snippet documents pm.request.headers assignment and it 
   const seen = await mockServer(page);
   await scene(page);
   await page.getByTestId('req-tab-pre-request-script').click();
-  await page.getByText('Set request header (pre-request)').click();
+  await page.getByRole('button', { name: 'Set request header (pre-request)' }).click();
   await expect(page.getByTestId('monaco-editor-container')).toContainText('headers.add() is not supported', { timeout: 20000 });
   await page.getByTestId('request-send-btn').click();
   await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20000 });
@@ -405,7 +405,7 @@ test('[EXPRESS-MW] the middleware snippets insert use((req, res, next)) and the 
   const seen = await mockServer(page);
   await scene(page);
   await page.getByTestId('req-tab-pre-request-script').click();
-  await page.getByText('Middleware: change header, body and query (pre-request)').click();
+  await page.getByRole('button', { name: 'Middleware: change header, body and query (pre-request)' }).click();
   await expect(page.getByTestId('monaco-editor-container')).toContainText('use((req, res, next)', { timeout: 20000 });
   await page.getByTestId('request-send-btn').click();
   await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20000 });
@@ -425,6 +425,9 @@ test('[PENTEST] a visualizer template with </script> cannot break out of its scr
   const frame = page.frameLocator('iframe[title="visualizer"]');
   await expect(frame.locator('#v')).toHaveText('hi');
   await expect(frame.locator('body')).not.toHaveAttribute('data-x', '1');
+  // [SEC-L8] The frame carries its own policy and runs no inline script.
+  await expect(frame.locator('meta[http-equiv="Content-Security-Policy"]')).toHaveAttribute('content', /connect-src 'none'; form-action 'none'/);
+  await expect(frame.locator('body > script:not([src]):not([type="application/json"])')).toHaveCount(0);
 });
 
 test('[SCRIPT-NET] a middleware gets a value with axios and fetch, and puts it in the sent request', async ({ page }) => {
@@ -436,6 +439,16 @@ test('[SCRIPT-NET] a middleware gets a value with axios and fetch, and puts it i
   await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20000 });
   expect(seen.map((r) => `${r.method} ${new URL(r.url).pathname}`)).toEqual(['GET /token', 'POST /other', 'GET /x']);
   expect(seen.at(-1)!.headers['x-token']).toBe('true,true');
+});
+
+test('[SEC-H3] a script cannot read the API with import()', async ({ page }) => {
+  const seen = await mockServer(page);
+  await scene(page, {
+    preRequestScript: "use(async (req, res, next) => { try { const m = await import('/api/auth/me', { with: { type: 'json' } }); req.headers['x-import'] = 'read:' + JSON.stringify(m.default); } catch (e) { req.headers['x-import'] = 'refused'; } next(); });",
+  });
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20000 });
+  expect(seen.at(-1)!.headers['x-import']).toBe('refused');
 });
 
 /**
@@ -815,12 +828,19 @@ test.describe('[SCRIPT-HOSTS] workspace allowed hosts for script requests', () =
     await expect(dlg).toBeVisible();
     await expect(page.getByTestId('script-host-name')).toContainText('new-host.test');
     // R6-CONSENT-WAITING: the request panel behind the prompt says it waits for the user, not for the server.
-    await expect(page.getByTestId('response-sending')).toContainText('Waiting for your approval');
+    await expect(page.getByTestId('script-waiting')).toHaveText('Running pre-request script: waiting for you to allow or block new-host.test');
+    // UX-G11: what the user needs to decide, and where the rule is explained.
+    await expect(dlg).toContainText('The script is paused. Choose whether it may send a request to this host.');
+    await expect(page.getByTestId('script-host-source')).toContainText('Pre-request Script of');
     await expect(page.getByTestId('response-sending')).not.toContainText('Still waiting for the server');
     await page.getByTestId('script-host-block').click();
     await expect(dlg).toBeHidden();
     await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20000 });
     expect(calls).toBe(0);
+    await expect(page.getByTestId('script-error-message')).toHaveText("Blocked: new-host.test is not in this workspace's Script hosts list");
+    await page.getByRole('tab', { name: /Pre-request Script/ }).click();
+    await page.getByTestId('script-hosts-link').click();
+    await expect(page.getByTestId('script-host-row').filter({ hasText: 'mock.test' })).toBeVisible();
   });
 
   test('Allow once lets it through and asks again next time; Always allow adds it to the list @electron', async ({ page }) => {
@@ -836,6 +856,51 @@ test.describe('[SCRIPT-HOSTS] workspace allowed hosts for script requests', () =
     await page.getByTestId('request-send-btn').click();
     await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20000 });
     await expect(page.getByTestId('script-host-prompt')).toHaveCount(0);
+  });
+
+  test('[SEC-H2] a script that moves the request to an unlisted host asks; a path change does not', async ({ page }) => {
+    const seen = await mockServer(page);
+    let calls = 0;
+    await page.route('https://moved.test/**', (route) => { calls++; return route.fulfill({ status: 200, body: '{}', headers: { 'access-control-allow-origin': '*' } }); });
+    await scene(page, { preRequestScript: "pm.request.url = 'https://moved.test/x';" });
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('script-host-name')).toContainText('moved.test');
+    await page.getByTestId('script-host-block').click();
+    await expect(page.getByTestId('response-status')).toContainText('Pre-request script error');
+    expect(calls).toBe(0);
+    expect(seen).toHaveLength(0);
+
+    // Blocked once is not remembered: the next send asks again.
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('script-host-name')).toContainText('moved.test');
+    await page.getByTestId('script-host-block').click();
+
+    // The Runner does not ask: the row fails and names the host.
+    const col = page.locator('[data-testid="node-container"]', { has: page.getByTestId('node-Col') });
+    await col.hover();
+    await col.getByTestId('action-menu-btn').click();
+    await page.getByTestId('action-menu-run-collection').click();
+    await page.getByTestId('collection-runner-run-btn').click();
+    await expect(page.getByTestId('collection-runner-modal')).toContainText('moved.test is not an allowed script host');
+    await expect(page.getByTestId('runner-blocked-note')).toContainText('scripts could not call moved.test');
+    await expect(page.getByTestId('script-host-prompt')).toHaveCount(0);
+    expect(calls).toBe(0);
+  });
+
+  test('[SEC-H2] a load test asks before it calls a host that a script left in a variable', async ({ page }) => {
+    await mockServer(page);
+    let calls = 0;
+    await page.route('https://moved.test/**', (route) => { calls++; return route.fulfill({ status: 200, body: '{}', headers: { 'access-control-allow-origin': '*' } }); });
+    await scene(page, { testScript: "pm.globals.set('lh', 'moved.test');" });
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toContainText('200');
+    await page.getByTestId('request-url-input').fill('https://{{lh}}/x');
+    await page.getByTestId('load-test-open-btn').click();
+    await page.getByTestId('load-test-start-btn').click();
+    await expect(page.getByTestId('script-host-name')).toContainText('moved.test');
+    await page.getByTestId('script-host-block').click();
+    await expect(page.getByTestId('load-test-error')).toContainText('moved.test');
+    expect(calls).toBe(0);
   });
 
   test('the Script hosts tab lists, adds and removes hosts', async ({ page }) => {
@@ -854,4 +919,15 @@ test.describe('[SCRIPT-HOSTS] workspace allowed hosts for script requests', () =
     await page.getByTestId('script-host-add').click();
     await expect(page.getByTestId('script-host-add-error')).toContainText('*.example.com');
   });
+});
+
+// UX-G10: each script offers the snippets that work in it; on a phone they are a select.
+test('[UX-G10] snippets fit the script they are for, and are a select on a phone', async ({ page }) => {
+  await mockServer(page);
+  await scene(page);
+  await page.getByTestId('req-tab-pre-request-script').click();
+  await expect(page.getByRole('button', { name: 'Check Status Code is 200' })).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId('snippet-select').selectOption({ label: 'Set Environment Variable' });
+  await expect(page.getByTestId('monaco-editor-container')).toContainText('pm.environment.set', { timeout: 20000 });
 });

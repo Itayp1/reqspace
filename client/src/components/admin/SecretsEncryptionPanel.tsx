@@ -7,11 +7,11 @@ import { useToastStore } from '../../store/toastStore';
 // GET /api/admin/secrets/status and POST /api/admin/secrets/reseal. Counts only, never values.
 interface Status { keyConfigured: boolean; current: number; plaintext: number; previousKey: number; unreadable: number; pending: number }
 
-const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
+const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus';
 
 function Row({ id, label, hint, count, warn }: { id: string; label: string; hint: string; count: number; warn?: boolean }) {
   return (
-    <li className="flex items-baseline gap-3 py-1.5 text-sm">
+    <li className="flex flex-wrap items-baseline gap-x-3 py-1.5 text-sm">
       <span data-testid={`secrets-count-${id}`} className={`w-12 text-right font-mono tabular-nums ${warn && count > 0 ? 'text-warning font-semibold' : ''}`}>{count}</span>
       <span className="font-medium">{label}</span>
       <span className="text-text-muted">{hint}</span>

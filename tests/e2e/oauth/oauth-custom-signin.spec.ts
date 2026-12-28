@@ -105,6 +105,12 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
     expect(JSON.stringify(pub)).not.toContain('acme-secret');
   });
 
+  // UX-B7: the hint names the providers this server has, not always Google.
+  test('the forgot-password page names the enabled provider', async ({ page }) => {
+    await page.goto('/forgot-password');
+    await expect(page.getByTestId('reset-google-hint')).toContainText('Signed up with Acme SSO? You have no password: go back and choose Continue with Acme SSO.');
+  });
+
   test('a sign-in the provider allows creates the account and logs the user in', async ({ page }) => {
     const email = `oidc_${Date.now()}@example.com`;
     idp.userinfo = { email, name: 'Oidc Person', email_verified: true };
@@ -147,6 +153,14 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
     expect((await stale.json()).code).toBe('REAUTH_REQUIRED');
   });
 
+  test('[UX-B2] signing in from an invite link comes back to that link', async ({ page }) => {
+    idp.userinfo = { email: `oidc_inv_${Date.now()}@example.com`, name: 'Invited', email_verified: true };
+    const path = '/invite/' + 'z'.repeat(43);
+    await page.goto(path);
+    await page.getByTestId('oauth-custom').click();
+    await expect(page).toHaveURL(new RegExp(`${path}$`), { timeout: 20000 });
+  });
+
   test('a returning user is signed into the same account', async ({ page }) => {
     const email = `oidcagain${Date.now()}@example.com`;
     idp.userinfo = { email, name: 'Again', email_verified: true };
@@ -183,7 +197,9 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
     await page.goto('/login');
     await page.getByTestId('oauth-custom').click();
 
-    await expect(page.getByText('OAuth Error')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole('heading', { name: "Sign-in didn't finish" })).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('p[role="alert"]')).toHaveText(/^(You cancelled the .+ sign-in\.|.+ sign-in failed\. Try again\.)$/); // [UX-B11]
+    await expect(page.getByText('Details')).toBeVisible();
     expect((await page.request.get('/api/auth/me')).status()).toBe(401);
     expect(idp.tokenRequests).toHaveLength(0);
   });
@@ -194,7 +210,7 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
     await page.goto('/login');
     await page.getByTestId('oauth-custom').click();
 
-    await expect(page.getByText('OAuth Error')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole('heading', { name: "Sign-in didn't finish" })).toBeVisible({ timeout: 15000 });
     await expect(page.getByText(/Failed to sign in/)).toBeVisible();
     expect((await page.request.get('/api/auth/me')).status()).toBe(401);
   });
@@ -205,7 +221,7 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
     await page.goto('/login');
     await page.getByTestId('oauth-custom').click();
 
-    await expect(page.getByText('OAuth Error')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole('heading', { name: "Sign-in didn't finish" })).toBeVisible({ timeout: 15000 });
     expect((await page.request.get('/api/auth/me')).status()).toBe(401);
   });
 
@@ -215,7 +231,7 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
     await page.goto('/login');
     await page.getByTestId('oauth-custom').click();
 
-    await expect(page.getByText('OAuth Error')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole('heading', { name: "Sign-in didn't finish" })).toBeVisible({ timeout: 15000 });
     expect((await page.request.get('/api/auth/me')).status()).toBe(401);
   });
 });
@@ -275,7 +291,7 @@ test.describe('OAuth sign-up honours allowed email domains', () => {
     idp.userinfo = { email: `outsider_${Date.now()}@other.test`, name: 'Outsider', email_verified: true };
     await page.goto('/login');
     await page.getByTestId('oauth-custom').click();
-    await expect(page.getByText('OAuth Error')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole('heading', { name: "Sign-in didn't finish" })).toBeVisible({ timeout: 15000 });
     expect((await page.request.get('/api/auth/me')).status()).toBe(401);
   });
 
@@ -388,7 +404,7 @@ test.describe('OAuth missing-configuration hints', () => {
     await expandAdminSections(page);
     const hint = page.getByTestId('admin-github-missing');
     await expect(hint).toBeVisible();
-    await expect(hint).toContainText('Client Secret');
+    await expect(hint).toContainText('Client secret');
     await expect(hint).not.toContainText('Client ID');
   });
 
@@ -399,7 +415,7 @@ test.describe('OAuth missing-configuration hints', () => {
     const { state } = await (await anon.get('/api/auth/state')).json();
     const res = await anon.post('/api/auth/github', { data: { code: 'x', state, redirectUri: `${process.env.REQSPACE_WEB_URL}/auth/github/callback` } });
     const body = await res.json();
-    expect(body.message).toContain('Client Secret');
+    expect(body.message).toContain('Client secret');
     await anon.dispose();
   });
 });

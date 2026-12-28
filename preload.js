@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 // The main process reads `filePath` from disk, so only this script may set it, from a File the user
-// really picked: whatever the page itself put there is dropped.
+// really picked: whatever the page itself put there is dropped, at every level, whatever the body claims to be.
 function withFilePaths(payload, files) {
   const part = (p) => {
     const { filePath, ...rest } = p;
@@ -9,10 +9,13 @@ function withFilePaths(payload, files) {
   };
   const body = payload && payload.body;
   if (!body || typeof body !== 'object') return payload;
-  if (body._isBinary) return { ...payload, body: part(body) };
-  if (body._isFormData) return { ...payload, body: { ...body, items: body.items.map(part) } };
-  const { filePath, ...rest } = body;
-  return { ...payload, body: rest };
+  if (body._isBinary && body._isFormData) throw new Error('Invalid request body');
+  const clean = part(body);
+  if (clean._isFormData || clean.items !== undefined) {
+    if (!Array.isArray(clean.items)) throw new Error('Invalid request body');
+    clean.items = clean.items.map(part);
+  }
+  return { ...payload, body: clean };
 }
 
 // The setup screen is the only renderer content that needs to talk to the main
@@ -26,6 +29,7 @@ contextBridge.exposeInMainWorld('reqspaceSetup', {
   hostedUrl: () => ipcRenderer.invoke('reqspace:hosted-url'),
   pickDbFolder: () => ipcRenderer.invoke('reqspace:pick-db-folder'),
   defaultDbDir: () => ipcRenderer.invoke('reqspace:default-db-dir'),
+  retryStart: () => ipcRenderer.send('reqspace:retry-start'),
 });
 
 // Desktop HTTP transport (see electron/httpRequest.js). The renderer only gets

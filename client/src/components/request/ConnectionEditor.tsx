@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useRequestStore, liveConnectionTabs, type ConnectionSettings } from '../../store/requestStore';
-import { Play, Square, Trash2, Save } from 'lucide-react';
+import { Play, Square, Trash2, Save, X } from 'lucide-react';
 import { SaveRequestModal } from './SaveRequestModal';
 import { useSaveAndClose, closeIfSaved } from '../../hooks/useSaveAndClose';
 import { toRequestPayload } from '../../utils/requestPayload';
@@ -8,9 +8,13 @@ import { useToastStore } from '../../store/toastStore';
 import api from '../../api/axios';
 import { io, Socket } from 'socket.io-client';
 import { resolveAllVariables } from '../../utils/variables';
+import { scriptHostRefused } from '../../utils/scripts';
 import { VariableInput } from '../common/VariableInput';
 import { AddressWarning, addressBorder, badInField, useAddressCheck } from './AddressWarning';
-import type { AddressKind } from '../../transport/url';
+import { isAppOrigin, type AddressKind } from '../../transport/url';
+import { useCanEditCollection } from '../../utils/collectionAccess';
+
+type ConnField = 'topic' | 'partition' | 'auth' | 'listen' | 'message' | 'event' | 'headers';
 
 // Names Socket.IO itself emits/uses; emitting or listening to them collides with the client.
 const RESERVED_EVENTS = ['connect', 'connect_error', 'disconnect', 'error', 'disconnecting', 'newListener', 'removeListener'];
@@ -27,7 +31,7 @@ type Msg = {
 
 // Kafka and authenticated / SSL-tuned WebSockets run in the Electron main process; browsers can't do either.
 const desktop = () => (window as any).electron?.connOpen ? ((window as any).electron as any) : null;
-const DESKTOP_ONLY = 'Available only in the Electron desktop app';
+const DESKTOP_ONLY = 'Available only in the desktop app';
 
 /** A binary frame as text: UTF-8 when it decodes cleanly, otherwise hex. Always labelled with its size. */
 const binaryToText = (bytes: ArrayBuffer | ArrayBufferView): string => {
@@ -66,14 +70,14 @@ async function runSse(opts: {
     try {
       const headers: Record<string, string> = { Accept: 'text/event-stream', 'Cache-Control': 'no-cache', ...opts.headers };
       if (lastId) headers['Last-Event-ID'] = lastId;
-      const res = await fetch(opts.url, { headers, signal: opts.signal });
+      const res = await fetch(opts.url, { headers, signal: opts.signal, credentials: 'omit' });
       if (!res.ok) {
         opts.onFatal(`SSE HTTP ${res.status} ${res.statusText}`.trim());
         return;
       }
       const ct = res.headers.get('content-type') || '';
       if (!ct.toLowerCase().includes('text/event-stream') || !res.body) {
-        opts.onFatal(`Not an SSE endpoint: expected Content-Type text/event-stream, got "${ct || 'none'}"`);
+        opts.onFatal(`Not an SSE endpoint: expected Content-Type text/event-stream, got “${ct || 'none'}”`);
         return;
       }
       attempt = 0;
@@ -172,6 +176,13 @@ export const ConnectionEditor: React.FC = () => {
   listenRef.current = conn.listen ?? [];
 
   const protocol = activeRequest?.method || 'WS';
+  // A wrong field is said next to the field, not in the message log. Typing in any of them takes it away.
+  const [fieldError, setFieldError] = useState<{ field: ConnField; text: string } | null>(null);
+  const bad = (field: ConnField, text: string) => setFieldError({ field, text });
+  useEffect(() => setFieldError(null), [protocol, conn.kafkaTopic, conn.kafkaPartition, conn.sioAuth, conn.kafkaHeaders, newListen, inputMsg, eventName]);
+  const invalid = (field: ConnField) => (fieldError?.field === field ? { 'aria-invalid': true, 'aria-describedby': 'connection-field-error' } : {});
+  const errorFor = (...fields: ConnField[]) => fieldError && fields.includes(fieldError.field)
+    ? <p id="connection-field-error" role="alert" data-testid="connection-field-error" className="text-xs text-danger">{fieldError.text}</p> : null;
   const rawUrl = activeRequest?.url || '';
   // Each protocol checks its own kind of address (ws://, http://, Kafka host:port brokers), never the HTTP rules.
   const address = useAddressCheck(rawUrl, protocol as AddressKind, activeRequest?.collectionId, `${activeRequest?.tabId}:${protocol}`);
@@ -245,16 +256,32 @@ export const ConnectionEditor: React.FC = () => {
   const loadKafkaLists = async () => {
     const api = desktop();
     if (!api) return;
+    const refused = await scriptHostRefused(rawUrl, () => kafkaCfg().brokers, activeRequest?.collectionId);
+    if (refused) { addMsg('error', refused); return; }
     const r = await api.kafkaList(kafkaCfg());
     if (r.ok) { setKafkaLists(r.data); addMsg('info', `Loaded ${r.data.topics.length} topics, ${r.data.groups.length} groups`); }
     else addMsg('error', `Could not list topics: ${r.error}`);
   };
 
-  const connect = () => {
-    if (connected) return;
+  // Connect may wait on the host question before it shows as connected: one attempt at a time, none after unmount.
+  const connectingRef = useRef(false);
+  const unmountedRef = useRef(false);
+
+  const connect = async () => {
+    if (connected || connectingRef.current) return;
     // The warning shows at once; the connection still tries (the user may know better).
     address.now();
     const url = resolveAllVariables(rawUrl, activeRequest?.collectionId, undefined, undefined, { url: true });
+    // A WebSocket or Socket.IO connection cannot leave the cookie out, so the app's own address is refused.
+    if (protocol !== 'KAFKA' && isAppOrigin(url, window.location.origin, protocol === 'SOCKETIO')) {
+      addMsg('error', 'This is the address of reqSpace itself; connections to it are not allowed.');
+      return;
+    }
+    connectingRef.current = true;
+    const refused = await scriptHostRefused(rawUrl, () => (protocol === 'KAFKA' ? kafkaCfg().brokers : url), activeRequest?.collectionId);
+    connectingRef.current = false;
+    if (unmountedRef.current) return;
+    if (refused) { addMsg('error', refused); return; }
 
     if (protocol === 'WS' && (conn.wsAuthType && conn.wsAuthType !== 'none' || conn.wsVerifySsl === false)) {
       const api = desktop();
@@ -296,7 +323,7 @@ export const ConnectionEditor: React.FC = () => {
           try {
             auth = JSON.parse(resolve(conn.sioAuth));
           } catch {
-            addMsg('error', 'Auth payload is not valid JSON — not connecting');
+            bad('auth', 'Auth payload is not valid JSON — not connecting');
             return;
           }
         }
@@ -362,8 +389,8 @@ export const ConnectionEditor: React.FC = () => {
       const api = desktop();
       if (!api) { addMsg('error', `Kafka: ${DESKTOP_ONLY}`); return; }
       const part = (conn.kafkaPartition ?? '').trim();
-      if (part && !/^\d+$/.test(part)) { addMsg('error', 'Partition must be a number (or empty for all)'); return; }
-      if (!conn.kafkaTopic?.trim()) { addMsg('error', 'Topic is required'); return; }
+      if (part && !/^\d+$/.test(part)) { bad('partition', 'Partition must be a number (or empty for all)'); return; }
+      if (!conn.kafkaTopic?.trim()) { bad('topic', 'Topic is required'); return; }
       addMsg('info', 'Connecting to Kafka…');
       void api.connOpen(connId.current, 'kafka', kafkaCfg()).then((r: any) => {
         if (!r.ok) { addMsg('error', `Kafka error: ${r.error}`); return; }
@@ -408,7 +435,7 @@ export const ConnectionEditor: React.FC = () => {
     if (desktopConnRef.current) {
       let hdrs: Record<string, string> | undefined;
       if (protocol === 'KAFKA' && conn.kafkaHeaders?.trim()) {
-        try { hdrs = JSON.parse(resolve(conn.kafkaHeaders)); } catch { addMsg('error', 'Headers must be a JSON object — message not sent'); return; }
+        try { hdrs = JSON.parse(resolve(conn.kafkaHeaders)); } catch { bad('headers', 'Headers must be a JSON object — message not sent'); return; }
       }
       const value = resolve(inputMsg);
       void desktop()?.connSend(connId.current, { value, key: resolve(conn.kafkaKey ?? '') || undefined, headers: hdrs }).then((r: any) => {
@@ -429,7 +456,7 @@ export const ConnectionEditor: React.FC = () => {
     } else if (protocol === 'SOCKETIO' && socketIoRef.current) {
       const name = eventName.trim() || 'message';
       if (RESERVED_EVENTS.includes(name)) {
-        addMsg('error', `"${name}" is a reserved Socket.IO event name — pick another`);
+        bad('event', `“${name}” is a reserved Socket.IO event name — pick another`);
         return;
       }
       // A JSON array is the argument list: [1,{"a":2},"x"] -> emit(name, 1, {a:2}, "x").
@@ -441,7 +468,7 @@ export const ConnectionEditor: React.FC = () => {
         args = Array.isArray(parsed) ? parsed : [parsed];
       } catch {
         if (/^[[{"]/.test(trimmed)) {
-          addMsg('error', 'Invalid JSON — message not sent');
+          bad('message', 'Invalid JSON — message not sent');
           return;
         }
       }
@@ -456,11 +483,16 @@ export const ConnectionEditor: React.FC = () => {
   };
 
   useEffect(() => {
+    unmountedRef.current = false;
     return () => {
+      unmountedRef.current = true;
       disconnect(); // Cleanup on unmount
     };
   }, []);
 
+  // A viewer may connect and send from a stored connection, but not save it (UX-G5).
+  const canEditHere = useCanEditCollection(activeRequest?.collectionId);
+  const viewOnly = !!activeRequest?._id && !canEditHere;
   // Save the connection (type, URL, headers, settings, draft message) as a request in the tree.
   const saveConnection = async (): Promise<boolean> => {
     if (!activeRequest) return false;
@@ -472,7 +504,7 @@ export const ConnectionEditor: React.FC = () => {
       useToastStore.getState().addToast('success', 'Connection saved');
       return true;
     } catch (err: any) {
-      useToastStore.getState().addToast('error', `Save failed: ${err?.response?.data?.message || err?.message || 'unknown error'}`);
+      useToastStore.getState().addToast('error', err?.response?.data?.message || err?.message ? `Not saved: ${err?.response?.data?.message || err.message}` : 'Not saved. Try again.');
       return false;
     }
   };
@@ -501,7 +533,7 @@ export const ConnectionEditor: React.FC = () => {
           <option value="SSE">SSE</option>
           <option value="KAFKA">Kafka</option>
         </select>
-        <div data-testid="url-bar" className={`flex-[1_1_14rem] min-w-0 h-[38px] flex bg-surface border border-border rounded focus-within:border-primary ${addressBorder(address.problem)}`}>
+        <div data-testid="url-bar" className={`flex-[1_1_14rem] min-w-0 h-[38px] flex bg-surface border border-border rounded focus-within:border-focus ${addressBorder(address.problem)}`}>
           <VariableInput
             className="flex-1 min-w-0"
             data-testid="connection-url-input"
@@ -528,9 +560,11 @@ export const ConnectionEditor: React.FC = () => {
             <Play size={14} aria-hidden="true" /> Connect
           </button>
         )}
-        <button data-testid="request-save-btn" onClick={saveConnection} title="Save connection to a collection" className="h-[38px] flex items-center gap-1 px-3 py-1 border border-border text-text rounded text-sm hover:bg-surface">
-          <Save size={14} aria-hidden="true" /> Save
-        </button>
+        {!viewOnly && (
+          <button data-testid="request-save-btn" onClick={saveConnection} title="Save connection to a collection" className="h-[38px] flex items-center gap-1 px-3 py-1 border border-border text-text rounded text-sm hover:bg-surface">
+            <Save size={14} aria-hidden="true" /> Save
+          </button>
+        )}
       </div>
       <AddressWarning problem={address.problem} id={`url-warning-${activeRequest?.tabId}`} raw={rawUrl} />
       {saveOpen && <SaveRequestModal
@@ -542,14 +576,14 @@ export const ConnectionEditor: React.FC = () => {
         <div className="px-3 py-2 border-b border-border text-xs flex flex-col gap-2">
           {!desktop() && (
             <div data-testid="connection-kafka-desktop-banner" className="p-2 rounded border border-border bg-surface text-text-muted">
-              Kafka is available only in the Electron desktop app. Browsers cannot open broker connections.
+              Kafka is available only in the desktop app. Browsers cannot open broker connections.
             </div>
           )}
           <div className="flex items-center gap-2 flex-wrap">
-            <input data-testid="connection-kafka-topic" aria-label="Kafka topic" list="kafka-topics" className={`w-56 ${INPUT_CLS}`} placeholder="Topic (required)" value={conn.kafkaTopic ?? ''} onChange={(e) => updateConn({ kafkaTopic: e.target.value })} disabled={connected} />
-            <input data-testid="connection-kafka-group" aria-label="Kafka consumer group" list="kafka-groups" className={`w-56 ${INPUT_CLS}`} placeholder="Consumer group (empty = new)" value={conn.kafkaGroup ?? ''} onChange={(e) => updateConn({ kafkaGroup: e.target.value })} disabled={connected} />
+            <input data-testid="connection-kafka-topic" {...invalid('topic')} aria-label="Kafka topic" list="kafka-topics" className={`w-56 max-sm:w-full ${INPUT_CLS}`} placeholder="Topic (required)" value={conn.kafkaTopic ?? ''} onChange={(e) => updateConn({ kafkaTopic: e.target.value })} disabled={connected} />
+            <input data-testid="connection-kafka-group" aria-label="Kafka consumer group" list="kafka-groups" className={`w-56 max-sm:w-full ${INPUT_CLS}`} placeholder="Consumer group (empty = new)" value={conn.kafkaGroup ?? ''} onChange={(e) => updateConn({ kafkaGroup: e.target.value })} disabled={connected} />
             <input data-testid="connection-kafka-client-id" aria-label="Kafka client id" className={`w-40 ${INPUT_CLS}`} placeholder="Client id" value={conn.kafkaClientId ?? ''} onChange={(e) => updateConn({ kafkaClientId: e.target.value })} disabled={connected} />
-            <input data-testid="connection-kafka-partition" aria-label="Kafka partition" inputMode="numeric" className={`w-28 ${INPUT_CLS}`} placeholder="Partition (all)" value={conn.kafkaPartition ?? ''} onChange={(e) => updateConn({ kafkaPartition: e.target.value })} disabled={connected} />
+            <input data-testid="connection-kafka-partition" {...invalid('partition')} aria-label="Kafka partition" inputMode="numeric" className={`w-28 ${INPUT_CLS}`} placeholder="Partition (all)" value={conn.kafkaPartition ?? ''} onChange={(e) => updateConn({ kafkaPartition: e.target.value })} disabled={connected} />
             <datalist id="kafka-topics">{kafkaLists.topics.map((t) => <option key={t} value={t} />)}</datalist>
             <datalist id="kafka-groups">{kafkaLists.groups.map((g) => <option key={g} value={g} />)}</datalist>
             <button data-testid="connection-kafka-load-lists" type="button" className="px-2 py-1 border border-border rounded hover:bg-surface disabled:opacity-50" onClick={loadKafkaLists} disabled={!desktop() || connected} title="List topics and consumer groups from the brokers">Load topics &amp; groups</button>
@@ -561,26 +595,27 @@ export const ConnectionEditor: React.FC = () => {
             <label className="flex items-center gap-1"><input data-testid="connection-kafka-ssl" type="checkbox" className="accent-primary" checked={!!conn.kafkaSsl} onChange={(e) => updateConn({ kafkaSsl: e.target.checked })} disabled={connected} /> SSL / TLS</label>
           </div>
           {conn.kafkaSasl && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <select data-testid="connection-kafka-mechanism" aria-label="SASL mechanism" className={INPUT_CLS} value={conn.kafkaMechanism ?? 'plain'} onChange={(e) => updateConn({ kafkaMechanism: e.target.value as ConnectionSettings['kafkaMechanism'] })} disabled={connected}>
                 <option value="plain">PLAIN</option>
                 <option value="scram-sha-256">SCRAM-SHA-256</option>
                 <option value="scram-sha-512">SCRAM-SHA-512</option>
               </select>
-              <input data-testid="connection-kafka-username" aria-label="Kafka username" autoComplete="off" className={`w-48 ${INPUT_CLS}`} placeholder="Username" value={conn.kafkaUsername ?? ''} onChange={(e) => updateConn({ kafkaUsername: e.target.value })} disabled={connected} />
-              <input data-testid="connection-kafka-password" aria-label="Kafka password" type="password" autoComplete="new-password" className={`w-48 ${INPUT_CLS}`} placeholder="Password" value={secrets.kafkaPassword ?? ''} onChange={(e) => setSecret('kafkaPassword', e.target.value)} disabled={connected} />
+              <input data-testid="connection-kafka-username" aria-label="Kafka username" autoComplete="off" className={`w-48 max-sm:w-full ${INPUT_CLS}`} placeholder="Username" value={conn.kafkaUsername ?? ''} onChange={(e) => updateConn({ kafkaUsername: e.target.value })} disabled={connected} />
+              <input data-testid="connection-kafka-password" aria-label="Kafka password" type="password" autoComplete="new-password" className={`w-48 max-sm:w-full ${INPUT_CLS}`} placeholder="Password" value={secrets.kafkaPassword ?? ''} onChange={(e) => setSecret('kafkaPassword', e.target.value)} disabled={connected} />
             </div>
           )}
           {conn.kafkaSsl && (
             <div className="flex flex-col gap-1">
               <label className="flex items-center gap-1"><input data-testid="connection-kafka-verify-ssl" type="checkbox" className="accent-primary" checked={conn.kafkaVerifySsl !== false} onChange={(e) => updateConn({ kafkaVerifySsl: e.target.checked })} disabled={connected} /> Verify server certificate</label>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <textarea aria-label="Kafka CA certificate" spellCheck={false} rows={2} className={`flex-1 font-mono placeholder:font-sans ${INPUT_CLS}`} placeholder="CA certificate (PEM, optional)" value={secrets.kafkaCa ?? ''} onChange={(e) => setSecret('kafkaCa', e.target.value)} disabled={connected} />
                 <textarea aria-label="Kafka client certificate" spellCheck={false} rows={2} className={`flex-1 font-mono placeholder:font-sans ${INPUT_CLS}`} placeholder="Client certificate (PEM, optional)" value={secrets.kafkaCert ?? ''} onChange={(e) => setSecret('kafkaCert', e.target.value)} disabled={connected} />
                 <textarea aria-label="Kafka client key" spellCheck={false} rows={2} className={`flex-1 font-mono placeholder:font-sans ${INPUT_CLS}`} placeholder="Client private key (PEM)" value={secrets.kafkaKey ?? ''} onChange={(e) => setSecret('kafkaKey', e.target.value)} disabled={connected} />
               </div>
             </div>
           )}
+          {errorFor('topic', 'partition')}
         </div>
       )}
       {protocol === 'WS' && (
@@ -607,11 +642,11 @@ export const ConnectionEditor: React.FC = () => {
               <option value="basic">Basic auth</option>
               <option value="headers">Custom headers</option>
             </select>
-            {conn.wsAuthType === 'bearer' && <input data-testid="connection-ws-token" aria-label="Bearer token" type="password" autoComplete="off" className={`flex-1 ${INPUT_CLS}`} placeholder="Token" value={secrets.wsToken ?? ''} onChange={(e) => setSecret('wsToken', e.target.value)} disabled={connected} />}
+            {conn.wsAuthType === 'bearer' && <input data-testid="connection-ws-token" aria-label="Bearer token" type="password" autoComplete="off" className={`flex-1 min-w-32 ${INPUT_CLS}`} placeholder="Token" value={secrets.wsToken ?? ''} onChange={(e) => setSecret('wsToken', e.target.value)} disabled={connected} />}
             {conn.wsAuthType === 'basic' && (
               <>
-                <input data-testid="connection-ws-username" aria-label="WebSocket username" autoComplete="off" className={`w-48 ${INPUT_CLS}`} placeholder="Username" value={conn.wsUsername ?? ''} onChange={(e) => updateConn({ wsUsername: e.target.value })} disabled={connected} />
-                <input data-testid="connection-ws-password" aria-label="WebSocket password" type="password" autoComplete="new-password" className={`w-48 ${INPUT_CLS}`} placeholder="Password" value={secrets.wsPassword ?? ''} onChange={(e) => setSecret('wsPassword', e.target.value)} disabled={connected} />
+                <input data-testid="connection-ws-username" aria-label="WebSocket username" autoComplete="off" className={`w-48 max-sm:w-full ${INPUT_CLS}`} placeholder="Username" value={conn.wsUsername ?? ''} onChange={(e) => updateConn({ wsUsername: e.target.value })} disabled={connected} />
+                <input data-testid="connection-ws-password" aria-label="WebSocket password" type="password" autoComplete="new-password" className={`w-48 max-sm:w-full ${INPUT_CLS}`} placeholder="Password" value={secrets.wsPassword ?? ''} onChange={(e) => setSecret('wsPassword', e.target.value)} disabled={connected} />
               </>
             )}
             <label className="flex items-center gap-1"><input data-testid="connection-ws-verify-ssl" type="checkbox" className="accent-primary" checked={conn.wsVerifySsl !== false} onChange={(e) => updateConn({ wsVerifySsl: e.target.checked })} disabled={connected || !desktop()} /> Verify SSL certificate (wss://)</label>
@@ -619,10 +654,10 @@ export const ConnectionEditor: React.FC = () => {
           {conn.wsAuthType === 'headers' && (
             <div className="flex flex-col gap-1">
               {headers.map((h, i) => (
-                <div key={i} className="flex items-center gap-2">
-                  <input aria-label="Header name" className={`w-48 ${INPUT_CLS}`} placeholder="Header" value={h.key} onChange={(e) => updateActiveRequest({ headers: headers.map((x, j) => j === i ? { ...x, key: e.target.value } : x) })} disabled={connected} />
-                  <input aria-label="Header value" className={`flex-1 ${INPUT_CLS}`} placeholder="Value" value={h.value} onChange={(e) => updateActiveRequest({ headers: headers.map((x, j) => j === i ? { ...x, value: e.target.value } : x) })} disabled={connected} />
-                  <button aria-label="Remove header" onClick={() => updateActiveRequest({ headers: headers.filter((_, j) => j !== i) })} disabled={connected}>x</button>
+                <div key={i} className="flex flex-wrap items-center gap-2">
+                  <input aria-label="Header name" className={`w-48 max-sm:w-full ${INPUT_CLS}`} placeholder="Header" value={h.key} onChange={(e) => updateActiveRequest({ headers: headers.map((x, j) => j === i ? { ...x, key: e.target.value } : x) })} disabled={connected} />
+                  <input aria-label="Header value" className={`flex-1 min-w-32 ${INPUT_CLS}`} placeholder="Value" value={h.value} onChange={(e) => updateActiveRequest({ headers: headers.map((x, j) => j === i ? { ...x, value: e.target.value } : x) })} disabled={connected} />
+                  <button type="button" aria-label="Remove header" title="Remove header" onClick={() => updateActiveRequest({ headers: headers.filter((_, j) => j !== i) })} disabled={connected} className="shrink-0 inline-flex items-center justify-center w-7 h-7 max-sm:w-9 max-sm:h-9 rounded text-text-muted hover:text-delete hover:bg-hover disabled:opacity-50"><X size={14} aria-hidden="true" /></button>
                 </div>
               ))}
               <button className="self-start text-primary-strong dark:text-primary hover:underline" onClick={() => updateActiveRequest({ headers: [...headers, { key: '', value: '', enabled: true }] })} disabled={connected}>+ Add header</button>
@@ -632,10 +667,10 @@ export const ConnectionEditor: React.FC = () => {
       )}
       {protocol === 'SOCKETIO' && (
         <div className="px-3 py-2 border-b border-border text-xs flex flex-col gap-2">
-          <div className="flex items-center gap-2">
-            <input data-testid="connection-sio-path-input" aria-label="Socket.IO path" className={`w-56 ${INPUT_CLS}`} placeholder="Path (default /socket.io)" value={conn.sioPath ?? ''} onChange={(e) => updateConn({ sioPath: e.target.value })} disabled={connected} />
-            <input data-testid="connection-sio-query-input" aria-label="Socket.IO query" className={`w-56 ${INPUT_CLS}`} placeholder="Query (a=1&b=2)" value={conn.sioQuery ?? ''} onChange={(e) => updateConn({ sioQuery: e.target.value })} disabled={connected} />
-            <input data-testid="connection-sio-auth-input" aria-label="Socket.IO auth payload" spellCheck={false} className={`flex-1 ${INPUT_CLS}`} placeholder='Auth payload JSON, e.g. {"token":"{{token}}"}' value={conn.sioAuth ?? ''} onChange={(e) => updateConn({ sioAuth: e.target.value })} disabled={connected} />
+          <div className="flex flex-wrap items-center gap-2">
+            <input data-testid="connection-sio-path-input" aria-label="Socket.IO path" className={`w-56 max-sm:w-full ${INPUT_CLS}`} placeholder="Path (default /socket.io)" value={conn.sioPath ?? ''} onChange={(e) => updateConn({ sioPath: e.target.value })} disabled={connected} />
+            <input data-testid="connection-sio-query-input" aria-label="Socket.IO query" className={`w-56 max-sm:w-full ${INPUT_CLS}`} placeholder="Query (a=1&b=2)" value={conn.sioQuery ?? ''} onChange={(e) => updateConn({ sioQuery: e.target.value })} disabled={connected} />
+            <input data-testid="connection-sio-auth-input" {...invalid('auth')} aria-label="Socket.IO auth payload" spellCheck={false} className={`flex-1 min-w-32 ${INPUT_CLS}`} placeholder='Auth payload JSON, e.g. {"token":"{{token}}"}' value={conn.sioAuth ?? ''} onChange={(e) => updateConn({ sioAuth: e.target.value })} disabled={connected} />
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-text-muted">Listen to events (empty = all):</span>
@@ -646,6 +681,7 @@ export const ConnectionEditor: React.FC = () => {
             ))}
             <input
               data-testid="connection-listen-input"
+              {...invalid('listen')}
               aria-label="Add event to listen to"
               className={`w-44 ${INPUT_CLS}`}
               placeholder="Add event name, then Enter…"
@@ -655,22 +691,23 @@ export const ConnectionEditor: React.FC = () => {
                 if (e.key !== 'Enter') return;
                 const n = newListen.trim();
                 if (!n) return;
-                if (RESERVED_EVENTS.includes(n)) { addMsg('error', `"${n}" is a reserved Socket.IO event name`); return; }
+                if (RESERVED_EVENTS.includes(n)) { bad('listen', `“${n}” is a reserved Socket.IO event name`); return; }
                 if (!(conn.listen ?? []).includes(n)) updateConn({ listen: [...(conn.listen ?? []), n] });
                 setNewListen('');
               }}
             />
           </div>
+          {errorFor('auth', 'listen')}
         </div>
       )}
       {protocol === 'SSE' && (
         <div className="px-3 py-2 border-b border-border text-xs flex flex-col gap-1">
           <span className="text-text-muted">Headers (e.g. Authorization). Sent via fetch streaming, because the browser EventSource cannot set headers.</span>
           {headers.map((h, i) => (
-            <div key={i} className="flex items-center gap-2">
-              <input data-testid="connection-sse-header-key" aria-label="Header name" className={`w-48 ${INPUT_CLS}`} placeholder="Header" value={h.key} onChange={(e) => updateActiveRequest({ headers: headers.map((x, j) => j === i ? { ...x, key: e.target.value } : x) })} disabled={connected} />
-              <input data-testid="connection-sse-header-value" aria-label="Header value" className={`flex-1 ${INPUT_CLS}`} placeholder="Value" value={h.value} onChange={(e) => updateActiveRequest({ headers: headers.map((x, j) => j === i ? { ...x, value: e.target.value } : x) })} disabled={connected} />
-              <button aria-label="Remove header" onClick={() => updateActiveRequest({ headers: headers.filter((_, j) => j !== i) })} disabled={connected}>x</button>
+            <div key={i} className="flex flex-wrap items-center gap-2">
+              <input data-testid="connection-sse-header-key" aria-label="Header name" className={`w-48 max-sm:w-full ${INPUT_CLS}`} placeholder="Header" value={h.key} onChange={(e) => updateActiveRequest({ headers: headers.map((x, j) => j === i ? { ...x, key: e.target.value } : x) })} disabled={connected} />
+              <input data-testid="connection-sse-header-value" aria-label="Header value" className={`flex-1 min-w-32 ${INPUT_CLS}`} placeholder="Value" value={h.value} onChange={(e) => updateActiveRequest({ headers: headers.map((x, j) => j === i ? { ...x, value: e.target.value } : x) })} disabled={connected} />
+              <button type="button" aria-label="Remove header" title="Remove header" onClick={() => updateActiveRequest({ headers: headers.filter((_, j) => j !== i) })} disabled={connected} className="shrink-0 inline-flex items-center justify-center w-7 h-7 max-sm:w-9 max-sm:h-9 rounded text-text-muted hover:text-delete hover:bg-hover disabled:opacity-50"><X size={14} aria-hidden="true" /></button>
             </div>
           ))}
           <button data-testid="connection-sse-add-header" className="self-start text-primary-strong dark:text-primary hover:underline" onClick={() => updateActiveRequest({ headers: [...headers, { key: '', value: '', enabled: true }] })} disabled={connected}>+ Add header</button>
@@ -682,7 +719,7 @@ export const ConnectionEditor: React.FC = () => {
           <span data-testid="connection-unread-count">Unread: {unread}</span>
           <button data-testid="connection-mark-all-read" type="button" className="text-primary-strong dark:text-primary hover:underline pointer-coarse:min-h-8 max-sm:min-h-8 pointer-coarse:px-2 max-sm:px-2 disabled:text-text-muted disabled:dark:text-text-muted disabled:no-underline disabled:cursor-default" disabled={unread === 0} onClick={() => setRead(messages.filter(m => m.type === 'received' && !m.read).map(m => m.id), true)}>Mark all read</button>
         </div>
-        <div data-testid="connection-message-log"className="flex-1 overflow-y-auto border border-border rounded p-2 mb-4 bg-surface font-mono text-sm flex flex-col gap-1">
+        <div data-testid="connection-message-log" role="log" aria-label="Messages" className="flex-1 overflow-y-auto border border-border rounded p-2 mb-4 bg-surface font-mono text-sm flex flex-col gap-1">
           {messages.length === 0 ? (
             <div className="text-text-muted text-center mt-4 font-sans">No messages yet. Connect to start.</div>
           ) : (
@@ -712,11 +749,13 @@ export const ConnectionEditor: React.FC = () => {
           )}
         </div>
 
+        {errorFor('message', 'event', 'headers') && <div className="mb-2">{errorFor('message', 'event', 'headers')}</div>}
         <div className="flex flex-wrap items-center gap-2">
           {protocol === 'SOCKETIO' && (
             <input
               type="text"
               data-testid="connection-event-name-input"
+              {...invalid('event')}
               aria-label="Event name"
               className="w-40 shrink-0 px-3 py-2 bg-surface text-text border border-border rounded text-sm disabled:opacity-60"
               placeholder="Event name"
@@ -728,12 +767,13 @@ export const ConnectionEditor: React.FC = () => {
           {protocol === 'KAFKA' && (
             <>
               <input data-testid="connection-kafka-key" aria-label="Message key" className="w-32 shrink-0 px-3 py-2 bg-surface text-text border border-border rounded text-sm disabled:opacity-60" placeholder="Key" value={conn.kafkaKey ?? ''} onChange={(e) => updateConn({ kafkaKey: e.target.value })} disabled={!connected} />
-              <input data-testid="connection-kafka-headers" aria-label="Message headers" spellCheck={false} className="w-44 shrink-0 px-3 py-2 bg-surface text-text border border-border rounded text-sm font-mono placeholder:font-sans disabled:opacity-60" placeholder='Headers {"a":"b"}' value={conn.kafkaHeaders ?? ''} onChange={(e) => updateConn({ kafkaHeaders: e.target.value })} disabled={!connected} />
+              <input data-testid="connection-kafka-headers" {...invalid('headers')} aria-label="Message headers" spellCheck={false} className="w-44 shrink-0 px-3 py-2 bg-surface text-text border border-border rounded text-sm font-mono placeholder:font-sans disabled:opacity-60" placeholder='Headers {"a":"b"}' value={conn.kafkaHeaders ?? ''} onChange={(e) => updateConn({ kafkaHeaders: e.target.value })} disabled={!connected} />
             </>
           )}
           <input
             type="text"
             data-testid="connection-message-input"
+              {...invalid('message')}
             aria-label="Message"
             autoComplete="off"
             className="flex-[1_1_12rem] min-w-0 px-3 py-2 bg-surface text-text border border-border rounded text-sm font-mono placeholder:font-sans disabled:opacity-60"
@@ -747,6 +787,7 @@ export const ConnectionEditor: React.FC = () => {
             data-testid="connection-send-btn"
             onClick={sendMessage}
             disabled={noSend}
+            title={protocol === 'SSE' ? 'SSE only receives messages.' : undefined}
             className="px-4 py-2 bg-primary-strong hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded text-sm font-medium transition-opacity"
           >
             Send

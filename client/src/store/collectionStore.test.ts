@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { apiGet, apiPost, apiDelete, toArray, bulkPut } = vi.hoisted(() => ({
+const { apiGet, apiPost, apiPut, apiDelete, toArray, bulkPut } = vi.hoisted(() => ({
+  apiPut: vi.fn(),
   apiGet: vi.fn(),
   apiDelete: vi.fn(() => Promise.resolve({})),
   apiPost: vi.fn(),
@@ -8,7 +9,7 @@ const { apiGet, apiPost, apiDelete, toArray, bulkPut } = vi.hoisted(() => ({
   bulkPut: vi.fn(),
 }));
 
-vi.mock('../api/axios', () => ({ default: { get: apiGet, post: apiPost, delete: apiDelete } }));
+vi.mock('../api/axios', () => ({ default: { get: apiGet, post: apiPost, put: apiPut, delete: apiDelete } }));
 
 const table = (rows: () => unknown) => ({
   where: () => ({
@@ -35,6 +36,9 @@ vi.mock('../db', () => ({
 }));
 
 import { useCollectionStore } from './collectionStore';
+import { useAuthStore } from './authStore';
+import { useToastStore } from './toastStore';
+import { useInviteStore, joinedHere } from './inviteStore';
 
 const tree = (collections: unknown[]) => ({ data: { collections, folders: [], requests: [] } });
 
@@ -252,6 +256,19 @@ describe('EXPLORE-R3-EMPTY-503: a failed tree load never shows as an empty works
     l.off();
     expect(l.seen).toHaveLength(1);
   });
+
+  it('[UX-D1] an offline browser does not blame the server; the tree loads when the network is back', async () => {
+    const l = listen();
+    const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    apiGet.mockRejectedValue(fail());
+    await useCollectionStore.getState().loadWorkspace('ws-off');
+    expect(l.seen).toHaveLength(0);
+    onLine.mockRestore();
+    const before = apiGet.mock.calls.length;
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(apiGet.mock.calls.length).toBeGreaterThan(before));
+    l.off();
+  });
 });
 
 describe('R4-LIMITED-STALE-TAB: a restored tab of a collection the user can no longer open', () => {
@@ -317,7 +334,7 @@ describe('R4-FALSE-DELETED: deleting a folder touches only the tabs of requests 
     const said = useToastStore.getState().toasts.map((x) => x.message).join('|');
     // R6-DUP-DELETED-NOTICE: "in" is the open tab, so its deleted banner says it (no toast).
     expect(useRequestStore.getState().tabs.find((x) => x.tabId === 'in')?.deletedRemotely).toBe(true);
-    expect(said).not.toContain('"Req in" was deleted');
+    expect(said).not.toContain('“Req in” was deleted');
     expect(said).not.toContain('Salaries');
     expect(said).not.toContain('Req gone');
   });
@@ -329,7 +346,7 @@ describe('R4-DENY-TEXT: why Save is refused names the real reason', () => {
     expect(saveDeniedText('editor', 'Payroll')).toBe('You can only view “Payroll”. Copy this request to a collection you can edit?');
     expect(saveDeniedText('limited', 'Payroll')).toBe('You can only view “Payroll”. Copy this request to a collection you can edit?');
     expect(saveDeniedText('editor', 'Payroll', 'Payroll')).toBe('You no longer have access to “Payroll”. Copy this request to a collection you can edit?');
-    expect(saveDeniedText('viewer', 'Payroll')).toMatch(/^You do not have permission to edit this workspace/);
+    expect(saveDeniedText('viewer', 'Payroll')).toBe('You can only view this workspace. Copy this request to your own workspace?');
   });
 });
 
@@ -412,7 +429,7 @@ describe('R6-OWN-DELETE-UNSAVED: the delete confirm counts the unsaved tabs that
 
 describe('FOLDER-REQUEST-FOR-GOOD: a folder or request delete says it is deleted for good, and counts its requests', () => {
   it('counts the requests under a folder at any depth and words the confirm without the recycle bin', async () => {
-    const { requestCountUnder, forGoodDeleteTail } = await import('./collectionStore');
+    const { requestCountUnder, folderCountUnder, forGoodDeleteTail } = await import('./collectionStore');
     useCollectionStore.setState({
       foldersByCollection: { c1: [{ _id: 'f1' } as any], f1: [{ _id: 'f2' } as any], f2: [] },
       requestsByFolder: { f1: [{ _id: 'a' } as any], f2: [{ _id: 'b' } as any, { _id: 'c' } as any] },
@@ -422,5 +439,82 @@ describe('FOLDER-REQUEST-FOR-GOOD: a folder or request delete says it is deleted
     expect(forGoodDeleteTail(0)).toBe('? It is deleted for good: it does not go to the recycle bin.');
     expect(forGoodDeleteTail(1)).toBe(' with 1 request? It is deleted for good: it does not go to the recycle bin.');
     expect(forGoodDeleteTail(3)).toBe(' with 3 requests? It is deleted for good: it does not go to the recycle bin.');
+    // UX-E9: sub-folders go too, so the question counts them.
+    expect(folderCountUnder('f1')).toBeGreaterThan(0);
+    expect(forGoodDeleteTail(3, 1)).toBe(' with 3 requests and 1 folder? It is deleted for good: it does not go to the recycle bin.');
+    expect(forGoodDeleteTail(0, 2)).toBe(' with 2 folders? It is deleted for good: it does not go to the recycle bin.');
+  });
+});
+
+describe('UX-F-e: a move the server refused is taken back', () => {
+  it('request move, folder move and reorder leave the tree as it was', async () => {
+    const r = { _id: 'r1', collectionId: 'c1', folderId: null, order: 0 };
+    const r2 = { _id: 'r2', collectionId: 'c1', folderId: null, order: 1 };
+    const f = { _id: 'f1', collectionId: 'c1', parentFolderId: null, order: 0 };
+    useCollectionStore.setState({ requestsByFolder: { c1: [r, r2], c2: [] } as never, foldersByCollection: { c1: [f], c2: [] } as never });
+    const before = { r: useCollectionStore.getState().requestsByFolder, f: useCollectionStore.getState().foldersByCollection };
+    apiPut.mockRejectedValue(new Error('403'));
+    await expect(useCollectionStore.getState().moveRequest('r1', 'c2', null)).rejects.toThrow('403');
+    await expect(useCollectionStore.getState().moveFolder('f1', 'c2', null)).rejects.toThrow('403');
+    await expect(useCollectionStore.getState().reorderItems('request', [{ id: 'r2', order: 0 }, { id: 'r1', order: 1 }])).rejects.toThrow('403');
+    expect(useCollectionStore.getState().requestsByFolder).toEqual(before.r);
+    expect(useCollectionStore.getState().foldersByCollection).toEqual(before.f);
+  });
+});
+
+// SEC-L13: workspace invites wait for an answer.
+describe('invite store', () => {
+  const inv = { id: 'i1', workspaceId: 'w9', workspaceName: 'Acme', role: 'editor', invitedAt: new Date().toISOString(), invitedByName: 'Dana', invitedByEmail: 'dana@acme.test' };
+  const toasts = () => useToastStore.getState().toasts.map((t) => `${t.title ?? ''}|${t.message}`);
+  const signIn = (user: any) => { useAuthStore.setState({ user, workspaces: [] }); useInviteStore.setState({ invites: [inv], busy: null, hidden: [], loaded: false }); };
+  beforeEach(() => { apiGet.mockReset(); apiPost.mockReset(); useToastStore.setState({ toasts: [] }); });
+
+  it('asks nothing for a guest or for the desktop app offline', async () => {
+    signIn({ id: 'g', isGuest: true });
+    await useInviteStore.getState().load();
+    signIn({ id: 'u' });
+    vi.stubGlobal('window', { electron: { desktopInfo: async () => ({ connection: 'offline' }) } });
+    await useInviteStore.getState().load();
+    vi.unstubAllGlobals();
+    expect(apiGet).not.toHaveBeenCalled();
+    expect(useInviteStore.getState().loaded).toBe(true);
+  });
+
+  it('says the invite was cancelled when accept answers INVITE_GONE', async () => {
+    signIn({ id: 'u' });
+    apiPost.mockRejectedValue({ response: { status: 404, data: { code: 'INVITE_GONE' } } });
+    apiGet.mockResolvedValue({ data: [] });
+    expect(await useInviteStore.getState().accept(inv)).toBe(false);
+    expect(useInviteStore.getState().invites).toEqual([]);
+    expect(toasts()).toEqual(['This invite was cancelled|Ask Dana if you still need access to “Acme”.']);
+  });
+
+  it('says you joined when the invite was already accepted in another tab', async () => {
+    signIn({ id: 'u' });
+    apiPost.mockRejectedValue({ response: { status: 404, data: { code: 'INVITE_GONE' } } });
+    apiGet.mockImplementation(async (url: string) => ({ data: url === '/workspaces' ? [{ _id: 'w9', name: 'Acme' }] : [] }));
+    await useInviteStore.getState().accept(inv);
+    expect(toasts()).toEqual(['|You joined “Acme”']);
+  });
+
+  it('keeps the invite when accept cannot reach the server', async () => {
+    signIn({ id: 'u' });
+    apiPost.mockRejectedValue(new Error('network'));
+    await useInviteStore.getState().accept(inv);
+    expect(useInviteStore.getState().invites).toEqual([inv]);
+    expect(useInviteStore.getState().busy).toBeNull();
+    expect(toasts()).toEqual(['Could not accept the invite|Check your connection and try again.']);
+  });
+
+  it('accept adds the workspace without switching to it', async () => {
+    signIn({ id: 'u' });
+    apiPost.mockResolvedValue({ data: {} });
+    apiGet.mockResolvedValue({ data: [{ _id: 'w9', name: 'Acme' }] });
+    const before = useAuthStore.getState().activeWorkspace;
+    expect(await useInviteStore.getState().accept(inv)).toBe(true);
+    expect(apiPost).toHaveBeenCalledWith('/invites/i1/accept');
+    expect(useAuthStore.getState().workspaces).toHaveLength(1);
+    expect(useAuthStore.getState().activeWorkspace).toBe(before);
+    expect(joinedHere.has('w9')).toBe(true);
   });
 });

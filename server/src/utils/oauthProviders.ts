@@ -47,7 +47,7 @@ export const OAUTH_HOST_FIELD = 'OAuth URL hostname';
 export function missingOAuthFields(id: OAuthProviderId, cfg: Partial<OAuthProviderConfig> | undefined): string[] {
   const missing: string[] = [];
   if (!cfg?.clientId) missing.push('Client ID');
-  if (!cfg?.clientSecret) missing.push('Client Secret');
+  if (!cfg?.clientSecret) missing.push('Client secret');
   if (!cfg?.redirectHost?.trim()) missing.push(OAUTH_HOST_FIELD);
   if (id === 'custom') {
     if (!cfg?.authorizeUrl) missing.push('Authorize URL');

@@ -7,12 +7,12 @@ import { BCRYPT_ROUNDS } from '../utils/bcryptRounds';
 import crypto from 'crypto';
 import { UserRepository } from '../repositories/UserRepository';
 import { SystemConfigRepository, getServerSettings, GUEST_MODE_DEFAULT, publicUrlOf } from '../repositories/SystemConfigRepository';
-import { authenticate, AuthRequest, signToken, setCookieToken, clearAuthCookie, createPersonalWorkspace, isOfflineMode, cookieSecure } from '../middleware/auth';
+import { authenticate, AuthRequest, signToken, setCookieToken, clearAuthCookie, createPersonalWorkspace, isOfflineMode, cookieSecure, reauthenticate } from '../middleware/auth';
 import { AccessTokenRepository, MAX_ACTIVE_TOKENS_PER_USER, neverExpires } from '../repositories/AccessTokenRepository';
 import { zipFiles } from '../utils/zipDir';
 import { agentSkillTemplate } from '../utils/agentSkill';
 import { logAudit } from '../repositories/AuditLogRepository';
-import { rateLimit } from '../middleware/rateLimit';
+import { counters, rateLimit } from '../middleware/rateLimit';
 import { noteRouteError } from '../utils/errorReporter';
 import { getJwtSecret } from '../utils/secrets';
 import { smtpReady, sendMail, signupMail, resetMail, ssoSignInMail, passwordChangedMail } from '../utils/mailer';
@@ -22,7 +22,8 @@ import { fetchIdentity, isOAuthProvider, configKey, OAuthProviderId, OAUTH_PROVI
 
 const router = Router();
 const OAUTH_PROVIDERS_LABEL: Record<string, string> = { google: 'Google', github: 'GitHub', microsoft: 'Microsoft', custom: 'SSO' };
-const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', BCRYPT_ROUNDS);
+// A fixed hash (of random bytes nobody kept), because computing one takes about 0.4 s of every start. Tests use fewer rounds.
+const DUMMY_HASH = BCRYPT_ROUNDS === 12 ? '$2a$12$HTaYJ78DjAirp61W9ene1OAqE3wGJQlOpuN8UBTrliLZSQoHCiVWm' : bcrypt.hashSync('not-a-real-password', BCRYPT_ROUNDS);
 
 async function needsSetup() {
   return (await UserRepository.list({ isSuperAdmin: true })).items.length === 0;
@@ -37,13 +38,14 @@ function adminLoginDisabled(config: { auth?: { disableAdminLogin?: boolean } } |
 // was previously reachable with unlimited attempts per IP.
 const loginLimiter = rateLimit({ name: 'login', windowMs: 15 * 60 * 1000, max: () => getServerSettings().rateLimit.loginMax, message: 'Too many login attempts — please try again later.' });
 const registerLimiter = rateLimit({ name: 'register', windowMs: 60 * 60 * 1000, max: () => getServerSettings().rateLimit.registerMax, message: 'Too many accounts created from this address — please try again later.' });
+// Creating or regenerating a token checks the account password: guesses are counted per user, as for admin re-authentication.
+const tokenReauthLimiter = rateLimit({ name: 'token-reauth', windowMs: 15 * 60 * 1000, max: () => getServerSettings().rateLimit.loginMax, message: 'Too many attempts — please try again later.', keyBy: (req) => String((req as AuthRequest).user!._id) });
 const resetLimiter = rateLimit({ name: 'reset', windowMs: 60 * 60 * 1000, max: () => getServerSettings().rateLimit.registerMax, message: 'Too many reset requests — please try again later.' });
 
 // R5.5: per-account throttle on FAILED logins, independent of the client IP, so
 // rotating source addresses (spoofed X-Forwarded-For, botnets) can't brute-force one account.
 const FAILED_LOGIN_MAX = 20;
 const FAILED_LOGIN_WINDOW_MS = 15 * 60 * 1000;
-const failedLogins = new Map<string, { count: number; resetAt: number }>();
 function loginKey(email: unknown) { return String(email ?? '').trim().toLowerCase(); }
 // SEC16: a device that logged in before gets its own counter, so a stranger's failures
 // for the same email can't lock it out. The cookie is an HMAC, so it can't be forged.
@@ -60,18 +62,10 @@ function isKnownDevice(req: Request, key: string): boolean {
   const a = Buffer.from(given), b = Buffer.from(expected);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
-function loginBlocked(key: string) {
-  const f = failedLogins.get(key);
-  if (f && f.resetAt <= Date.now()) { failedLogins.delete(key); return false; }
-  return !!f && f.count >= FAILED_LOGIN_MAX;
-}
-function noteLoginFailure(key: string) {
-  const now = Date.now();
-  const f = failedLogins.get(key);
-  if (!f || f.resetAt <= now) failedLogins.set(key, { count: 1, resetAt: now + FAILED_LOGIN_WINDOW_MS });
-  else f.count++;
-  if (failedLogins.size > 10000) for (const [k, v] of failedLogins) if (v.resetAt <= now) failedLogins.delete(k);
-}
+// Counted in `counters`: Redis when configured (shared by every instance), else this process.
+const failKey = (key: string) => `login-fail:${key}`;
+const loginBlocked = async (key: string) => (await counters.get(failKey(key))) >= FAILED_LOGIN_MAX;
+const noteLoginFailure = (key: string) => counters.incr(failKey(key), FAILED_LOGIN_WINDOW_MS);
 
 // ── Email-first registration ────────────────────────────────────────────────
 // 1. POST /register/request   the visitor enters an email; a link is mailed (always answers 202).
@@ -141,9 +135,11 @@ router.post('/register/complete', validate(schemas.completeRegistrationSchema), 
   }
   await createPersonalWorkspace(user);
   await logAudit(user._id as any, 'user.register', { ip: req.ip, details: { email, method: 'email-link' } });
+  await UserRepository.update(user._id as any, { lastLoginAt: new Date() } as any); // signed in by this very request
   setCookieToken(res, signToken(String(user._id), config.auth.jwtTtlDays, 0), config.auth.jwtTtlDays);
   return res.status(201).json({
     message: 'Registered successfully',
+    firstSignIn: true,
     user: { id: user._id, name: user.name, email: user.email, isSuperAdmin: user.isSuperAdmin },
   });
 });
@@ -155,17 +151,8 @@ router.post('/register/complete', validate(schemas.completeRegistrationSchema), 
 // The link is a signed one-hour token tied to the user's current password hash and tokenVersion: it works once,
 // and any password change or sign-out-everywhere voids it. Nothing is stored for it.
 const RESET_MAIL_MAX = 3;
-const resetMails = new Map<string, { count: number; resetAt: number }>();
-/** At most RESET_MAIL_MAX mails per address per hour (in memory, like failedLogins). */
-function resetMailAllowed(email: string): boolean {
-  const now = Date.now();
-  const f = resetMails.get(email);
-  if (!f || f.resetAt <= now) resetMails.set(email, { count: 1, resetAt: now + 60 * 60 * 1000 });
-  else if (f.count >= RESET_MAIL_MAX) return false;
-  else f.count++;
-  if (resetMails.size > 10000) for (const [k, v] of resetMails) if (v.resetAt <= now) resetMails.delete(k);
-  return true;
-}
+/** At most RESET_MAIL_MAX mails per address per hour. */
+const resetMailAllowed = async (email: string) => (await counters.incr(`reset-mail:${email}`, 60 * 60 * 1000)) <= RESET_MAIL_MAX;
 
 const passwordFingerprint = (hash: string | null | undefined) => crypto.createHash('sha256').update(hash || '').digest('hex').slice(0, 16);
 
@@ -196,7 +183,7 @@ router.post('/password/forgot', validate(schemas.forgotPasswordSchema), resetLim
     const email = String(req.body.email).toLowerCase();
     const user = await UserRepository.findByEmail(email);
     await logAudit((user?._id ?? '') as any, 'auth.password_reset_requested', { ip: req.ip, details: { email, found: !!user } });
-    if (!user || user.status !== 'active' || !resetMailAllowed(email)) return;
+    if (!user || user.status !== 'active' || !(await resetMailAllowed(email))) return;
     let mail;
     if (user.passwordHash) {
       if (user.isSuperAdmin && adminLoginDisabled(config)) return;
@@ -226,6 +213,8 @@ router.post('/password/reset', validate(schemas.resetPasswordSchema), resetLimit
   const passwordHash = await bcrypt.hash(req.body.password, BCRYPT_ROUNDS);
   await UserRepository.update(id, { passwordHash, mustChangePassword: false, tokenVersion: (user.tokenVersion ?? 0) + 1 } as any);
   await AccessTokenRepository.revokeAllForUser(id, 'password_reset');
+  // The mailbox is proven and the old password gone: a stranger's failed tries no longer keep the owner out.
+  await counters.del(failKey(loginKey(user.email)));
   disconnectUserSockets(id);
   await logAudit(id, 'auth.password_reset', { ip: req.ip });
   const origin = publicUrlOf(config);
@@ -246,7 +235,7 @@ router.post('/login', validate(schemas.loginSchema), loginLimiter, async (req: R
 
   const lk = loginKey(email);
   const fk = isKnownDevice(req, lk) ? 'device:' + lk : lk;
-  if (loginBlocked(fk)) {
+  if (await loginBlocked(fk)) {
     return res.status(429).json({ message: 'Too many login attempts — please try again later.' });
   }
 
@@ -254,17 +243,17 @@ router.post('/login', validate(schemas.loginSchema), loginLimiter, async (req: R
   if (!user || !user.passwordHash) {
     // Same work as a real check, so the response time does not tell whether the account exists.
     await bcrypt.compare(password, DUMMY_HASH);
-    noteLoginFailure(fk);
+    await noteLoginFailure(fk);
     return res.status(401).json({ message: 'Invalid credentials' });
   }
 
   const valid = await bcrypt.compare(password, user.passwordHash);
   if (!valid) {
-    noteLoginFailure(fk);
+    await noteLoginFailure(fk);
     await logAudit(user._id as any, 'auth.login_failed', { ip: req.ip, details: { reason: 'bad_password' } });
     return res.status(401).json({ message: 'Invalid credentials' });
   }
-  failedLogins.delete(fk);
+  await counters.del(failKey(fk));
 
   // Only someone who knows the password learns the account is suspended.
   if (user.status !== 'active') {
@@ -277,6 +266,7 @@ router.post('/login', validate(schemas.loginSchema), loginLimiter, async (req: R
     return res.status(403).json({ message: "Administrator accounts can't sign in with a password here. Use SSO." });
   }
 
+  const firstSignIn = !user.lastLoginAt;
   await UserRepository.update(user._id as any, { lastLoginAt: new Date() } as any);
   await logAudit(user._id as any, 'auth.login', { ip: req.ip });
 
@@ -287,6 +277,7 @@ router.post('/login', validate(schemas.loginSchema), loginLimiter, async (req: R
   if (device) res.cookie(DEVICE_COOKIE, device, { httpOnly: true, secure: cookieSecure(req), sameSite: 'lax', path: '/api/auth', maxAge: DEVICE_MAX_AGE_MS });
 
   return res.json({
+    firstSignIn,
     user: {
       id: user._id,
       name: user.name,
@@ -435,7 +426,6 @@ function cookieSessionOnly(req: AuthRequest, res: Response, next: () => void) {
   next();
 }
 const tokenCreateQueue = new Map<string, Promise<void>>();
-const REAUTH_WINDOW_SEC = 10 * 60;
 // expiresAt null = never expires (stored as a far-future date)
 const tokenView = (t: any) => ({ id: t.id, name: t.name, createdAt: t.createdAt, expiresAt: neverExpires(t.expiresAt) ? null : t.expiresAt, lastUsedAt: t.lastUsedAt });
 
@@ -446,17 +436,7 @@ const tokenView = (t: any) => ({ id: t.id, name: t.name, createdAt: t.createdAt,
 async function tokenReauth(req: AuthRequest, res: Response, pwMessage = 'Enter your current password to create a token'): Promise<boolean> {
   const user = req.user!;
   if (user.isSuperAdmin) { res.status(403).json({ message: 'Access tokens cannot be used by super admins', code: 'TOKEN_SUPERADMIN_FORBIDDEN' }); return false; }
-  if (user.passwordHash) {
-    const pw = req.body.currentPassword;
-    if (typeof pw !== 'string' || !pw || !(await bcrypt.compare(pw, user.passwordHash))) {
-      res.status(403).json({ message: pwMessage, code: 'REAUTH_REQUIRED' });
-      return false;
-    }
-  } else if (Math.floor(Date.now() / 1000) - (req.authTime ?? 0) > REAUTH_WINDOW_SEC) {
-    res.status(403).json({ message: 'Sign out and sign in again, then create the token within 10 minutes', code: 'REAUTH_REQUIRED' });
-    return false;
-  }
-  return true;
+  return reauthenticate(req, res, req.body.currentPassword, { password: pwMessage, signIn: 'Sign out and sign in again, then create the token within 10 minutes' });
 }
 
 /**
@@ -468,7 +448,7 @@ async function serverBaseUrl(req: Request): Promise<string> {
   return publicUrlOf(await SystemConfigRepository.getConfig()) || `${proto}://${req.get('host')}`;
 }
 
-router.post('/access-tokens', validate(schemas.createAccessTokenSchema), authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
+router.post('/access-tokens', validate(schemas.createAccessTokenSchema), authenticate, cookieSessionOnly, tokenReauthLimiter, async (req: AuthRequest, res: Response) => {
   const user = req.user!;
   if (!(await tokenReauth(req, res))) return;
   // count and create one at a time per user, so parallel requests cannot pass the limit together
@@ -493,7 +473,7 @@ router.get('/access-tokens', authenticate, cookieSessionOnly, async (req: AuthRe
 });
 
 // Regenerate: a new token with the same name; the old one is revoked in the same transaction. The new value is shown once.
-router.post('/access-tokens/:id/rotate', validate(schemas.rotateAccessTokenSchema), authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
+router.post('/access-tokens/:id/rotate', validate(schemas.rotateAccessTokenSchema), authenticate, cookieSessionOnly, tokenReauthLimiter, async (req: AuthRequest, res: Response) => {
   const user = req.user!;
   if (!(await tokenReauth(req, res, 'Enter your current password'))) return;
   const rotated = await AccessTokenRepository.rotate(String(user._id), req.params.id, req.body.expiresInDays);
@@ -621,6 +601,7 @@ const oauthLogin = (provider: OAuthProviderId) => async (req: Request, res: Resp
       return res.status(403).json({ message: 'Account suspended' });
     }
 
+    const firstSignIn = !user.lastLoginAt;
     await UserRepository.update(user._id as any, { lastLoginAt: new Date() } as any);
     await logAudit(user._id as any, 'auth.login', { ip: req.ip, details: { method: provider } });
 
@@ -629,6 +610,7 @@ const oauthLogin = (provider: OAuthProviderId) => async (req: Request, res: Resp
     setCookieToken(res, token, ttlDays);
 
     return res.json({
+      firstSignIn,
       user: {
         id: user._id,
         name: user.name,

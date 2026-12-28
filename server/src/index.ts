@@ -3,6 +3,7 @@ import { crxManifestVersion } from './utils/zipDir';
 import 'express-async-errors';
 import express from 'express';
 import http from 'http';
+import net from 'net';
 import { Server as SocketIOServer } from 'socket.io';
 import { attachRedisAdapter } from './utils/redisAdapter';
 import cookieParser from 'cookie-parser';
@@ -16,6 +17,7 @@ import jwt from 'jsonwebtoken';
 import authRouter from './routes/auth';
 import workspacesRouter from './routes/workspaces';
 import inviteLinksRouter from './routes/inviteLinks';
+import invitesRouter from './routes/invites';
 import collectionsRouter from './routes/collections';
 import environmentsRouter from './routes/environments';
 import historyRouter from './routes/history';
@@ -271,6 +273,9 @@ const buildHelmet = (httpsOnly: boolean) => helmet({
       childSrc: ["'self'", "blob:"],
       frameSrc: ["'self'", "data:"],
       objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
+      frameAncestors: ["'self'"],
       upgradeInsecureRequests: httpsOnly ? [] : null,
     },
   },
@@ -285,6 +290,12 @@ app.use((req, res, next) => {
   const mode = getServerSettings().cookieSecure;
   const https = req.secure || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
   return (isProd && mode !== 'off' && (https || mode === 'on') ? helmetHttps : helmetPlain)(req, res, next);
+});
+// The visualizer frame is sandboxed (no origin of its own), so the same-origin resource policy would refuse it
+// its two public scripts.
+app.get(['/handlebars.min.js', '/visualizer.js'], (_req, res, next) => {
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  next();
 });
 // PERF-6: gzip API responses. The tree/list endpoints are the ones this
 // actually matters for — JSON compresses well, and text-heavy request
@@ -375,6 +386,12 @@ app.use((req, res, next) => {
 // EXPLORE-R3-304: API answers are live data. With only Express's ETag the browser kept them and revalidated,
 // and a 304 could reach axios as an error. Routes that cache on purpose (tree, files) set their own header.
 app.use('/api', (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+// API answers are data: a browser never loads them as a script, a JSON module or a worker, and import() in the script
+// sandbox would. Clients that send no Sec-Fetch-Dest are not browsers. Swagger UI's own scripts live under /api/docs.
+app.use('/api', (req, res, next) => {
+  if (['script', 'json', 'worker'].includes(String(req.headers['sec-fetch-dest'])) && !req.path.startsWith('/docs/')) return res.status(403).json({ message: 'Forbidden' });
+  next();
+});
 
 app.get('/api/health', (_req, res) => {
   const status = dbStatus === 'ok' ? 200 : (dbStatus === 'starting' ? 503 : 503);
@@ -436,11 +453,12 @@ app.get('/api/openapi.json', authenticate, (_req, res) => {
 app.get('/api/docs/swagger-initializer.js', (_req, res) => {
   res.type('application/javascript').send("window.onload = () => { window.ui = SwaggerUIBundle({ url: '/api/openapi.json', dom_id: '#swagger-ui', persistAuthorization: false }); };");
 });
-app.use('/api/docs', express.static(require('swagger-ui-dist').getAbsoluteFSPath(), { index: 'index.html' }));
+app.use('/api/docs', express.static(require('swagger-ui-dist/absolute-path')(), { index: 'index.html' }));
 app.use('/api/auth', authRouter);
 app.use('/api/bootstrap', bootstrapRouter);
 app.use('/api/workspaces', workspacesRouter);
 app.use('/api/invite-links', inviteLinksRouter);
+app.use('/api/invites', invitesRouter);
 // Mounted before the generic-'/api' routers below: their own `router.use(authenticate)`
 // has no path prefix, so it swallows every '/api/*' request that reaches it ג€” including
 // these two routers' deliberately-public routes (anonymous share-link viewing) ג€” unless
@@ -556,9 +574,10 @@ const clientDistPath = process.env.CLIENT_DIST_PATH
   ? path.resolve(__dirname, '..', process.env.CLIENT_DIST_PATH)
   : path.resolve(__dirname, '../../client/dist');
 
-// The script sandbox worker (built as assets/worker-*.js) gets the same CSP as the dev server; it is appended, helmet's header stays.
+// The script sandbox worker (built as assets/worker-*.js, one file) gets its own CSP, appended to helmet's: no network,
+// and eval only, so nothing can be import()ed. The dev server keeps script sources: its worker is made of modules.
 app.use((req, res, next) => {
-  if (/assets[\\/]worker-.*\.js$/.test(req.path)) res.append('Content-Security-Policy', "connect-src 'none'; worker-src 'none'");
+  if (/assets[\\/]worker-.*\.js$/.test(req.path)) res.append('Content-Security-Policy', "connect-src 'none'; worker-src 'none'; script-src 'unsafe-eval'");
   next();
 });
 // Everything under assets/ has the content hash in its name, so it never needs revalidating; index.html and the rest keep the default.
@@ -644,6 +663,12 @@ async function bootstrap() {
     warnMissingSecrets();
     console.log('נ€ Server running on http://localhost:' + port);
   });
+
+  // "localhost" is ::1 first: with nobody there a browser waits 300 ms on every new connection before it tries 127.0.0.1.
+  // So a loopback-only server answers on both. No IPv6 on this computer: nothing to do.
+  if (listenHost === '127.0.0.1') {
+    net.createServer((socket) => server.emit('connection', socket)).on('error', () => {}).listen(port, '::1');
+  }
 
   const dbConfig = getDbConfig();
   dbType = dbConfig.type;

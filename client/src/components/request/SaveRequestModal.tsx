@@ -1,3 +1,4 @@
+import { useEscape } from '../../hooks/useEscape';
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Folder as FolderIcon, FolderPlus, Plus } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
@@ -18,7 +19,7 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
   // A guest's first Save, with no collection yet: no dialog, "My requests" is made and the request goes in it.
   const myRequests = useAuthStore(s => !!s.user?.isGuest) && collections.length === 0;
 
-  const [name, setName] = useState(activeRequest?.name || 'New Request');
+  const [name, setName] = useState(activeRequest?.name || 'New request');
   const [selectedLocation, setSelectedLocation] = useState<{ type: 'collection' | 'folder', id: string } | null>(null);
   // Only collections the user has picked show their folders (and have them loaded): with hundreds of
   // collections, rendering and fetching every folder tree made this dialog slow to open.
@@ -47,7 +48,7 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
         useToastStore.getState().addToast('success', 'We made this collection for your requests.', {
           label: 'Rename it', testId: 'toast-rename-col',
           run: () => window.dispatchEvent(new CustomEvent('rename-collection', { detail: { id: data.collection._id } })),
-        }, 'Saved in "My requests"');
+        }, 'Saved in “My requests”');
       } catch (err) {
         console.error('Failed to save request', err);
         useToastStore.getState().addToast('error', 'Failed to save request');
@@ -69,11 +70,7 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
     }
   }, [collections]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) onClose(); };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEscape(onClose);
 
   useEffect(() => {
     expanded.forEach(id => { loadCollectionChildren(id); });
@@ -122,12 +119,12 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
         <button
           type="button"
           aria-pressed={selectedLocation?.type === 'folder' && selectedLocation.id === folder._id}
-          className={`flex w-full items-center px-2 py-1.5 cursor-pointer text-left text-sm focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${selectedLocation?.type === 'folder' && selectedLocation.id === folder._id ? 'bg-primary/20 text-primary-strong dark:text-primary' : 'text-text hover:bg-border'}`}
+          className={`flex w-full items-center px-2 py-1.5 cursor-pointer text-left text-sm focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus ${selectedLocation?.type === 'folder' && selectedLocation.id === folder._id ? 'bg-primary/20 text-primary-strong dark:text-primary' : 'text-text hover:bg-border'}`}
           style={{ paddingLeft: `${(depth + 1) * 1.5}rem` }}
           onClick={() => { setSelectedLocation({ type: 'folder', id: folder._id }); if (folder.collectionId) loadFolderChildren(folder.collectionId, folder._id); }}
         >
           <FolderIcon size={14} className="mr-2 shrink-0" aria-hidden="true" />
-          <span className="truncate">{folder.name}</span>
+          <span dir="auto" className="truncate" title={folder.name}>{folder.name}</span>
         </button>
         {renderTree(collectionId, folder._id, depth + 1)}
       </React.Fragment>
@@ -222,21 +219,21 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
     <ModalOverlay>
       <div role="dialog" aria-modal="true" aria-labelledby="save-req-title" className="bg-surface border border-border rounded-lg shadow-xl w-full max-w-md overflow-hidden flex flex-col max-h-[min(500px,90vh)]">
         <div className="flex items-center justify-between p-4 border-b border-border">
-          <h2 id="save-req-title" className="text-lg font-semibold text-text">Save Request</h2>
-          <button type="button" onClick={onClose} aria-label="Close" className="text-text-muted hover:text-text transition-colors rounded focus-visible:ring-2 focus-visible:ring-primary">
+          <h2 id="save-req-title" className="text-lg font-semibold text-text">Save request</h2>
+          <button type="button" onClick={onClose} aria-label="Close" className="text-text-muted hover:text-text transition-colors rounded focus-visible:ring-2 focus-visible:ring-focus">
             <X size={20} aria-hidden="true" />
           </button>
         </div>
         
         <form onSubmit={handleSave} className="flex flex-col flex-1 overflow-hidden">
           <div className="p-4 border-b border-border">
-            <label htmlFor="save-req-name" className="block text-sm font-medium text-text-muted mb-1">Request Name</label>
+            <label htmlFor="save-req-name" className="block text-sm font-medium text-text-muted mb-1">Request name</label>
             <input
               type="text"
               id="save-req-name"
-              data-testid="save-req-name-input"
+              data-testid="save-req-name-input" dir="auto"
               autoComplete="off"
-              className="w-full h-9 px-2 text-sm border border-border rounded bg-transparent text-text focus:border-primary outline-none"
+              className="w-full h-9 px-2 text-sm border border-border rounded bg-transparent text-text focus:border-focus outline-none"
               placeholder="Request name…"
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -248,16 +245,17 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
             <div className="flex items-center justify-between mb-2">
               <span id="save-req-dest" className="block text-sm font-medium text-text-muted">Save to…</span>
               <div className="flex gap-1">
-                <Button variant="secondary" size="sm" data-testid="save-req-new-collection" onClick={() => { setCreating('collection'); setNewName(''); }}><Plus size={12} /> New Collection</Button>
-                <Button variant="secondary" size="sm" data-testid="save-req-new-folder" disabled={!selectedLocation} onClick={() => { setCreating('folder'); setNewName(''); }}><FolderPlus size={12} /> New Folder</Button>
+                <Button variant="secondary" size="sm" data-testid="save-req-new-collection" onClick={() => { setCreating('collection'); setNewName(''); }}><Plus size={12} /> New collection</Button>
+                <Button variant="secondary" size="sm" data-testid="save-req-new-folder" disabled={!selectedLocation} onClick={() => { setCreating('folder'); setNewName(''); }}><FolderPlus size={12} /> New folder</Button>
               </div>
             </div>
             {creating && (
               <div className="flex gap-2 mb-2">
                 <input
                   autoFocus
-                  data-testid="save-req-new-name"
-                  className="flex-1 p-1.5 border border-border rounded bg-transparent text-text text-sm outline-none focus:border-primary"
+                  data-testid="save-req-new-name" dir="auto"
+                  aria-label={creating === 'collection' ? 'Collection name' : 'Folder name'}
+                  className="flex-1 p-1.5 border border-border rounded bg-transparent text-text text-sm outline-none focus:border-focus"
                   placeholder={creating === 'collection' ? 'Collection name' : 'Folder name'}
                   value={newName}
                   onChange={e => setNewName(e.target.value)}
@@ -276,11 +274,11 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
                     <button
                       type="button"
                       aria-pressed={selectedLocation?.type === 'collection' && selectedLocation.id === collection._id}
-                      className={`flex w-full items-center px-2 py-2 cursor-pointer text-left text-sm font-medium focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${selectedLocation?.type === 'collection' && selectedLocation.id === collection._id ? 'bg-primary/20 text-primary-strong dark:text-primary' : 'text-text hover:bg-border'}`}
+                      className={`flex w-full items-center px-2 py-2 cursor-pointer text-left text-sm font-medium focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus ${selectedLocation?.type === 'collection' && selectedLocation.id === collection._id ? 'bg-primary/20 text-primary-strong dark:text-primary' : 'text-text hover:bg-border'}`}
                       onClick={() => { setSelectedLocation({ type: 'collection', id: collection._id }); expand(collection._id); }}
                     >
                       <FolderIcon size={14} className="mr-2 shrink-0" aria-hidden="true" />
-                      <span className="truncate">{collection.name}</span>
+                      <span dir="auto" className="truncate" title={collection.name}>{collection.name}</span>
                     </button>
                     {expanded.has(collection._id) && renderTree(collection._id)}
                   </div>

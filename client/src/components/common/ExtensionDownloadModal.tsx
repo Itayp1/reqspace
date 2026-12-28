@@ -1,12 +1,14 @@
+import { useEscape } from '../../hooks/useEscape';
 import { useEffect, useRef, useState } from 'react';
 import { useExtensionStore } from '../../store/extensionStore';
-import { X, Download, Puzzle, Copy, Check, ChevronDown, ChevronRight, ExternalLink, Bot, Lock } from 'lucide-react';
+import { X, Download, Puzzle, Copy, Check, ChevronDown, ChevronRight, ExternalLink, Bot, Lock, Info } from 'lucide-react';
 import { ModalOverlay } from './ModalOverlay';
 import { Button } from '../ui/Button';
 import api from '../../api/axios';
 import { useToastStore } from '../../store/toastStore';
 import { useAuthStore } from '../../store/authStore';
-import { useIsGuest } from '../../utils/guestMode';
+import { useIsGuest, useRegistrationOpen } from '../../utils/guestMode';
+import { NEED_INVITE } from './GuestLock';
 import { saveFile } from './AccessTokensTab';
 
 /**
@@ -39,6 +41,7 @@ const stepNum = 'flex-shrink-0 w-5 h-5 bg-primary-strong text-white text-2xs fon
 /** The AI agent skill (docs/plans/agent-skill-get-app-spec.md): download for an account, a sign-in hint for a guest. */
 function AgentSkillSection({ onClose }: { onClose: () => void }) {
   const isGuest = useIsGuest();
+  const canRegister = useRegistrationOpen();
   const isSuperAdmin = useAuthStore((s) => !!s.user?.isSuperAdmin);
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'failed'>('idle');
 
@@ -68,9 +71,10 @@ function AgentSkillSection({ onClose }: { onClose: () => void }) {
             <Lock size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-text-muted" />
             <span>Sign in to use the agent skill. The agent works through your account, so it needs one.</span>
           </p>
+          {!canRegister && <p className="text-sm text-text-muted">{NEED_INVITE}</p>}
           <div className="flex gap-2">
-            <Button size="sm" variant="secondary" data-testid="gx-skill-signin" onClick={() => window.location.assign('/login')}>Sign in</Button>
-            <Button size="sm" data-testid="gx-skill-register" onClick={() => window.location.assign('/register')}>Create account</Button>
+            <Button size="sm" variant={canRegister ? 'secondary' : undefined} data-testid="gx-skill-signin" onClick={() => window.location.assign('/login')}>Sign in</Button>
+            {canRegister && <Button size="sm" data-testid="gx-skill-register" onClick={() => window.location.assign('/register')}>Create account</Button>}
           </div>
         </>
       ) : (
@@ -81,7 +85,7 @@ function AgentSkillSection({ onClose }: { onClose: () => void }) {
             onClick={download}
             disabled={state === 'busy'}
             aria-busy={state === 'busy'}
-            className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-hover transition-colors text-sm disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-primary"
+            className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-hover transition-colors text-sm disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-focus"
           >
             <Download size={16} aria-hidden="true" />
             {state === 'busy' ? 'Downloading…' : state === 'failed' ? 'Try again' : 'Download skill (.zip)'}
@@ -104,12 +108,63 @@ function AgentSkillSection({ onClose }: { onClose: () => void }) {
               <p data-testid="gx-skill-superadmin" className="text-sm text-text leading-snug">Super admin accounts cannot use access tokens. Sign in with a regular account to connect an agent.</p>
             ) : (
               <p className="text-sm text-text leading-snug">
-                <button type="button" data-testid="gx-skill-token-link" onClick={openTokens} className="underline text-text hover:text-primary rounded focus-visible:ring-2 focus-visible:ring-primary">Create an access token</button>, download its {code('reqspace.env')} file and move it into that {code('reqspace')} folder.
+                <button type="button" data-testid="gx-skill-token-link" onClick={openTokens} className="underline text-text hover:text-primary rounded focus-visible:ring-2 focus-visible:ring-focus">Create an access token</button>, download its {code('reqspace.env')} file and move it into that {code('reqspace')} folder.
               </p>
             )}
           </div>
         </>
       )}
+    </section>
+  );
+}
+
+const RELEASE = 'https://github.com/Itayp1/reqspace/releases/latest/download/';
+// The Mac build is Apple silicon only (electron-release.yml runs on an arm64 runner).
+const DOWNLOADS = {
+  mac: ['Download for macOS', 'Apple silicon · .dmg', 'reqSpace-Mac-arm64.dmg'],
+  win: ['Download for Windows', 'Installer · .exe', 'reqSpace-Setup.exe'],
+  port: ['Windows, no installation', 'Unzip and open · .zip', 'reqSpace-Windows.zip'],
+} as const;
+type Download_ = keyof typeof DOWNLOADS;
+const primaryLink = 'flex items-center justify-center gap-2 w-full py-3 px-4 bg-primary-strong hover:bg-primary-strong-hover text-white font-semibold rounded transition-colors text-sm focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface';
+const secondaryLink = 'flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-hover transition-colors text-sm focus-visible:ring-2 focus-visible:ring-focus';
+
+function detect() {
+  const ua = navigator.userAgent;
+  const phone = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+  return { phone, chromium: !phone && /Chrome\//.test(ua), os: /Mac/.test(ua) ? 'mac' as const : /Windows/.test(ua) ? 'win' as const : null };
+}
+
+function Note({ testId, children }: { testId: string; children: string }) {
+  return (
+    <p role="note" data-testid={testId} className="flex items-start gap-2 text-sm text-text bg-info-subtle rounded-md px-3 py-2.5">
+      <Info size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-info" /><span>{children}</span>
+    </p>
+  );
+}
+
+/** The desktop app: the download for this system first, the rest under "Other downloads". */
+function DesktopApp({ os, primary }: { os: 'mac' | 'win' | null; primary: boolean }) {
+  const [more, setMore] = useState(false);
+  const rest = (['win', 'port', 'mac'] as Download_[]).filter((k) => k !== os);
+  const row = (k: Download_, main = false) => (
+    <a key={k} href={RELEASE + DOWNLOADS[k][2]} data-testid={`gx-desktop-${k}`} className={main ? primaryLink : secondaryLink}>
+      <Download size={16} aria-hidden="true" />
+      <span>{DOWNLOADS[k][0]} <span className="font-normal opacity-85">({DOWNLOADS[k][1]})</span></span>
+    </a>
+  );
+  return (
+    <section id="gx-desktop" data-testid="gx-desktop" className="bg-background border border-border rounded-lg p-4 space-y-3 scroll-mt-4">
+      <h3 className="text-xs font-semibold text-text-muted uppercase tracking-widest">Desktop app</h3>
+      <p className="text-sm text-text-muted">Sends every request itself. Nothing else to install or allow.</p>
+      {os ? row(os, primary) : <p data-testid="gx-no-system" className="text-xs text-text-muted">Available for Windows and macOS:</p>}
+      {os && (
+        <button type="button" data-testid="gx-other-toggle" aria-expanded={more} onClick={() => setMore((m) => !m)} className="flex items-center gap-1 text-sm text-text hover:underline rounded focus-visible:ring-2 focus-visible:ring-focus">
+          {more ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+          Other downloads
+        </button>
+      )}
+      {(more || !os) && <div data-testid="gx-other" className="space-y-2">{rest.map((k) => row(k))}</div>}
     </section>
   );
 }
@@ -124,12 +179,12 @@ export function ExtensionDownloadModal() {
   useEffect(() => {
     if (!showDownloadModal) return;
     closeRef.current?.focus();
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); setShowDownloadModal(false); } };
-    document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
-  }, [showDownloadModal, setShowDownloadModal]);
+  }, [showDownloadModal]);
+  useEscape(() => setShowDownloadModal(false), showDownloadModal);
 
   if (!showDownloadModal) return null;
+  const { phone, chromium, os } = detect();
+  const jump = (id: string) => (e: React.MouseEvent) => { e.preventDefault(); document.getElementById(id)?.scrollIntoView({ block: 'start' }); };
 
   return (
     <ModalOverlay
@@ -151,14 +206,12 @@ export function ExtensionDownloadModal() {
             </div>
             <div>
               <h2 id="ext-modal-title" className="text-base font-semibold text-text">
-                Install reqSpace Extension
+                Get the reqSpace {phone ? 'app' : chromium ? 'extension or app' : 'desktop app'}
               </h2>
-              <p className="text-xs text-text-muted mt-0.5">Lets reqSpace call APIs on sites you allow</p>
-              {openedFromGetApp && (
+              {openedFromGetApp && !phone && (
                 <p data-testid="gx-jump" className="text-xs text-text-muted mt-1">
-                  Also here: <a href="#gx-desktop" onClick={(e) => { e.preventDefault(); document.getElementById('gx-desktop')?.scrollIntoView({ block: 'start' }); }} className="underline hover:text-text">Desktop app</a>
-                  {' · '}
-                  <a href="#gx-skill" data-testid="gx-jump-skill" onClick={(e) => { e.preventDefault(); document.getElementById('gx-skill')?.scrollIntoView({ block: 'start' }); }} className="underline hover:text-text">AI agent skill</a>
+                  Also here: {chromium && <><a href="#gx-desktop" onClick={jump('gx-desktop')} className="underline hover:text-text">Desktop app</a>{' · '}</>}
+                  <a href="#gx-skill" data-testid="gx-jump-skill" onClick={jump('gx-skill')} className="underline hover:text-text">AI agent skill</a>
                 </p>
               )}
             </div>
@@ -166,7 +219,7 @@ export function ExtensionDownloadModal() {
           <button
             ref={closeRef}
             onClick={() => setShowDownloadModal(false)}
-            className="text-text-muted hover:text-text p-1 rounded hover:bg-hover transition-colors focus-visible:ring-2 focus-visible:ring-primary"
+            className="text-text-muted hover:text-text p-1 rounded hover:bg-hover transition-colors focus-visible:ring-2 focus-visible:ring-focus"
             aria-label="Close"
           >
             <X size={18} aria-hidden="true" />
@@ -175,27 +228,28 @@ export function ExtensionDownloadModal() {
 
         {/* Body */}
         <div className="px-6 py-5 space-y-4 overflow-y-auto min-h-0 flex-1">
-          {/* Explanation */}
-          <p className="text-sm text-text-muted leading-relaxed">
-            Your browser's CORS policy blocks direct requests to external APIs.
-            The <span className="text-text font-semibold">reqSpace Transport</span> extension
-            sends requests from its service worker, only to the sites you allow.
+          <p data-testid="gx-lead" className="text-sm text-text-muted leading-relaxed">
+            Browsers stop web pages from calling most other servers. The reqSpace extension, or the desktop app, sends the request for you.
           </p>
 
+          {phone && <Note testId="gx-phone-note">Both need a computer. Open reqSpace on a computer with Windows or macOS to install one of them.</Note>}
+          {!phone && !chromium && <Note testId="gx-browser-note">The extension works in Chrome and Edge. In this browser, use the desktop app.</Note>}
+
+          {chromium && <>
           {/* Install instructions */}
-          <div className="bg-background border border-border rounded-lg p-4 space-y-3">
-            <p className="text-xs font-semibold text-text-muted uppercase tracking-widest">Step 1: Install</p>
+          <div data-testid="gx-extension" className="bg-background border border-border rounded-lg p-4 space-y-3">
+            <p className="text-xs font-semibold text-text-muted uppercase tracking-widest">reqSpace extension · Step 1: Install</p>
             <a
               href={EXTENSION_STORE_URL}
               target="_blank"
               rel="noopener noreferrer"
               data-testid="ext-store-btn"
-              className="flex items-center justify-center gap-2 w-full py-3 px-4 bg-primary-strong hover:bg-primary-strong-hover text-white font-semibold rounded transition-colors text-sm focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+              className="flex items-center justify-center gap-2 w-full py-3 px-4 bg-primary-strong hover:bg-primary-strong-hover text-white font-semibold rounded transition-colors text-sm focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
             >
               <ExternalLink size={16} aria-hidden="true" />
               Add from Chrome Web Store
             </a>
-            <p className="text-xs text-text-muted text-center">Installs in one click and updates itself.</p>
+            <p className="text-xs text-text-muted text-center">For Chrome and Edge. Updates itself.</p>
             <div>
               <button
                 type="button"
@@ -203,7 +257,7 @@ export function ExtensionDownloadModal() {
                 aria-expanded={offlineOpen}
                 aria-controls="ext-offline"
                 onClick={() => setOfflineOpen((o) => !o)}
-                className="flex items-center gap-1 text-sm text-text hover:underline rounded focus-visible:ring-2 focus-visible:ring-primary"
+                className="flex items-center gap-1 text-sm text-text hover:underline rounded focus-visible:ring-2 focus-visible:ring-focus"
               >
                 {offlineOpen ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
                 No internet access on this computer?
@@ -218,7 +272,7 @@ export function ExtensionDownloadModal() {
                         href={EXTENSION_CRX_PATH}
                         download="reqspace-transport.crx"
                         data-testid="ext-download-crx"
-                        className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-hover transition-colors text-sm focus-visible:ring-2 focus-visible:ring-primary"
+                        className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-hover transition-colors text-sm focus-visible:ring-2 focus-visible:ring-focus"
                       >
                         <Download size={16} aria-hidden="true" />
                         Download extension file (.crx)
@@ -231,7 +285,7 @@ export function ExtensionDownloadModal() {
                             data-testid="ext-copy-url"
                             onClick={() => { navigator.clipboard?.writeText('chrome://extensions'); setCopied(true); }}
                             title="Copy link (browsers block opening chrome:// links from web pages)"
-                            className="inline-flex items-center gap-1 text-text bg-border px-1.5 py-0.5 rounded text-2xs font-mono hover:bg-hover/70 focus-visible:ring-2 focus-visible:ring-primary"
+                            className="inline-flex items-center gap-1 text-text bg-border px-1.5 py-0.5 rounded text-2xs font-mono hover:bg-hover/70 focus-visible:ring-2 focus-visible:ring-focus"
                           >
                             chrome://extensions {copied ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
                           </button>
@@ -259,7 +313,8 @@ export function ExtensionDownloadModal() {
             <p className="text-sm text-text-muted">After installing, or if it is already installed:</p>
             {[
               { n: '1', text: 'Click the puzzle icon in the browser toolbar, then reqSpace Transport.' },
-              { n: '2', text: <>Press <span className="font-semibold">Add</span>. This site's address is prefilled:<code className="block mt-1 text-text bg-border px-1.5 py-0.5 rounded text-2xs break-all">{window.location.origin}</code></> },
+              { n: '2', text: <>Press <span className="font-semibold">Add</span>. This site's address is already filled in:<code className="block mt-1 text-text bg-border px-1.5 py-0.5 rounded text-2xs break-all">{window.location.origin}</code></> },
+              { n: '3', text: 'Refresh this page. reqSpace finds the extension by itself.' },
             ].map(({ n, text }) => (
               <div key={n} className="flex items-start gap-3">
                 <span className="flex-shrink-0 w-5 h-5 bg-primary-strong text-white text-2xs font-bold rounded-full flex items-center justify-center mt-0.5">{n}</span>
@@ -268,26 +323,9 @@ export function ExtensionDownloadModal() {
             ))}
           </div>
 
-          <p className="text-xs text-text-muted text-center">
-            After installing and allowing this site, refresh this page. The extension is detected automatically.
-          </p>
+          </>}
 
-          {/* The desktop (Electron) app needs no extension: it sends requests without CORS limits. */}
-          <a
-            id="gx-desktop"
-            href="https://github.com/Itayp1/reqspace/releases/latest/download/reqSpace-Setup.exe"
-            className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-hover transition-colors text-sm focus-visible:ring-2 focus-visible:ring-primary"
-          >
-            <Download size={16} aria-hidden="true" />
-            Or download the Desktop app (Windows)
-          </a>
-          <a
-            href="https://github.com/Itayp1/reqspace/releases/latest/download/reqSpace-Portable.exe"
-            className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-hover transition-colors text-sm focus-visible:ring-2 focus-visible:ring-primary"
-          >
-            <Download size={16} aria-hidden="true" />
-            Desktop app, standalone (Windows, no install)
-          </a>
+          {!phone && <DesktopApp os={os} primary={!chromium} />}
 
           <AgentSkillSection onClose={() => setShowDownloadModal(false)} />
         </div>
@@ -295,10 +333,11 @@ export function ExtensionDownloadModal() {
         {/* Footer */}
         <div className="shrink-0 px-6 py-4 border-t border-border">
           <button
+            data-testid="gx-dismiss"
             onClick={() => setShowDownloadModal(false)}
-            className="w-full py-2.5 pointer-coarse:py-3 text-sm text-text border border-border rounded hover:bg-hover transition-colors focus-visible:ring-2 focus-visible:ring-primary"
+            className="w-full py-2.5 pointer-coarse:py-3 text-sm text-text border border-border rounded hover:bg-hover transition-colors focus-visible:ring-2 focus-visible:ring-focus"
           >
-            Dismiss
+            Close
           </button>
         </div>
       </div>

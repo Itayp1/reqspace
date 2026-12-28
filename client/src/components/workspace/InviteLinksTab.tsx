@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Listbox, ROLE_OPTIONS } from '../ui/Listbox';
+import { Listbox, ROLE_OPTIONS, VIEWER_SECRETS_NOTE } from '../ui/Listbox';
 import { Button } from '../ui/Button';
 import api from '../../api/axios';
 import { apiErrorMessage } from '../../utils/apiError';
+import { roleLabel } from '../../utils/collectionAccess';
 import { useToastStore } from '../../store/toastStore';
 
 interface Link { id: string; role: string; singleUse: boolean; expiresAt: string; useCount: number }
@@ -10,7 +11,7 @@ interface Link { id: string; role: string; singleUse: boolean; expiresAt: string
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const USE_OPTIONS = [{ value: 'single', label: 'One-time' }, { value: 'multi', label: 'Multi-use' }];
 const EXPIRY_OPTIONS = [{ value: '1h', label: '1 hour' }, { value: '1d', label: '1 day' }];
-const secondaryBtn = 'border border-border px-4 py-2 rounded hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary';
+const secondaryBtn = 'border border-border px-4 py-2 rounded hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus';
 
 function expiresIn(iso: string): string {
   const mins = Math.max(1, Math.round((new Date(iso).getTime() - Date.now()) / 60000));
@@ -76,8 +77,8 @@ export function InviteLinksTab({ workspaceId, confirm }: {
   };
 
   const revoke = (l: Link) => confirm({
-    title: 'Revoke Invite Link',
-    message: 'Anyone who has this link will no longer be able to join. People who already joined stay members.',
+    title: 'Revoke invite link',
+    message: `Revoke the ${roleLabel(l.role)} invite link that expires ${new Intl.RelativeTimeFormat(undefined, { numeric: 'always' }).format(Math.max(1, Math.round((new Date(l.expiresAt).getTime() - Date.now()) / 60000)), 'minute')}? People who have not joined yet can no longer use it.`,
     confirmLabel: 'Revoke',
     onConfirm: async () => {
       try {
@@ -107,16 +108,17 @@ export function InviteLinksTab({ workspaceId, confirm }: {
           <Listbox data-testid="invite-link-expiry" aria-label="Valid for" aria-labelledby="invite-link-expiry-label" value={expiry} onChange={setExpiry} options={EXPIRY_OPTIONS} className="h-10" />
         </div>
         <Button data-testid="invite-link-create-btn" type="submit" disabled={creating} className="h-10 px-4 text-sm">
-          {creating ? 'Creating…' : 'Create Link'}
+          {creating ? 'Creating…' : 'Create link'}
         </Button>
       </form>
+      <p data-testid="invite-link-viewer-note" className="text-xs text-text-muted mt-2">{VIEWER_SECRETS_NOTE}</p>
 
       {url && (
         <div data-testid="invite-link-result" role="status" className="mt-4 p-3 rounded border border-primary/40 bg-primary/5">
           <p className="font-medium text-sm mb-2">Link created. Copy it now.</p>
           <div className="flex gap-2">
             <input data-testid="invite-link-url" readOnly value={url} aria-label="Invite link" onFocus={e => e.currentTarget.select()}
-              className="w-full p-2 border border-border rounded bg-surface text-text font-mono text-xs focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none" />
+              className="w-full p-2 border border-border rounded bg-surface text-text font-mono text-xs focus:border-focus focus-visible:ring-2 focus-visible:ring-focus outline-none" />
             <button ref={copyRef} data-testid="invite-link-copy-btn" type="button" onClick={copy} className={secondaryBtn}>{copied ? 'Copied' : 'Copy'}</button>
           </div>
           <p className="text-xs text-text-muted mt-2">This link is shown only once. If you lose it, revoke it and create a new one.</p>
@@ -125,7 +127,7 @@ export function InviteLinksTab({ workspaceId, confirm }: {
       )}
 
       <h3 className="text-sm font-semibold mt-6 mb-2">Active links</h3>
-      {loadError && <p role="alert" className="text-xs text-delete mb-2">Could not load invite links. Close and reopen settings to retry.</p>}
+      {loadError && <p role="alert" className="text-xs text-delete mb-2">Could not load the invite links.<button type="button" data-testid="invite-links-retry" onClick={() => void load()} className="underline ml-2 pointer-coarse:min-h-11 rounded text-text focus-visible:ring-2 focus-visible:ring-focus">Try again</button></p>}
       {links.length === 0 && !loadError ? (
         <p data-testid="invite-links-empty" className="text-sm text-text-muted text-center py-6">No active links. Create one above to invite people without knowing their email.</p>
       ) : links.length > 0 && narrow ? (
@@ -137,7 +139,7 @@ export function InviteLinksTab({ workspaceId, confirm }: {
                 <div className="text-xs text-text-muted" title={new Date(l.expiresAt).toLocaleString()}>Expires {expiresIn(l.expiresAt)} · {l.singleUse ? `${l.useCount}/1` : l.useCount} used</div>
               </div>
               <button data-testid="invite-link-revoke-btn" aria-label={`Revoke ${l.role} link expiring ${expiresIn(l.expiresAt)}`} onClick={() => revoke(l)}
-                className="shrink-0 text-sm text-text-muted hover:text-delete px-3 py-1 min-h-11 rounded focus-visible:ring-2 focus-visible:ring-primary">Revoke</button>
+                className="shrink-0 text-sm text-text-muted hover:text-delete px-3 py-1 min-h-11 rounded focus-visible:ring-2 focus-visible:ring-focus">Revoke</button>
             </li>
           ))}
         </ul>
@@ -156,7 +158,7 @@ export function InviteLinksTab({ workspaceId, confirm }: {
                   <td className="p-2 tabular-nums">{l.singleUse ? `${l.useCount} / 1` : l.useCount}</td>
                   <td className="p-2">
                     <button data-testid="invite-link-revoke-btn" aria-label={`Revoke ${l.role} link expiring ${expiresIn(l.expiresAt)}`} onClick={() => revoke(l)}
-                      className="text-sm text-text-muted hover:text-delete px-2 py-1 rounded focus-visible:ring-2 focus-visible:ring-primary">Revoke</button>
+                      className="text-sm text-text-muted hover:text-delete px-2 py-1 rounded focus-visible:ring-2 focus-visible:ring-focus">Revoke</button>
                   </td>
                 </tr>
               ))}

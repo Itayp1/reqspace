@@ -1,12 +1,15 @@
-﻿import { useScriptHostStore } from '../../store/scriptHostStore';
+﻿import { roleLabel } from '../../utils/collectionAccess';
+import { useScriptHostStore } from '../../store/scriptHostStore';
 import { useEffect, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useAuthStore } from '../../store/authStore';
+import { useConnectionStore } from '../../store/connectionStore';
 import { useCollectionStore, isWorkspaceLoading, loseCollectionAccess } from '../../store/collectionStore';
-import { useRequestStore } from '../../store/requestStore';
+import { useRequestStore, freshFields } from '../../store/requestStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { closeTabsOfGoneEnvironments } from '../../utils/collectionEnvironments';
 import { useToastStore } from '../../store/toastStore';
+import { useInviteStore, joinedHere, leftHere } from '../../store/inviteStore';
 import { useSnapshotStore } from '../../store/snapshotStore';
 import api from '../../api/axios';
 import { isOwnVersion } from '../../utils/clientSession';
@@ -20,8 +23,9 @@ function isNewer(r: { version?: number; updatedAt?: any }, tab: { version?: numb
   return !!r.updatedAt && !!tab.updatedAt && new Date(r.updatedAt).getTime() > new Date(tab.updatedAt).getTime();
 }
 
-/** Workspaces this tab is joining itself (invite page): the live "workspace:added" update adds no second notice. */
-export const joinedHere = new Set<string>();
+/** What a new role means for the person who got it. */
+const roleNotice = (ws: string, role: string) => `Your role in ${ws} is now ${roleLabel(role)}: ${role === 'viewer' ? 'you can send requests but not save changes.'
+  : role === 'limited' ? 'you only see the collections shared with you.' : role === 'owner' ? 'you can save changes, manage members and delete the workspace.' : 'you can save changes.'}`;
 
 export function SocketSync() {
   // Effects key on the id: a rename or role change builds a new workspace object and must not reconnect.
@@ -49,35 +53,20 @@ export function SocketSync() {
       if (/^(collection|folder|request|environment|workspace|snapshot|schema)/.test(event)) window.dispatchEvent(new Event('workspace-activity-changed'));
     });
 
-    // The tab body a request update adopts when the tab has no local edits.
-    const freshFields = (r: any) => ({
-      name: r.name,
-      method: r.method,
-      url: r.url,
-      params: r.params ?? [],
-      headers: r.headers ?? [],
-      auth: r.auth,
-      body: r.body,
-      settings: r.settings ?? {},
-      preRequestScript: r.preRequestScript ?? '',
-      testScript: r.testScript ?? '',
-      description: r.description,
-      updatedAt: r.updatedAt,
-      version: r.version,
-      updatedBy: r.updatedBy ?? null,
-      updatedBySession: r.updatedBySession ?? null,
-      isConflicted: false,
-      isDirty: false,
-    });
 
     let connectedBefore = false;
+    const down = (socketDown: boolean) => useConnectionStore.setState({ socketDown });
+    socket.on('disconnect', () => down(true));
+    socket.on('connect_error', () => down(true));
     socket.on('connect', () => {
+      down(false);
       socket.emit('join:workspace', workspaceId);
       // On reconnect after sleep, fetch full tree to be safe. On the first connect the explorer's own load is
       // usually still on the wire; asking again would only download the same tree twice.
       if (connectedBefore || !isWorkspaceLoading(workspaceId)) useCollectionStore.getState().loadWorkspace(workspaceId);
       void useScriptHostStore.getState().load(workspaceId).catch(() => {});
       if (!connectedBefore) { connectedBefore = true; return; }
+      void useInviteStore.getState().load();
       void useSnapshotStore.getState().load(workspaceId);
       // Reconnect: events were missed, so also refresh environments and open tabs.
       // A tab with unsaved edits is never touched.
@@ -142,7 +131,7 @@ export function SocketSync() {
     socket.on('collection:fork-detached', (p: { collectionId: string; name?: string; reason?: string }) => {
       useCollectionStore.getState().applyForkDetached(p.collectionId);
       if (p.reason !== 'manual') {
-        useToastStore.getState().addToast('info', `The source of fork "${p.name ?? ''}" is no longer available; it is now a regular collection`);
+        useToastStore.getState().addToast('info', `The source of fork “${p.name ?? ''}” is no longer available; it is now a regular collection`);
       }
     });
     socket.on('folder:created', (data) => useCollectionStore.getState().applyFolderUpserted(data));
@@ -169,22 +158,26 @@ export function SocketSync() {
     });
     // The active workspace stopped existing / stopped being ours: refresh the
     // list, move to another workspace and tell the user why.
-    const leaveWorkspace = async (workspaceId: string, message: string) => {
+    const leaveWorkspace = async (workspaceId: string, message: (name: string, now: string) => string, sticky = false) => {
       const auth = useAuthStore.getState();
       if (workspaceId !== auth.activeWorkspace?._id) {
         auth.setWorkspaces(auth.workspaces.filter((w) => w._id !== workspaceId));
         return;
       }
-      useToastStore.getState().addToast('info', message);
+      const name = auth.activeWorkspace?.name ?? '';
       let list = auth.workspaces.filter((w) => w._id !== workspaceId);
       try { list = (await api.get('/workspaces')).data.filter((w: any) => w._id !== workspaceId); } catch { /* keep local list */ }
       auth.setWorkspaces(list);
-      auth.setActiveWorkspace(list.find((w) => w.isPersonal) || list[0] || null);
+      const next = list.find((w) => w.isPersonal) || list[0] || null;
+      auth.setActiveWorkspace(next);
+      useToastStore.getState().addToast('info', message(name, next?.name ?? 'no workspace'), undefined, undefined, undefined, sticky);
     };
     socket.on('workspace:deleted', (p: { workspaceId: string; name?: string }) =>
-      leaveWorkspace(p.workspaceId, `Workspace "${p.name ?? ''}" was deleted by its owner`));
-    socket.on('workspace:access_revoked', (p: { workspaceId: string }) =>
-      leaveWorkspace(p.workspaceId, 'You no longer have access to this workspace'));
+      leaveWorkspace(p.workspaceId, () => `Workspace “${p.name ?? ''}” was deleted by its owner`));
+    socket.on('workspace:access_revoked', (p: { workspaceId: string }) => {
+      const own = leftHere.delete(p.workspaceId);
+      return leaveWorkspace(p.workspaceId, (name, now) => `${own ? 'You left' : 'You were removed from'} “${name}”. You are now in ${now}.`, !own);
+    });
     // Added to (or duplicated into) a workspace: refresh the list so it shows up without a reload.
     socket.on('workspace:added', async () => {
       try {
@@ -205,11 +198,11 @@ export function SocketSync() {
       auth.setWorkspaces(auth.workspaces.map(patch));
       // R5-PROMOTE-TOAST: any role change is announced, also one in a workspace that is not the open one.
       if (auth.activeWorkspace?._id !== p.workspaceId && was && was.myRole !== p.role) {
-        useToastStore.getState().addToast('info', `Your role in ${was.name} is now ${p.role}`);
+        useToastStore.getState().addToast('info', roleNotice(was.name, p.role), undefined, undefined, `role:${p.workspaceId}`, true);
       }
       if (auth.activeWorkspace?._id === p.workspaceId) {
         auth.setActiveWorkspace(patch(auth.activeWorkspace));
-        useToastStore.getState().addToast('info', `Your role in this workspace is now ${p.role}`);
+        useToastStore.getState().addToast('info', roleNotice(auth.activeWorkspace.name, p.role), undefined, undefined, `role:${p.workspaceId}`, true);
         // To or from Limited changes which collections (and which environments) this user sees.
         void useCollectionStore.getState().loadWorkspace(p.workspaceId);
         const before = useEnvironmentStore.getState().environments;
@@ -224,6 +217,8 @@ export function SocketSync() {
       auth.setWorkspaces(auth.workspaces.map(patch));
       if (auth.activeWorkspace?._id === p._id) auth.setActiveWorkspace(patch(auth.activeWorkspace));
     });
+    // L13: an invite to this user appeared, changed or went (also from another tab).
+    socket.on('invites:changed', () => void useInviteStore.getState().load());
     // An invite was redeemed: an open members list swaps the pending row for the member.
     socket.on('workspace:script-hosts', (p: { workspaceId: string }) => { if (p?.workspaceId === workspaceId) void useScriptHostStore.getState().load(workspaceId).catch(() => {}); });
     socket.on('workspace:members_changed', (p: { workspaceId: string }) =>
@@ -346,6 +341,7 @@ export function SocketSync() {
     return () => {
       clearTimeout(connectTimer);
       socket.disconnect();
+      useConnectionStore.setState({ socketDown: false }); // leaving a workspace is not a lost connection
     };
   }, [workspaceId, isAuthenticated]);
 

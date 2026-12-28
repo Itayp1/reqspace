@@ -1,4 +1,5 @@
 import { hasFileRows, startEnvironmentImport } from '../environment/EnvTransfer';
+import { useExtensionStore } from '../../store/extensionStore';
 import { renameAttached } from '../../utils/collectionEnvironments';
 import { revealCollection } from './CollectionExplorer';
 import { Button } from '../ui/Button';
@@ -126,10 +127,10 @@ function curlProblem(text: string): string {
 // file with a different name (the user can rename before confirming).
 function wrapped(p: any) { return !p.info && !p.item && p.collection && typeof p.collection === 'object'; }
 function defaultTitle(p: any, format: string): string {
-  if (format === 'environment') return p.name || 'Imported Environment';
-  if (format === 'openapi') return p.info?.title || 'OpenAPI Import';
+  if (format === 'environment') return p.name || 'Imported environment';
+  if (format === 'openapi') return p.info?.title || 'OpenAPI import';
   const c = wrapped(p) ? p.collection : p;
-  return c.info?.name || 'Imported Collection';
+  return c.info?.name || 'Imported collection';
 }
 function withTitle(p: any, format: string, title: string): any {
   if (format === 'environment') return { ...p, name: title };
@@ -159,17 +160,31 @@ async function wsdlSchemaProblem(schemaId?: string): Promise<string | null> {
   }
 }
 
+/** "2 requests in 1 folder"; the folders part is left out when there are none. */
+const counts = (requests: number, folders: number) =>
+  `${requests} request${requests === 1 ? '' : 's'}${folders ? ` in ${folders} folder${folders === 1 ? '' : 's'}` : ''}`;
+const FILE_STATUS = { queued: 'Waiting', busy: 'Importing…', done: 'Imported', error: 'Not imported', part: 'Partly imported' };
+/** An OpenAPI import that left a collection with only some of its requests: not to be sent again. */
+class PartialImport extends Error {}
+
 export default function ImportModal({ onClose, initialFiles, initialTab, initialCurl }: { onClose: () => void; initialFiles?: File[]; initialTab?: 'wsdl' | 'curl'; initialCurl?: string }) {
-  useEscape(onClose);
+  // While files or an OpenAPI definition import, the dialog stays open: closing would hide what is still being created.
+  const lockedRef = useRef(false);
+  useEscape(() => { if (!lockedRef.current) onClose(); });
   const { activeWorkspace } = useAuthStore();
   const isGuest = useIsGuest();
   const [activeTab, setActiveTab] = useState<'file' | 'openapi' | 'curl' | 'raw' | 'wsdl'>(initialTab ?? 'file');
-  const [rawData, setRawData] = useState(initialCurl ?? '');
+  const [curlText, setCurlText] = useState(initialCurl ?? '');
+  const [rawText, setRawText] = useState('');
   const [openApiRaw, setOpenApiRaw] = useState('');
   const [wsdlUrl, setWsdlUrl] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [wsdlText, setWsdlText] = useState('');
+  const [wsdlName, setWsdlName] = useState('');
+  const [wsdlUnreachable, setWsdlUnreachable] = useState(false);
+  const [progress, setProgress] = useState<{ i: number; n: number } | null>(null);
+  const [openApiStopped, setOpenApiStopped] = useState(false);
   const [wsdlFileName, setWsdlFileName] = useState('');
   // Files the user added for imports an uploaded / pasted WSDL could not resolve (matched by file name).
   const [wsdlExtras, setWsdlExtras] = useState<{ name: string; content: string }[]>([]);
@@ -184,8 +199,13 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
     ports: { name: string; soapVersion: string }[]; warnings: { code: string; message: string }[];
   }>(null);
   type ImportFormat = 'reqSpace' | 'openapi' | 'environment';
-  // Every file picked or dropped, imported one after the other.
-  const [fileQueue, setFileQueue] = useState<{ name: string; title: string; parsed: any; format: ImportFormat }[]>([]);
+  // Every file picked or dropped, imported one after the other. `status` is set once an import of it starts.
+  type QueuedFile = { name: string; title: string; parsed: any; format: ImportFormat; status?: keyof typeof FILE_STATUS; message?: string };
+  const [fileQueue, setFileQueue] = useState<QueuedFile[]>([]);
+  const patchFile = (file: QueuedFile, patch: Partial<QueuedFile>) => setFileQueue((q) => q.map((x) => (x.parsed === file.parsed ? { ...x, ...patch } : x)));
+  const filesDone = fileQueue.filter((f) => f.status === 'done' || f.status === 'part').length;
+  const filesLeft = fileQueue.length - filesDone;
+  const tried = fileQueue.some((f) => f.status);
   const fileParsed = fileQueue[0]?.parsed ?? null;
   const fileName = fileQueue.length > 1 ? `${fileQueue.length} files` : (fileQueue[0]?.name ?? '');
   const importFormat: ImportFormat = fileQueue[0]?.format ?? 'reqSpace';
@@ -260,7 +280,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
       <span className="px-1.5 py-0.5 rounded bg-warning-subtle border border-warning/40 text-warning">Missing</span>
       <button type="button" data-testid="import-wsdl-pick-file" aria-label={`Choose the file for ${loc}`}
         onClick={() => { pickFor.current = loc; document.getElementById('import-wsdl-pick-file')?.click(); }}
-        className="px-1.5 py-0.5 rounded border border-border bg-surface text-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Choose file…</button>
+        className="px-1.5 py-0.5 rounded border border-border bg-surface text-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">Choose file…</button>
     </span>
   );
 
@@ -280,7 +300,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
   const wsdlFailedShown = (wsdlText.trim() ? wsdlFailed.filter((f) => /^https?:\/\//i.test(f.location)) : wsdlFailed).filter((f) => !wsdlRemote.includes(f.location));
 
   // Every import on another host still waits for the user's OK: Import cannot go on, and says so next to the button.
-  const wsdlOtherHosts = (n: number) => `This WSDL imports ${n === 1 ? 'a file' : `${n} files`} from other hosts. Check "Fetch them from this machine" to load ${n === 1 ? 'it' : 'them'} from your machine, or add ${n === 1 ? 'it as a file' : 'them as files'}.`;
+  const wsdlOtherHosts = (n: number) => `This WSDL imports ${n === 1 ? 'a file' : `${n} files`} from other hosts. Check “Fetch them from this machine” to load ${n === 1 ? 'it' : 'them'} from your machine, or add ${n === 1 ? 'it as a file' : 'them as files'}.`;
   // An added file of the same name stands for an import on another host (EXPLORE-R3-WSDL-3): that one needs no fetch.
   const wsdlRemoteAdded = useMemo(() => matchRemoteExtras(wsdlRemote, wsdlExtras), [wsdlRemote, wsdlExtras]);
   const wsdlFailedAdded = useMemo(() => matchRemoteExtras(wsdlFailedShown.map((f) => f.location), wsdlExtras), [wsdlFailedShown, wsdlExtras]);
@@ -288,7 +308,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
   const wsdlBlocked = activeTab === 'wsdl' && !wsdlResult && wsdlRemotePending > 0 && !wsdlAllowRemote ? wsdlOtherHosts(wsdlRemotePending) : '';
   const addFilesButton = (
     <button type="button" data-testid="import-wsdl-add-files-btn" onClick={() => document.getElementById('import-wsdl-add-files')?.click()}
-      className="h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+      className="h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
       <FilePlus className="w-3.5 h-3.5" aria-hidden="true" />Add files…
     </button>
   );
@@ -303,7 +323,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
     await loadWorkspace(activeWorkspace._id);
     // R6-IMPORT-REVEAL: the new collection opens in the tree and is scrolled to, as "Show in collection" does.
     if (res.data?.collectionId) revealCollection(res.data.collectionId);
-    useToastStore.getState().addToast('success', `Imported ${res.data?.requests ?? 0} request(s) in ${res.data?.folders ?? 0} folder(s)`);
+    useToastStore.getState().addToast('success', `Imported ${res.data?.requests ?? 0} request(s)${res.data?.folders ? ` in ${res.data.folders} folder(s)` : ''}`);
     // A WSDL document of the file that could not be imported (its requests lose the link).
     if (res.data?.warnings?.length) useToastStore.getState().addToast('warning', res.data.warnings.join('\n'));
   };
@@ -329,14 +349,14 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
       });
       
       const res = await api.post(`/workspaces/${activeWorkspace._id}/environments`, {
-        name: json.name || 'Imported Environment',
+        name: json.name || 'Imported environment',
         variables
       });
       setEnvironments([...environments, res.data]);
-      const asked = json.name || 'Imported Environment';
+      const asked = json.name || 'Imported environment';
       if (res.data.name !== asked) {
         envRenames.current.set(asked, res.data.name);
-        useToastStore.getState().addToast('info', `An environment named "${asked}" already exists, so this one is "${res.data.name}".`);
+        useToastStore.getState().addToast('info', `An environment named “${asked}” already exists, so this one is “${res.data.name}”.`);
       }
       useRequestStore.getState().openEnvironmentTab(res.data._id, res.data.name);
     } catch (e) {
@@ -349,7 +369,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
     if (!activeWorkspace || !spec) return;
     const { createCollection, loadWorkspace, toggleCollectionOpen } = useCollectionStore.getState();
 
-    const title = spec.info?.title || 'OpenAPI Import';
+    const title = spec.info?.title || 'OpenAPI import';
     const collection = await createCollection(activeWorkspace._id, title);
     toggleCollectionOpen(collection._id);
 
@@ -363,15 +383,19 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
     }
 
     const foldersMap = new Map<string, string>();
+    const total = Object.values<any>(spec.paths || {}).reduce((n, item) => n + (item && typeof item === 'object' ? ['get', 'post', 'put', 'delete', 'patch', 'options', 'head'].filter((m) => item[m]).length : 0), 0);
+    let made = 0;
     const paths = spec.paths || {};
     const httpMethods = ['get', 'post', 'put', 'delete', 'patch', 'options', 'head'];
 
+    try {
     for (const [pathKey, pathItem] of Object.entries<any>(paths)) {
       if (!pathItem || typeof pathItem !== 'object') continue;
 
       for (const method of httpMethods) {
         const operation = pathItem[method];
         if (!operation) continue;
+        setProgress({ i: made + 1, n: total });
 
         const tag = operation.tags?.[0];
         let folderId: string | null = null;
@@ -448,36 +472,61 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
           folderId,
           ...(auth ? { auth } : {}),
         });
-
+        made++;
       }
+    }
+    } catch (err) {
+      console.error(err);
+      await loadWorkspace(activeWorkspace._id);
+      revealCollection(collection._id);
+      throw new PartialImport(`Stopped after ${made} of ${total} requests. “${title}” was created with what was imported.`);
+    } finally {
+      setProgress(null);
     }
 
     await loadWorkspace(activeWorkspace._id);
+    revealCollection(collection._id);
+    useToastStore.getState().addToast('success', `Imported “${title}”: ${counts(total, foldersMap.size)}`);
   };
 
-  const curlError = activeTab === 'curl' ? curlProblem(rawData) : '';
+  const curlError = activeTab === 'curl' ? curlProblem(curlText) : '';
 
   const handleImport = async () => {
     if (!activeWorkspace) return;
     setLoading(true);
+    lockedRef.current = activeTab === 'file' || activeTab === 'openapi';
     setError('');
+    setWsdlUnreachable(false);
     try {
       if (activeTab === 'file') {
         if (fileQueue.length === 0) { setError('Please select a file first.'); setLoading(false); return; }
-        envRenames.current.clear();
-        // Environments first, so a collection in the same run attaches the ones just imported.
-        for (const f of [...fileQueue].sort((a, b) => Number(b.format === 'environment') - Number(a.format === 'environment'))) {
+        // A retry keeps the renames of the environments already imported.
+        if (!tried) envRenames.current.clear();
+        const todo = fileQueue.filter((f) => f.status !== 'done' && f.status !== 'part');
+        todo.forEach((f) => patchFile(f, { status: 'queued', message: undefined }));
+        let failed = 0;
+        // Environments first, so a collection in the same run attaches the ones just imported. A failure does not stop the rest.
+        for (const f of [...todo].sort((a, b) => Number(b.format === 'environment') - Number(a.format === 'environment'))) {
+          patchFile(f, { status: 'busy' });
           try {
             // Untouched names are left out so an invalid file still gets the server's own error.
             const doc = f.title.trim() === defaultTitle(f.parsed, f.format) ? f.parsed : withTitle(f.parsed, f.format, f.title.trim());
             if (f.format === 'openapi') await importOpenApiSpec(doc);
             else if (f.format === 'environment') await importReqSpaceEnvironment(doc);
             else await importReqSpaceCollection(doc);
+            patchFile(f, { status: 'done' });
           } catch (err: any) {
-            if (fileQueue.length > 1 && err?.response?.data?.message) err.response.data.message = `${f.name}: ${err.response.data.message}`;
-            throw err;
+            // A file the server refuses is the user's to fix, not a fault to report.
+            if (!(err?.response?.status < 500)) console.error(err);
+            failed++;
+            const message: string = err?.response?.data?.message || err?.message || 'Import failed';
+            patchFile(f, { status: err instanceof PartialImport ? 'part' : 'error', message });
+            // One plain failure reads as before, in the box above the form.
+            if (fileQueue.length === 1 && !(err instanceof PartialImport)) throw err;
+            if (err instanceof PartialImport) useToastStore.getState().addToast('error', message);
           }
         }
+        if (failed) return;
       } else if (activeTab === 'openapi') {
         if (!openApiRaw.trim()) { setError('Please enter OpenAPI / Swagger definition.'); setLoading(false); return; }
         let parsed: any;
@@ -494,18 +543,18 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
         await importOpenApiSpec(parsed);
       } else if (activeTab === 'curl') {
         // shortcut: only rejects clearly invalid input (no leading "curl" or no URL-like token); the server parser stays lenient.
-        if (!/^curl\s/i.test(rawData.trim()) || !/https?:\/\/|localhost|\w\.\w/i.test(rawData)) {
-          setError('Not a valid cURL command. It must start with "curl" and include a URL.');
+        if (!/^curl\s/i.test(curlText.trim()) || !/https?:\/\/|localhost|\w\.\w/i.test(curlText)) {
+          setError('Not a valid cURL command. It must start with “curl” and include a URL.');
           setLoading(false);
           return;
         }
-        const res = await api.post(`/requests/import/curl`, { workspaceId: activeWorkspace._id, curl: rawData });
+        const res = await api.post(`/requests/import/curl`, { workspaceId: activeWorkspace._id, curl: curlText });
         useRequestStore.getState().setActiveRequest({
           ...res.data,
           _id: res.data._id || Date.now().toString(),
         }, { createdNote: 'Imported cURL - not opened (tab limit). Close a tab and import it again.' });
       } else if (activeTab === 'raw') {
-        const res = await api.post(`/requests/import/raw-http`, { workspaceId: activeWorkspace._id, raw: rawData });
+        const res = await api.post(`/requests/import/raw-http`, { workspaceId: activeWorkspace._id, raw: rawText });
         useRequestStore.getState().setActiveRequest({
           ...res.data,
           _id: res.data._id || Date.now().toString(),
@@ -543,6 +592,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
           main: 'f0',
           files,
           ...(!useText ? { sourceUrl: wsdlUrl.trim() } : {}),
+          ...(wsdlName.trim() ? { name: wsdlName.trim() } : {}),
         });
         const { loadWorkspace } = useCollectionStore.getState();
         await loadWorkspace(activeWorkspace._id);
@@ -555,22 +605,30 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
           setLoading(false);
           return;
         }
-        useToastStore.getState().addToast('success', `Imported “${d.name}”: ${d.requestCount ?? 0} request${d.requestCount === 1 ? '' : 's'} in ${d.folderCount ?? 0} folder${d.folderCount === 1 ? '' : 's'}`);
+        useToastStore.getState().addToast('success', `Imported “${d.name}”: ${counts(d.requestCount ?? 0, d.folderCount ?? 0)}`);
       }
       onClose();
     } catch (err: any) {
       let message: string = err.response?.data?.message || err.message || 'Import failed';
       // EXPLORE-R3-WSDL-6: pasted text is sent as service.wsdl; the user never named it so.
       if (activeTab === 'wsdl' && !wsdlFileName && wsdlText.trim()) message = message.replace(/^service\.wsdl\b/, 'The pasted text').replace(/\bservice\.wsdl\b/g, 'the pasted text');
-      if (activeTab === 'wsdl' && !wsdlText.trim() && /could not reach/.test(message)) message += ' Upload or paste the WSDL document instead.';
+      if (activeTab === 'wsdl' && !wsdlText.trim() && /could not reach/.test(message)) {
+        // In the browser the block is often CORS; the extension and the desktop app send from the machine itself.
+        const { getTransport, BrowserTransport } = await import('../../transport');
+        const inBrowser = getTransport() instanceof BrowserTransport;
+        message += inBrowser ? ' Upload or paste the WSDL document instead, or use the reqSpace extension or the desktop app.' : ' Upload or paste the WSDL document instead.';
+        setWsdlUnreachable(inBrowser);
+      }
+      if (err instanceof PartialImport && activeTab === 'openapi') setOpenApiStopped(true);
       setError(message);
-      if (activeTab !== 'wsdl') useToastStore.getState().addToast('error', message); // the WSDL tab shows it in the box above the form
     } finally {
+      lockedRef.current = false;
       setLoading(false);
     }
   };
 
-  const inputClass = 'p-3 border border-border rounded bg-background text-text placeholder:text-text-muted font-mono text-xs focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none';
+  const locked = loading && (activeTab === 'file' || activeTab === 'openapi');
+  const inputClass = 'p-3 border border-border rounded bg-background text-text placeholder:text-text-muted font-mono text-xs focus:border-focus focus-visible:ring-2 focus-visible:ring-focus outline-none';
   const labelClass = 'text-xs font-medium text-text mb-1.5';
   // Icons show the input type: upload, pasted spec, shell command, HTTP text, SOAP document.
   const tabs = [
@@ -587,13 +645,13 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border">
           <h2 className="text-base font-semibold">Import</h2>
-          <button data-testid="import-close" aria-label="Close" onClick={onClose} className="p-1 pointer-coarse:p-2 hover:bg-surface rounded text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-primary/40 outline-none">
+          <button data-testid="import-close" aria-label="Close" onClick={onClose} disabled={locked} className="disabled:opacity-50 p-1 pointer-coarse:p-2 hover:bg-surface rounded text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-focus outline-none">
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
 
         {/* Tab Navigation */}
-        <Tabs ariaLabel="Import source" value={activeTab} onChange={(id) => { setActiveTab(id as typeof activeTab); setError(''); }} className="px-3 sm:px-5"
+        <Tabs ariaLabel="Import source" value={activeTab} onChange={(id) => { if (locked) return; setActiveTab(id as typeof activeTab); setError(''); setWsdlUnreachable(false); setOpenApiStopped(false); }} className="px-3 sm:px-5"
           items={tabs.map(({ id, label, Icon }) => ({ id, label, icon: <Icon size={14} aria-hidden="true" />, testId: `import-tab-${id}` }))} />
 
         {/* Tab Content */}
@@ -601,12 +659,13 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
           {error && (
             <div data-testid="import-error" role="alert" className="bg-danger-subtle border border-danger/40 text-danger p-2.5 rounded text-xs mb-3">
               {error}
+              {wsdlUnreachable && <div className="mt-2"><Button data-testid="import-get-app" variant="secondary" size="sm" onClick={() => useExtensionStore.getState().setShowDownloadModal(true)}>Get app</Button></div>}
             </div>
           )}
 
           {activeTab === 'file' && (
             <div className="flex-1 flex flex-col">
-              <label className="flex-1 min-h-40 flex flex-col items-center justify-center border-2 border-dashed border-border hover:border-primary/60 focus-within:border-primary rounded-lg p-8 text-center bg-surface hover:bg-surface/70 transition-colors cursor-pointer relative">
+              <label className="flex-1 min-h-40 flex flex-col items-center justify-center border-2 border-dashed border-border hover:border-primary/60 focus-within:border-focus rounded-lg p-8 text-center bg-surface hover:bg-surface/70 transition-colors cursor-pointer relative">
                 <input
                   data-testid="import-file-input"
                   type="file"
@@ -618,9 +677,9 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                 <UploadCloud className="w-10 h-10 text-text-muted mb-2.5" aria-hidden="true" />
                 {fileParsed ? (
                   <>
-                    <div className="font-medium text-success text-sm mb-1 break-all">✓ {fileName}</div>
+                    <div className="font-medium text-success text-sm mb-1 break-all">✓ <bdi>{fileName}</bdi></div>
                     <div className="text-xs text-text-muted">
-                      Format: <span data-testid="import-detected-format" className="text-primary-strong dark:text-primary font-semibold">{importFormat === 'openapi' ? 'OpenAPI / Swagger' : fileParsed?._postman_variable_scope === 'globals' ? 'Postman globals' : importFormat === 'environment' ? 'reqSpace environment' : 'Postman / reqSpace collection'}</span>
+                      Format: <span data-testid="import-detected-format" className="text-primary-strong dark:text-primary font-semibold">{importFormat === 'openapi' ? 'OpenAPI / Swagger' : fileParsed?._postman_variable_scope === 'globals' ? 'Postman globals' : importFormat === 'environment' ? (fileParsed?._reqSpace_variable_scope ? 'reqSpace environment' : 'Postman environment') : 'Postman / reqSpace collection'}</span>
                       {fileQueue.length > 1 ? ` (+${fileQueue.length - 1} more)` : ''}
                     </div>
                     <div className="text-xs text-text-muted mt-1">Click to choose different files</div>
@@ -637,16 +696,25 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
               {fileQueue.length > 0 && (
                 <div className="mt-3 flex flex-col gap-2 max-h-40 overflow-y-auto" data-testid="import-names">
                   {fileQueue.map((f, i) => (
-                    <div key={i} className="flex items-center gap-2 text-xs">
-                      <span className="shrink-0 w-32 text-text-muted">{f.format === 'environment' ? 'Environment name' : 'Collection name'}</span>
+                    <div key={i} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                      <span className="shrink-0 w-32 max-sm:basis-full text-text-muted">{f.format === 'environment' ? 'Environment name' : 'Collection name'}</span>
                       <input
                         data-testid={`import-name-${i}`}
                         aria-label={`Name for ${f.name}`}
-                        value={f.title}
+                        dir="auto" value={f.title}
                         maxLength={255}
                         onChange={(e) => setFileQueue(q => q.map((x, j) => j === i ? { ...x, title: e.target.value } : x))}
-                        className={`flex-1 min-w-0 ${inputClass} p-2`}
+                        disabled={f.status === 'done' || f.status === 'part' || locked}
+                        className={`flex-1 min-w-0 ${inputClass} p-2 disabled:opacity-60`}
                       />
+                      {fileQueue.length > 1 && !f.status && (
+                        <button type="button" aria-label={`Remove ${f.name}`} title="Remove" onClick={() => setFileQueue((q) => q.filter((_, j) => j !== i))}
+                          className="shrink-0 p-1 pointer-coarse:p-2 rounded text-text-muted hover:text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">
+                          <X size={14} aria-hidden="true" />
+                        </button>
+                      )}
+                      {f.status && <span role="status" data-testid={`import-status-${i}`} className={`shrink-0 ${f.status === 'done' ? 'text-success' : f.status === 'error' || f.status === 'part' ? 'text-danger' : 'text-text-muted'}`}>{FILE_STATUS[f.status]}</span>}
+                      {f.message && (fileQueue.length > 1 || f.status === 'part') && <p role="alert" data-testid={`import-file-error-${i}`} className="basis-full text-danger break-words">{f.message}</p>}
                     </div>
                   ))}
                 </div>
@@ -665,10 +733,16 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                 spellCheck={false}
                 className={`flex-1 resize-none ${inputClass}`}
                 value={openApiRaw}
-                onChange={(e) => setOpenApiRaw(e.target.value)}
+                readOnly={locked}
+                onChange={(e) => { setOpenApiRaw(e.target.value); setOpenApiStopped(false); }}
                 placeholder={'openapi: "3.0.0"\ninfo:\n  title: Sample API\n  version: 1.0.0\npaths:\n  /users:\n    get:\n      summary: List users'}
               />
             </div>
+          )}
+
+          {locked && progress && <p role="status" data-testid="import-progress" className="mt-2 text-xs text-text">Importing… {progress.i} of {progress.n}</p>}
+          {activeTab === 'file' && tried && !loading && filesLeft > 0 && fileQueue.length > 1 && (
+            <p role="status" data-testid="import-summary" className="mt-2 text-xs text-text">{filesDone} of {fileQueue.length} files imported.{filesDone ? ' Files already imported are not imported again.' : ''}</p>
           )}
 
           {activeTab === 'curl' && (
@@ -679,8 +753,8 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                 data-testid="import-curl-input"
                 spellCheck={false}
                 className={`flex-1 resize-none ${inputClass}`}
-                value={rawData}
-                onChange={(e) => setRawData(e.target.value)}
+                value={curlText}
+                onChange={(e) => setCurlText(e.target.value)}
                 placeholder='curl -X GET "https://api.example.com/users" -H "Authorization: Bearer token"'
               />
               {curlError && <p data-testid="import-curl-error" className="text-xs text-danger mt-1.5">{curlError}</p>}
@@ -694,8 +768,8 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                 data-testid="import-raw-input"
                 spellCheck={false}
                 className={`flex-1 resize-none ${inputClass}`}
-                value={rawData}
-                onChange={(e) => setRawData(e.target.value)}
+                value={rawText}
+                onChange={(e) => setRawText(e.target.value)}
                 placeholder={`POST /api/users HTTP/1.1\nHost: example.com\nContent-Type: application/json\n\n{\n  "name": "Test"\n}`}
               />
             </div>
@@ -705,7 +779,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
               <div data-testid="import-wsdl-result" className="flex items-start gap-2.5">
                 <CircleCheck className="w-5 h-5 text-success shrink-0 mt-0.5" aria-hidden="true" />
                 <div className="min-w-0">
-                  <h3 className="text-sm font-semibold break-words">Imported “{wsdlResult.name}”</h3>
+                  <h3 className="text-sm font-semibold break-words">Imported “<bdi>{wsdlResult.name}</bdi>”</h3>
                   <div className="text-xs text-text-muted mt-0.5">
                     {wsdlResult.requestCount} request{wsdlResult.requestCount === 1 ? '' : 's'} in {wsdlResult.folderCount} folder{wsdlResult.folderCount === 1 ? '' : 's'}
                     {wsdlResult.ports.length > 0 && <> · {wsdlResult.ports.map((p) => `${p.name} (SOAP ${p.soapVersion})`).join(', ')}</>}
@@ -771,6 +845,8 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                   <div className="mt-2 flex items-center gap-2">{addFilesButton}</div>
                 </div>
               )}
+              <label htmlFor="import-wsdl-name" className={`${labelClass} mt-3`}>Collection name (optional)</label>
+              <input id="import-wsdl-name" data-testid="import-wsdl-name" maxLength={255} className={`w-full ${inputClass}`} value={wsdlName} onChange={(e) => setWsdlName(e.target.value)} placeholder="From the WSDL" />
               <label htmlFor="import-wsdl-file" className={`${labelClass} mt-3`}>Or upload / paste a WSDL document</label>
               <FilePicker id="import-wsdl-file" testId="import-wsdl-file" accept=".wsdl,.xml" label="WSDL file" onChange={handleWsdlFile} fileName={wsdlFileName} />
               <textarea
@@ -873,9 +949,13 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
           {wsdlBlocked && <p data-testid="import-wsdl-blocked" role="status" className="mr-auto min-w-0 text-xs text-warning">{wsdlBlocked}</p>}
           {activeTab === 'wsdl' && wsdlResult ? (
             <>
-              <Button data-testid="import-done" variant="secondary" size="sm" onClick={() => { useToastStore.getState().addToast('success', `Imported “${wsdlResult.name}”: ${wsdlResult.requestCount} requests in ${wsdlResult.folderCount} folders`); onClose(); }}>Done</Button>
+              <Button data-testid="import-done" variant="secondary" size="sm" onClick={() => { useToastStore.getState().addToast('success', `Imported “${wsdlResult.name}”: ${counts(wsdlResult.requestCount, wsdlResult.folderCount)}`); onClose(); }}>Done</Button>
               <Button data-testid="import-open-collection" size="sm" onClick={() => { revealCollection(wsdlResult.collectionId); onClose(); }}>Open collection</Button>
             </>
+          ) : activeTab === 'openapi' && openApiStopped ? (
+            <Button data-testid="import-done" size="sm" onClick={onClose}>Done</Button>
+          ) : activeTab === 'file' && tried && !loading && filesLeft === 0 ? (
+            <Button data-testid="import-done" size="sm" onClick={onClose}>Done</Button>
           ) : (
             <>
               <Button
@@ -883,8 +963,9 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                 variant="secondary"
                 size="sm"
                 onClick={onClose}
+                disabled={locked}
               >
-                Cancel
+                {tried && activeTab === 'file' && !loading ? 'Close' : 'Cancel'}
               </Button>
               <Button
                 data-testid="import-submit"
@@ -892,11 +973,11 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                 title={wsdlBlocked || undefined}
                 disabled={
                   loading || !!wsdlBlocked || !!curlError || (activeTab === 'wsdl' && isGuest) || (activeTab === 'file' && fileQueue.some(f => !f.title.trim())) ||
-                  (activeTab === 'file' ? fileQueue.length === 0 : activeTab === 'openapi' ? !openApiRaw.trim() : (activeTab === 'curl' || activeTab === 'raw') ? !rawData.trim() : !wsdlUrl.trim() && !wsdlText.trim())
+                  (activeTab === 'file' ? fileQueue.length === 0 : activeTab === 'openapi' ? !openApiRaw.trim() : activeTab === 'curl' ? !curlText.trim() : activeTab === 'raw' ? !rawText.trim() : !wsdlUrl.trim() && !wsdlText.trim())
                 }
                 size="sm"
               >
-                {loading ? 'Importing…' : 'Import'}
+                {loading ? 'Importing…' : activeTab === 'file' && tried && fileQueue.length > 1 ? (filesLeft === 1 ? 'Try again' : `Try ${filesLeft} files again`) : 'Import'}
               </Button>
             </>
           )}

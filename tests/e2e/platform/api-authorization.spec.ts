@@ -1,4 +1,5 @@
 import { test, expect, request as pwRequest, APIRequestContext, API_URL, registerApi } from '../fixtures';
+import { acceptInvites } from '../helpers';
 
 // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
 test.use({ allowFpErrors: [/server-auth|status code 40[013]/] });
@@ -68,6 +69,8 @@ test.describe('TEST-4: API Authorization Layer', () => {
     if (!res.ok()) throw new Error(`Add Editor failed: ${await res.text()}`);
     res = await ownerReq.post(`/api/workspaces/${workspaceIdA}/members`, { data: { email: viewerEmail, role: 'viewer' } });
     if (!res.ok()) throw new Error(`Add Viewer failed: ${await res.text()}`);
+    await acceptInvites(editorReq);
+    await acceptInvites(viewerReq);
 
     const colResA = await ownerReq.post(`/api/workspaces/${workspaceIdA}/collections`, { data: { name: 'Col A' } });
     if (!colResA.ok()) throw new Error(`Collection A failed: ${await colResA.text()}`);
@@ -155,6 +158,14 @@ test.describe('TEST-4: API Authorization Layer', () => {
   // Table-driven endpoints definition
   // R6-EXISTENCE-ORACLE: on an item route a non-member gets the same 404 as for an id that does not exist.
   const endpoints = [
+    {
+      name: 'Add a script allowed host (owners only, SEC-M4)',
+      method: 'POST',
+      url: () => `/api/workspaces/${workspaceIdA}/script-hosts`,
+      // A new host per call, so the owner and the SuperAdmin both get 201.
+      body: () => ({ host: `${getUuid()}.example.test` }),
+      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 403, owner: 201, superadmin: 201 },
+    },
     {
       name: 'Create Collection',
       method: 'POST',

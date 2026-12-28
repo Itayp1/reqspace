@@ -104,14 +104,14 @@ test.describe('Tree operations', () => {
     await createCollectionUi(page, 'Filter One');
     await addViaMenu(page, 'Filter One', 'new-request', 'needle-request');
     await createCollectionUi(page, 'Filter Two');
-    await page.getByPlaceholder('Filter requests...').fill('needle');
+    await page.getByPlaceholder('Filter requests…').fill('needle');
     await expect(page.getByTestId('node-Filter One')).toBeVisible();
     await expect(page.getByTestId('node-needle-request')).toBeVisible();
     await expect(page.getByTestId('node-Filter Two')).toHaveCount(0);
-    await page.getByPlaceholder('Filter requests...').fill('no-such-thing');
-    await expect(page.getByText('No results for "no-such-thing"')).toBeVisible();
+    await page.getByPlaceholder('Filter requests…').fill('no-such-thing');
+    await expect(page.getByText('No results for “no-such-thing”')).toBeVisible();
     // UI-FILTER-OVERFLOW: the input shrinks, so the clear button never leaves the filter row.
-    const input = page.getByPlaceholder('Filter requests...');
+    const input = page.getByPlaceholder('Filter requests…');
     await expect(input).toHaveCSS('min-width', '0px');
     const row = (await input.locator('xpath=..').boundingBox())!;
     const clear = (await page.getByRole('button', { name: 'Clear filter' }).boundingBox())!;
@@ -291,7 +291,7 @@ test.describe('Tree tabs, filter and duplicate (UI)', () => {
     await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'copy me', method: 'GET', url: 'https://a.test', folderId: idOf(folder) } });
     await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Health', method: 'GET', url: 'https://health.test' } });
     await page.reload();
-    await page.getByPlaceholder('Filter requests...').fill('copy');
+    await page.getByPlaceholder('Filter requests…').fill('copy');
     await expect(page.getByTestId('node-copy me')).toBeVisible();
     await expect(page.getByTestId('node-Health')).toHaveCount(0);
   });
@@ -301,7 +301,7 @@ test.describe('Tree tabs, filter and duplicate (UI)', () => {
     const col = await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'C72' } })).json();
     await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'lowercasereq', method: 'GET', url: 'https://l.test' } });
     await page.reload();
-    await page.getByPlaceholder('Filter requests...').fill('LOWERCASE');
+    await page.getByPlaceholder('Filter requests…').fill('LOWERCASE');
     await expect(page.getByTestId('node-lowercasereq')).toBeVisible();
   });
 
@@ -324,7 +324,7 @@ test.describe('Tree tabs, filter and duplicate (UI)', () => {
         const cap = setTimeout(resolve, 8000);
         new PerformanceObserver(() => { clearTimeout(quiet); quiet = setTimeout(() => { clearTimeout(cap); resolve(); }, 600); }).observe({ entryTypes: ['longtask'] });
       });
-      const el = document.querySelector('input[placeholder="Filter requests..."]') as HTMLInputElement;
+      const el = document.querySelector('input[placeholder="Filter requests…"]') as HTMLInputElement;
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
       const times: number[] = [];
       let v = '';
@@ -470,10 +470,10 @@ test('QA-62: collection menu is grouped with separators and Edit is named', asyn
   await node.hover();
   await node.getByTestId('action-menu-btn').click();
 
-  const menu = page.getByRole('menu', { name: 'Item actions menu' });
+  const menu = page.getByRole('menu', { name: 'Actions for Menu Col' });
   await expect(menu.getByRole('separator').first()).toBeVisible();
   expect(await menu.getByRole('separator').count()).toBeGreaterThanOrEqual(3);
-  await expect(menu.getByRole('menuitem', { name: 'Edit Settings' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Settings…' })).toBeVisible();
   await expect(menu.getByRole('menuitem', { name: 'Edit', exact: true })).toHaveCount(0);
 });
 
@@ -490,13 +490,14 @@ test('collection menu is grouped with separators and names Edit Settings', async
 });
 
 test.describe('Collection menu and sort', () => {
-  test('the collection menu drops New Request, Sort A-Z and Fork to Workspace; a folder menu drops New Request and Sort', async ({ page }) => {
+  test('the collection menu offers New request, not Sort A-Z or Fork to Workspace; so does a folder menu', async ({ page }) => {
     await registerUser(page, 'colmenu');
     await createCollectionUi(page, 'Menu Col');
     await openNodeMenu(page, 'Menu Col');
     await expect(page.getByTestId('action-menu-duplicate')).toBeVisible();
     await expect(page.getByTestId('action-menu-copy-to-workspace')).toBeVisible();
-    for (const gone of ['new-request', 'sort-a-z', 'fork-to-workspace', 'duplicate-/-fork']) {
+    await expect(page.getByTestId('action-menu-new-request')).toBeVisible();
+    for (const gone of ['sort-a-z', 'fork-to-workspace', 'duplicate-/-fork']) {
       await expect(page.getByTestId(`action-menu-${gone}`)).toHaveCount(0);
     }
     await page.keyboard.press('Escape');
@@ -504,7 +505,7 @@ test.describe('Collection menu and sort', () => {
     await addViaMenu(page, 'Menu Col', 'new-folder', 'Menu Folder');
     await openNodeMenu(page, 'Menu Folder');
     await expect(page.getByTestId('action-menu-new-folder')).toBeVisible();
-    await expect(page.getByTestId('action-menu-new-request')).toHaveCount(0);
+    await expect(page.getByTestId('action-menu-new-request')).toBeVisible();
     await expect(page.getByTestId('action-menu-sort-a-z')).toHaveCount(0);
   });
 
@@ -535,8 +536,13 @@ test('the gear next to a collection opens its settings without right-click', asy
 
   await page.getByTestId('node-Col').hover();
   await page.getByTestId('settings-Col').click();
-  await expect(page.getByRole('dialog', { name: 'Edit collection Col' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Settings: Col' })).toBeVisible();
   await expect(page.getByTestId('group-edit-variables-tab')).toBeVisible();
+  // UX-J3: a real tab strip, and "Add variable" is a button.
+  await page.getByTestId('group-edit-variables-tab').click();
+  await expect(page.getByRole('tab', { name: /Variables/ })).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('button', { name: 'Add variable' }).press('Enter');
+  await expect(page.getByRole('textbox', { name: 'Variable, row 1' })).toBeVisible();
 });
 
 test('"Validate against WSDL" is in the menu of a WSDL-imported request only, and runs the check on the Body tab', async ({ page }) => {
@@ -809,7 +815,12 @@ test.describe('Find and replace', () => {
     const { root, nested, stored } = await seed(page);
     const dialog = page.getByTestId('find-replace-dialog');
     for (const node of ['FRCol', 'FRFolder']) {
+      // UX-F-t: the dialog is "Find and replace" everywhere.
+      await page.getByTestId(`node-${node}`).click({ button: 'right' });
+      await expect(page.getByTestId('context-menu-bulk-edit')).toHaveText('Find and replace: set, add or remove…');
+      await page.keyboard.press('Escape');
       await menu(page, node, 'bulk-edit');
+      await expect(dialog.getByTestId('fr-tab-bulk')).toHaveText('Find and replace fields (set, add, remove)');
       await expect(dialog.getByTestId('bulk-pick-headers')).toBeVisible();
       await page.keyboard.press('Escape'); // empty form: closes at once
       await expect(dialog).toHaveCount(0);
@@ -832,7 +843,7 @@ test.describe('Find and replace', () => {
 
     // A dismissal survives the new search that follows a single Replace.
     await dialog.getByRole('region', { name: 'FR Nested' }).getByRole('button', { name: 'Dismiss match' }).click();
-    await dialog.getByRole('region', { name: 'FR Root' }).getByRole('button', { name: 'Replace', exact: true }).click();
+    await dialog.getByRole('region', { name: 'FR Root' }).getByRole('button', { name: /^Replace: / }).click();
     await expect(count).toHaveText('0 matches in 0 requests');
     await expect(dialog.getByTestId('fr-replace-all')).toBeDisabled();
     await dialog.getByRole('button', { name: 'Show again' }).click();
@@ -949,7 +960,7 @@ test.describe('[DESCRIPTIONS] collection and folder description in Edit settings
     const { wsId, colId } = await seedDocs(page);
     await openNodeMenu(page, 'Orders API');
     await page.getByTestId('action-menu-edit-settings').click();
-    const dialog = page.getByRole('dialog', { name: 'Edit collection Orders API' });
+    const dialog = page.getByRole('dialog', { name: 'Settings: Orders API' });
     // Description first, before Variables.
     const first = dialog.locator('[data-testid="group-tab-Description"], [data-testid="group-edit-variables-tab"]').first();
     await expect(first).toHaveAttribute('data-testid', 'group-tab-Description');
@@ -984,7 +995,7 @@ test.describe('[DESCRIPTIONS] collection and folder description in Edit settings
     await expandNode(page, 'Orders API');
     await openNodeMenu(page, 'Payments');
     await page.getByTestId('action-menu-edit-settings').click();
-    const dialog = page.getByRole('dialog', { name: 'Edit folder Payments' });
+    const dialog = page.getByRole('dialog', { name: 'Settings: Payments' });
     await expect(dialog.getByTestId('group-desc-input')).toHaveAttribute('placeholder', 'Add a description so people know what this folder is for.');
     // Nothing changed: it closes at once.
     await dialog.getByTestId('group-edit-cancel').click();
@@ -1022,7 +1033,7 @@ test.describe('[DESCRIPTIONS] collection and folder description in Edit settings
     const { wsId, colId } = await seedDocs(page);
     await openNodeMenu(page, 'Orders API');
     await page.getByTestId('action-menu-edit-settings').click();
-    const dialog = page.getByRole('dialog', { name: 'Edit collection Orders API' });
+    const dialog = page.getByRole('dialog', { name: 'Settings: Orders API' });
     await dialog.getByTestId('group-desc-input').fill('My draft');
     // Someone else saves settings meanwhile (no baseVersion = an unversioned writer, like another tool).
     expect((await page.request.put(`/api/collections/${colId}`, { data: { description: 'Theirs' } })).status()).toBe(200);
@@ -1063,7 +1074,7 @@ test.describe('[DESCRIPTIONS] collection and folder description in Edit settings
     const { wsId, colId } = await seedDocs(page);
     await openNodeMenu(page, 'Orders API');
     await page.getByTestId('action-menu-edit-settings').click();
-    const dialog = page.getByRole('dialog', { name: 'Edit collection Orders API' });
+    const dialog = page.getByRole('dialog', { name: 'Settings: Orders API' });
     expect((await page.request.put(`/api/collections/${colId}`, { data: { description: 'Bob wrote this' } })).status()).toBe(200);
     await expect(dialog.getByTestId('group-updated-notice')).toContainText('Loaded the newer version saved by');
     await expect(dialog.getByTestId('group-conflict-banner')).toHaveCount(0);
@@ -1086,7 +1097,7 @@ test.describe('[DESCRIPTIONS] collection and folder description in Edit settings
     await expect(docs.getByTestId(`docs-empty-${folderId}`)).toContainText('No description yet.');
     await docs.getByTestId(`docs-add-${folderId}`).click();
     await expect(docs).toHaveCount(0);
-    const dialog = page.getByRole('dialog', { name: 'Edit folder Payments' });
+    const dialog = page.getByRole('dialog', { name: 'Settings: Payments' });
     await dialog.getByTestId('group-desc-input').fill('Refunds and **charges**.');
     await dialog.getByTestId('group-edit-save-btn').click();
     await expect(dialog).toHaveCount(0);
@@ -1101,7 +1112,7 @@ test.describe('[DESCRIPTIONS] collection and folder description in Edit settings
     const { wsId, colId } = await seedDocs(page);
     await openNodeMenu(page, 'Orders API');
     await page.getByTestId('action-menu-edit-settings').click();
-    const dialog = page.getByRole('dialog', { name: 'Edit collection Orders API' });
+    const dialog = page.getByRole('dialog', { name: 'Settings: Orders API' });
     await dialog.getByTestId('group-desc-input').fill('a'.repeat(100_001));
     await expect(dialog.getByTestId('group-desc-count')).toHaveText('Too long: 100,001 / 100,000. Shorten it to save.');
     await dialog.getByTestId('group-edit-variables-tab').click();
@@ -1111,4 +1122,88 @@ test.describe('[DESCRIPTIONS] collection and folder description in Edit settings
     await expect(dialog.getByTestId('group-desc-input')).toBeVisible(); // back on the Description tab
     expect(await collectionDescription(page, wsId, colId)).toBe('');
   });
+});
+
+test.describe('a failed move says so (UX-A9)', () => {
+  test.use({ allowFpErrors: [/status code 500/] });
+  test('[UX-A9] dragging a request into a folder that the server refuses shows why', async ({ page }) => {
+    await registerUser(page, 'a9move');
+    await createCollectionUi(page, 'Move Col');
+    await addViaMenu(page, 'Move Col', 'new-folder', 'Target');
+    await addViaMenu(page, 'Move Col', 'new-request', 'Mover');
+    await page.route(/\/api\/requests\/[^/?]+$/, (r) => (r.request().method() === 'PUT' ? r.fulfill({ status: 500, json: { message: 'Database is busy' } }) : r.fallback()));
+    await treeNode(page, 'Mover').dragTo(treeNode(page, 'Target'));
+    const toast = page.getByTestId('toast-error');
+    await expect(toast).toContainText('Could not move “Mover”');
+    await expect(toast).toContainText('Database is busy');
+  });
+});
+
+// UX-E3: a visible "New request / New folder" at the end of the tree (tree-new-item-prototype.html, option C).
+test('[UX-E3] the buttons at the end of the tree create into the chosen place', async ({ page }) => {
+  await registerUser(page, 'treenew');
+  const area = page.getByTestId('tree-new');
+  await expect(area.getByTestId('tree-new-caption')).toHaveText('a new collection “My requests”');
+  await area.getByTestId('tree-new-folder').click();
+  await page.getByTestId('tree-new-input').fill('Payments');
+  await page.getByTestId('tree-new-input').press('Enter');
+  await expect(treeNode(page, 'Payments')).toBeVisible();
+  // The new folder is the place now.
+  await expect(area.getByTestId('tree-new-caption')).toHaveText('My requests › Payments');
+  await area.getByTestId('tree-new-request').click();
+  await page.getByTestId('tree-new-input').fill('Charge');
+  await page.getByTestId('tree-new-input').press('Enter');
+  await expect(treeNode(page, 'Charge')).toBeVisible();
+  await area.getByTestId('tree-new-where').click();
+  await page.getByRole('menuitemradio', { name: 'My requests' }).click();
+  await expect(area.getByTestId('tree-new-caption')).toHaveText('My requests');
+});
+
+// UX-E4: the quick list row has the request's menu; every removal offers Undo; "Show in collection" reaches the request.
+test('[UX-E4] the favorite request row has the full menu, shows its request in the tree, and removal can be undone', async ({ page }) => {
+  await registerUser(page, 'favmenu');
+  await createCollectionUi(page, 'Fav Col');
+  await addViaMenu(page, 'Fav Col', 'new-folder', 'Deep');
+  await treeNode(page, 'Deep').click();
+  await startNewRequest(page, 'Deep');
+  await page.getByTestId('prompt-input').fill('Starred');
+  await page.getByTestId('prompt-input').press('Enter');
+  await openNodeMenu(page, 'Starred');
+  await page.getByTestId('action-menu-add-to-favorites').click();
+  await expect(page.getByTestId('node-container').filter({ hasText: 'Starred' })).toHaveAttribute('data-flash', 'true');
+  await treeNode(page, 'Fav Col').click(); // collapse
+
+  const row = page.getByTestId('favorite-row');
+  await row.click({ button: 'right' });
+  for (const item of ['Show in collection', 'Remove from favorites', 'Rename', 'Duplicate', 'Delete']) {
+    await expect(page.getByRole('menuitem', { name: item })).toBeVisible();
+  }
+  await page.getByRole('menuitem', { name: 'Show in collection' }).click();
+  await expect(treeNode(page, 'Starred')).toBeVisible();
+
+  await row.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Remove from favorites' }).click();
+  await expect(row).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(row).toHaveCount(1);
+});
+
+// UX-E9: collections look different from folders, no chevron that does nothing, and the delete question counts folders.
+test('[UX-E9] tree details: collection icon, filtering, folder delete count', async ({ page }) => {
+  await registerUser(page, 'treee9');
+  await page.getByTestId('tree-new-folder').click();
+  await page.getByTestId('tree-new-input').fill('Outer');
+  await page.getByTestId('tree-new-input').press('Enter');
+  await openNodeMenu(page, 'Outer');
+  await page.getByRole('menuitem', { name: 'New folder' }).click();
+  await page.getByLabel('Folder name').fill('Inner');
+  await page.getByLabel('Folder name').press('Enter');
+  await expect(treeNode(page, 'Inner')).toBeVisible();
+  await expect(page.getByTestId('collection-icon')).toHaveCount(1);
+  await page.getByLabel('Filter requests').fill('Inner');
+  await expect(treeNode(page, 'Outer').locator('svg.lucide-chevron-down, svg.lucide-chevron-right')).toHaveCount(0);
+  await page.getByLabel('Clear filter').click();
+  await openNodeMenu(page, 'Outer');
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await expect(page.getByRole('alertdialog')).toContainText('with 1 folder?');
 });

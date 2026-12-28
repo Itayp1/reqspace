@@ -14,6 +14,7 @@ import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { AccessTokenRepository } from '../repositories/AccessTokenRepository';
 import { getJwtSecret } from '../utils/secrets';
 import { sendMail } from '../utils/mailer';
+import { signToken } from '../middleware/auth';
 
 // Mail never leaves the machine: the password-reset suite below reads what would have been sent.
 jest.mock('../utils/mailer', () => ({ ...jest.requireActual('../utils/mailer'), sendMail: jest.fn().mockResolvedValue(undefined) }));
@@ -191,6 +192,59 @@ describe('Password reset by email (in-process, sendMail mocked)', () => {
     await new Promise((resolve) => server.close(resolve));
     await getSequelize().close();
     for (const suffix of ['', '-wal', '-shm']) fs.rmSync(dbPath + suffix, { force: true });
+  });
+
+  it('[SEC-L2] 20 wrong tries block a new device; resetting the password lets the owner in again', async () => {
+    const user = await newUser();
+    const login = (password: string) => request(server).post('/api/auth/login').send({ email: user.email, password });
+    await SystemConfigRepository.updateConfig({ server: { rateLimit: { loginMax: 1000 } } });
+    for (let i = 0; i < 20; i++) await login('wrong-password').expect(401);
+    await login('old-password-1').expect(429);
+    const token = await tokenFor(user.email);
+    await request(server).post('/api/auth/password/reset').send({ token, password: 'new-password-1' }).expect(200);
+    await login('new-password-1').expect(200);
+  });
+
+  it('[SEC-L13] login says firstSignIn only on the account\'s first sign-in (the invites page shows then)', async () => {
+    const user = await newUser();
+    const login = () => request(server).post('/api/auth/login').send({ email: user.email, password: 'old-password-1' }).expect(200);
+    expect((await login()).body.firstSignIn).toBe(true);
+    expect((await login()).body.firstSignIn).toBe(false);
+  });
+
+  it('[UX-O9] the system backup and a destructive import ask the admin to prove it is them', async () => {
+    const admin = await newUser({ isSuperAdmin: true });
+    const sso = await newUser({ isSuperAdmin: true, passwordHash: '', authType: 'sso' });
+    const cookie = (u: any, authTime?: number) => `token=${signToken(String(u.id), 1, 0, authTime)}`;
+    const exportAs = (c: string, extra: object = {}) => request(server).post('/api/admin/system/export').set('Cookie', c).send({ password: 'backup-pass-1', ...extra });
+    const refused = await exportAs(cookie(admin)).expect(403);
+    expect(refused.body.code).toBe('REAUTH_REQUIRED');
+    await exportAs(cookie(admin), { currentPassword: 'wrong-password' }).expect(403);
+    await exportAs(cookie(admin), { currentPassword: 'old-password-1' }).expect(200);
+    // No password to give (SSO): a sign-in within the last 10 minutes.
+    await exportAs(cookie(sso, Math.floor(Date.now() / 1000) - 3600)).expect(403);
+    await exportAs(cookie(sso)).expect(200);
+    for (const query of ['mode=replace', 'mode=merge&onConflict=overwrite']) {
+      const r = await request(server).post(`/api/admin/system/import?${query}&uploadId=none`).set('Cookie', cookie(admin)).set('x-transfer-password', Buffer.from('backup-pass-1').toString('base64')).expect(403);
+      expect(r.body.code).toBe('REAUTH_REQUIRED');
+      // With the password the request gets as far as looking for the file.
+      await request(server).post(`/api/admin/system/import?${query}&uploadId=none`).set('Cookie', cookie(admin)).set('x-transfer-password', Buffer.from('backup-pass-1').toString('base64'))
+        .set('x-account-password', Buffer.from('old-password-1').toString('base64')).expect(410);
+    }
+  });
+
+  it('[SEC-F-o] guessing the password on the access-token routes is rate limited per user', async () => {
+    await SystemConfigRepository.updateConfig({ server: { rateLimit: { loginMax: 3 } } });
+    const user = await newUser();
+    const cookie = `token=${signToken(String(user.id), 1, 0)}`;
+    const create = (currentPassword: string) => request(server).post('/api/auth/access-tokens').set('Cookie', cookie).send({ name: 't', expiresInDays: 7, currentPassword });
+    for (let i = 0; i < 2; i++) await create('wrong-password').expect(403);
+    await request(server).post(`/api/auth/access-tokens/${randomUUID()}/rotate`).set('Cookie', cookie).send({ expiresInDays: 7, currentPassword: 'wrong-password' }).expect(403);
+    await create('old-password-1').expect(429);
+    // Another user is not affected.
+    const other = await newUser();
+    await request(server).post('/api/auth/access-tokens').set('Cookie', `token=${signToken(String(other.id), 1, 0)}`).send({ name: 't', expiresInDays: 7, currentPassword: 'old-password-1' }).expect(201);
+    await SystemConfigRepository.updateConfig({ server: { rateLimit: { loginMax: 1000 } } });
   });
 
   it('config reports passwordReset when SMTP and the Public URL are set', async () => {

@@ -4,7 +4,7 @@ import request from 'supertest';
 import { app } from '../index';
 import express from 'express';
 import { SqlFpError } from '../db/sql-models';
-import { rateLimit } from '../middleware/rateLimit';
+import { counters, rateLimit } from '../middleware/rateLimit';
 
 const server = loopbackServer(app);
 
@@ -28,6 +28,7 @@ jest.mock('ioredis', () => {
     });
     pexpire = jest.fn(async () => 1);
     pttl = jest.fn(async () => 30000);
+    get = jest.fn(async (k: string) => { if (this.failing) throw new Error('ECONNRESET'); return this.counts.get(k) ?? null; });
     disconnect = jest.fn();
     constructor(public arg?: any) { instances.push(this); }
     on(ev: string, fn: (...a: any[]) => void) { (this.handlers[ev] ||= []).push(fn); return this; }
@@ -161,6 +162,20 @@ describe('rate limiter store', () => {
     instances[instances.length - 1].fire('ready');
     expect([await hit(first), await hit(first), await hit(first)]).toEqual([200, 200, 429]);
     expect(await hit(second)).toBe(200);
+  });
+
+  it('[SEC-L2] the abuse counters live in the same Redis, and in memory while it is down', async () => {
+    process.env.REDIS_URL = `redis://redis:6379/${++dbNo}`;
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await counters.get('k'); // creates the client
+    const redis = instances[instances.length - 1];
+    redis.fire('ready');
+    expect([await counters.incr('login-fail:a', 60_000), await counters.incr('login-fail:a', 60_000), await counters.get('login-fail:a')]).toEqual([1, 2, 2]);
+    expect(redis.incr).toHaveBeenCalledWith('count:login-fail:a');
+    expect(redis.pexpire).toHaveBeenCalledWith('count:login-fail:a', 60_000);
+    redis.failing = true;
+    expect([await counters.incr('login-fail:a', 60_000), await counters.get('login-fail:a')]).toEqual([1, 1]);
+    warn.mockRestore();
   });
 
   it('goes back to memory when Redis is no longer configured', async () => {

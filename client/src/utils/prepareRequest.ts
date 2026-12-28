@@ -229,8 +229,10 @@ export async function prepareRequest(request: PreparableRequest, ctx: PrepareCon
   let payloadBody: any = '';
   // The body mode decides the Content-Type; a differently-cased manual one must not be sent twice.
   if (mode === 'raw') {
-    const raw: unknown = mods.body ?? body?.raw ?? '';
-    payloadBody = typeof raw === 'string' ? resolve(isJson ? stripJsonComments(raw) : raw) : raw;
+    // A script may only replace the body with text: an object here would reach the transport as a file or form body.
+    const raw: unknown = typeof mods.body === 'string' ? mods.body : body?.raw ?? '';
+    const text = typeof raw === 'string' ? raw : JSON.stringify(raw);
+    payloadBody = resolve(isJson ? stripJsonComments(text) : text);
   } else if (mode === 'graphql') {
     const query = resolve(body?.graphql?.query || '');
     const text = resolve(body?.graphql?.variables || '{}');
