@@ -1,6 +1,6 @@
 {
   "name": "reqspace",
-  "version": "1.14.65",
+  "version": "1.14.66",
   "description": "reqSpace Desktop App",
   "main": "main.js",
   "scripts": {
@@ -53,6 +53,7 @@
     ],
     "win": {
       "requestedExecutionLevel": "asInvoker",
+      "icon": "build/icon.png",
       "artifactName": "reqSpace-Windows.${ext}",
       "target": [
         "nsis",

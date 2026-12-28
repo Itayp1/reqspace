@@ -81,7 +81,7 @@ test.describe('Get App download', () => {
     // The download for this system comes first; the others are under "Other downloads" (the runner's OS differs per machine).
     if (await dialog.getByTestId('gx-other-toggle').count()) await dialog.getByTestId('gx-other-toggle').click();
     await expect(dialog.getByTestId('gx-desktop-win')).toHaveAttribute('href', /reqSpace-Setup\.exe$/);
-    await expect(dialog.getByTestId('gx-desktop-port')).toHaveAttribute('href', /reqSpace-Portable\.exe$/);
+    await expect(dialog.getByTestId('gx-desktop-port')).toHaveAttribute('href', /reqSpace-Windows\.zip$/);
     await expect(dialog.getByTestId('gx-desktop-mac')).toHaveAttribute('href', /reqSpace-Mac-arm64\.dmg$/);
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
