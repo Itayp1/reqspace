@@ -85,7 +85,8 @@ async function main() {
     dir: path.join(out, 'dist'), format: 'cjs', exports: 'named', minify: { compress: true, mangle: false },
     entryFileNames: '[name].js', chunkFileNames: 'chunks/[name]-[hash].js',
     // Every entry can be started or loaded first, so each sets the folder the paths above start from.
-    banner: (chunk) => (chunk.fileName === 'index.js' ? 'process.env.REQSPACE_SERVER_DIST = __dirname;' : ''),
+    // The compiled-code cache (NODE_COMPILE_CACHE, main.js) is written on a clean exit only, and Windows ends the server by force: write it once started.
+    banner: (chunk) => (chunk.fileName === 'index.js' ? "process.env.REQSPACE_SERVER_DIST = __dirname; setTimeout(() => require('module').flushCompileCache?.(), 4000).unref();" : ''),
   });
   await bundle.close();
 
