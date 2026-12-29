@@ -1,7 +1,7 @@
 import { loopbackServer } from './setupEnv';
 import request from 'supertest';
 import { app, _setDbStatusForTest } from '../index';
-import { SqlUser, SqlWorkspace, SqlEnvironment, SqlCollectionFork, SqlSharedLink, initSqlModels } from '../db/sql-models';
+import { SqlUser, SqlWorkspace, SqlCollection, SqlEnvironment, SqlCollectionFork, SqlSharedLink, initSqlModels } from '../db/sql-models';
 import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
 import { getSequelize, initSequelize } from '../db/sequelize';
 import { getJwtSecret } from '../utils/secrets';
@@ -486,6 +486,28 @@ describe('share link access code', () => {
     // The owner still sees how many wrong codes were tried, and the link is never locked.
     const mine = await request(server).get('/api/share/mine').set('Cookie', cookie);
     expect(mine.body.find((l: any) => l.shortId === created.body.shortId)).toMatchObject({ failedAttempts: 3, locked: false });
+  });
+
+  it('[SEC-1230-F1] My links does not list a link of a workspace its creator was removed from (it showed the current names)', async () => {
+    const owner = await SqlUser.create({ name: 'Owner7', email: 'owner7@example.com', passwordHash: 'hash' });
+    const editor = await SqlUser.create({ name: 'Editor7', email: 'editor7@example.com', passwordHash: 'hash' });
+    const ws = await SqlWorkspace.create({ name: 'Alpha WS7', ownerId: owner.id });
+    await writeWorkspaceMembers(ws.id, [{ userId: owner.id, role: 'owner' }, { userId: editor.id, role: 'editor' }]);
+    const col = await CollectionRepository.create({ workspaceId: ws.id, name: 'Shared7', createdBy: owner.id });
+    const cookieOf = (id: string) => `token=${sign({ sub: id }, getJwtSecret() as string, { expiresIn: '1h' })}`;
+    const created = await request(server).post(`/api/share/collection/${col._id}`).set('Cookie', cookieOf(editor.id)).send({ expiresInDays: 1, accessCode: { enabled: false } });
+    const mine = async () => (await request(server).get('/api/share/mine').set('Cookie', cookieOf(editor.id))).body;
+    expect((await mine()).map((l: any) => l.shortId)).toEqual([created.body.shortId]);
+
+    // Demoted to viewer: still a member, so the link stays listed (inactive).
+    expect((await request(server).put(`/api/workspaces/${ws.id}/members/${editor.id}`).set('Cookie', cookieOf(owner.id)).send({ role: 'viewer' })).status).toBe(200);
+    expect(await mine()).toEqual([expect.objectContaining({ shortId: created.body.shortId, inactive: true, collectionName: 'Shared7' })]);
+
+    expect((await request(server).delete(`/api/workspaces/${ws.id}/members/${editor.id}`).set('Cookie', cookieOf(owner.id))).status).toBe(200);
+    expect(await mine()).toEqual([]);
+    // Nor once the collection is gone: the workspace name is not theirs to see either.
+    await SqlCollection.destroy({ where: { id: col._id } });
+    expect(await mine()).toEqual([]);
   });
 
   it('[R6-CODE-LIMITER] one visitor who uses up the link request budget does not lock out another visitor (the budget is per link and IP)', async () => {

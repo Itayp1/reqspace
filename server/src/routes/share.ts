@@ -291,6 +291,8 @@ router.get('/mine', authenticate, async (req: AuthRequest, res: Response) => {
     if (!cols.has(l.collectionId)) cols.set(l.collectionId, await SqlCollection.findByPk(l.collectionId, { raw: true }));
     if (!wss.has(l.workspaceId)) wss.set(l.workspaceId, await SqlWorkspace.findByPk(l.workspaceId, { attributes: ['id', 'name'], raw: true }));
     const col = cols.get(l.collectionId);
+    // Removed from the workspace (or the collection): the row would show their current names, so it is not listed.
+    if (!req.user!.isSuperAdmin && !(col ? await roleOnCollection(req.user, col) : await getUserWorkspaceRole(String(req.user!._id), String(l.workspaceId)))) continue;
     const inactive = !col || !(await creatorStillEditor(l, col));
     // Restricted out of the collection (or set to Can view): the link is no longer theirs to manage, so not listed.
     if (!inactive && !atLeast(await roleOnCollection(req.user, col), 'editor')) continue;
