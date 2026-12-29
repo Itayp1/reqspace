@@ -1166,6 +1166,23 @@ describe('the browser is not offered passwords inside the app', () => {
     act(() => root.unmount());
     box.remove();
   });
+
+  it('a plain value that is marked secret after typing is never offered either, shown or hidden', async () => {
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    installNoAutofill(box);
+    const input = document.createElement('input');
+    input.type = 'text';
+    box.appendChild(input);
+    const seen: unknown[] = [];
+    for (const type of ['text', 'password', 'text', 'password']) {
+      input.type = type;
+      await new Promise((r) => setTimeout(r));
+      seen.push(input.getAttribute('autocomplete'));
+    }
+    expect(seen).toEqual(['off', 'one-time-code', 'one-time-code', 'one-time-code']);
+    box.remove();
+  });
 });
 
 // UX-G9: the API key value and the OAuth token are masked like the other secrets, and drawn only as dots.
