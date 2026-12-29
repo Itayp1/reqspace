@@ -14,7 +14,7 @@ const SNIPPETS: { label: string; code: string; only?: 'pre' | 'test' }[] = [
   { label: 'Get Environment Variable', code: 'pm.environment.get("variable_key");' },
   { label: 'Set Environment Variable', code: 'pm.environment.set("variable_key", "variable_value");' },
   { label: 'Clear Environment Variable', code: 'pm.environment.unset("variable_key");' },
-  { label: 'Check Status Code is 200', only: 'test', code: 'pm.test("Status code is 200", function () {\n    pm.expect(pm.response.status).to.equal(200);\n});' },
+  { label: 'Check Status Code is 200', only: 'test', code: 'pm.test("Status code is 200", function () {\n    pm.response.to.have.status(200);\n});' },
   { label: 'Response body contains string', only: 'test', code: 'pm.test("Body matches string", function () {\n    pm.expect(pm.response.text()).to.include("string_you_want_to_search");\n});' },
   { label: 'JSON value check', only: 'test', code: 'pm.test("Your test name", function () {\n    var jsonData = pm.response.json();\n    pm.expect(jsonData.value).to.eql(100);\n});' },
   { label: 'XML to JSON', only: 'test', code: 'const xmlJson = xml2Json(pm.response.text());\nconsole.log(xmlJson);' },

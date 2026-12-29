@@ -50,6 +50,8 @@ import { describeNetworkError } from '../request/UrlBar';
 import { storedSidebarWidth } from '../../utils/sidebarWidth';
 import { useExtensionStore } from '../../store/extensionStore';
 import { snippetsFor, snippetText } from '../request/ScriptEditor';
+import { buildResponse } from '../../sandbox/pmApi';
+import * as chai from 'chai';
 import { AuthEditor } from '../request/AuthEditor';
 import { GroupEditModal } from './GroupEditModal';
 import { ConfirmModal } from '../common/ConfirmModal';
@@ -1164,6 +1166,15 @@ describe('script snippets', () => {
     expect(snippetsFor('test').length).toBeGreaterThan(5);
     expect(snippetText('', 'x()', '')).toBe('x()');
     expect(snippetText('a();', 'x()', 'b();')).toBe('\nx()\n');
+  });
+  it('[UX-1230-7] "Check Status Code is 200" passes on 200 OK and fails on 404 (it compared the text "OK" to 200)', () => {
+    const { code } = snippetsFor('test').find((s) => s.label === 'Check Status Code is 200')!;
+    const run = (status: number, text: string) => {
+      const pm = { response: buildResponse({ code: status, status: text, responseTime: 1, body: '', headers: {} }), expect: chai.expect, test: (_: string, fn: () => void) => fn() };
+      new Function('pm', code)(pm);
+    };
+    expect(() => run(200, 'OK')).not.toThrow();
+    expect(() => run(404, 'Not Found')).toThrow();
   });
 });
 
