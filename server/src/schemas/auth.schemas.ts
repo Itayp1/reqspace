@@ -91,6 +91,10 @@ export const updateSettingsSchema = z.object({
   pinnedCollections: z.record(z.string().max(36), z.array(z.string().max(36)).max(500)).optional(),
   // Favorite request ids per workspace id.
   favoriteRequests: z.record(z.string().max(36), z.array(z.string().max(36)).max(500)).optional(),
+  // Watch panel: the variables watched per workspace id. Names and sources only, never values.
+  watchedVariables: z.record(z.string().max(36), z.array(z.object({
+    scope: z.enum(['profile', 'environment', 'collection', 'global']), key: z.string().min(1).max(500), collectionId: z.string().max(36).optional(),
+  }).strict()).max(200)).optional(),
 }).passthrough();
 
 export const addCertificateSchema = z.object({

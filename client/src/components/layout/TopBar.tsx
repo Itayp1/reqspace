@@ -1,7 +1,9 @@
 ﻿import { useEffect, useState, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Search, Eye, EyeOff, X, Settings, Cookie, Sun, Moon, SlidersHorizontal, Copy, Pencil, Check, Download, Menu, MoreHorizontal, Sparkles, Plus } from 'lucide-react';
+import { Search, Eye, EyeOff, X, Settings, Cookie, Sun, Moon, SlidersHorizontal, Copy, Pencil, Check, Download, Menu, MoreHorizontal, Sparkles, Plus, PanelRight } from 'lucide-react';
 import { openWhatsNew } from '../common/WhatsNew';
+import { WatchToggle } from './WatchPanel';
+import { useWatchStore } from '../../store/watchStore';
 import { Menu as ActionsMenu } from '../common/Menu';
 import { Listbox } from '../ui/Listbox';
 import { requestNewEnvironment } from '../../utils/newEnvironment';
@@ -419,6 +421,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
             );
           })()}
         </div>
+        <WatchToggle />
         </>)}
 
         <div className="hidden sm:block h-4 w-px bg-border my-auto mx-1" aria-hidden="true" />
@@ -460,6 +463,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
               <ActionsMenu at={moreMenu} label="More actions" alignRight onClose={() => setMoreMenu(null)} items={[
                 ...(isGuest ? [{ label: 'Sign in', testId: 'header-signin-phone', onClick: () => window.location.assign('/login') }, ...(canRegister ? [{ label: 'Save to account', testId: 'menu-save-account', onClick: () => window.location.assign('/register') }] : [])] : []),
                 { label: `Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`, icon: theme === 'dark' ? <Sun className="w-4 h-4" aria-hidden="true" /> : <Moon className="w-4 h-4" aria-hidden="true" />, onClick: toggleTheme },
+                ...(onAdmin ? [] : [{ label: 'Watch variables', testId: 'menu-watch', icon: <PanelRight className="w-4 h-4" aria-hidden="true" />, onClick: () => useWatchStore.getState().setOpen(true) }]),
                 { label: 'Cookies…', icon: <Cookie className="w-4 h-4" aria-hidden="true" />, onClick: () => setIsCookieModalOpen(true) },
                 ...((window as any).electron ? [] : [{ label: 'Get app…', icon: <Download className="w-4 h-4" aria-hidden="true" />, onClick: () => setShowDownloadModal(true, true) }]),
                 { label: "What's new…", testId: 'menu-whats-new', separator: true, icon: <Sparkles className="w-4 h-4" aria-hidden="true" />, onClick: openWhatsNew },

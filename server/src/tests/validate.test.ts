@@ -25,6 +25,14 @@ it('TABS-LIMIT: maxOpenTabs is a whole number from 5 to 50', () => {
   for (const v of [4, 51, 20.5, '20']) expect(run(updateSettingsSchema, { maxOpenTabs: v }).status).toBe(400);
 });
 
+it('WATCH: watchedVariables holds names and sources only, never a value', () => {
+  const list = (item: object) => ({ watchedVariables: { ws1: [item] } });
+  expect(run(updateSettingsSchema, list({ scope: 'profile', key: 'token' })).passed).toBe(true);
+  expect(run(updateSettingsSchema, list({ scope: 'collection', key: 'host', collectionId: 'c1' })).passed).toBe(true);
+  expect(run(updateSettingsSchema, list({ scope: 'profile', key: 'token', value: 'x' })).status).toBe(400);
+  expect(run(updateSettingsSchema, list({ scope: 'other', key: 'token' })).status).toBe(400);
+});
+
 it('forces every other object schema to be strict', () => {
   expect(run(changePasswordSchema, { newPassword: 'long-enough-1', extra: 1 }).status).toBe(400);
 });

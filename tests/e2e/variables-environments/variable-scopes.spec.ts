@@ -505,6 +505,184 @@ test.describe('[BODY-VARS] variables in the body editor', () => {
   });
 });
 
+/** WATCH: chosen variables stay in view on the right, whichever request is open (docs/plans/variable-watch-spec.md). */
+test.describe('[WATCH] Watch panel', () => {
+  const row = (page: Page, id: string) => page.locator(`[data-testid="watch-row"][data-watch="${id}"]`);
+  const pick = (page: Page, id: string) => page.locator(`[data-testid="watch-pick"][data-watch="${id}"] input`);
+  const value = (page: Page, id: string) => row(page, id).getByTestId('watch-value');
+  const open = async (page: Page) => {
+    const s = await scene(page, {}, [{ ...envVar('host', 'current-host'), initialValue: 'initial-host' }, { ...envVar('key', 'sekret'), isSecret: true }]);
+    expect((await page.request.put(`/api/collections/${s.colId}`, { data: { variables: [{ key: 'version', value: 'v2', enabled: true }] } })).ok()).toBeTruthy();
+    expect((await page.request.put(`/api/workspaces/${s.wsId}/global-environment`, { data: { variables: [envVar('token', 'global-token')] } })).ok()).toBeTruthy();
+    expect((await page.request.put('/api/user-profile-variables', { data: { variables: [{ key: 'token', value: 'my-token', enabled: true }] } })).ok()).toBeTruthy();
+    expect((await page.request.post(`/api/workspaces/${s.wsId}/environments`, { data: { name: 'EnvB', variables: [envVar('other', '1')] } })).ok()).toBeTruthy();
+    await page.reload();
+    await expect(page.getByTestId('request-url-input')).toBeVisible();
+    await page.getByTestId('watch-toggle').click();
+    await expect(page.getByTestId('watch-empty')).toBeVisible();
+    return { ...s, version: `collection-${s.colId}-version` };
+  };
+  const add = async (page: Page, ids: string[]) => {
+    await page.getByTestId('watch-add').click();
+    for (const id of ids) await pick(page, id).check();
+    await page.getByTestId('watch-pick-add').click();
+    await expect(page.getByTestId('watch-picker')).toHaveCount(0);
+  };
+  const type = async (page: Page, id: string, text: string) => {
+    await value(page, id).click();
+    await page.getByTestId('watch-input').fill(text);
+    await page.getByTestId('watch-input').press('Enter');
+    await expect(page.getByTestId('watch-input')).toHaveCount(0);
+  };
+
+  test('watches a variable of every source beside the request, and stays after a reload', async ({ page }) => {
+    const { version } = await open(page);
+    const ids = ['profile-token', 'environment-host', version, 'global-token'];
+    await add(page, ids);
+    await expect(value(page, 'profile-token')).toHaveText('my-token');
+    await expect(value(page, 'environment-host')).toHaveText('current-host');
+    await expect(value(page, version)).toHaveText('v2');
+    await expect(value(page, 'global-token')).toHaveText('global-token');
+    await expect(row(page, 'global-token').getByTestId('watch-overridden')).toHaveText('Overridden by Personal');
+
+    const panel = (await page.getByTestId('watch-panel').boundingBox())!, work = (await page.getByTestId('work-area').boundingBox())!;
+    expect(work.x + work.width).toBeLessThanOrEqual(panel.x + 1); // beside it, not over it
+
+    await page.reload();
+    await expect(page.getByTestId('watch-row')).toHaveCount(4);
+    await expect(value(page, version)).toHaveText('v2');
+    await page.getByTestId('watch-close').click();
+    await expect(page.getByTestId('watch-panel')).toHaveCount(0);
+    await expect(page.getByTestId('watch-toggle')).toBeFocused();
+  });
+
+  test('editing saves in the source of the row; Escape cancels; an emptied value falls back to the Initial value', async ({ page }) => {
+    const { wsId, colId, version } = await open(page);
+    await add(page, ['profile-token', 'environment-host', version, 'global-token']);
+    await type(page, 'profile-token', 'my-new');
+    await type(page, 'environment-host', 'new-host');
+    await type(page, version, 'v3');
+    await type(page, 'global-token', 'new-global');
+    const get = async (url: string) => (await page.request.get(url)).json();
+    expect((await get('/api/user-profile-variables')).variables[0].value).toBe('my-new');
+    expect((await get(`/api/workspaces/${wsId}/environments`)).find((e: any) => e.name === 'EnvA').variables[0]).toMatchObject({ initialValue: 'initial-host', currentValue: 'new-host' });
+    expect((await get(`/api/workspaces/${wsId}/global-environment`)).variables[0].currentValue).toBe('new-global');
+    await page.reload(); // the collection as the server has it
+    await expect(value(page, version)).toHaveText('v3');
+    expect(colId).toBeTruthy();
+
+    await value(page, 'environment-host').click();
+    await page.getByTestId('watch-input').fill('nope');
+    await page.getByTestId('watch-input').press('Escape');
+    await expect(value(page, 'environment-host')).toHaveText('new-host');
+
+    await type(page, 'environment-host', '');
+    await expect(value(page, 'environment-host')).toHaveText('initial-host');
+    await expect(row(page, 'environment-host').getByTestId('watch-initial')).toHaveText('Using the Initial value');
+  });
+
+  test('leaving a field by clicking another row saves it and opens that row', async ({ page }) => {
+    await open(page);
+    await add(page, ['profile-token', 'global-token']);
+    await value(page, 'profile-token').click();
+    await page.getByTestId('watch-input').fill('left');
+    await value(page, 'global-token').click();
+    await expect(value(page, 'profile-token')).toHaveText('left');
+    await expect(row(page, 'global-token').getByTestId('watch-input')).toBeFocused();
+  });
+
+  test('a refused save keeps the typed text and says why', async ({ page }) => {
+    await open(page);
+    await add(page, ['profile-token']);
+    await page.route('**/api/user-profile-variables', (route) => (route.request().method() === 'PUT' ? route.fulfill({ status: 422, json: { message: 'Refused for the test.' } }) : route.fallback()));
+    await value(page, 'profile-token').click();
+    await page.getByTestId('watch-input').fill('typed');
+    await page.getByTestId('watch-input').press('Enter');
+    await expect(page.getByTestId('watch-error')).toContainText('Refused for the test.');
+    await expect(page.getByTestId('watch-input')).toHaveValue('typed');
+  });
+
+  test('an environment row follows the picker; a missing variable is set from its row', async ({ page }) => {
+    await open(page);
+    await add(page, ['environment-host']);
+    await pickOption(page, 'env-select', 'EnvB');
+    await expect(row(page, 'environment-host').getByTestId('watch-missing')).toContainText('Not defined in EnvB');
+    await row(page, 'environment-host').getByTestId('watch-set').click();
+    await page.getByTestId('watch-input').fill('b-host');
+    await page.getByTestId('watch-input').press('Enter');
+    await expect(value(page, 'environment-host')).toHaveText('b-host');
+    await pickOption(page, 'env-select', 'EnvA');
+    await expect(value(page, 'environment-host')).toHaveText('current-host');
+    await pickOption(page, 'env-select', { value: '' });
+    await expect(page.getByTestId('watch-group-environment')).toContainText('No environment selected');
+  });
+
+  test('a new name is created in the chosen source; Stop watching never deletes a variable', async ({ page }) => {
+    await open(page);
+    await page.getByTestId('watch-add').click();
+    await page.getByTestId('watch-search').fill('fresh');
+    await page.getByTestId('watch-create-profile').click();
+    await page.getByTestId('watch-input').fill('made here');
+    await page.getByTestId('watch-input').press('Enter');
+    await expect(value(page, 'profile-fresh')).toHaveText('made here');
+    await row(page, 'profile-fresh').getByTestId('watch-stop').click();
+    await expect(row(page, 'profile-fresh')).toHaveCount(0);
+    const vars = (await (await page.request.get('/api/user-profile-variables')).json()).variables;
+    expect(vars.find((v: any) => v.key === 'fresh').value).toBe('made here');
+    await page.getByTestId('watch-undo').click();
+    await expect(value(page, 'profile-fresh')).toHaveText('made here');
+  });
+
+  test('a secret is masked until it is revealed, and its edit starts empty', async ({ page }) => {
+    await open(page);
+    await add(page, ['environment-key']);
+    await expect(value(page, 'environment-key')).toHaveText('••••');
+    await row(page, 'environment-key').getByTestId('watch-reveal').click();
+    await expect(value(page, 'environment-key')).toHaveText('sekret');
+    await row(page, 'environment-key').getByTestId('watch-edit').click();
+    await expect(page.getByTestId('watch-input')).toHaveValue('');
+    await page.getByTestId('watch-input').press('Enter');
+    await expect(value(page, 'environment-key')).toHaveText('sekret');
+  });
+
+  test('a viewer changes only Personal, and shared secrets stay masked', async ({ page }) => {
+    const { version } = await open(page);
+    await add(page, ['profile-token', 'environment-host', 'environment-key', version]);
+    // The workspace and its collection as a viewer gets them.
+    await page.route(/\/api\/workspaces(\?.*)?$/, async (route) => {
+      const res = await route.fetch();
+      await route.fulfill({ response: res, json: (await res.json()).map((w: any) => ({ ...w, myRole: 'viewer' })) });
+    });
+    await page.reload();
+    await expect(page.getByTestId('watch-viewer')).toBeVisible();
+    await expect(row(page, 'environment-host').getByTestId('watch-edit')).toHaveCount(0);
+    await expect(value(page, 'environment-key')).toHaveText('••••');
+    await expect(row(page, 'environment-key').getByTestId('watch-reveal')).toHaveCount(0);
+    await expect(row(page, 'environment-key').getByTestId('watch-copy')).toHaveCount(0);
+    await type(page, 'profile-token', 'viewer-token');
+    await expect(value(page, 'profile-token')).toHaveText('viewer-token');
+  });
+
+  test('on a narrow screen it opens over the page and Escape closes it', async ({ page }) => {
+    await open(page);
+    await page.setViewportSize({ width: 900, height: 700 });
+    await expect(page.getByTestId('watch-panel')).toHaveCount(0);
+    await page.getByTestId('watch-toggle').click();
+    await expect(page.getByTestId('watch-close')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('watch-panel')).toHaveCount(0);
+
+    // On a phone the button would squeeze the environment picker: it is an entry of the ⋯ menu.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByTestId('watch-toggle')).toBeHidden();
+    await page.getByTestId('more-actions').click();
+    await page.getByTestId('menu-watch').click();
+    await expect(page.getByTestId('watch-close')).toBeFocused();
+    await page.getByTestId('watch-close').click();
+    await expect(page.getByTestId('more-actions')).toBeFocused();
+  });
+});
+
 /** PASTE1: the right-click menu of a URL/header field offered only the variables ("Insert <name>"); Paste comes first and inserts the clipboard. */
 test('[PASTE1] right-click menu in the URL field starts with Paste, which inserts the clipboard text', async ({ page }) => {
   await registerUser(page, 'ctxpaste');

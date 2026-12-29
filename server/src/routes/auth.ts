@@ -636,7 +636,7 @@ const ALLOWED_SETTINGS_KEYS = [
   'followRedirects', 'verifySsl', 'sendNoCacheHeader', 'encodeUrl', 'timeout',
   'proxyEnabled', 'proxyMode', 'proxyUrl', 'proxyScope', 'proxyDomains', 'noProxy', 'proxyAuthEnabled', 'proxyUsername', 'proxyPassword',
   'saveHistory', 'sendCookies', 'shortcuts', 'collectionSort', 'pinnedCollections', 'favoriteRequests', 'validateResponses',
-  'maxOpenTabs', 'quoteTextVariables',
+  'maxOpenTabs', 'quoteTextVariables', 'watchedVariables',
 ];
 
 router.put('/settings', validate(schemas.updateSettingsSchema), authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
