@@ -25,8 +25,6 @@ type Msg = {
   data: string;
   time: Date;
   read: boolean;
-  /** Kafka coordinates, needed to commit the offset when the message is marked read. */
-  kafka?: { partition: number; offset: string };
 };
 
 // Kafka and authenticated / SSL-tuned WebSockets run in the Electron main process; browsers can't do either.
@@ -189,32 +187,14 @@ export const ConnectionEditor: React.FC = () => {
   // {{var}} in the URL / headers / protocols / auth resolves against the active environment.
   const resolve = (t: string) => resolveAllVariables(t, activeRequest?.collectionId);
 
-  const addMsg = (type: Msg['type'], data: string, kafka?: Msg['kafka']) => {
-    const msg: Msg = { id: nextMsgId.current++, type, data, time: new Date(), read: type !== 'received', kafka };
+  const addMsg = (type: Msg['type'], data: string) => {
+    const msg: Msg = { id: nextMsgId.current++, type, data, time: new Date(), read: type !== 'received' };
     setMessages(prev => (prev.length >= MAX_MESSAGES ? [...prev.slice(prev.length - MAX_MESSAGES + 1), msg] : [...prev, msg]));
   };
 
   const unread = messages.filter(m => m.type === 'received' && !m.read).length;
-  // Commits offset+1 per partition, using the highest offset among the messages marked read.
-  const commitOffsets = async (targets: Msg[]) => {
-    const api = desktop();
-    if (!api || !conn.kafkaCommitOnRead) return;
-    const best = new Map<number, string>();
-    for (const m of targets) {
-      if (!m.kafka) continue;
-      const cur = best.get(m.kafka.partition);
-      if (cur === undefined || BigInt(m.kafka.offset) > BigInt(cur)) best.set(m.kafka.partition, m.kafka.offset);
-    }
-    for (const [partition, offset] of best) {
-      const r = await api.connCommit(connId.current, { partition, offset });
-      if (r.ok) addMsg('info', `Committed offset ${BigInt(offset) + 1n} on partition ${partition}`);
-      else addMsg('error', `Offset commit failed: ${r.error}`);
-    }
-  };
   const setRead = (ids: number[], read: boolean) => {
-    const targets = messages.filter(m => ids.includes(m.id) && m.type === 'received' && m.read !== read);
     setMessages(prev => prev.map(m => (ids.includes(m.id) && m.type === 'received' ? { ...m, read } : m)));
-    if (read) void commitOffsets(targets);
   };
 
   // Events pushed from the desktop main process (Kafka messages, desktop WebSocket frames).
@@ -226,7 +206,7 @@ export const ConnectionEditor: React.FC = () => {
       if (ev.type === 'message') {
         if (ev.partition !== undefined) {
           const hdr = Object.keys(ev.headers ?? {}).length ? ` headers=${JSON.stringify(ev.headers)}` : '';
-          addMsg('received', `[p${ev.partition} #${ev.offset}]${ev.key !== null ? ` key=${ev.key}` : ''}${hdr} ${ev.value}`, { partition: ev.partition, offset: ev.offset });
+          addMsg('received', `[p${ev.partition} #${ev.offset}]${ev.key !== null ? ` key=${ev.key}` : ''}${hdr} ${ev.value}`);
         } else addMsg('received', ev.binary ? binaryToText(ev.binary) : ev.value);
       } else if (ev.type === 'error') addMsg('error', ev.error);
       else if (ev.type === 'info') addMsg('info', ev.text);
@@ -238,11 +218,11 @@ export const ConnectionEditor: React.FC = () => {
   const kafkaCfg = () => ({
     brokers: resolve(rawUrl).replace(/^kafka:\/\//, ''),
     topic: resolve(conn.kafkaTopic ?? '').trim(),
-    groupId: resolve(conn.kafkaGroup ?? '').trim() || undefined,
+    // An older desktop app would join this group and take messages from its service, so it is not told the group.
+    groupId: (desktop()?.kafkaReadOnly && resolve(conn.kafkaGroup ?? '').trim()) || undefined,
     clientId: resolve(conn.kafkaClientId ?? '').trim() || undefined,
     fromBeginning: !!conn.kafkaFromBeginning,
     partition: /^\d+$/.test((conn.kafkaPartition ?? '').trim()) ? Number(conn.kafkaPartition) : undefined,
-    commitOnRead: !!conn.kafkaCommitOnRead,
     sasl: !!conn.kafkaSasl,
     mechanism: conn.kafkaMechanism ?? 'plain',
     username: resolve(conn.kafkaUsername ?? ''),
@@ -397,7 +377,7 @@ export const ConnectionEditor: React.FC = () => {
         if (!r.ok) { addMsg('error', `Kafka error: ${r.error}`); return; }
         desktopConnRef.current = true;
         setConnected(true);
-        addMsg('info', `Subscribed to ${conn.kafkaTopic} (group ${conn.kafkaGroup?.trim() || 'auto'})`);
+        addMsg('info', `Reading ${conn.kafkaTopic}. Other consumers still get every message.${api.kafkaReadOnly ? ' Disconnects after 5 minutes.' : ''}`);
       });
     }
   };
@@ -582,7 +562,7 @@ export const ConnectionEditor: React.FC = () => {
           )}
           <div className="flex items-center gap-2 flex-wrap">
             <input data-testid="connection-kafka-topic" {...invalid('topic')} aria-label="Kafka topic" list="kafka-topics" className={`w-56 max-sm:w-full ${INPUT_CLS}`} placeholder="Topic (required)" value={conn.kafkaTopic ?? ''} onChange={(e) => updateConn({ kafkaTopic: e.target.value })} disabled={connected} />
-            <input data-testid="connection-kafka-group" aria-label="Kafka consumer group" list="kafka-groups" className={`w-56 max-sm:w-full ${INPUT_CLS}`} placeholder="Consumer group (empty = new)" value={conn.kafkaGroup ?? ''} onChange={(e) => updateConn({ kafkaGroup: e.target.value })} disabled={connected} />
+            <input data-testid="connection-kafka-group" aria-label="Kafka consumer group" list="kafka-groups" className={`w-56 max-sm:w-full ${INPUT_CLS}`} placeholder="Start where group is (optional)" title="Starts from the position of this consumer group. reqSpace does not join the group, so its service still gets every message." value={conn.kafkaGroup ?? ''} onChange={(e) => updateConn({ kafkaGroup: e.target.value })} disabled={connected} />
             <input data-testid="connection-kafka-client-id" aria-label="Kafka client id" className={`w-40 ${INPUT_CLS}`} placeholder="Client id" value={conn.kafkaClientId ?? ''} onChange={(e) => updateConn({ kafkaClientId: e.target.value })} disabled={connected} />
             <input data-testid="connection-kafka-partition" {...invalid('partition')} aria-label="Kafka partition" inputMode="numeric" className={`w-28 ${INPUT_CLS}`} placeholder="Partition (all)" value={conn.kafkaPartition ?? ''} onChange={(e) => updateConn({ kafkaPartition: e.target.value })} disabled={connected} />
             <datalist id="kafka-topics">{kafkaLists.topics.map((t) => <option key={t} value={t} />)}</datalist>
@@ -591,7 +571,6 @@ export const ConnectionEditor: React.FC = () => {
           </div>
           <div className="flex items-center gap-4 flex-wrap">
             <label className="flex items-center gap-1"><input data-testid="connection-kafka-from-beginning" type="checkbox" className="accent-primary" checked={!!conn.kafkaFromBeginning} onChange={(e) => updateConn({ kafkaFromBeginning: e.target.checked })} disabled={connected} /> Read from beginning</label>
-            <label className="flex items-center gap-1" title="Off: marking read is only a local flag. On: auto-commit is disabled and marking a message read commits its offset on the broker."><input data-testid="connection-kafka-commit" type="checkbox" className="accent-primary" checked={!!conn.kafkaCommitOnRead} onChange={(e) => updateConn({ kafkaCommitOnRead: e.target.checked })} disabled={connected} /> Commit offset when marked read</label>
             <label className="flex items-center gap-1"><input data-testid="connection-kafka-sasl" type="checkbox" className="accent-primary" checked={!!conn.kafkaSasl} onChange={(e) => updateConn({ kafkaSasl: e.target.checked })} disabled={connected} /> Authentication (SASL)</label>
             <label className="flex items-center gap-1"><input data-testid="connection-kafka-ssl" type="checkbox" className="accent-primary" checked={!!conn.kafkaSsl} onChange={(e) => updateConn({ kafkaSsl: e.target.checked })} disabled={connected} /> SSL / TLS</label>
           </div>

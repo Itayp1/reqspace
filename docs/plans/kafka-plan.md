@@ -48,18 +48,23 @@ Remove it: delete the service and its volume in Coolify (ask the owner first).
 ## C. Fixes from the review (done 2026-12-29, not pushed)
 Tests go into `client/src/transport/httpRequest.test.ts`, "desktop Kafka connection".
 1. A connection that failed for good while joining the group (e.g. no permission) must not show as connected. Reproduced on the Oracle server with `reqspace-limited` and group `billing-service`: open reports success right after the broker refused the group.
-2. A temporary group never commits, so it does not stay on the broker. The app remembers its place itself, so a reconnect neither repeats nor skips messages already read from a partition.
-3. A temporary group name uses a random id, not the clock.
+2. Temporary groups shared a name when opened in the same millisecond, and stayed on the broker. Solved by the next section: there are no groups any more.
 
-## D. Peek only (needs a prototype and the owner's approval first)
-- reqSpace only looks: it never marks messages as read by default.
-- The group field becomes "start from where group X is": read its position without joining it.
-- Start from: Latest, Earliest, Offset, Timestamp.
-- Joining a group and committing stay as an advanced option, off, with a warning.
-- The temporary group's name can be edited: a broker with ACLs may allow only some names, and `kafkajs` cannot read without a group.
-- Open question: saved connections that already have a group would change from reading as that group to peeking.
+## C2. Never take messages from a service (done 2026-12-29, not pushed; owner's top requirement)
+- The app reads straight from the partitions and never joins a consumer group, even when a group ID is entered. It commits nothing. "Commit offset when marked read" is removed.
+- A group ID only means "start where this group is". No permission for the group: the app says so and starts from the newest messages (or the beginning, if chosen). Reading needs permission for the topic only.
+- Every Kafka connection closes by itself after 5 minutes (`KAFKA_MAX_MINUTES` in `electron/connections.js`).
+- A missing topic is refused and no longer created by looking at it.
+- An older desktop app still joins groups, so the page does not send it the group ID.
+- Verified on both brokers: a live service and the app with the same group ID, 330 messages sent. The service got all 330, no duplicates, no rebalance; the app got all 300 sent while it was connected.
+- It uses kafkajs internals (`src/cluster`, `src/consumer/batch`): re-check when kafkajs is upgraded.
+- Before release: update the Kafka section of the docs site (it still says you can commit on read).
+
+## D. Screen (needs a prototype and the owner's approval first)
+- Start from: Latest, Earliest, Offset, Timestamp, or a group's position, as one clear choice.
+- Show the time left before the automatic disconnect; decide whether the 5 minutes can be changed or extended.
 
 ## E. Automatic test against a real broker
-- One Actions job with Kafka in a container inside the job: send, receive, partition filter, commit, failed open.
+- One Actions job with Kafka in a container inside the job: send, receive, partition filter, a live service in the same group, failed open.
 - It does not use the Oracle server, so CI does not depend on Tailscale or on that machine.
 - The script lives in `scripts/`. Broker outage tests stay local, not on the shared server.

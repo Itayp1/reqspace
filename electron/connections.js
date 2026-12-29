@@ -1,8 +1,8 @@
 // Desktop-only live connections (Kafka, and WebSocket with auth headers / SSL options).
 // Browsers can do neither, so they run in the Electron main process. No Electron
 // imports: `emit(id, event)` is injected so this can run under plain Node.
-const { randomUUID } = require('crypto');
 const { Kafka, logLevel } = require('kafkajs');
+const Batch = require('kafkajs/src/consumer/batch');
 const WebSocket = require('ws');
 
 const sessions = new Map(); // id -> { close(), send(payload), commit?(m) }
@@ -32,77 +32,144 @@ function kafkaClient(cfg) {
   });
 }
 
+// Reads a topic the way a bystander does: straight from its partitions, without a consumer group.
+// A kafkajs consumer always joins a group, and in the group of a live service it takes messages away from that
+// service. Fetching by partition joins nothing and commits nothing, so nobody else can miss a message because of us.
+// kafkajs has no public API for it, hence its internal Cluster and Batch.
+async function kafkaRead(kafka, cfg, emit) {
+  const { topic } = cfg;
+  const createCluster = kafka[Object.getOwnPropertySymbols(kafka).find((s) => s.description === 'private:Kafka:createCluster')];
+  const next = new Map(); // partition -> offset to read from
+  let cluster;
+  let stopped = false;
+
+  const connect = async () => {
+    // allowAutoTopicCreation off: looking at a topic must not create it. isolationLevel 1: committed messages only.
+    cluster = createCluster({ metadataMaxAge: 300000, allowAutoTopicCreation: false, isolationLevel: 1 });
+    await cluster.connect();
+    await cluster.addTargetTopic(topic);
+  };
+  const offsetsAt = async (partitions, fromBeginning) => {
+    const [t] = await cluster.fetchTopicsOffset([{ topic, fromBeginning, partitions: partitions.map((partition) => ({ partition })) }]);
+    return new Map(t.partitions.map((p) => [p.partition, BigInt(p.offset)]));
+  };
+  // Old messages are deleted and topics are recreated: keep every position inside what the broker has.
+  const clamp = async () => {
+    const [first, last] = await Promise.all([true, false].map((b) => offsetsAt([...next.keys()], b)));
+    for (const [p, o] of next) next.set(p, o < first.get(p) ? first.get(p) : o > last.get(p) ? last.get(p) : o);
+  };
+  // Where a group is, read from the outside.
+  const groupPositions = async () => {
+    const admin = kafka.admin();
+    try {
+      await admin.connect();
+      const [t] = await admin.fetchOffsets({ groupId: cfg.groupId, topics: [topic] });
+      return new Map(t.partitions.map((p) => [p.partition, BigInt(p.offset)]).filter(([, o]) => o >= 0n));
+    } catch (err) {
+      emit({ type: 'info', text: `Could not read the position of group ${cfg.groupId} (${err.message}). Starting from the ${cfg.fromBeginning ? 'beginning' : 'newest messages'}.` });
+      return new Map();
+    } finally {
+      await admin.disconnect().catch(() => {});
+    }
+  };
+
+  const fetchFrom = async (nodeId, partitions) => {
+    const broker = await cluster.findBroker({ nodeId });
+    const { responses } = await broker.fetch({
+      maxWaitTime: 500, minBytes: 1, maxBytes: 10485760, isolationLevel: 1,
+      topics: [{ topic, partitions: partitions.map((partition) => ({ partition, fetchOffset: String(next.get(partition)), maxBytes: 1048576 })) }],
+    });
+    for (const data of responses.flatMap((r) => r.partitions)) {
+      if (stopped) return;
+      const { partition } = data;
+      const batch = new Batch(topic, String(next.get(partition)), data);
+      for (const message of batch.messages) {
+        emit({
+          type: 'message',
+          partition,
+          offset: message.offset,
+          key: message.key ? message.key.toString() : null,
+          value: message.value ? message.value.toString() : '',
+          headers: Object.fromEntries(Object.entries(message.headers || {}).map(([k, v]) => [k, v == null ? '' : v.toString()])),
+          timestamp: message.timestamp,
+        });
+      }
+      if (batch.rawMessages.length) next.set(partition, BigInt(batch.lastOffset()) + 1n);
+    }
+  };
+  const loop = async () => {
+    let lost = false; // told once per outage
+    while (!stopped) {
+      try {
+        if (lost) {
+          await cluster.disconnect().catch(() => {});
+          await connect();
+          await clamp();
+          if (stopped) { await cluster.disconnect().catch(() => {}); return; }
+        }
+        await cluster.refreshMetadataIfNecessary();
+        const leaders = cluster.findLeaderForPartitions(topic, [...next.keys()]);
+        if (lost) { lost = false; emit({ type: 'info', text: 'Reconnected to Kafka' }); }
+        await Promise.all(Object.entries(leaders).map(([nodeId, partitions]) => fetchFrom(nodeId, partitions)));
+      } catch (err) {
+        if (stopped) return;
+        const why = String(err.message || '').replace(/[:\s]+$/, '');
+        if (!lost) emit({ type: 'error', error: `Kafka connection lost${why ? ` (${why})` : ''}. Reconnecting…` });
+        lost = true;
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
+  };
+
+  const stop = async () => { stopped = true; if (cluster) await cluster.disconnect().catch(() => {}); };
+  try {
+    await connect();
+    const all = cluster.findTopicPartitionMetadata(topic).map((p) => p.partitionId);
+    const only = Number.isInteger(cfg.partition) ? cfg.partition : null;
+    if (only !== null && !all.includes(only)) throw new Error(`Partition ${only} does not exist in topic ${topic}`);
+    const partitions = only === null ? all : [only];
+    const start = await offsetsAt(partitions, !!cfg.fromBeginning);
+    const group = cfg.groupId ? await groupPositions() : new Map();
+    for (const p of partitions) next.set(p, group.has(p) ? group.get(p) : start.get(p));
+    await clamp();
+  } catch (err) {
+    await stop();
+    throw err;
+  }
+  void loop();
+  return stop;
+}
+
+// Nobody should find out days later that a forgotten tab is still reading a topic.
+const KAFKA_MAX_MINUTES = 5;
+
 async function kafkaOpen(id, cfg, emit) {
   if (!lines(cfg.brokers).length) throw new Error('Brokers are required (host:port)');
   if (!cfg.topic) throw new Error('Topic is required');
   const kafka = kafkaClient(cfg);
-  const consumer = kafka.consumer({ groupId: cfg.groupId || `reqspace-${randomUUID()}` });
   const producer = kafka.producer();
-  const only = Number.isInteger(cfg.partition) ? cfg.partition : null;
-  const closeBoth = async () => { await consumer.disconnect().catch(() => {}); await producer.disconnect().catch(() => {}); };
-  // kafkajs reconnects by itself and says nothing: tell the page once per outage, and when it is back.
-  let lost = false;
-  // While opening, a final crash is the open's own error: kafkajs resolves run() anyway.
-  let opening = true;
-  let refused = null;
-  // Without a group nothing is committed (the broker would keep the group for days), so the place is kept here.
-  const next = new Map(); // partition -> offset to go on from after a reconnect
-  consumer.on(consumer.events.CRASH, ({ payload }) => {
-    if (opening && !payload.restart) { refused = payload.error; return; }
-    const why = String((payload.error && payload.error.message) || '').replace(/[:\s]+$/, '');
-    if (!lost) emit(id, { type: 'error', error: `Kafka connection lost${why ? ` (${why})` : ''}${payload.restart ? '. Reconnecting…' : ''}` });
-    lost = true;
-    if (!payload.restart) { sessions.delete(id); void closeBoth(); emit(id, { type: 'closed', reason: 'Kafka connection closed' }); }
-  });
-  consumer.on(consumer.events.GROUP_JOIN, () => {
-    if (!cfg.groupId) for (const [partition, offset] of next) consumer.seek({ topic: cfg.topic, partition, offset });
-    if (lost) emit(id, { type: 'info', text: 'Reconnected to Kafka' });
-    lost = false;
-  });
+  let stopReading;
   try {
-    await consumer.connect();
     await producer.connect();
-    await consumer.subscribe({ topic: cfg.topic, fromBeginning: !!cfg.fromBeginning });
-    // Manual commit mode: the offset moves only when the user marks a message read.
-    await consumer.run({
-      autoCommit: !!cfg.groupId && !cfg.commitOnRead,
-      // Offsets are resolved one by one, so a partition the user did not choose is never committed.
-      eachBatchAutoResolve: false,
-      eachBatch: async ({ batch, resolveOffset, heartbeat, pause, isRunning, isStale }) => {
-        const { partition } = batch;
-        if (only !== null && partition !== only) { pause(); return; }
-        for (const message of batch.messages) {
-          if (!isRunning() || isStale()) break;
-          emit(id, {
-            type: 'message',
-            partition,
-            offset: message.offset,
-            key: message.key ? message.key.toString() : null,
-            value: message.value ? message.value.toString() : '',
-            headers: Object.fromEntries(Object.entries(message.headers || {}).map(([k, v]) => [k, v == null ? '' : v.toString()])),
-            timestamp: message.timestamp,
-          });
-          resolveOffset(message.offset);
-          next.set(partition, String(BigInt(message.offset) + 1n));
-          await heartbeat();
-        }
-      },
-    });
-    if (refused) throw refused;
-    opening = false;
+    stopReading = await kafkaRead(kafka, cfg, (ev) => emit(id, ev));
   } catch (err) {
-    await closeBoth();
+    await producer.disconnect().catch(() => {});
     throw err;
   }
-  sessions.set(id, {
-    close: closeBoth,
+  const timer = setTimeout(() => {
+    if (sessions.get(id) !== session) return;
+    void close(id);
+    emit(id, { type: 'closed', reason: `Disconnected after ${KAFKA_MAX_MINUTES} minutes, so a forgotten tab does not keep reading. Connect again to go on.` });
+  }, KAFKA_MAX_MINUTES * 60_000);
+  const session = {
+    async close() { clearTimeout(timer); await Promise.all([stopReading(), producer.disconnect().catch(() => {})]); },
     async send({ key, value, headers }) {
       await producer.send({ topic: cfg.topic, messages: [{ key: key || null, value: String(value ?? ''), headers: headers || {} }] });
     },
-    async commit({ partition, offset }) {
-      await consumer.commitOffsets([{ topic: cfg.topic, partition, offset: String(BigInt(offset) + 1n) }]);
-    },
-  });
+    // Moving a group's position makes its service skip messages. An older page may still ask for it.
+    async commit() { throw new Error('reqSpace only reads: it does not move the position of a group'); },
+  };
+  sessions.set(id, session);
 }
 
 /** Topics and consumer groups of the broker, for the pickers. */

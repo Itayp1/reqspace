@@ -438,7 +438,7 @@ function createWindow() {
     if (choice === 1) event.preventDefault();
   });
   // A reload / navigation / renderer crash skips React's unmount cleanup, so close the live
-  // connections here; a Kafka consumer left running would auto-commit messages the page never shows.
+  // connections here; a Kafka reader left running would keep pulling data nobody sees.
   mainWindow.webContents.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => { if (isMainFrame && !isInPlace) void require('./electron/connections').closeAll(); });
   mainWindow.webContents.on('render-process-gone', () => { void require('./electron/connections').closeAll(); });
 }
