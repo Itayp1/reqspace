@@ -87,12 +87,12 @@ export default function ResetPasswordPage() {
       {error && <div id="reset-error" data-testid="reset-error" role="alert" className="bg-danger-subtle text-danger border border-danger p-2 rounded mb-4 text-sm">{error}</div>}
       <div className="mb-4">
         <label htmlFor="reset-new" className="block text-sm font-medium mb-1">New password</label>
-        <input id="reset-new" data-testid="reset-new" type="password" autoComplete="new-password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)}
+        <input id="reset-new" data-testid="reset-new" type="password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)}
           aria-invalid={invalid.includes('password') || undefined} aria-describedby={error ? 'reset-error' : undefined} className={inputClass} />
       </div>
       <div className="mb-6">
         <label htmlFor="reset-confirm" className="block text-sm font-medium mb-1">Confirm new password</label>
-        <input id="reset-confirm" data-testid="reset-confirm" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)}
+        <input id="reset-confirm" data-testid="reset-confirm" type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)}
           aria-invalid={invalid.includes('confirm') || undefined} aria-describedby={error ? 'reset-error' : undefined} className={inputClass} />
       </div>
       <button data-testid="reset-save" type="submit" disabled={busy} className={primary}>{busy ? 'Saving…' : 'Save new password'}</button>

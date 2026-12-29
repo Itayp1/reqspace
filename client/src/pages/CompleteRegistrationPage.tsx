@@ -111,7 +111,7 @@ export default function CompleteRegistrationPage() {
             <label htmlFor="complete-password" className="block text-sm font-medium">Password</label>
             <span id="complete-password-hint" className="text-xs text-text-muted">At least 8 characters.</span>
           </div>
-          <input id="complete-password" data-testid="complete-password" name="password" autoComplete="new-password" aria-invalid={(!!error && !password) || undefined} aria-describedby={error ? 'complete-password-hint complete-error' : 'complete-password-hint'} type="password" value={password} onChange={(e) => setPassword(e.target.value)}
+          <input id="complete-password" data-testid="complete-password" name="password" aria-invalid={(!!error && !password) || undefined} aria-describedby={error ? 'complete-password-hint complete-error' : 'complete-password-hint'} type="password" value={password} onChange={(e) => setPassword(e.target.value)}
             className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus aria-[invalid=true]:border-danger" />
         </div>
         <button data-testid="complete-submit" type="submit" disabled={submitting} className="w-full bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover transition mb-4 disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2">
