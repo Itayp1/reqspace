@@ -268,7 +268,13 @@ test.describe('Connection Tabs', () => {
     await page.getByTestId('connection-kafka-sasl').check();
     await page.getByTestId('connection-kafka-ssl').check();
     await expect(page.getByTestId('connection-kafka-mechanism')).toBeVisible();
-    await expect(page.getByTestId('connection-kafka-verify-ssl')).toBeChecked();
+    // Off by default; once turned on it stays on when SSL is switched off and on again.
+    const verify = page.getByTestId('connection-kafka-verify-ssl');
+    await expect(verify).not.toBeChecked();
+    await verify.check();
+    await page.getByTestId('connection-kafka-ssl').uncheck();
+    await page.getByTestId('connection-kafka-ssl').check();
+    await expect(verify).toBeChecked();
     await expect(page.getByTestId('connection-kafka-load-lists')).toBeDisabled();
 
     await page.getByTestId('connection-connect-btn').click();

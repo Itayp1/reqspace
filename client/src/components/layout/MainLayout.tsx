@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, type CSSProperties } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import TopBar from './TopBar';
+import { WatchPanel } from './WatchPanel';
 import { ConsoleDrawer } from './ConsoleDrawer';
 import { ExtensionInstallPrompt } from '../common/ExtensionInstallPrompt';
 import { TabLimitDialog } from '../request/TabLimitDialog';
@@ -158,8 +159,11 @@ export default function MainLayout() {
         <WhatsNewHost />
         <div className="flex-1 overflow-hidden flex flex-col min-h-0">
           {!onAdminPage && <ShareCopyBar />}
-          <div className="flex-1 overflow-y-auto min-h-0">
-            <Outlet />
+          <div className="flex-1 min-h-0 flex">
+            <div className="flex-1 min-w-0 overflow-y-auto" data-testid="work-area">
+              <Outlet />
+            </div>
+            {!onAdminPage && <WatchPanel />}
           </div>
           <ConsoleDrawer />
         </div>

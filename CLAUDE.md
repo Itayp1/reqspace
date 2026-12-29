@@ -73,6 +73,16 @@ For every assigned bug, you MUST adhere to the following sequence:
 - `master` only when the user asks for it. Never merge or push `master` on your own; if unsure, ask with the AskUserQuestion tool (interactive), not in plain text.
 - Before the commit and push that promotes work to `dev`, bump the fix (patch) number of `version` in root `package.json` (e.g. `1.5.0` -> `1.5.1`).
 
+## Chrome Web Store: work through Chrome DevTools
+- Chrome blocks extensions on the store's pages ("The extensions gallery cannot be scripted"), so Claude in Chrome cannot use them, and the built-in browser does not open them. Do not retry those, and do not hand the work to the owner: use DevTools (owner, 2026-12-26).
+- Chrome ignores `--remote-debugging-port` on the normal profile, so open a separate window with its own profile. Port 0 picks a free port, on this computer only:
+  ```bash
+  open -na "Google Chrome" --args --remote-debugging-port=0 --user-data-dir="$HOME/.chrome-webstore-profile" --no-first-run --no-default-browser-check https://chrome.google.com/webstore/devconsole
+  ```
+- Attach with Playwright: `chromium.connectOverCDP('http://127.0.0.1:<port>')`; the port is the first line of `~/.chrome-webstore-profile/DevToolsActivePort`.
+- The owner signs in to Google in that window (the profile keeps the sign-in). Never type a password or a code, never copy cookies from the normal profile, and never attach to a Chrome another session opened.
+- Item `lbhpofcchokchlobkkelghoehgdpcmhh`; store text in `docs/chrome-web-store.md`; package from `node scripts/build-extension-zip.js`. Submit only when the owner asks for that version. Close the window when done, so the port does not stay open.
+
 ## Keep the docs site up to date (reqspaceDocs)
 - The public docs site is the sibling repo `reqspaceDocs` (`../reqspaceDocs`, github.com/Itayp1/reqspaceDocs, live at https://reqspace-docs.aidigitalservices.org).
 - **Every significant change must be reflected there in the same task**: anything a user or operator sees or does differently, such as install/run commands, environment variables and their defaults, configuration, databases, auth/OAuth, deployment, or a new or removed feature. Bug fixes and internal refactors with no visible change need no docs update.

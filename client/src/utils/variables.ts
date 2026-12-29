@@ -79,8 +79,16 @@ export { collectionWrites, type ResolveOptions };
 
 /** What scripts set with pm.collectionVariables, per collection, for this session: never saved, like a script-set environment value. */
 const sessionCollection = new Map<string, Map<string, string>>();
+let sessionVersion = 0;
+const sessionListeners = new Set<() => void>();
+// Told after the write: the listeners read the map.
+const sessionChanged = () => { sessionVersion++; queueMicrotask(() => sessionListeners.forEach((fn) => fn())); };
+/** For useSyncExternalStore: tells when a script wrote a collection variable. */
+export const subscribeSessionCollection = (fn: () => void) => { sessionListeners.add(fn); return () => { sessionListeners.delete(fn); }; };
+export const sessionCollectionVersion = () => sessionVersion;
 export function writeSessionCollection(collectionId: string | undefined, action: string, key: string, value?: string) {
   if (!collectionId) return;
+  sessionChanged();
   let m = sessionCollection.get(collectionId);
   if (!m) sessionCollection.set(collectionId, m = new Map());
   if (action === 'set') m.set(key, value ?? '');
@@ -95,7 +103,7 @@ export const sessionCollectionKeys = (collectionId?: string) => new Set(collecti
 export function snapshotSessionCollection(collectionId?: string): () => void {
   if (!collectionId) return () => {};
   const before = new Map(sessionCollection.get(collectionId));
-  return () => { sessionCollection.set(collectionId, before); };
+  return () => { sessionCollection.set(collectionId, before); sessionChanged(); };
 }
 
 /** The stored variable lists the app has for this collection. */

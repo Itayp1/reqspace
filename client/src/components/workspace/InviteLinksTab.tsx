@@ -78,7 +78,7 @@ export function InviteLinksTab({ workspaceId, confirm }: {
 
   const revoke = (l: Link) => confirm({
     title: 'Revoke invite link',
-    message: `Revoke the ${roleLabel(l.role)} invite link that expires ${new Intl.RelativeTimeFormat(undefined, { numeric: 'always' }).format(Math.max(1, Math.round((new Date(l.expiresAt).getTime() - Date.now()) / 60000)), 'minute')}? People who have not joined yet can no longer use it.`,
+    message: `Revoke the ${roleLabel(l.role)} invite link that expires ${new Intl.RelativeTimeFormat('en', { numeric: 'always' }).format(Math.max(1, Math.round((new Date(l.expiresAt).getTime() - Date.now()) / 60000)), 'minute')}? People who have not joined yet can no longer use it.`,
     confirmLabel: 'Revoke',
     onConfirm: async () => {
       try {

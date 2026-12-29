@@ -5,7 +5,8 @@ import { useCollectionStore } from '../../store/collectionStore';
 import type { RequestBody } from '../../store/requestStore';
 import { KeyValueEditor } from './KeyValueEditor';
 import { BinaryBodyField, FilesFooter, useCanEditFiles } from './FileField';
-import Editor from '../common/LazyEditor';
+import PlainEditor from '../common/LazyEditor';
+import VariableEditor from '../common/VariableEditor';
 import { Wand2, FileCheck2, FileCode, Loader2, CircleCheck, CircleX, TriangleAlert, Info, Braces, File as FileIcon } from 'lucide-react';
 import { objectToJson, detectState, conversionSummary, bodyIndent, type DetectState } from '../../utils/objectToJson';
 import { useMonacoTheme } from '../../utils/useMonacoTheme';
@@ -76,6 +77,8 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
   }, [tabId, stale, vTab?.result, mounted]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const controlled = onChange !== undefined;
+  // The share page's variables live in its own tab, not in the stores the live {{variables}} read.
+  const Editor = controlled ? PlainEditor : VariableEditor;
   const body: RequestBody = (controlled ? value : activeRequest?.body) || { mode: 'none' };
 
   // Convert object to JSON (OBJ-TO-JSON, docs/plans/object-to-json-spec.md): the button shows only while

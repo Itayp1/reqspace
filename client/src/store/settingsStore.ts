@@ -3,6 +3,7 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import { onUserScopeChange, userScopedStorage } from './userScope';
 import api from '../api/axios';
 import { useToastStore } from './toastStore';
+import type { WatchItem } from '../utils/watch';
 
 export interface GlobalSettings {
   followRedirects: boolean;
@@ -44,6 +45,8 @@ export interface GlobalSettings {
   pinnedCollections?: Record<string, string[]>;
   /** Favorite request ids per workspace id. */
   favoriteRequests?: Record<string, string[]>;
+  /** Watch panel: the watched variables per workspace id. Names and sources only, never values. */
+  watchedVariables?: Record<string, WatchItem[]>;
 }
 
 export type CollectionSort = 'manual' | 'created' | 'updated' | 'name';

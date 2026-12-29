@@ -7,7 +7,8 @@ import { useAuthStore } from '../store/authStore';
 import { useEnvironmentStore, type EnvironmentVariable } from '../store/environmentStore';
 import { ownEnvPatches } from '../store/conflictStore';
 import { useFileStore, uploadVariableFile } from '../store/fileStore';
-import type { VarScope } from './variables';
+import { useCollectionStore } from '../store/collectionStore';
+import { writeSessionCollection, type VarScope } from './variables';
 
 const MB = 1024 * 1024;
 export const limitLabel = (n: number) => (n >= MB ? `${+(n / MB).toFixed(1)} MB` : `${Math.round(n / 1024)} KB`);
@@ -118,11 +119,26 @@ export async function saveFileVariable(opts: {
   return patchScopeVariable(opts.scopeId, opts.oldKey ?? opts.key, { set: { key: opts.key, enabled: opts.enabled ?? true, file } });
 }
 
-/** Sets `name` to `value` in one scope, creating the variable there if it is not defined in it yet. */
-export async function saveVariable(scope: VarScope, name: string, value: string): Promise<void> {
+// One save at a time, each built from the list the one before it left, so two quick edits never drop one another.
+let saves: Promise<unknown> = Promise.resolve();
+
+/**
+ * Sets `name` to `value` in one scope (an existing variable keeps its Initial value), creating it there if it is not
+ * defined in it yet, and turning it on if it was off. `collectionId` is for the collection scope.
+ */
+export function saveVariable(scope: VarScope, name: string, value: string, collectionId?: string): Promise<void> {
+  const environmentId = useEnvironmentStore.getState().activeEnvironmentId; // the one on screen now, not when its turn comes
+  const run = saves.catch(() => {}).then(() => writeVariable(scope, name, value, environmentId, collectionId));
+  saves = run;
+  return run;
+}
+
+async function writeVariable(scope: VarScope, name: string, value: string, environmentId: string | null, collectionId?: string): Promise<void> {
   const env = useEnvironmentStore.getState();
-  const upsert = (vars: any[], patch: object, created: object) =>
-    vars.some(v => v.key === name) ? vars.map(v => (v.key === name ? { ...v, ...patch } : v)) : [...vars, { key: name, enabled: true, type: 'default', ...created }];
+  const upsert = (vars: any[], patch: object, created: object) => {
+    const on = vars.some(v => v.key === name && v.enabled) ? {} : { enabled: true };
+    return vars.some(v => v.key === name) ? vars.map(v => (v.key === name ? { ...v, ...patch, ...on } : v)) : [...vars, { key: name, enabled: true, type: 'default', ...created }];
+  };
   const both = { initialValue: value, currentValue: value };
 
   if (scope === 'profile') {
@@ -130,12 +146,23 @@ export async function saveVariable(scope: VarScope, name: string, value: string)
     const res = await api.put('/user-profile-variables', { variables: vars });
     env.setUserProfileVariables(res.data.variables || vars);
   } else if (scope === 'environment') {
-    const cur = env.environments.find(e => e._id === env.activeEnvironmentId)!;
-    const res = await api.put(`/environments/${cur._id}`, { name: cur.name, variables: upsert(cur.variables, both, both) });
+    const cur = env.environments.find(e => e._id === environmentId)!;
+    const res = await api.put(`/environments/${cur._id}`, { name: cur.name, variables: upsert(cur.variables, { currentValue: value }, both) });
     env.applyEnvironmentUpserted(res.data);
+  } else if (scope === 'collection') {
+    const put = (c: { variables?: any[]; version?: number }) =>
+      api.put(`/collections/${collectionId}`, { variables: upsert(c.variables || [], { value }, { value }), baseVersion: c.version });
+    const res = await put(useCollectionStore.getState().collections.find(c => c._id === collectionId)!).catch((e) => {
+      // Somebody saved the collection meanwhile: the same one change, on top of theirs.
+      const newer = e?.response?.status === 409 && e.response.data?.code === 'STALE' && e.response.data.current;
+      if (!newer) throw e;
+      return put(newer);
+    });
+    writeSessionCollection(collectionId, 'unset', name); // what a script set for this session gives way to the user's value
+    useCollectionStore.setState(s => ({ collections: s.collections.map(c => (c._id === collectionId ? { ...c, variables: res.data.variables, version: res.data.version } : c)) }));
   } else {
     const workspaceId = useAuthStore.getState().activeWorkspace!._id;
-    const res = await api.put(`/workspaces/${workspaceId}/global-environment`, { variables: upsert(env.globalEnvironment?.variables || [], both, both) });
+    const res = await api.put(`/workspaces/${workspaceId}/global-environment`, { variables: upsert(env.globalEnvironment?.variables || [], { currentValue: value }, both) });
     env.setGlobalEnvironment({ ...res.data, isGlobal: true });
   }
 }
