@@ -229,7 +229,8 @@ export const ConnectionEditor: React.FC = () => {
           addMsg('received', `[p${ev.partition} #${ev.offset}]${ev.key !== null ? ` key=${ev.key}` : ''}${hdr} ${ev.value}`, { partition: ev.partition, offset: ev.offset });
         } else addMsg('received', ev.binary ? binaryToText(ev.binary) : ev.value);
       } else if (ev.type === 'error') addMsg('error', ev.error);
-      else if (ev.type === 'closed') { setConnected(false); addMsg('info', 'WebSocket closed'); }
+      else if (ev.type === 'info') addMsg('info', ev.text);
+      else if (ev.type === 'closed') { setConnected(false); addMsg('info', ev.reason ?? 'WebSocket closed'); }
     });
   }, []);
 

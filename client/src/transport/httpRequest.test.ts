@@ -1,7 +1,8 @@
 // @vitest-environment node
-import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest';
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -627,5 +628,74 @@ describe('desktop start screen', () => {
   it('names the unreachable server', () => {
     expect(startScreen.unreachableQuery(online, online + '/', '/db')).toEqual({ dir: '/db', down: '1', url: online, host: 'online.example.test' });
     expect(startScreen.unreachableQuery('http://reqspace:3005', online, '/db')).toMatchObject({ host: 'reqspace:3005', other: '1' });
+  });
+});
+
+describe('desktop Kafka connection (electron/connections.js)', () => {
+  const desktopRequire = createRequire(new URL('../../../electron/connections.js', import.meta.url));
+  const conns = desktopRequire('./connections.js');
+  const { Kafka } = desktopRequire('kafkajs');
+  const cfg = { brokers: 'localhost:9092', topic: 'orders', groupId: 'g' };
+
+  // Stands in for the kafkajs client: `deliver` resolves offsets the way its runner does.
+  const fakeKafka = (over: Record<string, unknown> = {}) => {
+    const listeners: Record<string, (e: any) => void> = {};
+    const resolved: string[] = [];
+    let run: any;
+    const consumer = {
+      events: { CRASH: 'consumer.crash', GROUP_JOIN: 'consumer.group_join' },
+      connect: vi.fn(async () => {}), disconnect: vi.fn(async () => {}), subscribe: vi.fn(async () => {}),
+      run: vi.fn(async (c: any) => { run = c; }),
+      on: (name: string, cb: (e: any) => void) => { listeners[name] = cb; return () => {}; },
+      ...over,
+    };
+    const producer = { connect: vi.fn(async () => {}), disconnect: vi.fn(async () => {}) };
+    vi.spyOn(Kafka.prototype, 'consumer').mockReturnValue(consumer);
+    vi.spyOn(Kafka.prototype, 'producer').mockReturnValue(producer);
+    const pause = vi.fn();
+    const deliver = async (partition: number, offsets: string[]) => {
+      const messages = offsets.map((offset) => ({ offset, key: null, value: Buffer.from(`p${partition}`), headers: {}, timestamp: '0' }));
+      const resolve = (offset: string) => { resolved.push(`${partition}:${offset}`); };
+      if (run.eachMessage) {
+        for (const message of messages) { await run.eachMessage({ topic: 'orders', partition, message, heartbeat: async () => {}, pause }); resolve(message.offset); }
+      } else {
+        await run.eachBatch({ batch: { topic: 'orders', partition, messages }, resolveOffset: resolve, heartbeat: async () => {}, pause, isRunning: () => true, isStale: () => false });
+        if (run.eachBatchAutoResolve !== false) resolve(offsets[offsets.length - 1]);
+      }
+    };
+    return { consumer, producer, listeners, resolved, deliver, pause };
+  };
+  afterEach(async () => { await conns.closeAll(); vi.restoreAllMocks(); });
+
+  it('one chosen partition: the other partitions are neither shown nor marked as read on the broker', async () => {
+    const k = fakeKafka();
+    const events: any[] = [];
+    await conns.open('t', 'kafka', { ...cfg, partition: 0 }, (_id: string, e: any) => events.push(e));
+    await k.deliver(0, ['5', '6']);
+    await k.deliver(1, ['7']);
+    expect(events.map((e) => `${e.partition}:${e.offset}`)).toEqual(['0:5', '0:6']);
+    expect(k.resolved).toEqual(['0:5', '0:6']);
+    expect(k.pause).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed open closes what it had already connected', async () => {
+    const k = fakeKafka({ subscribe: vi.fn(async () => { throw new Error('bad topic'); }) });
+    await expect(conns.open('t', 'kafka', cfg, () => {})).rejects.toThrow('bad topic');
+    expect(k.consumer.disconnect).toHaveBeenCalled();
+    expect(k.producer.disconnect).toHaveBeenCalled();
+  });
+
+  it('a lost broker is reported once, then the reconnect; a final crash closes the connection', async () => {
+    const k = fakeKafka();
+    const events: any[] = [];
+    await conns.open('t', 'kafka', cfg, (_id: string, e: any) => events.push(e));
+    const crash = (restart: boolean) => k.listeners['consumer.crash']?.({ payload: { restart, error: new Error('Connection error: ') } });
+    crash(true); crash(true);
+    expect(events.map((e) => e.type)).toEqual(['error']);
+    k.listeners['consumer.group_join']({ payload: {} });
+    expect(events.map((e) => e.type)).toEqual(['error', 'info']);
+    crash(false);
+    expect(events.map((e) => e.type)).toEqual(['error', 'info', 'error', 'closed']);
+    await expect(conns.send('t', { value: 'x' })).rejects.toThrow('Not connected');
   });
 });

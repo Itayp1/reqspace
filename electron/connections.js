@@ -38,27 +38,53 @@ async function kafkaOpen(id, cfg, emit) {
   const consumer = kafka.consumer({ groupId: cfg.groupId || `reqspace-${Date.now().toString(36)}` });
   const producer = kafka.producer();
   const only = Number.isInteger(cfg.partition) ? cfg.partition : null;
-  await consumer.connect();
-  await producer.connect();
-  await consumer.subscribe({ topic: cfg.topic, fromBeginning: !!cfg.fromBeginning });
-  // Manual commit mode: the offset moves only when the user marks a message read.
-  await consumer.run({
-    autoCommit: !cfg.commitOnRead,
-    eachMessage: async ({ partition, message }) => {
-      if (only !== null && partition !== only) return;
-      emit(id, {
-        type: 'message',
-        partition,
-        offset: message.offset,
-        key: message.key ? message.key.toString() : null,
-        value: message.value ? message.value.toString() : '',
-        headers: Object.fromEntries(Object.entries(message.headers || {}).map(([k, v]) => [k, v == null ? '' : v.toString()])),
-        timestamp: message.timestamp,
-      });
-    },
+  const closeBoth = async () => { await consumer.disconnect().catch(() => {}); await producer.disconnect().catch(() => {}); };
+  // kafkajs reconnects by itself and says nothing: tell the page once per outage, and when it is back.
+  let lost = false;
+  consumer.on(consumer.events.CRASH, ({ payload }) => {
+    const why = String((payload.error && payload.error.message) || '').replace(/[:\s]+$/, '');
+    if (!lost) emit(id, { type: 'error', error: `Kafka connection lost${why ? ` (${why})` : ''}${payload.restart ? '. Reconnecting…' : ''}` });
+    lost = true;
+    if (!payload.restart) { sessions.delete(id); void closeBoth(); emit(id, { type: 'closed', reason: 'Kafka connection closed' }); }
   });
+  consumer.on(consumer.events.GROUP_JOIN, () => {
+    if (lost) emit(id, { type: 'info', text: 'Reconnected to Kafka' });
+    lost = false;
+  });
+  try {
+    await consumer.connect();
+    await producer.connect();
+    await consumer.subscribe({ topic: cfg.topic, fromBeginning: !!cfg.fromBeginning });
+    // Manual commit mode: the offset moves only when the user marks a message read.
+    await consumer.run({
+      autoCommit: !cfg.commitOnRead,
+      // Offsets are resolved one by one, so a partition the user did not choose is never committed.
+      eachBatchAutoResolve: false,
+      eachBatch: async ({ batch, resolveOffset, heartbeat, pause, isRunning, isStale }) => {
+        const { partition } = batch;
+        if (only !== null && partition !== only) { pause(); return; }
+        for (const message of batch.messages) {
+          if (!isRunning() || isStale()) break;
+          emit(id, {
+            type: 'message',
+            partition,
+            offset: message.offset,
+            key: message.key ? message.key.toString() : null,
+            value: message.value ? message.value.toString() : '',
+            headers: Object.fromEntries(Object.entries(message.headers || {}).map(([k, v]) => [k, v == null ? '' : v.toString()])),
+            timestamp: message.timestamp,
+          });
+          resolveOffset(message.offset);
+          await heartbeat();
+        }
+      },
+    });
+  } catch (err) {
+    await closeBoth();
+    throw err;
+  }
   sessions.set(id, {
-    async close() { await consumer.disconnect().catch(() => {}); await producer.disconnect().catch(() => {}); },
+    close: closeBoth,
     async send({ key, value, headers }) {
       await producer.send({ topic: cfg.topic, messages: [{ key: key || null, value: String(value ?? ''), headers: headers || {} }] });
     },
