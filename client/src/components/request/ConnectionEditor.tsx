@@ -572,7 +572,7 @@ export const ConnectionEditor: React.FC = () => {
           <div className="flex items-center gap-4 flex-wrap">
             <label className="flex items-center gap-1"><input data-testid="connection-kafka-from-beginning" type="checkbox" className="accent-primary" checked={!!conn.kafkaFromBeginning} onChange={(e) => updateConn({ kafkaFromBeginning: e.target.checked })} disabled={connected} /> Read from beginning</label>
             <label className="flex items-center gap-1"><input data-testid="connection-kafka-sasl" type="checkbox" className="accent-primary" checked={!!conn.kafkaSasl} onChange={(e) => updateConn({ kafkaSasl: e.target.checked })} disabled={connected} /> Authentication (SASL)</label>
-            <label className="flex items-center gap-1"><input data-testid="connection-kafka-ssl" type="checkbox" className="accent-primary" checked={!!conn.kafkaSsl} onChange={(e) => updateConn({ kafkaSsl: e.target.checked })} disabled={connected} /> SSL / TLS</label>
+            <label className="flex items-center gap-1"><input data-testid="connection-kafka-ssl" type="checkbox" className="accent-primary" checked={!!conn.kafkaSsl} onChange={(e) => updateConn({ kafkaSsl: e.target.checked, kafkaVerifySsl: conn.kafkaVerifySsl ?? false })} disabled={connected} /> SSL / TLS</label>
           </div>
           {conn.kafkaSasl && (
             <div className="flex flex-wrap items-center gap-2">
@@ -585,6 +585,7 @@ export const ConnectionEditor: React.FC = () => {
               <input data-testid="connection-kafka-password" aria-label="Kafka password" type="password" autoComplete="new-password" className={`w-48 max-sm:w-full ${INPUT_CLS}`} placeholder="Password" value={secrets.kafkaPassword ?? ''} onChange={(e) => setSecret('kafkaPassword', e.target.value)} disabled={connected} />
             </div>
           )}
+          {/* Turning SSL on starts with the certificate check off (owner's choice). Connections saved before that have no value and keep the check. */}
           {conn.kafkaSsl && (
             <div className="flex flex-col gap-1">
               <label className="flex items-center gap-1"><input data-testid="connection-kafka-verify-ssl" type="checkbox" className="accent-primary" checked={conn.kafkaVerifySsl !== false} onChange={(e) => updateConn({ kafkaVerifySsl: e.target.checked })} disabled={connected} /> Verify server certificate</label>

@@ -58,6 +58,7 @@ Tests go into `client/src/transport/httpRequest.test.ts`, "desktop Kafka connect
 - An older desktop app still joins groups, so the page does not send it the group ID.
 - Verified on both brokers: a live service and the app with the same group ID, 330 messages sent. The service got all 330, no duplicates, no rebalance; the app got all 300 sent while it was connected.
 - It uses kafkajs internals (`src/cluster`, `src/consumer/batch`): re-check when kafkajs is upgraded.
+- "Verify server certificate" is off when SSL is turned on in a new connection (owner, 2026-12-29). Connections saved earlier keep the check.
 - Before release: update the Kafka section of the docs site (it still says you can commit on read).
 
 ## D. Screen (needs a prototype and the owner's approval first)
