@@ -3,6 +3,7 @@ import { crxManifestVersion } from './utils/zipDir';
 import 'express-async-errors';
 import express from 'express';
 import http from 'http';
+import net from 'net';
 import { Server as SocketIOServer } from 'socket.io';
 import { attachRedisAdapter } from './utils/redisAdapter';
 import cookieParser from 'cookie-parser';
@@ -452,7 +453,7 @@ app.get('/api/openapi.json', authenticate, (_req, res) => {
 app.get('/api/docs/swagger-initializer.js', (_req, res) => {
   res.type('application/javascript').send("window.onload = () => { window.ui = SwaggerUIBundle({ url: '/api/openapi.json', dom_id: '#swagger-ui', persistAuthorization: false }); };");
 });
-app.use('/api/docs', express.static(require('swagger-ui-dist').getAbsoluteFSPath(), { index: 'index.html' }));
+app.use('/api/docs', express.static(require('swagger-ui-dist/absolute-path')(), { index: 'index.html' }));
 app.use('/api/auth', authRouter);
 app.use('/api/bootstrap', bootstrapRouter);
 app.use('/api/workspaces', workspacesRouter);
@@ -662,6 +663,12 @@ async function bootstrap() {
     warnMissingSecrets();
     console.log('נ€ Server running on http://localhost:' + port);
   });
+
+  // "localhost" is ::1 first: with nobody there a browser waits 300 ms on every new connection before it tries 127.0.0.1.
+  // So a loopback-only server answers on both. No IPv6 on this computer: nothing to do.
+  if (listenHost === '127.0.0.1') {
+    net.createServer((socket) => server.emit('connection', socket)).on('error', () => {}).listen(port, '::1');
+  }
 
   const dbConfig = getDbConfig();
   dbType = dbConfig.type;

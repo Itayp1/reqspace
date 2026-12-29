@@ -162,3 +162,44 @@ describe('which variable values get quotes in a JSON body', () => {
     expect(['5', '10.5', 'true', 'false', 'null', '{"a":1}', '[1]', '"abc"'].map(isTextValue)).toEqual([false, false, false, false, false, false, false, false]);
   });
 });
+
+describe('[BODY-VARS] the {{variables}} of a body text', () => {
+  it('finds each token with its trimmed name and its offsets, and the one at a position (edges included)', async () => {
+    const { variableTokens, tokenAt } = await import('./variableTokens');
+    const text = '{"a":"{{ host }}",\n"b":{{x}}{{y}},"c":{{}},"d":"{{open"}';
+    const tokens = variableTokens(text);
+    expect(tokens.map((t) => t.name)).toEqual(['host', 'x', 'y']);
+    expect(tokens.map((t) => text.slice(t.start, t.end))).toEqual(['{{ host }}', '{{x}}', '{{y}}']);
+    const [host, x, y] = tokens;
+    expect(tokenAt(tokens, host.start)?.name).toBe('host');
+    expect(tokenAt(tokens, host.end)?.name).toBe('host');
+    expect(tokenAt(tokens, x.end)?.name).toBe('y'); // where two tokens touch, the one that starts there
+    expect(tokenAt(tokens, y.end)?.name).toBe('y');
+    expect(tokenAt(tokens, host.start - 1)).toBeUndefined();
+    expect(tokenAt(tokens, text.length)).toBeUndefined();
+  });
+});
+
+describe('[BODY-VARS] saveVariable', () => {
+  it('changes only the Current value of an existing variable; a new one gets both', async () => {
+    const api = (await import('../api/axios')).default;
+    const { useAuthStore } = await import('../store/authStore');
+    const { useEnvironmentStore } = await import('../store/environmentStore');
+    const { saveVariable } = await import('./saveVariable');
+    useAuthStore.setState({ activeWorkspace: { _id: 'ws1' } as any });
+    const state = { environments: [{ _id: 'env1', name: 'Dev', variables: [{ key: 'host', initialValue: 'shared', currentValue: 'old', enabled: true }] }], activeEnvironmentId: 'env1',
+      globalEnvironment: { variables: [{ key: 'g', initialValue: 'gi', currentValue: 'gc', enabled: true }] }, userProfileVariables: [], applyEnvironmentUpserted: vi.fn(), setGlobalEnvironment: vi.fn() };
+    const get = vi.mocked(useEnvironmentStore.getState);
+    const before = get.getMockImplementation()!;
+    get.mockImplementation(() => state as any);
+    const put = vi.spyOn(api, 'put').mockResolvedValue({ data: {} } as any);
+    try {
+      await saveVariable('environment', 'host', 'new');
+      expect((put.mock.lastCall![1] as any).variables).toEqual([{ key: 'host', initialValue: 'shared', currentValue: 'new', enabled: true }]);
+      await saveVariable('global', 'g', 'new');
+      expect((put.mock.lastCall![1] as any).variables[0]).toMatchObject({ initialValue: 'gi', currentValue: 'new' });
+      await saveVariable('environment', 'added', 'v');
+      expect((put.mock.lastCall![1] as any).variables[1]).toMatchObject({ key: 'added', initialValue: 'v', currentValue: 'v' });
+    } finally { get.mockImplementation(before); put.mockRestore(); }
+  });
+});

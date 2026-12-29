@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>reqSpace - Desktop app updates (prototype)</title>
+<link rel="stylesheet" href="proto/base.css">
+<style>
+/* The dialogs are native Windows / macOS message boxes, drawn here only to show their texts and order. */
+.ov{position:fixed;inset:0;z-index:900;display:grid;place-items:center;background:rgb(0 0 0 / .25)}
+.nat{width:min(430px,calc(100vw - 24px));background:#fff;color:#1a1a1a;border:1px solid #8a8a8a;border-radius:8px;box-shadow:0 16px 48px rgb(0 0 0 / .35);font:14px/1.45 "Segoe UI",system-ui,sans-serif;overflow:hidden}
+.nat header{display:flex;align-items:center;gap:8px;padding:8px 12px;font-size:12px}
+.nat main{display:flex;gap:14px;padding:12px 18px 20px}
+.nat .ic{width:32px;height:32px;border-radius:50%;background:#0067c0;color:#fff;display:grid;place-items:center;font:700 18px Georgia,serif;flex-shrink:0}
+.nat .ic.err{background:#c42b1c}
+.nat h2{margin:0 0 6px;font-size:16px;font-weight:600;color:#003e92}
+.nat p{margin:0;overflow-wrap:anywhere}
+.nat footer{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;background:#f3f3f3;border-top:1px solid #e5e5e5}
+.nat button{min-width:88px;min-height:32px;padding:4px 14px;border:1px solid #767676;border-radius:4px;background:#fdfdfd;color:#1a1a1a}
+.nat button.pri{border:2px solid #0067c0}
+.task{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:890;display:flex;align-items:center;gap:10px;padding:8px 14px;border-radius:8px;background:#202020;color:#fff;font:12px "Segoe UI",system-ui,sans-serif}
+.task i{display:block;width:44px;height:4px;border-radius:2px;background:#555;overflow:hidden}
+.task i b{display:block;height:100%;background:#4cc26a}
+.inst{padding:18px}.inst .bar{height:16px;margin-top:22px;border:1px solid #bcbcbc;background:#e6e6e6}.inst .bar b{display:block;height:100%;background:#107c10}
+</style>
+</head>
+<body>
+<script src="proto/base.js"></script>
+<script>
+'use strict';
+/* ============================== FEATURE ============================== */
+// Texts are the ones in electron/updater.js. Installed Windows app: A. Unzipped copy or macOS (cannot replace itself): B.
+VARIANTS = [['A', 'Installed (Windows)'], ['B', 'Zip or macOS']];
+const NOW = '1.14.67', NEXT = '1.15.0';
+let U = { view: 'none', pct: 0 }, timer;
+const set = (view, pct = 0) => { clearInterval(timer); U = { view, pct }; draw(); };
+const box = (title, text, buttons, err) => `<div class="ov"><div class="nat" role="alertdialog" aria-modal="true" aria-labelledby="nt" data-testid="upd-dialog"><header>reqSpace</header>
+  <main><span class="ic ${err ? 'err' : ''}" aria-hidden="true">${err ? '×' : 'i'}</span><div><h2 id="nt">${title}</h2><p>${text}</p></div></main>
+  <footer>${buttons.map(([l, act], i) => `<button class="${i ? '' : 'pri'}" data-act="${act}" data-testid="upd-btn-${i}">${l}</button>`).join('')}</footer></div></div>`;
+const VIEWS = {
+  none: () => '',
+  available: () => box(`reqSpace ${NEXT} is available`, `You have ${NOW}. ` + (V() === 'A' ? 'You can keep working while it downloads.' : 'Download the new version and open it in place of this one. Your data stays where it is.'),
+    [[V() === 'A' ? 'Download' : 'Open download page', V() === 'A' ? 'uDownload' : 'uPage'], ['Later', 'uLater']]),
+  downloading: () => `<div class="task" role="status" data-testid="upd-progress">Taskbar icon <i><b style="width:${U.pct}%"></b></i> ${U.pct}%</div>`,
+  ready: () => box(`reqSpace ${NEXT} is ready to install`, 'Restart now to update, or it will be installed when you quit reqSpace.', [['Restart now', 'uRestart'], ['Later', 'uLater']]),
+  unsaved: () => box('Leave reqSpace?', 'A run is still going, or there are unsaved changes.', [['Stay', 'uLater'], ['Leave', 'uInstall']]),
+  installing: () => `<div class="ov"><div class="nat inst" data-testid="upd-installing">Installing, please wait...<div class="bar"><b style="width:${U.pct}%"></b></div></div></div>`,
+  latest: () => box('You have the latest version', `reqSpace ${NOW}`, [['OK', 'uLater']]),
+  busy: () => box('An update is already downloading.', 'reqSpace tells you when it is ready to install.', [['OK', 'uLater']]),
+  failCheck: () => box('Could not check for updates', 'net::ERR_INTERNET_DISCONNECTED', [['OK', 'uLater']], true),
+  failDownload: () => box('Could not download the update', 'net::ERR_CONNECTION_RESET', [['OK', 'uLater']], true),
+};
+function draw() {
+  let el = document.getElementById('upd');
+  if (!el) { el = document.createElement('div'); el.id = 'upd'; document.body.appendChild(el); }
+  el.innerHTML = VIEWS[U.view]();
+  el.querySelector('.pri')?.focus();
+}
+function run(view, next) { set(view, 0); timer = setInterval(() => { U.pct += 5; if (U.pct > 100) next(); else draw(); }, 90); }
+Object.assign(A, {
+  uDownload() { run('downloading', () => set('ready')); },
+  uPage() { set('none'); toast('Browser', 'The GitHub release page opens in your browser.', 'ok'); },
+  uLater() { set('none'); },
+  uRestart() { set('unsaved'); },
+  uInstall() { run('installing', () => { set('none'); toast('reqSpace', `reqSpace ${NEXT} opens.`, 'ok'); }); },
+});
+STATES = [
+  ['1. New version found', () => set('available')],
+  ['2. Downloading', () => A.uDownload()],
+  ['3. Ready to install', () => set('ready')],
+  ['4. Restart with unsaved changes', () => set('unsaved')],
+  ['5. Installing', () => A.uInstall()],
+  ['Help > Check: latest version', () => set('latest')],
+  ['Help > Check: while downloading', () => set('busy')],
+  ['Help > Check: failed', () => set('failCheck')],
+  ['Download failed', () => set('failDownload')],
+];
+afterRenderHooks.push(draw);
+boot();
+set('available');
+</script>
+</body>
+</html>

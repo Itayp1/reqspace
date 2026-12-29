@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { useEnvironmentStore } from '../../store/environmentStore';
+import { useAuthStore } from '../../store/authStore';
 import { useToastStore } from '../../store/toastStore';
 import { resolveWithSource, type VarScope } from '../../utils/variables';
 import { saveVariable } from '../../utils/saveVariable';
@@ -37,6 +38,7 @@ export function useFloating(anchor: DOMRect | null, deps: unknown[] = []) {
 /** Right-click popover for a {{variable}}: where its value comes from, the values it overrides, and an editor for the winning scope. */
 export function VariablePopover({ name, canWrite, anchor, onClose }: { name: string; canWrite: boolean; anchor: DOMRect | null; onClose: () => void }) {
   const activeEnvironmentId = useEnvironmentStore(s => s.activeEnvironmentId);
+  const isShared = useAuthStore(s => !!s.activeWorkspace && !s.activeWorkspace.isPersonal);
   const hits = resolveWithSource(name);
   const [winner, ...shadowed] = hits;
   // Profile is per-user, so it is the only scope a viewer may change.
@@ -102,6 +104,7 @@ export function VariablePopover({ name, canWrite, anchor, onClose }: { name: str
         onKeyDown={e => { if (e.key === 'Enter' && canEdit) { e.preventDefault(); save(); } }}
         className="w-full p-1 border border-border rounded bg-surface font-mono" />
       {!canEdit && <div className="text-text-muted">{scope === 'collection' ? "Edit it in the collection's Variables tab." : "View-only access: you can't change this scope."}</div>}
+      {canEdit && isShared && scope !== 'profile' && <div data-testid="variable-popover-shared" className="text-text-muted">Changes it for everyone in this workspace.</div>}
       {shadowed.length > 0 && (
         <div data-testid="variable-popover-shadowed" className="text-text-muted">
           {shadowed.map(h => (

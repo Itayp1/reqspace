@@ -37,6 +37,7 @@ jobs:
             args: ''
             files: |
               dist-electron/*.exe
+              dist-electron/reqSpace-Windows.zip
           - os: macos-latest
             target: mac
             args: '--mac'

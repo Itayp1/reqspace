@@ -81,7 +81,7 @@ Open http://localhost:3005 and create the admin account on the first screen (do 
 
 ## 🖥️ Desktop app
 
-Download for [Windows](https://github.com/Itayp1/reqspace/releases/latest/download/reqSpace-Setup.exe) or [macOS (Apple Silicon)](https://github.com/Itayp1/reqspace/releases/latest/download/reqSpace-Mac-arm64.dmg). It connects to your server or works offline on its own; it updates itself. The builds are not signed yet, so Windows and macOS warn on first run. [Guide](https://reqspace-docs.aidigitalservices.org/desktop)
+Download for [Windows](https://github.com/Itayp1/reqspace/releases/latest/download/reqSpace-Setup.exe) or [macOS (Apple Silicon)](https://github.com/Itayp1/reqspace/releases/latest/download/reqSpace-Mac-arm64.dmg). It connects to your server or works offline on its own. The installed Windows app offers new versions and updates itself; the zip and the macOS app offer the download. The builds are not signed yet, so Windows and macOS warn on first run. [Guide](https://reqspace-docs.aidigitalservices.org/desktop)
 
 ## ⌨️ Command-line runner
 

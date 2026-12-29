@@ -5,22 +5,30 @@ import { apiAsAdmin } from './helpers';
 /**
  * A mock OAuth2 identity provider for the "custom" sign-in provider. The test decides the outcome:
  *   /authorize  redirects back with ?code=… (or ?error=access_denied when `mode` is 'deny')
+ *               with `loginPage` it first redirects to a login page, whose form posts to another host (as real providers do)
  *   /token      accepts only the code it issued
  *   /userinfo   returns `userinfo`
  */
 export interface MockIdp {
   url: string;
   mode: 'allow' | 'deny';
+  loginPage: boolean;
   userinfo: Record<string, unknown>;
   tokenRequests: URLSearchParams[];
   close(): Promise<void>;
 }
 
 export async function startMockIdp(): Promise<MockIdp> {
-  const idp: MockIdp = { url: '', mode: 'allow', userinfo: {}, tokenRequests: [], close: async () => {} };
+  const idp: MockIdp = { url: '', mode: 'allow', loginPage: false, userinfo: {}, tokenRequests: [], close: async () => {} };
   const server: Server = createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://idp');
-    if (url.pathname === '/authorize') {
+    if (url.pathname === '/authorize' && idp.loginPage) {
+      res.writeHead(302, { Location: `/login${url.search}` }).end();
+    } else if (url.pathname === '/login') {
+      // Same server, but "localhost" is another origin than 127.0.0.1.
+      const next = `${idp.url.replace('127.0.0.1', 'localhost')}/finish${url.search}`.replace(/&/g, '&amp;');
+      res.writeHead(200, { 'Content-Type': 'text/html' }).end(`<title>mock login</title><form method="post" action="${next}"><button>Log in</button></form>`);
+    } else if (url.pathname === '/authorize' || url.pathname === '/finish') {
       const back = new URL(url.searchParams.get('redirect_uri')!);
       if (idp.mode === 'deny') back.searchParams.set('error', 'access_denied');
       else back.searchParams.set('code', 'good-code');

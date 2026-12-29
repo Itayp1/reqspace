@@ -131,8 +131,6 @@ export interface ConnectionSettings {
   kafkaUsername?: string;
   kafkaSsl?: boolean;
   kafkaVerifySsl?: boolean;
-  /** Manual offset commit: marking a message read commits its offset on the broker. */
-  kafkaCommitOnRead?: boolean;
   kafkaKey?: string;
   kafkaHeaders?: string;
   /** Passwords / tokens / private keys. Never persisted (stripped before save and persist). */

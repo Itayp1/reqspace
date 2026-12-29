@@ -1611,7 +1611,7 @@ describe('Get app', () => {
     expect(q('gx-desktop-win')).toBeNull();
     await act(async () => { q('gx-other-toggle')!.click(); });
     expect(q('gx-desktop-win')?.getAttribute('href')).toMatch(/reqSpace-Setup\.exe$/);
-    expect(q('gx-desktop-port')?.getAttribute('href')).toMatch(/reqSpace-Portable\.exe$/);
+    expect(q('gx-desktop-port')?.getAttribute('href')).toMatch(/reqSpace-Windows\.zip$/);
     expect(q('gx-dismiss')?.textContent).toBe('Close');
   });
 

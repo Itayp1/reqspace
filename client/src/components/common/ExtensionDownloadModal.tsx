@@ -123,7 +123,7 @@ const RELEASE = 'https://github.com/Itayp1/reqspace/releases/latest/download/';
 const DOWNLOADS = {
   mac: ['Download for macOS', 'Apple silicon · .dmg', 'reqSpace-Mac-arm64.dmg'],
   win: ['Download for Windows', 'Installer · .exe', 'reqSpace-Setup.exe'],
-  port: ['Windows, no installation', 'Portable · .exe', 'reqSpace-Portable.exe'],
+  port: ['Windows, no installation', 'Unzip and open · .zip', 'reqSpace-Windows.zip'],
 } as const;
 type Download_ = keyof typeof DOWNLOADS;
 const primaryLink = 'flex items-center justify-center gap-2 w-full py-3 px-4 bg-primary-strong hover:bg-primary-strong-hover text-white font-semibold rounded transition-colors text-sm focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface';

@@ -1,11 +1,11 @@
 import { copyText } from '../../utils/clipboard';
 import { CopyButton } from './CopyButton';
 import React, { useId, useState, useRef, useLayoutEffect, useEffect } from 'react';
-import { createPortal } from 'react-dom';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useAuthStore } from '../../store/authStore';
-import { VariablePopover, useFloating } from './VariablePopover';
-import { DYNAMIC_VARS, resolveAllVariables, resolveWithSource, type VarScope } from '../../utils/variables';
+import { VariablePopover } from './VariablePopover';
+import { VariableTooltip } from './VariableTooltip';
+import { DYNAMIC_VARS, fileVariables, resolveWithSource } from '../../utils/variables';
 import { useRequestStore } from '../../store/requestStore';
 import { useCollectionStore } from '../../store/collectionStore';
 import { Menu } from './Menu';
@@ -94,7 +94,8 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
     const hit = Array.from(value.matchAll(/\{\{([^{}]+)\}\}/g)).find(m => pos >= m.index! && pos <= m.index! + m[0].length);
     const name = hit?.[1].trim();
     e.preventDefault();
-    if (!name || name.startsWith('$')) setMenu({ x: e.clientX, y: e.clientY });
+    // A file variable has no text value to edit: typing one would replace the file.
+    if (!name || name.startsWith('$') || fileVariables(activeCollectionId).has(name)) setMenu({ x: e.clientX, y: e.clientY });
     else {
       // The popover opens at the click point, below the field.
       const box = e.currentTarget.getBoundingClientRect();
@@ -123,29 +124,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
     hoverName.current = name;
     hoverTimer.current = window.setTimeout(() => { setHoverAt(at); setHoverVar(name); }, 300);
   };
-  const hoverColId = activeCollectionId;
-  const hoverHits = hoverVar && !hoverVar.startsWith('$') ? resolveWithSource(hoverVar, hoverColId) : [];
-  // The fully resolved value (nested {{variables}}, secrets inside it stay {{name}}), shown only when it differs
-  // from the raw value, plus warnings: a cycle or too-deep nesting, and nested names no scope defines.
-  let hoverResolved: string | null = null;
-  const hoverWarnings: string[] = [];
-  if (hoverVar && hoverHits[0] && !hoverHits[0].secret) {
-    const isSecret = (n: string) => !!resolveWithSource(n, hoverColId)[0]?.secret;
-    const token = `{{${hoverVar}}}`;
-    const r = resolveAllVariables(token, hoverColId, undefined, undefined, { keep: isSecret, onWarn: (m) => hoverWarnings.push(m) });
-    if (r !== hoverHits[0].value && r !== token) hoverResolved = r;
-    for (const m of r.matchAll(/\{\{([^{}]+)\}\}/g)) {
-      const n = m[1].trim();
-      if (!n.startsWith('$') && resolveWithSource(n, hoverColId).length === 0) hoverWarnings.push(`${n} is not defined in any scope`);
-    }
-  }
-  const hoverWarningList = Array.from(new Set(hoverWarnings));
-  // The tooltip is portalled to <body> with position: fixed, placed from the token's box: below it, or above it when
-  // there is no room below, and always kept inside the viewport (a pane's overflow or a later sibling cannot hide it).
   const [hoverAt, setHoverAt] = useState<DOMRect | null>(null);
-  const tip = useFloating(hoverVar ? hoverAt : null, [hoverVar]);
-  const hoverEnvName = activeEnv?.name || 'environment';
-  const scopeLabel = (s: VarScope) => (s === 'environment' ? `Environment ${hoverEnvName}` : s === 'profile' ? 'Personal' : s === 'collection' ? 'Collection' : 'Global');
 
   // Parse text to highlight {{var}}
   const renderHighlighted = () => {
@@ -361,30 +340,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
 
       {popoverVar && <VariablePopover name={popoverVar} canWrite={canWrite} anchor={popoverAt} onClose={() => setPopoverVar(null)} />}
 
-      {hoverVar && !popoverVar && !menu && createPortal(
-        <div ref={tip.ref} role="tooltip" data-testid="variable-hover" style={tip.style}
-          className="z-[9999] pointer-events-none bg-background text-text border border-border rounded-lg shadow-2xl px-3 py-2 text-xs flex flex-col gap-1">
-          <div className="font-mono font-semibold break-all">{hoverVar}</div>
-          {hoverVar.startsWith('$') ? (
-            <div data-testid="variable-hover-source" className="text-text-muted">Dynamic value</div>
-          ) : hoverHits.length === 0 ? (
-            <div data-testid="variable-hover-source" className="text-text-muted">Not defined in any scope</div>
-          ) : (
-            <>
-              <div data-testid="variable-hover-value" className="font-mono break-all line-clamp-3">{hoverHits[0].secret ? '••••' : (hoverHits[0].value || '(empty)')}</div>
-              {hoverResolved !== null && (
-                <div className="font-mono break-all line-clamp-3"><span className="text-text-muted">Resolves to </span><span data-testid="variable-hover-resolved">{hoverResolved}</span></div>
-              )}
-              {hoverWarningList.map((w) => <div key={w} data-testid="variable-hover-warning" className="text-warning break-all">{w}</div>)}
-              <div data-testid="variable-hover-source" className="text-text-muted">
-                Source: <b>{scopeLabel(hoverHits[0].scope)}</b>
-                {hoverHits.length > 1 && ` · overrides ${hoverHits.slice(1).map(h => scopeLabel(h.scope)).join(', ')}`}
-              </div>
-            </>
-          )}
-        </div>,
-        document.body,
-      )}
+      {hoverVar && !popoverVar && !menu && <VariableTooltip name={hoverVar.trim()} anchor={hoverAt} />}
 
       {activeVarVal !== null && activeVarName !== null && !popoverVar && (
         <div className="absolute left-0 bottom-full mb-1 z-50 bg-background text-text border border-border rounded-lg shadow-2xl px-3 py-2 text-xs font-mono max-w-sm break-all flex flex-col gap-1">

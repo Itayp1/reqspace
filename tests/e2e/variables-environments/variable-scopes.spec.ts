@@ -393,6 +393,118 @@ test('right-click on a variable shows its source scope and edits it in that scop
   await expect(page.getByTestId('variable-popover-shadowed')).toContainText('global-both');
 });
 
+test.describe('[BODY-VARS] variables in the body editor', () => {
+  const RAW = '{\n"a": "{{host}}",\n"b": {{nope}},\n"c": "{{key}}",\n"d": "{{$guid}}",\n"e": "{{doc}}"\n}';
+  const token = (page: Page, name: string) => page.locator('.view-line', { hasText: `{{${name}}}` });
+  /** The middle of `{{name}}` on screen (its box is read from the text itself). */
+  const spot = async (page: Page, name: string) => {
+    await expect(token(page, name)).toBeVisible();
+    return token(page, name).evaluate((line, text) => {
+      const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+      const nodes: Text[] = []; while (walk.nextNode()) nodes.push(walk.currentNode as Text);
+      let at = nodes.map((n) => n.data).join('').indexOf(text) + Math.floor(text.length / 2);
+      for (const n of nodes) {
+        if (at < n.data.length) { const r = document.createRange(); r.setStart(n, at); r.setEnd(n, at + 1); const b = r.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }
+        at -= n.data.length;
+      }
+      throw new Error(`${text} is not in the line`);
+    }, `{{${name}}}`);
+  };
+  const hover = async (page: Page, name: string) => { await page.mouse.move(5, 5); const p = await spot(page, name); await page.mouse.move(p.x, p.y); };
+  const menu = async (page: Page, name: string) => {
+    const p = await spot(page, name);
+    await page.mouse.click(p.x, p.y, { button: 'right' });
+    const labels = page.locator('.monaco-menu .action-label');
+    await expect(labels.first()).toBeVisible();
+    return labels;
+  };
+  const pick = async (page: Page, label: string) => {
+    const item = page.locator('.monaco-menu .action-label', { hasText: label });
+    await item.hover();
+    await page.waitForTimeout(300); // Monaco's menu ignores a click that comes right after it opens
+    await item.click();
+  };
+  const open = async (page: Page) => {
+    const { wsId } = await scene(page, { method: 'POST', body: { mode: 'raw', rawLanguage: 'json', raw: RAW } },
+      [{ ...envVar('host', 'current-host'), initialValue: 'initial-host' }, { ...envVar('key', 'sekret'), isSecret: true }]);
+    await fileVar(page, wsId, 'doc', Buffer.from('0123456789'), { name: 'doc.pdf', contentType: 'application/pdf' });
+    await page.reload();
+    await expandNode(page, 'Col');
+    await page.getByTestId('node-Req').click();
+    await pickOption(page, 'env-select', 'EnvA');
+    await page.getByTestId('req-tab-body').click();
+    await expect(page.locator('.var-token', { hasText: 'host' })).toBeVisible();
+    await page.getByText('The browser blocked a request.').waitFor({ timeout: 5000 }).catch(() => {});
+    return wsId;
+  };
+
+  test('are highlighted, show their value on hover, and recolour with the environment', async ({ page }) => {
+    await open(page);
+    await expect(page.locator('.var-token', { hasText: '$guid' })).toBeVisible();
+    await expect(page.locator('.var-token', { hasText: 'doc' })).toBeVisible();
+    await expect(page.locator('.var-token-undefined', { hasText: 'nope' })).toBeVisible();
+
+    await hover(page, 'host');
+    await expect(page.getByTestId('variable-hover-value')).toHaveText('current-host');
+    await expect(page.getByTestId('variable-hover-source')).toContainText('Source: Environment EnvA');
+    await expectOnTopInView(page.getByTestId('variable-hover'));
+    await hover(page, 'key');
+    await expect(page.getByTestId('variable-hover-value')).toHaveText('••••');
+    await hover(page, 'doc');
+    await expect(page.getByTestId('variable-hover-value')).toHaveText('doc.pdf · 10 B · 16 B as base64');
+    await hover(page, '$guid');
+    await expect(page.getByTestId('variable-hover-source')).toHaveText('Dynamic value');
+    await hover(page, 'nope');
+    await expect(page.getByTestId('variable-hover-source')).toHaveText('Not defined in any scope');
+    await page.mouse.move(5, 5);
+    await expect(page.getByTestId('variable-hover')).toHaveCount(0);
+
+    await pickOption(page, 'env-select', { value: '' });
+    await expect(page.locator('.var-token-undefined', { hasText: 'host' })).toBeVisible();
+  });
+
+  test('Edit value… saves the Current value only and leaves the body as it was; Set value… creates a variable', async ({ page }) => {
+    const wsId = await open(page);
+    const vars = async () => (await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json())[0].variables;
+    const labels = await menu(page, 'host');
+    await expect(labels.first()).toHaveText('Edit value…');
+    await pick(page, 'Edit value…');
+    const input = page.getByTestId('variable-popover-input');
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue('current-host');
+    await expectOnTopInView(page.getByTestId('variable-popover'));
+    await input.fill('edited-host');
+    await input.press('Enter');
+    await expect(page.getByTestId('variable-popover')).toHaveCount(0);
+    expect((await vars()).find((v: any) => v.key === 'host')).toMatchObject({ initialValue: 'initial-host', currentValue: 'edited-host' });
+    await expect(token(page, 'host')).toBeVisible();
+    await hover(page, 'host');
+    await expect(page.getByTestId('variable-hover-value')).toHaveText('edited-host');
+
+    await expect((await menu(page, 'nope')).first()).toHaveText('Set value…');
+    await pick(page, 'Set value…');
+    await expect(page.getByTestId('variable-popover-source')).toHaveText('Not defined in any scope');
+    await input.fill('7');
+    await page.getByTestId('variable-popover-save').click();
+    await expect(page.locator('.var-token', { hasText: 'nope' })).toBeVisible();
+    expect((await vars()).find((v: any) => v.key === 'nope').currentValue).toBe('7');
+  });
+
+  test('no value entry on a dynamic or file variable, or on plain text', async ({ page }) => {
+    await open(page);
+    for (const name of ['$guid', 'doc']) {
+      const labels = await menu(page, name);
+      await expect(labels.filter({ hasText: /Edit value|Set value/ })).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await expect(labels).toHaveCount(0);
+    }
+    const line = (await page.locator('.view-line').last().boundingBox())!;
+    await page.mouse.click(line.x + 200, line.y + line.height / 2, { button: 'right' });
+    await expect(page.locator('.monaco-menu .action-label').first()).toBeVisible();
+    await expect(page.locator('.monaco-menu .action-label', { hasText: /Edit value|Set value/ })).toHaveCount(0);
+  });
+});
+
 /** PASTE1: the right-click menu of a URL/header field offered only the variables ("Insert <name>"); Paste comes first and inserts the clipboard. */
 test('[PASTE1] right-click menu in the URL field starts with Paste, which inserts the clipboard text', async ({ page }) => {
   await registerUser(page, 'ctxpaste');

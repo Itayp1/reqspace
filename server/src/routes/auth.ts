@@ -22,7 +22,8 @@ import { fetchIdentity, isOAuthProvider, configKey, OAuthProviderId, OAUTH_PROVI
 
 const router = Router();
 const OAUTH_PROVIDERS_LABEL: Record<string, string> = { google: 'Google', github: 'GitHub', microsoft: 'Microsoft', custom: 'SSO' };
-const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', BCRYPT_ROUNDS);
+// A fixed hash (of random bytes nobody kept), because computing one takes about 0.4 s of every start. Tests use fewer rounds.
+const DUMMY_HASH = BCRYPT_ROUNDS === 12 ? '$2a$12$HTaYJ78DjAirp61W9ene1OAqE3wGJQlOpuN8UBTrliLZSQoHCiVWm' : bcrypt.hashSync('not-a-real-password', BCRYPT_ROUNDS);
 
 async function needsSetup() {
   return (await UserRepository.list({ isSuperAdmin: true })).items.length === 0;

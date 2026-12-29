@@ -190,6 +190,40 @@ test.describe('Electron desktop app', () => {
     await app.close();
   });
 
+  test('[OAUTH-DESKTOP-LOGIN] a custom provider that redirects to its login page, on to another host, finishes in the window', async () => {
+    const idp = await startMockIdp();
+    idp.loginPage = true;
+    const email = `electron_oidc_login_${Date.now()}@example.com`;
+    idp.userinfo = { email, name: 'Desktop Person', email_verified: true };
+    await enableCustomProvider(idp);
+    try {
+      const app = await launchDesktopApp(userData);
+      const page = await app.firstWindow();
+      await page.waitForLoadState('domcontentloaded');
+      const opened = await recordExternalOpens(app);
+
+      await expect(async () => {
+        await page.evaluate((u) => { setTimeout(() => { window.location.href = u; }, 0); }, `${CLIENT_ORIGIN}/login`);
+      }).toPass();
+      await page.getByTestId('oauth-custom').click();
+
+      // A step that opens in the system browser ends there with "Invalid or expired OAuth state": the cookie is in this window.
+      await page.getByRole('button', { name: 'Log in' }).click();
+      await expect(page.getByTestId('workspace-select')).toBeVisible({ timeout: 20000 });
+      expect(await opened()).toEqual([]);
+      const me = await page.evaluate(async () => (await fetch('/api/auth/me')).json());
+      expect(me.email).toBe(email);
+
+      // Back in the app the window is locked again.
+      await page.evaluate(() => { setTimeout(() => { window.location.href = 'https://example.org/phish'; }, 0); });
+      await expect.poll(opened).toEqual(['https://example.org/phish']);
+      await app.close();
+    } finally {
+      await disableCustomProvider();
+      await idp.close();
+    }
+  });
+
   test('[T5.4] signing in through a custom OAuth provider returns the user to the app, logged in', async () => {
     const idp = await startMockIdp();
     const email = `electron_oidc_${Date.now()}@example.com`;

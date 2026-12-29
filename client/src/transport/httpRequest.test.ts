@@ -1,7 +1,8 @@
 // @vitest-environment node
-import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest';
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -627,5 +628,135 @@ describe('desktop start screen', () => {
   it('names the unreachable server', () => {
     expect(startScreen.unreachableQuery(online, online + '/', '/db')).toEqual({ dir: '/db', down: '1', url: online, host: 'online.example.test' });
     expect(startScreen.unreachableQuery('http://reqspace:3005', online, '/db')).toMatchObject({ host: 'reqspace:3005', other: '1' });
+  });
+  it('looks for an older portable database around the exe, after the data folder', () => {
+    const exeDir = join('x', 'Downloads', 'reqSpace');
+    expect(startScreen.dbDirCandidates({ configDir: 'cfg', exeDir, downloads: join('x', 'Downloads'), desktop: 'desk' })).toEqual(['cfg', exeDir, join('x', 'Downloads'), 'desk']);
+  });
+
+  it('only an installed Windows copy updates itself', () => {
+    const uninstaller = join('app', 'Uninstall reqSpace.exe');
+    expect(startScreen.updatesItself('win32', join('app', 'reqSpace.exe'), (f: string) => f === uninstaller)).toBe(true);
+    expect(startScreen.updatesItself('win32', join('unzipped', 'reqSpace.exe'), (f: string) => f === uninstaller)).toBe(false);
+    expect(startScreen.updatesItself('darwin', join('app', 'reqSpace'), () => true)).toBe(false);
+  });
+});
+
+describe('desktop Kafka connection (electron/connections.js)', () => {
+  const desktopRequire = createRequire(new URL('../../../electron/connections.js', import.meta.url));
+  const conns = desktopRequire('./connections.js');
+  const { Kafka } = desktopRequire('kafkajs');
+  const Cluster = desktopRequire('kafkajs/src/cluster');
+  const cfg = { brokers: 'localhost:9092', topic: 'orders', fromBeginning: true };
+
+  // Stands in for the broker: two partitions, `log` holds the offsets each one has (earliest 0).
+  const fakeKafka = ({ committed }: { committed?: Record<number, string> } = {}) => {
+    const log: Record<number, string[]> = { 0: [], 1: [] };
+    const state = { down: false, latest: '0' };
+    const fetched: Array<{ partition: number; fetchOffset: string }> = [];
+    const consumer = vi.spyOn(Kafka.prototype, 'consumer').mockImplementation(() => { throw new Error('joined a group'); });
+    const producer = { connect: vi.fn(async () => {}), disconnect: vi.fn(async () => {}) };
+    vi.spyOn(Kafka.prototype, 'producer').mockReturnValue(producer);
+    const fetchOffsets = vi.fn(async () => {
+      if (!committed) throw new Error('Not authorized to access group');
+      return [{ topic: 'orders', partitions: Object.entries(committed).map(([p, offset]) => ({ partition: Number(p), offset })) }];
+    });
+    vi.spyOn(Kafka.prototype, 'admin').mockReturnValue({ connect: async () => {}, disconnect: async () => {}, fetchOffsets });
+    const up = async () => { if (state.down) throw new Error('Connection error: '); };
+    const P = Cluster.prototype;
+    vi.spyOn(P, 'connect').mockImplementation(up);
+    const disconnect = vi.spyOn(P, 'disconnect').mockResolvedValue(undefined);
+    const addTargetTopic = vi.spyOn(P, 'addTargetTopic').mockImplementation(up);
+    vi.spyOn(P, 'refreshMetadataIfNecessary').mockImplementation(up);
+    vi.spyOn(P, 'findTopicPartitionMetadata').mockReturnValue([{ partitionId: 0, leader: 1 }, { partitionId: 1, leader: 1 }]);
+    vi.spyOn(P, 'fetchTopicsOffset').mockImplementation(async ([t]: any) => [{ topic: 'orders', partitions: t.partitions.map(({ partition }: any) => ({ partition, offset: t.fromBeginning ? '0' : state.latest })) }]);
+    vi.spyOn(P, 'findBroker').mockResolvedValue({
+      fetch: async ({ topics }: any) => {
+        await new Promise((r) => setTimeout(r, 2));
+        await up();
+        return { responses: [{ topicName: 'orders', partitions: topics[0].partitions.map(({ partition, fetchOffset }: any) => {
+          fetched.push({ partition, fetchOffset });
+          const messages = log[partition].filter((o) => Number(o) >= Number(fetchOffset)).map((offset) => ({ offset, key: null, value: Buffer.from(`p${partition}`), headers: {}, timestamp: '0' }));
+          return { partition, highWatermark: '100', abortedTransactions: [], messages };
+        }) }] };
+      },
+    });
+    return { log, state, fetched, consumer, producer, disconnect, addTargetTopic, fetchOffsets };
+  };
+  const open = async (over: Record<string, unknown> = {}) => {
+    const events: any[] = [];
+    await conns.open('t', 'kafka', { ...cfg, ...over }, (_id: string, e: any) => events.push(e));
+    return events;
+  };
+  const shown = (events: any[]) => events.filter((e) => e.type === 'message').map((e) => `${e.partition}:${e.offset}`).sort();
+  afterEach(async () => { await conns.closeAll(); vi.useRealTimers(); vi.restoreAllMocks(); });
+
+  it('never joins a group: a live service in the same group keeps getting all its messages', async () => {
+    const k = fakeKafka({ committed: { 0: '2', 1: '-1' } });
+    k.state.latest = '4'; k.log[0] = ['0', '1', '2', '3']; k.log[1] = ['0'];
+    const events = await open({ groupId: 'billing' });
+    // Starts where the group is; a partition the group never read starts from the beginning, as asked.
+    await vi.waitFor(() => expect(shown(events)).toEqual(['0:2', '0:3', '1:0']));
+    expect(k.consumer).not.toHaveBeenCalled();
+    await expect(conns.commit('t', { partition: 0, offset: '3' })).rejects.toThrow('only reads');
+  });
+
+  it('no permission for the group: says so and still reads', async () => {
+    const k = fakeKafka();
+    k.log[0] = ['0'];
+    const events = await open({ groupId: 'billing' });
+    await vi.waitFor(() => expect(shown(events)).toEqual(['0:0']));
+    expect(events.find((e) => e.type === 'info').text).toContain('billing');
+  });
+
+  it('disconnects by itself after 5 minutes', async () => {
+    const k = fakeKafka();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const events = await open();
+    await vi.advanceTimersByTimeAsync(299_000);
+    expect(events.some((e) => e.type === 'closed')).toBe(false);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(events.at(-1)).toMatchObject({ type: 'closed', reason: expect.stringContaining('5 minutes') });
+    expect(k.disconnect).toHaveBeenCalled();
+    expect(k.producer.disconnect).toHaveBeenCalled();
+    await expect(conns.send('t', { value: 'x' })).rejects.toThrow('Not connected');
+  });
+
+  it('one chosen partition: the others are not read, and one that does not exist is refused', async () => {
+    const k = fakeKafka();
+    k.log[0] = ['0']; k.log[1] = ['0'];
+    const events = await open({ partition: 1 });
+    await vi.waitFor(() => expect(shown(events)).toEqual(['1:0']));
+    expect(k.fetched.every((f) => f.partition === 1)).toBe(true);
+    await expect(open({ partition: 9 })).rejects.toThrow('Partition 9 does not exist');
+  });
+
+  it('a failed open closes what it had already connected', async () => {
+    const k = fakeKafka();
+    k.addTargetTopic.mockRejectedValue(new Error('bad topic'));
+    await expect(open()).rejects.toThrow('bad topic');
+    expect(k.disconnect).toHaveBeenCalled();
+    expect(k.producer.disconnect).toHaveBeenCalled();
+  });
+
+  it('a lost broker is reported once, and the reconnect neither repeats nor skips messages', async () => {
+    const k = fakeKafka();
+    k.log[0] = ['0', '1']; k.state.latest = '2';
+    const events = await open();
+    await vi.waitFor(() => expect(shown(events)).toEqual(['0:0', '0:1']));
+    k.state.down = true;
+    await vi.waitFor(() => expect(events.filter((e) => e.type === 'error')).toHaveLength(1));
+    k.log[0].push('2'); k.state.latest = '3';
+    await new Promise((r) => setTimeout(r, 1200)); // at least one failed retry
+    k.state.down = false;
+    await vi.waitFor(() => expect(shown(events)).toEqual(['0:0', '0:1', '0:2']), { timeout: 4000 });
+    expect(events.filter((e) => e.type !== 'message').map((e) => e.type)).toEqual(['error', 'info']);
+  });
+
+  it('a group position past the end of the topic starts at its end', async () => {
+    const k = fakeKafka({ committed: { 0: '500', 1: '0' } });
+    k.log[0] = ['0', '1']; k.state.latest = '2';
+    await open({ groupId: 'billing' });
+    await vi.waitFor(() => expect(k.fetched.find((f) => f.partition === 0)?.fetchOffset).toBe('2'));
   });
 });
