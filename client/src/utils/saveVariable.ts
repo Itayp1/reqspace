@@ -118,7 +118,7 @@ export async function saveFileVariable(opts: {
   return patchScopeVariable(opts.scopeId, opts.oldKey ?? opts.key, { set: { key: opts.key, enabled: opts.enabled ?? true, file } });
 }
 
-/** Sets `name` to `value` in one scope, creating the variable there if it is not defined in it yet. */
+/** Sets `name` to `value` in one scope (an existing variable keeps its Initial value), creating it there if it is not defined in it yet. */
 export async function saveVariable(scope: VarScope, name: string, value: string): Promise<void> {
   const env = useEnvironmentStore.getState();
   const upsert = (vars: any[], patch: object, created: object) =>
@@ -131,11 +131,11 @@ export async function saveVariable(scope: VarScope, name: string, value: string)
     env.setUserProfileVariables(res.data.variables || vars);
   } else if (scope === 'environment') {
     const cur = env.environments.find(e => e._id === env.activeEnvironmentId)!;
-    const res = await api.put(`/environments/${cur._id}`, { name: cur.name, variables: upsert(cur.variables, both, both) });
+    const res = await api.put(`/environments/${cur._id}`, { name: cur.name, variables: upsert(cur.variables, { currentValue: value }, both) });
     env.applyEnvironmentUpserted(res.data);
   } else {
     const workspaceId = useAuthStore.getState().activeWorkspace!._id;
-    const res = await api.put(`/workspaces/${workspaceId}/global-environment`, { variables: upsert(env.globalEnvironment?.variables || [], both, both) });
+    const res = await api.put(`/workspaces/${workspaceId}/global-environment`, { variables: upsert(env.globalEnvironment?.variables || [], { currentValue: value }, both) });
     env.setGlobalEnvironment({ ...res.data, isGlobal: true });
   }
 }
