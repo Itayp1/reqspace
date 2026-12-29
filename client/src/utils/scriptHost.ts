@@ -4,7 +4,7 @@
  * applies what the script wrote. No stores or DOM.
  */
 import { collectionWrites, resolveText, scopeValues, varMap, type ScopeLists } from './varScopes';
-import { isScriptValue, writtenVariables } from './scriptVarWrites';
+import { isPersonal, isScriptValue, writtenPersonal, writtenVariables } from './scriptVarWrites';
 import { isLinkLocalUrl, LINK_LOCAL_BLOCKED } from './linkLocal';
 import { hostOfUrl } from './scriptHosts';
 
@@ -30,7 +30,8 @@ export function scriptSetHost(url: string, lists: ScopeLists, localVariables: Ma
   const locals = new Map(marked(localVariables));
   for (const [k, v] of marked(collectionWrites(localVariables))) collectionWrites(locals).set(k, v);
   const collection = lists.collection?.map((v) => (session?.has(v.key) ? { ...v, value: mark(v.value) } : v));
-  const scopes = scopeValues({ ...lists, environment: rows(lists.environment), global: rows(lists.global), collection }, locals);
+  const profile = lists.profile?.map((v) => (v.setByScript && v.value ? { ...v, value: mark(v.value) } : v));
+  const scopes = scopeValues({ environment: rows(lists.environment), global: rows(lists.global), collection, profile }, locals);
   const text = resolveText(url, varMap(scopes, iterationData, locals), { onWarn: () => {} });
   let depth = 0;
   let plain = '';
@@ -130,6 +131,8 @@ export interface ScriptHost {
   /** A scope's variable list, or undefined when there is none to write to (no active environment). */
   readScope: (scope: 'environment' | 'global') => any[] | undefined;
   writeScope: (scope: 'environment' | 'global', variables: any[]) => void;
+  /** A script wrote one of the user's Personal variables: the whole list as it is now. */
+  writePersonal: (variables: any[]) => void;
   /** A script wrote a collection value (pm.collectionVariables): the app keeps it for the session. Absent: kept for this run only. */
   writeCollection?: (action: string, key: string, value?: string) => void;
 }
@@ -242,6 +245,11 @@ export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'te
         const tests = list(msg.testResults);
         writes.forEach((w: any) => {
           if (!w || typeof w !== 'object') return;
+          // A name the user has in Personal is the user's own, whichever scope the script names. clear() never reaches it.
+          if (['environment', 'globals', 'collection'].includes(w.scope) && ['set', 'unset'].includes(w.action)) {
+            const profile = host.scopes().profile;
+            if (profile && isPersonal(profile, String(w.key))) { host.writePersonal(writtenPersonal(profile, { ...w, key: String(w.key) })); return; }
+          }
           // Also kept for the session (the app), so a later Send or run of the collection sees it.
           if (w.scope === 'collection') host.writeCollection?.(w.action, String(w.key), w.action === 'set' ? String(w.value) : undefined);
           if (w.scope === 'environment' || w.scope === 'globals') {

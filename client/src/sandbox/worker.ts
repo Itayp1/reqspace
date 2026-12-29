@@ -124,10 +124,13 @@ self.onmessage = async (e) => {
     const localState: Record<string, any> = { ...(variables?.local || {}) };
     const collState: Record<string, any> = { ...(variables?.collection || {}) };
     const dataState: Record<string, any> = { ...(variables?.data || {}) };
-    const profileState: Record<string, any> = variables?.profile || {};
+    // The user's Personal variables. An empty one is "not filled in yet": it counts only when no other scope has the name.
+    const profileState: Record<string, any> = {};
+    const emptyPersonal: Record<string, any> = {};
+    for (const [k, v] of Object.entries(variables?.profile || {})) (v === '' ? emptyPersonal : profileState)[k] = v;
     // The same precedence as {{var}} on Send, strongest first.
     const byScope = { profile: profileState, environment: envState, collection: collState, global: globState };
-    const chain = [localState, dataState, ...SCOPE_ORDER.map((s) => byScope[s])];
+    const chain = [localState, dataState, ...SCOPE_ORDER.map((s) => byScope[s]), emptyPersonal];
     const has = (s: Record<string, any>, k: string) => Object.prototype.hasOwnProperty.call(s, k);
     // File variables arrive as a description ({ type: 'file', name, size, sha256, contentType }): read-only, never text.
     const isFile = (v: any) => !!v && typeof v === 'object' && v.type === 'file';
@@ -153,14 +156,26 @@ self.onmessage = async (e) => {
       toObject: () => { states.forEach(readAll); return Object.assign({}, ...[...states].reverse()); },
       replaceIn: (tpl: any) => replaceDeep(tpl, (k) => { const s = states.find((x) => has(x, k)); if (s) reads.add(k); return s && !isFile(s[k]) ? { found: true, value: s[k] } : { found: false }; }),
     });
-    const makeScope = (scope: string, state: Record<string, any>, readFrom: Record<string, any>[] = [state]) => ({
-      ...readers(readFrom),
+    // Environment, globals and collection: a name the user has in Personal reads and writes the Personal one (the host
+    // applies the same rule to the writes), so one shared script keeps each person's own token.
+    const isPersonal = (key: string) => has(profileState, key) || has(emptyPersonal, key);
+    const setPersonal = (key: string, value: any) => {
+      delete profileState[key];
+      delete emptyPersonal[key];
+      (value === '' ? emptyPersonal : profileState)[key] = value;
+    };
+    const makeScope = (scope: string, state: Record<string, any>, readFrom?: Record<string, any>[]) => ({
+      ...readers(readFrom ?? [profileState, state]),
+      // Only the scope's own names, so a loop that unsets them all does not empty the rest of Personal.
+      ...(readFrom ? {} : { toObject: () => { readAll(state); return Object.fromEntries(Object.keys(state).map((k) => [k, has(profileState, k) ? profileState[k] : state[k]])); } }),
       set: (key: string, value: any) => {
-        state[key] = value;
+        if (!readFrom && isPersonal(key)) setPersonal(key, value);
+        else state[key] = value;
         variableWrites.push({ scope, action: 'set', key, value });
       },
       unset: (key: string) => {
-        delete state[key];
+        if (!readFrom && isPersonal(key)) setPersonal(key, '');
+        else delete state[key];
         variableWrites.push({ scope, action: 'unset', key, value: undefined });
       },
       clear: () => {

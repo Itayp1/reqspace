@@ -205,6 +205,44 @@ describe('[BODY-VARS] saveVariable', () => {
   });
 });
 
+describe('[PERSONAL-SET] Personal variables', () => {
+  /** The environment store with this Personal list, for the length of `fn`. */
+  const withPersonal = async (rows: any[], fn: (st: any) => Promise<void> | void) => {
+    const { useEnvironmentStore } = await import('../store/environmentStore');
+    const get = vi.mocked(useEnvironmentStore.getState);
+    const before = get.getMockImplementation()!;
+    const st: any = { ...before(), userProfileVariables: rows };
+    st.setUserProfileVariables = (v: any[]) => { st.userProfileVariables = v; };
+    get.mockImplementation(() => st);
+    try { await fn(st); } finally { get.mockImplementation(before); }
+  };
+  const row = (key: string, value: string) => ({ key, value, enabled: true });
+
+  it('an empty value gives way to the other scopes; alone it is still defined, and empty', () => withPersonal([row('shared', ''), row('alone', '')], () => {
+    expect(resolveAllVariables('{{shared}}[{{alone}}]')).toBe('env-shared[]');
+    expect(resolveWithSource('shared', 'col1').map((h) => h.scope)).toEqual(['environment', 'collection', 'profile']);
+    expect(readWatched({ scope: 'profile', key: 'shared' })).toMatchObject({ value: '', overriddenBy: 'environment' });
+  }));
+
+  it('saves what a script wrote on top of the list the server has, one save for several writes', async () => {
+    const api = (await import('../api/axios')).default;
+    const { savePersonalFromScript } = await import('./saveVariable');
+    let server: any[] = [row('token', ''), row('addedElsewhere', 'x')]; // another window added one
+    const get = vi.spyOn(api, 'get').mockImplementation(async () => ({ data: { variables: server } }) as any);
+    const put = vi.spyOn(api, 'put').mockImplementation(async (_u, b: any) => { server = JSON.parse(JSON.stringify(b.variables)); return { data: { variables: server } } as any; });
+    try {
+      await withPersonal([row('token', '')], async (st) => {
+        for (const v of ['1', '2']) savePersonalFromScript(st.userProfileVariables.map((r: any) => ({ ...r, value: v, setByScript: true })));
+        expect(st.userProfileVariables[0].value).toBe('2'); // in force before it is saved
+        await vi.waitFor(() => expect(put).toHaveBeenCalled());
+        await vi.waitFor(() => expect(st.userProfileVariables).toHaveLength(2));
+        expect(put).toHaveBeenCalledTimes(1);
+        expect(server).toEqual([{ ...row('token', '2'), setByScript: true }, row('addedElsewhere', 'x')]);
+      });
+    } finally { get.mockRestore(); put.mockRestore(); }
+  });
+});
+
 describe('[WATCH] what a watched variable shows', () => {
   it('reads each source on its own and says which one wins', () => {
     expect(readWatched({ scope: 'profile', key: 'profileKey' })).toMatchObject({ state: 'on', value: 'profileVal', overriddenBy: undefined });

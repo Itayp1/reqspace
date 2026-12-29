@@ -15,6 +15,8 @@ const updateSchema = z.object({
     value: z.string().optional().default(''),
     enabled: z.boolean().optional().default(true),
     type: z.enum(['default', 'secret']).optional().default('default'),
+    // A script wrote the value: the client asks before it becomes a request's host.
+    setByScript: z.boolean().optional(),
   })),
 });
 

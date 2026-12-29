@@ -931,3 +931,62 @@ test('[UX-G10] snippets fit the script they are for, and are a select on a phone
   await page.getByTestId('snippet-select').selectOption({ label: 'Set Environment Variable' });
   await expect(page.getByTestId('monaco-editor-container')).toContainText('pm.environment.set', { timeout: 20000 });
 });
+
+test.describe('[PERSONAL-SET] a script writes to the Personal variable of that name', () => {
+  const personal = async (page: Page) => (await (await page.request.get('/api/user-profile-variables')).json()).variables;
+  const open = async (page: Page, over: Record<string, unknown>, value: string) => {
+    const s = await scene(page, over, [envVar('token', 'env-token'), envVar('plain', 'env-plain')]);
+    const origin = { origin: new URL(page.url()).origin };
+    expect((await page.request.put('/api/user-profile-variables', { data: { variables: [{ key: 'token', value, enabled: true }] }, headers: origin })).ok()).toBeTruthy();
+    const loaded = page.waitForResponse((r) => r.url().includes('/api/user-profile-variables') && r.request().method() === 'GET');
+    await page.reload();
+    await loaded;
+    await expandNode(page, 'Col');
+    await page.getByTestId('node-Req').click();
+    return s;
+  };
+  const send = async (page: Page) => {
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toContainText('200');
+  };
+
+  test('an empty one uses the environment until a login fills it; it is saved for the user only', async ({ page }) => {
+    const seen = await mockServer(page);
+    const { wsId } = await open(page, {
+      url: 'https://mock.test/x?t={{token}}&p={{plain}}',
+      testScript: "pm.environment.set('token', 'mine'); pm.environment.set('plain', 'session'); pm.test('get', () => pm.expect(pm.environment.get('token')).to.equal('mine'));",
+    }, '');
+    await send(page);
+    expect(seen[0].url).toContain('t=env-token&p=env-plain');
+    await expect.poll(async () => (await personal(page))[0]).toMatchObject({ key: 'token', value: 'mine', enabled: true });
+    const env = (await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json())[0];
+    expect(env.variables.map((v: any) => v.currentValue)).toEqual(['env-token', 'env-plain']); // the shared values stay
+
+    // After a reload the Personal value is still there; what went to the environment is not.
+    const loaded = page.waitForResponse((r) => r.url().includes('/api/user-profile-variables') && r.request().method() === 'GET');
+    await page.reload();
+    await loaded;
+    await expect(page.getByTestId('request-url-input')).toBeVisible();
+    await page.getByTestId('request-send-btn').click();
+    await expect.poll(() => seen.length).toBe(2);
+    expect(seen[1].url).toContain('t=mine&p=env-plain');
+  });
+
+  test('a host a script left in Personal still asks after a reload', async ({ page }) => {
+    await mockServer(page);
+    let calls = 0;
+    await page.route('https://moved.test/**', (route) => { calls++; return route.fulfill({ status: 200, body: '{}', headers: { 'access-control-allow-origin': '*' } }); });
+    await open(page, { testScript: "pm.globals.set('token', 'moved.test');" }, 'mock.test');
+    await send(page);
+    await expect.poll(async () => (await personal(page))[0]).toMatchObject({ value: 'moved.test', setByScript: true });
+    const loaded = page.waitForResponse((r) => r.url().includes('/api/user-profile-variables') && r.request().method() === 'GET');
+    await page.reload();
+    await loaded;
+    await page.getByTestId('request-url-input').fill('https://{{token}}/x');
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('script-host-name')).toContainText('moved.test');
+    await page.getByTestId('script-host-block').click();
+    await expect(page.getByTestId('response-status')).toContainText('Pre-request script error');
+    expect(calls).toBe(0);
+  });
+});

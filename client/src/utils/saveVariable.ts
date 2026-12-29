@@ -8,6 +8,7 @@ import { useEnvironmentStore, type EnvironmentVariable } from '../store/environm
 import { ownEnvPatches } from '../store/conflictStore';
 import { useFileStore, uploadVariableFile } from '../store/fileStore';
 import { useCollectionStore } from '../store/collectionStore';
+import { useToastStore } from '../store/toastStore';
 import { writeSessionCollection, type VarScope } from './variables';
 
 const MB = 1024 * 1024;
@@ -133,6 +134,41 @@ export function saveVariable(scope: VarScope, name: string, value: string, colle
   return run;
 }
 
+// What scripts wrote on Personal and the server does not have yet, by name.
+const personalWrites = new Map<string, EnvironmentVariable>();
+const withPersonalWrites = (rows: EnvironmentVariable[]) =>
+  rows.map((v) => { const w = v.enabled ? personalWrites.get(v.key) : undefined; return w ? { ...v, value: w.value, setByScript: w.setByScript } : v; });
+
+/**
+ * A script changed the Personal list: in force at once, saved in the background. Only the changed values are saved, on
+ * top of the list the server has then, so a window opened earlier never drops what another one added.
+ */
+export function savePersonalFromScript(next: EnvironmentVariable[]): void {
+  const { userProfileVariables: now, setUserProfileVariables } = useEnvironmentStore.getState();
+  const changed = next.filter((v) => !now.includes(v));
+  if (!changed.length) return;
+  const queued = personalWrites.size > 0;
+  for (const v of changed) personalWrites.set(v.key, v);
+  setUserProfileVariables(next);
+  if (queued) return; // the save that waits its turn takes these too
+  const user = useAuthStore.getState().user?.id;
+  saves = saves.catch(() => {}).then(async () => {
+    if (useAuthStore.getState().user?.id !== user) { personalWrites.clear(); return; } // signed out meanwhile
+    let taken = false; // later writes wait for the next save
+    try {
+      const stored: EnvironmentVariable[] = (await api.get('/user-profile-variables')).data.variables || [];
+      const variables = withPersonalWrites(stored);
+      personalWrites.clear();
+      taken = true;
+      const res = await api.put('/user-profile-variables', { variables });
+      useEnvironmentStore.getState().setUserProfileVariables(withPersonalWrites(res.data.variables || variables));
+    } catch {
+      if (!taken) personalWrites.clear();
+      useToastStore.getState().addToast('error', 'A script changed your Personal variables, but they were not saved. The new values last until you reload.');
+    }
+  });
+}
+
 async function writeVariable(scope: VarScope, name: string, value: string, environmentId: string | null, collectionId?: string): Promise<void> {
   const env = useEnvironmentStore.getState();
   const upsert = (vars: any[], patch: object, created: object) => {
@@ -142,9 +178,9 @@ async function writeVariable(scope: VarScope, name: string, value: string, envir
   const both = { initialValue: value, currentValue: value };
 
   if (scope === 'profile') {
-    const vars = upsert(env.userProfileVariables, { value }, { value });
+    const vars = upsert(env.userProfileVariables, { value, setByScript: undefined }, { value });
     const res = await api.put('/user-profile-variables', { variables: vars });
-    env.setUserProfileVariables(res.data.variables || vars);
+    env.setUserProfileVariables(withPersonalWrites(res.data.variables || vars));
   } else if (scope === 'environment') {
     const cur = env.environments.find(e => e._id === environmentId)!;
     const res = await api.put(`/environments/${cur._id}`, { name: cur.name, variables: upsert(cur.variables, { currentValue: value }, both) });

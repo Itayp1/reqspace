@@ -8,7 +8,7 @@ import { prepareRequest, scriptChain, scriptRequest, type PreparableRequest, typ
 import { diffRequestMods, executeScript, scriptHostChangeBlocked, scriptSetHost, snapshotLocals, type ScriptHost, type ScriptResult, type ScriptWorker } from '../utils/scriptHost';
 import { resolveText, scopeValues, varMap, type FileValue, type ScopeLists } from '../utils/varScopes';
 import { hostAllowed, hostOfUrl } from '../utils/scriptHosts';
-import { undoScriptWrites } from '../utils/scriptVarWrites';
+import { undoPersonal, undoScriptWrites } from '../utils/scriptVarWrites';
 import { jumpIndex, requestPassed, type RunResult, type RunTest } from '../utils/runReport';
 
 export interface RunInput {
@@ -85,6 +85,7 @@ export async function runCollection(input: RunInput, io: RunIo): Promise<RunResu
     scopes: (): ScopeLists => lists,
     readScope: (scope) => lists[scope],
     writeScope: (scope, variables) => { lists[scope] = variables; },
+    writePersonal: (variables) => { lists.profile = variables; }, // for this run: the command line saves nothing
   };
 
   const results: RunResult[] = [];
@@ -115,7 +116,7 @@ export async function runCollection(input: RunInput, io: RunIo): Promise<RunResu
         // The request's own address, before its script could change it or a variable in it.
         const ownUrl = resolveText(req.url || '', varMap(scopeValues(lists, localVariables), iterationData, localVariables), { url: true, onWarn: () => {} });
         const fromScript = scriptSetHost(req.url || '', lists, localVariables, iterationData);
-        const stored = { global: lists.global, environment: lists.environment };
+        const stored = { global: lists.global, environment: lists.environment, profile: lists.profile };
         const undoLocals = snapshotLocals(localVariables);
         if (scripts.preRequest) {
           pre = await executeScript(host, 'pre-request', scripts.preRequest, { iterationData, localVariables, request: original, info: { iteration, iterationCount: input.iterations } });
@@ -161,6 +162,7 @@ export async function runCollection(input: RunInput, io: RunIo): Promise<RunResu
           undoLocals();
           lists.global = undoScriptWrites(stored.global, lists.global);
           lists.environment = undoScriptWrites(stored.environment, lists.environment);
+          lists.profile = undoPersonal(stored.profile, lists.profile);
           throw new Error(`${hostBlocked} Allow it with --allow-host.`);
         }
         const res = await io.send(await wire());

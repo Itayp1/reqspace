@@ -154,7 +154,8 @@ function VariableTable({
 
 // ENV-DRAFT: unsaved rows survive switching tabs (memory only). Keyed by user (never cross a sign-out) and tab
 // (closing the tab drops them).
-const drafts = new Map<string, (EnvironmentVariable & { id: string })[]>();
+// `base` is the saved list the rows were edited from.
+const drafts = new Map<string, { vars: (EnvironmentVariable & { id: string })[]; base: EnvironmentVariable[] }>();
 
 export default function ProfileVariablesEditor() {
   const userId = useAuthStore(s => s.user?.id ?? '');
@@ -164,7 +165,7 @@ export default function ProfileVariablesEditor() {
   const { userProfileVariables, setUserProfileVariables } = useEnvironmentStore();
 
   const [vars, setVars] = useState<(EnvironmentVariable & { id: string })[]>(
-    () => draft ?? userProfileVariables.map(v => ({ ...v, id: uuidv4() }))
+    () => draft?.vars ?? userProfileVariables.map(v => ({ ...v, id: uuidv4() }))
   );
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(!!draft);
@@ -179,14 +180,24 @@ export default function ProfileVariablesEditor() {
   // changed after that list was asked for: `synced` is the edit count the rows last matched the server at.
   const edits = useRef(draft ? 1 : 0);
   const synced = useRef(0);
+  const stored = useRef(draft?.base ?? userProfileVariables);
   useEffect(() => {
-    if (edits.current !== synced.current) return; // unsaved edits: keep them
+    const was = stored.current;
+    stored.current = userProfileVariables;
+    if (edits.current !== synced.current) { // unsaved edits: keep them
+      // A value a script wrote meanwhile still shows (and is not undone by Save) on a row whose value was not edited.
+      setVars(prev => prev.map(v => {
+        const now = userProfileVariables.find(x => x.key === v.key);
+        return now?.setByScript && was.find(x => x.key === v.key)?.value === v.value ? { ...v, value: now.value, setByScript: true } : v;
+      }));
+      return;
+    }
     setVars(userProfileVariables.map(v => ({ ...v, id: uuidv4() })));
     setDirty(false);
   }, [userProfileVariables]);
 
   useEffect(() => {
-    if (dirty) drafts.set(draftKey, vars);
+    if (dirty) drafts.set(draftKey, { vars, base: stored.current });
     else drafts.delete(draftKey);
   }, [draftKey, dirty, vars]);
 
@@ -232,7 +243,7 @@ export default function ProfileVariablesEditor() {
   const updateVar = (id: string, field: keyof EnvironmentVariable, val: any) => {
     edits.current++;
     setDirty(true);
-    setVars(prev => prev.map(v => v.id === id ? { ...v, [field]: val } : v));
+    setVars(prev => prev.map(v => v.id === id ? { ...v, [field]: val, ...(field === 'value' ? { setByScript: undefined } : {}) } : v));
   };
 
   const addVar = () => {

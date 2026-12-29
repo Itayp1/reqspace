@@ -43,6 +43,26 @@ describe('sandbox worker', () => {
     expect(r.consoleLines[0].args).toEqual(['p', 'e', 'e']);
   });
 
+  it('[PERSONAL-SET] a name the user has in Personal reads and writes the Personal one through every scope', async () => {
+    const variables = { environment: { token: 'env', only: 'e' }, globals: {}, collection: {}, profile: { token: 'mine', other: 'p' }, local: {} };
+    const r = await run(`
+      console.log(pm.environment.get('token'), pm.globals.has('token'), pm.environment.get('only'));
+      pm.environment.set('token','new'); console.log(pm.environment.get('token'), pm.collectionVariables.get('token'), pm.variables.get('token'), pm.variables.replaceIn('{{token}}'));
+      console.log(JSON.stringify(pm.environment.toObject()));
+      pm.environment.clear(); console.log(pm.environment.get('token'), pm.environment.get('only'));
+      pm.environment.set('token','again'); pm.environment.unset('token'); console.log(pm.environment.has('token'), pm.environment.get('token'));`, { variables });
+    expect(r.consoleLines.map((l: any) => l.args.join(' '))).toEqual([
+      'mine true e', 'new new new new', '{"token":"new","only":"e"}', 'new undefined', 'false undefined',
+    ]);
+  });
+
+  it('[PERSONAL-SET] an empty Personal value does not hide another scope, and a set still fills it', async () => {
+    const variables = { environment: { a: 'env' }, globals: {}, collection: {}, profile: { a: '', b: '' }, local: {} };
+    const r = await run(`console.log(pm.variables.get('a'), pm.environment.get('a'), pm.environment.has('b'), '[' + pm.variables.replaceIn('{{b}}') + ']');
+      pm.environment.set('a','x'); console.log(pm.variables.get('a'));`, { variables });
+    expect(r.consoleLines.map((l: any) => l.args.join(' '))).toEqual(['env env false []', 'x']);
+  });
+
   it('[VAR-PRECEDENCE] a collection write stays below the environment and out of pm.variables locals', async () => {
     const r = await run(`pm.collectionVariables.set('a','c'); pm.collectionVariables.set('only','c'); console.log(pm.variables.get('a'), pm.variables.replaceIn('{{a}}{{only}}'));`);
     expect(r.consoleLines[0].args).toEqual(['1', '1c']);

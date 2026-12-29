@@ -72,7 +72,9 @@ export function resolveWithSource(name: string, collectionId: string | undefined
   add('environment', e, e?.currentValue || e?.initialValue || '');
   const g = last(globalEnvironment?.variables);
   add('global', g, g?.currentValue || g?.initialValue || '');
-  return hits.sort((x, y) => SCOPE_ORDER.indexOf(x.scope) - SCOPE_ORDER.indexOf(y.scope));
+  // An empty Personal value gives way to every other scope (as in varScopes winners()).
+  const rank = (h: VarHit) => (h.scope === 'profile' && h.value === '' ? SCOPE_ORDER.length : SCOPE_ORDER.indexOf(h.scope));
+  return hits.sort((x, y) => rank(x) - rank(y));
 }
 
 export { collectionWrites, type ResolveOptions };

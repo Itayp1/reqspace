@@ -310,3 +310,39 @@ describe('visualizer frame document (SEC-L8)', () => {
     expect(scripts.slice(0, 2).map((s) => [s.type, JSON.parse(s.textContent!)])).toEqual([['application/json', '<b>{{a}}</b></script>'], ['application/json', { a: '</script><script>x()' }]]);
   });
 });
+
+describe('[PERSONAL-SET] script writes to a name the user has in Personal', () => {
+  const run = async (profile: any[], variableWrites: any[]) => {
+    const st = { profile, environment: [{ key: 'token', initialValue: '', currentValue: 'env', enabled: true }] as any[], collection: [] as string[] };
+    const localVariables = new Map<string, string>();
+    await executeScript({
+      createWorker: () => {
+        const w: any = { terminate() {}, postMessage(msg: any) { if (msg.type === 'run') w.onmessage({ data: { type: 'result', testResults: [], variableWrites } }); } };
+        return w;
+      },
+      send: async () => ({}), log: () => {}, scopes: () => st, readScope: () => st.environment, writeScope: (_s: any, v: any[]) => { st.environment = v; },
+      writePersonal: (v: any[]) => { st.profile = v; }, writeCollection: (_a: string, k: string) => { st.collection.push(k); },
+    } as any, 'test', 'x', { localVariables });
+    return { ...st, localVariables };
+  };
+  const mine = (value: string, enabled = true) => [{ key: 'token', value, enabled, type: 'secret' }, { key: 'phone', value: '050', enabled: true }];
+
+  it.each(['environment', 'globals', 'collection'])('%s.set changes only the Personal value, as text', async (scope) => {
+    const r = await run(mine(''), [{ scope, action: 'set', key: 'token', value: 7 }]);
+    expect(r.profile).toEqual([{ key: 'token', value: '7', enabled: true, type: 'secret', setByScript: true }, { key: 'phone', value: '050', enabled: true }]);
+    expect(r.environment[0]).toEqual({ key: 'token', initialValue: '', currentValue: 'env', enabled: true });
+    expect(r.collection).toEqual([]);
+  });
+  it('unset empties it and keeps the row; clear and pm.variables never reach it', async () => {
+    expect((await run(mine('a'), [{ scope: 'environment', action: 'unset', key: 'token' }])).profile[0]).toMatchObject({ key: 'token', value: '', enabled: true });
+    const r = await run(mine('a'), [{ scope: 'environment', action: 'clear', key: '' }, { scope: 'local', action: 'set', key: 'token', value: 'tmp' }]);
+    expect(r.profile).toEqual(mine('a'));
+    expect(r.localVariables.get('token')).toBe('tmp');
+  });
+  it('a name that is not in Personal, or is turned off there, goes to the environment as before', async () => {
+    expect((await run([], [{ scope: 'environment', action: 'set', key: 'token', value: 'n' }])).environment[0].currentValue).toBe('n');
+    const off = await run(mine('a', false), [{ scope: 'environment', action: 'set', key: 'token', value: 'n' }]);
+    expect(off.environment[0].currentValue).toBe('n');
+    expect(off.profile).toEqual(mine('a', false));
+  });
+});
