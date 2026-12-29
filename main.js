@@ -393,22 +393,32 @@ function createWindow() {
     else openExternally(url);
     return { action: 'deny' };
   });
+  // True from the moment the app's page goes to an identity provider until the window is back in the app. A provider may
+  // pass through any number of its own hosts (login page, MFA, a federated company login), and a step opened in the system
+  // browser would end there with "Invalid or expired OAuth state": the state cookie lives in this window.
+  let signingIn = false;
+  const onAppPage = () => isAppUrl(mainWindow.webContents.mainFrame.url);
   const lockNavigation = (event, url) => {
-    if (isAllowedNavigation(url)) return;
+    if (signingIn && /^https?:/i.test(url)) return;
+    if (isAllowedNavigation(url)) { signingIn = !isAppUrl(url); return; }
     // The window only ever shows the app or an allowed identity provider, so moving within the page's own
     // origin (the IdP's login form, MFA step…) must stay here: the OAuth state cookie lives in this window.
     try { if (new URL(mainWindow.webContents.getURL()).origin === new URL(url).origin) return; } catch { /* fall through */ }
     event.preventDefault();
     isConfiguredCustomIdp(url).then((isIdp) => {
-      if (isIdp && mainWindow) mainWindow.loadURL(url);
+      if (isIdp && mainWindow) { signingIn = true; mainWindow.loadURL(url); }
       else openExternally(url);
     });
   };
-  mainWindow.webContents.on('will-navigate', lockNavigation);
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (onAppPage()) signingIn = false; // a new navigation from the app is checked from scratch
+    lockNavigation(event, url);
+  });
+  mainWindow.webContents.on('did-navigate', () => { if (onAppPage()) signingIn = false; });
   // A server redirect must not get around the lock. Only redirects that leave the app's page are checked:
   // an identity provider's own chain, and a server behind a sign-in proxy on first load, keep working.
   mainWindow.webContents.on('will-redirect', (event, url, _isInPlace, isMainFrame) => {
-    if (isMainFrame && isAppUrl(mainWindow.webContents.mainFrame.url)) lockNavigation(event, url);
+    if (isMainFrame && onAppPage()) lockNavigation(event, url);
   });
 
   const savedConfig = readConfig();
