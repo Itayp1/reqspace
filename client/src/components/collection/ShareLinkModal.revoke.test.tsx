@@ -51,6 +51,7 @@ import { storedSidebarWidth } from '../../utils/sidebarWidth';
 import { useExtensionStore } from '../../store/extensionStore';
 import { snippetsFor, snippetText } from '../request/ScriptEditor';
 import { AuthEditor } from '../request/AuthEditor';
+import { installNoAutofill } from '../../utils/noAutofill';
 import { GroupEditModal } from './GroupEditModal';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { ModalOverlay } from '../common/ModalOverlay';
@@ -1133,6 +1134,54 @@ describe('connection status', () => {
     expect(connectionLabel({ guest: false, offline: true, socketDown: true })).toBe('Offline: changes are not saved');
     expect(connectionLabel({ guest: false, offline: false, socketDown: true })).toBe('Reconnecting…');
     expect(connectionLabel({ guest: true, offline: true, socketDown: false })).toBe('Saved in this browser');
+  });
+});
+
+// Chrome offers to save a password typed into a field whose autocomplete is a password token, "off" or missing.
+describe('the browser is not offered passwords inside the app', () => {
+  it('only the sign-in page names a password autocomplete', () => {
+    const sources = import.meta.glob('../../**/*.tsx', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    const bad = Object.entries(sources)
+      .filter(([file, src]) => !/\.test\.tsx$|\/LoginPage\.tsx$/.test(file) && /autoComplete=("|\{[^}]*')(current|new)-password/.test(src))
+      .map(([file]) => file);
+    expect(Object.keys(sources).length).toBeGreaterThan(50);
+    expect(bad).toEqual([]);
+  });
+
+  it('a shown password keeps one-time-code: Chrome still treats the field as a password', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    installNoAutofill(box);
+    const root = createRoot(box);
+    const field = () => box.querySelector<HTMLInputElement>('[data-testid="auth-basic-password"]')!;
+    const press = (label: string) => act(async () => { box.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click(); });
+    await act(async () => root.render(<AuthEditor value={{ type: 'basic', basic: { username: 'u', password: 'p' } } as any} onChange={() => {}} />));
+    expect([field().type, field().getAttribute('autocomplete')]).toEqual(['password', 'one-time-code']);
+    await press('Show password');
+    expect([field().type, field().getAttribute('autocomplete')]).toEqual(['text', 'one-time-code']);
+    await press('Hide password');
+    expect([field().type, field().getAttribute('autocomplete')]).toEqual(['password', 'one-time-code']);
+    expect(box.querySelector('[data-testid="auth-basic-username"]')!.getAttribute('autocomplete')).toBe('off');
+    act(() => root.unmount());
+    box.remove();
+  });
+
+  it('a plain value that is marked secret after typing is never offered either, shown or hidden', async () => {
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    installNoAutofill(box);
+    const input = document.createElement('input');
+    input.type = 'text';
+    box.appendChild(input);
+    const seen: unknown[] = [];
+    for (const type of ['text', 'password', 'text', 'password']) {
+      input.type = type;
+      await new Promise((r) => setTimeout(r));
+      seen.push(input.getAttribute('autocomplete'));
+    }
+    expect(seen).toEqual(['off', 'one-time-code', 'one-time-code', 'one-time-code']);
+    box.remove();
   });
 });
 

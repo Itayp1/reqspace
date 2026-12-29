@@ -193,7 +193,7 @@ function SecretField({ label, value, placeholder, onChange }: { label: string; v
     <div className="flex flex-col gap-1 flex-1 min-w-48">
       <span className="text-xs text-text-muted" aria-hidden="true">{label}</span>
       <div className="flex items-center gap-1">
-        <VariableInput aria-label={label} mono type={show ? 'text' : 'password'} autoComplete="new-password" value={value} onChange={onChange} placeholder={placeholder} className="flex-1 min-w-0 border border-border rounded bg-background" />
+        <VariableInput aria-label={label} mono type={show ? 'text' : 'password'} value={value} onChange={onChange} placeholder={placeholder} className="flex-1 min-w-0 border border-border rounded bg-background" />
         <IconButton onClick={() => setShow((s) => !s)} title={show ? 'Hide value' : 'Show value'} aria-label={show ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`} className="text-text-muted">
           {show ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
         </IconButton>

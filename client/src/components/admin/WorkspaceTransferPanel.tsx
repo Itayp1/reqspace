@@ -72,10 +72,10 @@ export function WorkspaceTransferPanel() {
       <div className="space-y-3 border-t border-border pt-4">
         <h3 className="font-semibold text-sm">Export with secrets (encrypted)</h3>
         <label className="block text-sm">Password for the file (min 8 characters)
-          <input type="password" autoComplete="new-password" data-testid="workspace-export-password" value={exportPw} onChange={e => setExportPw(e.target.value)} className={`${FIELD} mt-1`} />
+          <input type="password" data-testid="workspace-export-password" value={exportPw} onChange={e => setExportPw(e.target.value)} className={`${FIELD} mt-1`} />
         </label>
         <label className="block text-sm">Confirm password
-          <input type="password" autoComplete="new-password" data-testid="workspace-export-confirm" value={confirmPw} onChange={e => setConfirmPw(e.target.value)} aria-invalid={mismatch} className={`${FIELD} mt-1`} />
+          <input type="password" data-testid="workspace-export-confirm" value={confirmPw} onChange={e => setConfirmPw(e.target.value)} aria-invalid={mismatch} className={`${FIELD} mt-1`} />
         </label>
         {mismatch && <p role="alert" className="text-sm text-text-muted">The passwords do not match.</p>}
         <button type="button" data-testid="workspace-export-secrets-btn" className={BTN} disabled={busy || exportPw.length < 8 || exportPw !== confirmPw} onClick={exportWithSecrets}>Download encrypted export</button>

@@ -66,7 +66,7 @@ export function AddUserModal({ onClose, onSuccess }: { onClose: () => void, onSu
           </div>
           <div>
             <label htmlFor="add-user-password" className="block text-sm font-semibold mb-1">Temporary password</label>
-            <input id="add-user-password" data-testid="add-user-password" type="password" required autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} aria-invalid={invalid.includes('password') || undefined} aria-describedby={error ? 'add-user-error' : undefined} className="w-full bg-surface border border-border rounded px-3 py-2 text-sm focus:outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus aria-[invalid=true]:border-danger dark:aria-[invalid=true]:border-danger" placeholder="Choose a password…" />
+            <input id="add-user-password" data-testid="add-user-password" type="password" required value={password} onChange={e => setPassword(e.target.value)} aria-invalid={invalid.includes('password') || undefined} aria-describedby={error ? 'add-user-error' : undefined} className="w-full bg-surface border border-border rounded px-3 py-2 text-sm focus:outline-none focus:border-focus focus-visible:ring-2 focus-visible:ring-focus aria-[invalid=true]:border-danger dark:aria-[invalid=true]:border-danger" placeholder="Choose a password…" />
             <p className="text-xs text-text-muted mt-1">The user must change this password at first login.</p>
           </div>
 

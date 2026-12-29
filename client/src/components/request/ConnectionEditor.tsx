@@ -582,7 +582,7 @@ export const ConnectionEditor: React.FC = () => {
                 <option value="scram-sha-512">SCRAM-SHA-512</option>
               </select>
               <input data-testid="connection-kafka-username" aria-label="Kafka username" autoComplete="off" className={`w-48 max-sm:w-full ${INPUT_CLS}`} placeholder="Username" value={conn.kafkaUsername ?? ''} onChange={(e) => updateConn({ kafkaUsername: e.target.value })} disabled={connected} />
-              <input data-testid="connection-kafka-password" aria-label="Kafka password" type="password" autoComplete="new-password" className={`w-48 max-sm:w-full ${INPUT_CLS}`} placeholder="Password" value={secrets.kafkaPassword ?? ''} onChange={(e) => setSecret('kafkaPassword', e.target.value)} disabled={connected} />
+              <input data-testid="connection-kafka-password" aria-label="Kafka password" type="password" className={`w-48 max-sm:w-full ${INPUT_CLS}`} placeholder="Password" value={secrets.kafkaPassword ?? ''} onChange={(e) => setSecret('kafkaPassword', e.target.value)} disabled={connected} />
             </div>
           )}
           {/* Turning SSL on starts with the certificate check off (owner's choice). Connections saved before that have no value and keep the check. */}
@@ -627,7 +627,7 @@ export const ConnectionEditor: React.FC = () => {
             {conn.wsAuthType === 'basic' && (
               <>
                 <input data-testid="connection-ws-username" aria-label="WebSocket username" autoComplete="off" className={`w-48 max-sm:w-full ${INPUT_CLS}`} placeholder="Username" value={conn.wsUsername ?? ''} onChange={(e) => updateConn({ wsUsername: e.target.value })} disabled={connected} />
-                <input data-testid="connection-ws-password" aria-label="WebSocket password" type="password" autoComplete="new-password" className={`w-48 max-sm:w-full ${INPUT_CLS}`} placeholder="Password" value={secrets.wsPassword ?? ''} onChange={(e) => setSecret('wsPassword', e.target.value)} disabled={connected} />
+                <input data-testid="connection-ws-password" aria-label="WebSocket password" type="password" className={`w-48 max-sm:w-full ${INPUT_CLS}`} placeholder="Password" value={secrets.wsPassword ?? ''} onChange={(e) => setSecret('wsPassword', e.target.value)} disabled={connected} />
               </>
             )}
             <label className="flex items-center gap-1"><input data-testid="connection-ws-verify-ssl" type="checkbox" className="accent-primary" checked={conn.wsVerifySsl !== false} onChange={(e) => updateConn({ wsVerifySsl: e.target.checked })} disabled={connected || !desktop()} /> Verify SSL certificate (wss://)</label>
