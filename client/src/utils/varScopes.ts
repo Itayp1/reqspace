@@ -36,7 +36,11 @@ export function scopeValues(lists: ScopeLists, localVariables?: Map<string, stri
 }
 
 function winners(scopes: Record<VarScope, Record<string, ScopeValue>>, iterationData?: Record<string, any>, localVariables?: Map<string, string>): Map<string, ScopeValue> {
-  const vars = new Map<string, ScopeValue>([...SCOPE_ORDER].reverse().flatMap((s) => Object.entries(scopes[s])));
+  const vars = new Map<string, ScopeValue>();
+  for (const s of [...SCOPE_ORDER].reverse()) {
+    // An empty Personal value is "not filled in yet": it does not hide the value of a weaker scope.
+    for (const [key, value] of Object.entries(scopes[s])) if (s !== 'profile' || value !== '' || !vars.has(key)) vars.set(key, value);
+  }
   // Iteration data overrides every stored scope
   if (iterationData) for (const [key, value] of Object.entries(iterationData)) vars.set(key, String(value));
   // Runtime local variables override everything

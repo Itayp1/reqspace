@@ -341,6 +341,23 @@ describe('RUNNER-BAIL: the command-line run with --bail', () => {
     expect(sent.map((u) => u.slice(-1))).toEqual(['a', 'b']);
     expect(results.map((r) => r.passed)).toEqual([true, false, undefined]);
   });
+  it('[PERSONAL-SET] a script sets the Personal variable, and the next request uses it', async () => {
+    const sent: string[] = [];
+    const [login, use] = [{ ...req('login'), testScript: 'set' }, { ...req('use'), url: 'http://x.test/{{token}}' }];
+    await runCollection({
+      collection: { name: 'C', description: '', variables: [], auth: { type: 'none' } as any, preRequestScript: '', testScript: '', items: [login, use] },
+      global: [], environment: [{ key: 'token', currentValue: 'env', enabled: true }], profile: [{ key: 'token', value: '', enabled: true }], data: [], iterations: 1, delayMs: 0, bail: false,
+      settings: { followRedirects: true, verifySsl: true, timeout: 0 },
+    }, {
+      send: async (r) => { sent.push(r.url); return { status: 200, statusText: '', headers: {}, body: '', size: 0, time: 0 } as any; },
+      createWorker: () => {
+        const w: any = { terminate() {}, postMessage() { w.onmessage({ data: { type: 'result', testResults: [], variableWrites: [{ scope: 'environment', action: 'set', key: 'token', value: 'mine' }] } }); } };
+        return w;
+      },
+      log: () => {}, onResult: () => {},
+    });
+    expect(sent).toEqual(['http://x.test/login', 'http://x.test/mine']);
+  });
   it('without it, every request of every iteration runs', async () => {
     expect((await run(false)).sent).toHaveLength(6);
   });

@@ -12,6 +12,26 @@ const stored = (v: any) => {
   return row;
 };
 
+/** Stored values are text: a number or object a script set is kept as its text (an object as JSON). */
+const asText = (value: any): string => (value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value));
+
+/** Is `key` one of the user's own Personal variables (turned on)? Then a script's write to it, in any scope, is Personal. */
+export const isPersonal = (profile: any[] | undefined, key: string) => !!profile?.some((v) => v.key === key && v.enabled);
+
+/** A script's set or unset of a Personal variable. Unset empties it: the row stays, so the next set is Personal too. */
+export function writtenPersonal(profile: any[], w: { action: string; key: string; value?: any }): any[] {
+  const value = w.action === 'set' ? asText(w.value) : '';
+  return profile.map((v) => (v.key !== w.key || !v.enabled || String(v.value ?? v.currentValue ?? '') === value ? v : { ...v, value, setByScript: true }));
+}
+
+/** Drops what a script wrote on Personal since `before`. A row the user edited meanwhile stays. */
+export function undoPersonal(before: any[], now: any[]): any[] {
+  return now.map((v) => {
+    const was = v.setByScript && before.find((b) => b.key === v.key);
+    return was && (was.value !== v.value || !was.setByScript) ? { ...v, value: was.value, setByScript: was.setByScript } : v;
+  });
+}
+
 /** One environment or globals write on the variable list. */
 export function writtenVariables(vars: any[], w: { action: string; key: string; value?: any }): any[] {
   if (w.action === 'clear') return vars.reduce((acc, v) => writtenVariables(acc, { action: 'unset', key: v.key }), vars);
@@ -22,9 +42,8 @@ export function writtenVariables(vars: any[], w: { action: string; key: string; 
       return [{ ...v, enabled: false, scriptOriginal: stored(v), scriptValue: UNSET }];
     });
   }
-  // Stored values are text: a number or object a script set (pm.environment.set('id', 70)) is kept as its text, so the
-  // next request's pm.environment.get / {{id}} read '70' (an object as JSON), never the raw value.
-  const value = typeof w.value === 'string' ? w.value : w.value !== null && typeof w.value === 'object' ? JSON.stringify(w.value) : String(w.value);
+  // pm.environment.set('id', 70): the next request's pm.environment.get / {{id}} read '70', never the raw value.
+  const value = asText(w.value);
   if (vars.some((v) => v.key === w.key)) {
     return vars.map((v) => {
       if (v.key !== w.key) return v;

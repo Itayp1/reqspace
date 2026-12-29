@@ -48,7 +48,7 @@ vi.mock('../transport', () => ({
 import { runPreRequestScript } from './scripts';
 import { prepareRequest } from './prepareRequest';
 import { connectionHostBlocked, scriptHostChangeBlocked, scriptSetHost, snapshotLocals } from './scriptHost';
-import { undoScriptWrites, writtenVariables } from './scriptVarWrites';
+import { undoPersonal, undoScriptWrites, writtenPersonal, writtenVariables } from './scriptVarWrites';
 
 describe('pre-request req writes', () => {
   it('lowercases header writes and sets local variables for the send', async () => {
@@ -136,6 +136,17 @@ describe('a request host that comes from a script-written variable (SEC-H2)', ()
     expect(await connectionHostBlocked('wss://ok.test/x', allow)).toBeNull();
     expect(await connectionHostBlocked('kafka://a.test:9092,other.test:9093', allow)).toContain('other.test:9093');
     expect(asked).toEqual(['ok.test', 'a.test:9092', 'other.test:9093']);
+  });
+
+  it('[PERSONAL-SET] counts a Personal value a script wrote, also after a reload, and undoes it when the send is stopped', () => {
+    const before = [{ key: 'base', value: 'https://mine.test', enabled: true }, { key: 'n', value: '1', enabled: true }];
+    const moved = JSON.parse(JSON.stringify(writtenPersonal(before, { action: 'set', key: 'base', value: 'https://other.test' })));
+    const personal = (profile: any[]) => scriptSetHost('{{base}}/a', { profile }, new Map());
+    expect(personal(before)).toBe(false);
+    expect(personal(moved)).toBe(true);
+    expect(undoPersonal(before, moved).map((v) => [v.key, v.value, !!v.setByScript])).toEqual([['base', 'https://mine.test', false], ['n', '1', false]]);
+    const handEdit = moved.map((v: any) => (v.key === 'n' ? { ...v, value: '2' } : v));
+    expect(undoPersonal(before, handEdit)[1].value).toBe('2');
   });
 
   it('drops what the script wrote when the send is stopped', () => {

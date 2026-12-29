@@ -9,6 +9,8 @@ export interface EnvironmentVariable {
   isSecret?: boolean;
   enabled: boolean;
   type?: 'default' | 'secret' | 'file';
+  /** Personal only: a script wrote this value (saved, so the Script hosts check still knows it after a reload). */
+  setByScript?: boolean;
   /** A file variable: what is stored, never the bytes. No sha256 = not set. */
   file?: { sha256?: string; name: string; size?: number; contentType: string; mode: 'base64' | 'asis' };
 }
