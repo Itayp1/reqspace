@@ -1,6 +1,7 @@
 // Desktop-only live connections (Kafka, and WebSocket with auth headers / SSL options).
 // Browsers can do neither, so they run in the Electron main process. No Electron
 // imports: `emit(id, event)` is injected so this can run under plain Node.
+const { randomUUID } = require('crypto');
 const { Kafka, logLevel } = require('kafkajs');
 const WebSocket = require('ws');
 
@@ -35,19 +36,26 @@ async function kafkaOpen(id, cfg, emit) {
   if (!lines(cfg.brokers).length) throw new Error('Brokers are required (host:port)');
   if (!cfg.topic) throw new Error('Topic is required');
   const kafka = kafkaClient(cfg);
-  const consumer = kafka.consumer({ groupId: cfg.groupId || `reqspace-${Date.now().toString(36)}` });
+  const consumer = kafka.consumer({ groupId: cfg.groupId || `reqspace-${randomUUID()}` });
   const producer = kafka.producer();
   const only = Number.isInteger(cfg.partition) ? cfg.partition : null;
   const closeBoth = async () => { await consumer.disconnect().catch(() => {}); await producer.disconnect().catch(() => {}); };
   // kafkajs reconnects by itself and says nothing: tell the page once per outage, and when it is back.
   let lost = false;
+  // While opening, a final crash is the open's own error: kafkajs resolves run() anyway.
+  let opening = true;
+  let refused = null;
+  // Without a group nothing is committed (the broker would keep the group for days), so the place is kept here.
+  const next = new Map(); // partition -> offset to go on from after a reconnect
   consumer.on(consumer.events.CRASH, ({ payload }) => {
+    if (opening && !payload.restart) { refused = payload.error; return; }
     const why = String((payload.error && payload.error.message) || '').replace(/[:\s]+$/, '');
     if (!lost) emit(id, { type: 'error', error: `Kafka connection lost${why ? ` (${why})` : ''}${payload.restart ? '. Reconnecting…' : ''}` });
     lost = true;
     if (!payload.restart) { sessions.delete(id); void closeBoth(); emit(id, { type: 'closed', reason: 'Kafka connection closed' }); }
   });
   consumer.on(consumer.events.GROUP_JOIN, () => {
+    if (!cfg.groupId) for (const [partition, offset] of next) consumer.seek({ topic: cfg.topic, partition, offset });
     if (lost) emit(id, { type: 'info', text: 'Reconnected to Kafka' });
     lost = false;
   });
@@ -57,7 +65,7 @@ async function kafkaOpen(id, cfg, emit) {
     await consumer.subscribe({ topic: cfg.topic, fromBeginning: !!cfg.fromBeginning });
     // Manual commit mode: the offset moves only when the user marks a message read.
     await consumer.run({
-      autoCommit: !cfg.commitOnRead,
+      autoCommit: !!cfg.groupId && !cfg.commitOnRead,
       // Offsets are resolved one by one, so a partition the user did not choose is never committed.
       eachBatchAutoResolve: false,
       eachBatch: async ({ batch, resolveOffset, heartbeat, pause, isRunning, isStale }) => {
@@ -75,10 +83,13 @@ async function kafkaOpen(id, cfg, emit) {
             timestamp: message.timestamp,
           });
           resolveOffset(message.offset);
+          next.set(partition, String(BigInt(message.offset) + 1n));
           await heartbeat();
         }
       },
     });
+    if (refused) throw refused;
+    opening = false;
   } catch (err) {
     await closeBoth();
     throw err;

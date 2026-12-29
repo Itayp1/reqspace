@@ -644,13 +644,13 @@ describe('desktop Kafka connection (electron/connections.js)', () => {
     let run: any;
     const consumer = {
       events: { CRASH: 'consumer.crash', GROUP_JOIN: 'consumer.group_join' },
-      connect: vi.fn(async () => {}), disconnect: vi.fn(async () => {}), subscribe: vi.fn(async () => {}),
+      connect: vi.fn(async () => {}), disconnect: vi.fn(async () => {}), subscribe: vi.fn(async () => {}), seek: vi.fn(),
       run: vi.fn(async (c: any) => { run = c; }),
       on: (name: string, cb: (e: any) => void) => { listeners[name] = cb; return () => {}; },
       ...over,
     };
     const producer = { connect: vi.fn(async () => {}), disconnect: vi.fn(async () => {}) };
-    vi.spyOn(Kafka.prototype, 'consumer').mockReturnValue(consumer);
+    const makeConsumer = vi.spyOn(Kafka.prototype, 'consumer').mockReturnValue(consumer);
     vi.spyOn(Kafka.prototype, 'producer').mockReturnValue(producer);
     const pause = vi.fn();
     const deliver = async (partition: number, offsets: string[]) => {
@@ -663,7 +663,7 @@ describe('desktop Kafka connection (electron/connections.js)', () => {
         if (run.eachBatchAutoResolve !== false) resolve(offsets[offsets.length - 1]);
       }
     };
-    return { consumer, producer, listeners, resolved, deliver, pause };
+    return { consumer, producer, listeners, resolved, deliver, pause, makeConsumer };
   };
   afterEach(async () => { await conns.closeAll(); vi.restoreAllMocks(); });
 
@@ -697,5 +697,43 @@ describe('desktop Kafka connection (electron/connections.js)', () => {
     crash(false);
     expect(events.map((e) => e.type)).toEqual(['error', 'info', 'error', 'closed']);
     await expect(conns.send('t', { value: 'x' })).rejects.toThrow('Not connected');
+  });
+
+  it('a broker that refuses the group fails the open instead of showing a dead connection as connected', async () => {
+    // kafkajs does not reject run(): it only emits CRASH and resolves.
+    const k: any = fakeKafka({ run: vi.fn(async () => { k.listeners['consumer.crash']({ payload: { restart: false, error: new Error('Not authorized to access group') } }); }) });
+    const events: any[] = [];
+    await expect(conns.open('t', 'kafka', cfg, (_id: string, e: any) => events.push(e))).rejects.toThrow('Not authorized to access group');
+    expect(events).toEqual([]);
+    expect(k.consumer.disconnect).toHaveBeenCalled();
+    await expect(conns.send('t', { value: 'x' })).rejects.toThrow('Not connected');
+  });
+
+  it('without a group: nothing is committed, and a reconnect goes on from the last message shown', async () => {
+    const k = fakeKafka();
+    await conns.open('t', 'kafka', { ...cfg, groupId: undefined }, () => {});
+    expect(k.consumer.run.mock.calls[0][0].autoCommit).toBe(false);
+    await k.deliver(0, ['5', '6']);
+    k.listeners['consumer.group_join']({ payload: {} });
+    expect(k.consumer.seek.mock.calls).toEqual([[{ topic: 'orders', partition: 0, offset: '7' }]]);
+  });
+
+  it('a named group keeps its own position on the broker', async () => {
+    const k = fakeKafka();
+    await conns.open('t', 'kafka', cfg, () => {});
+    expect(k.consumer.run.mock.calls[0][0].autoCommit).toBe(true);
+    await k.deliver(0, ['5']);
+    k.listeners['consumer.group_join']({ payload: {} });
+    expect(k.consumer.seek).not.toHaveBeenCalled();
+  });
+
+  it('two connections opened in the same millisecond do not share a temporary group', async () => {
+    const k = fakeKafka();
+    vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+    await conns.open('a', 'kafka', { ...cfg, groupId: undefined }, () => {});
+    await conns.open('b', 'kafka', { ...cfg, groupId: undefined }, () => {});
+    const names = k.makeConsumer.mock.calls.map((c: any) => c[0].groupId);
+    expect(names[0]).toMatch(/^reqspace-/);
+    expect(names[0]).not.toBe(names[1]);
   });
 });
