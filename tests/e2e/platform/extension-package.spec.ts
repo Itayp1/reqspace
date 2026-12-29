@@ -77,11 +77,12 @@ test.describe('Get App download', () => {
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('link', { name: 'Add from Chrome Web Store' })).toHaveAttribute('href', STORE_URL);
-    await expect(dialog.getByRole('link', { name: /\.zip/ })).toHaveCount(0);
+    // The extension comes from the store only; the desktop app's own .zip further down is fine.
+    await expect(dialog.locator('a[href*="reqspace-transport.zip"]')).toHaveCount(0);
     // The download for this system comes first; the others are under "Other downloads" (the runner's OS differs per machine).
     if (await dialog.getByTestId('gx-other-toggle').count()) await dialog.getByTestId('gx-other-toggle').click();
     await expect(dialog.getByTestId('gx-desktop-win')).toHaveAttribute('href', /reqSpace-Setup\.exe$/);
-    await expect(dialog.getByTestId('gx-desktop-port')).toHaveAttribute('href', /reqSpace-Portable\.exe$/);
+    await expect(dialog.getByTestId('gx-desktop-port')).toHaveAttribute('href', /reqSpace-Windows\.zip$/);
     await expect(dialog.getByTestId('gx-desktop-mac')).toHaveAttribute('href', /reqSpace-Mac-arm64\.dmg$/);
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();

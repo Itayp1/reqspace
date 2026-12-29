@@ -629,6 +629,17 @@ describe('desktop start screen', () => {
     expect(startScreen.unreachableQuery(online, online + '/', '/db')).toEqual({ dir: '/db', down: '1', url: online, host: 'online.example.test' });
     expect(startScreen.unreachableQuery('http://reqspace:3005', online, '/db')).toMatchObject({ host: 'reqspace:3005', other: '1' });
   });
+  it('looks for an older portable database around the exe, after the data folder', () => {
+    const exeDir = join('x', 'Downloads', 'reqSpace');
+    expect(startScreen.dbDirCandidates({ configDir: 'cfg', exeDir, downloads: join('x', 'Downloads'), desktop: 'desk' })).toEqual(['cfg', exeDir, join('x', 'Downloads'), 'desk']);
+  });
+
+  it('only an installed Windows copy updates itself', () => {
+    const uninstaller = join('app', 'Uninstall reqSpace.exe');
+    expect(startScreen.updatesItself('win32', join('app', 'reqSpace.exe'), (f: string) => f === uninstaller)).toBe(true);
+    expect(startScreen.updatesItself('win32', join('unzipped', 'reqSpace.exe'), (f: string) => f === uninstaller)).toBe(false);
+    expect(startScreen.updatesItself('darwin', join('app', 'reqSpace'), () => true)).toBe(false);
+  });
 });
 
 describe('desktop Kafka connection (electron/connections.js)', () => {

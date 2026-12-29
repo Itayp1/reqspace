@@ -21,6 +21,7 @@ fperrors-fallback.jsonl
 
 # Compiled TypeScript output — rebuilt from source, never committed.
 server/dist/
+server/dist-desktop/
 client/dist/
 
 .env
