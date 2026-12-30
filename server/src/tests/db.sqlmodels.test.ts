@@ -681,6 +681,14 @@ describe('columns holding user content are LONGTEXT on MySQL', () => {
     for (const dialect of ['sqlite', 'postgres', 'mssql']) expect(await run(dialect, 'TEXT')).toEqual([]);
   });
 
+  it.each(['044-collections-no-listed', '045-recycle-bin-collections-only'])('migration %s quotes columns the way MySQL needs', async (name) => {
+    const queries: string[] = [];
+    const query = async (q: string) => { queries.push(q); return q.startsWith('SELECT') ? [{ id: 'x', ownerId: 'o' }] : []; };
+    await require(`../db/migrations/${name}`).up({ context: { quoteIdentifier: (n: string) => `\`${n}\``, bulkInsert: async () => {}, sequelize: { query } } });
+    expect(queries.length).toBeGreaterThan(1);
+    expect(queries.join('\n')).not.toContain('"');
+  });
+
   // A new MySQL database: sync() made the table and its index, CREATE TABLE IF NOT EXISTS passes and only the index fails.
   it.each(['023-workspace-invite-links', '025-access-tokens'])('migration %s passes on a new MySQL database', async (name) => {
     const addIndex = jest.fn(async () => { throw new Error("Duplicate key name 'x'"); });

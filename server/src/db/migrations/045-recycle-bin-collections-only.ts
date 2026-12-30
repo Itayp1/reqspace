@@ -5,13 +5,14 @@ import { QueryInterface, QueryTypes } from 'sequelize';
 // references, also those whose collection is itself in the bin (they cannot be reached any more). A collection's own
 // entry keeps every item it needs to restore.
 export async function up({ context: qi }: { context: QueryInterface }) {
+  const q = (name: string) => qi.quoteIdentifier(name); // MySQL reads "x" as text
   const ids = (await qi.sequelize.query(
-    `SELECT t."id" AS "id" FROM trash_entries t WHERE t."itemType" IN ('folder', 'request')`,
+    `SELECT t.${q('id')} AS ${q('id')} FROM trash_entries t WHERE t.${q('itemType')} IN ('folder', 'request')`,
     { type: QueryTypes.SELECT }) as Array<{ id: string }>).map((r) => r.id);
   if (!ids.length) return;
-  await qi.sequelize.query(`DELETE FROM trash_items WHERE "entryId" IN (:ids)`, { replacements: { ids } });
-  await qi.sequelize.query(`DELETE FROM file_refs WHERE "ownerType" = 'trash' AND "ownerId" IN (:ids)`, { replacements: { ids } });
-  await qi.sequelize.query(`DELETE FROM trash_entries WHERE "id" IN (:ids)`, { replacements: { ids } });
+  await qi.sequelize.query(`DELETE FROM trash_items WHERE ${q('entryId')} IN (:ids)`, { replacements: { ids } });
+  await qi.sequelize.query(`DELETE FROM file_refs WHERE ${q('ownerType')} = 'trash' AND ${q('ownerId')} IN (:ids)`, { replacements: { ids } });
+  await qi.sequelize.query(`DELETE FROM trash_entries WHERE ${q('id')} IN (:ids)`, { replacements: { ids } });
 }
 
 export async function down() {}
