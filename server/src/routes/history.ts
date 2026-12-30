@@ -227,7 +227,8 @@ router.post('/history/:id/save', validate(schemas.saveHistorySchema), requireRol
     body: { mode: 'raw', raw: parsedItem.requestSnapshot.body ?? '' },
     order: count,
     createdBy: req.user!._id || req.user!.id,
-    auth: { type: 'none' },
+    // WS-Security lives in the body at send time only, so the saved request needs the setting itself.
+    auth: parsedItem.requestSnapshot.rawAuth?.type === 'wsse' ? parsedItem.requestSnapshot.rawAuth : { type: 'none' },
     preRequestScript: '',
     testScript: '',
     comments: [],

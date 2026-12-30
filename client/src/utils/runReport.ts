@@ -18,6 +18,9 @@ export interface RunResult {
   /** Network or preparation error: no response. */
   error?: string;
   tests?: RunTest[];
+  /** The request went without its WS-Security header; `noteQuiet` when that is only information. */
+  note?: string;
+  noteQuiet?: boolean;
   /** Hosts a script of this request tried to call and the workspace's Script hosts list blocked. */
   blockedHosts?: string[];
   /** What was sent and received (runner row details). Kept in the window only: reports leave it out. */

@@ -44,6 +44,10 @@ export function normSection(d: ShareDraft, s: ShareSection): unknown {
   if (a.type === 'bearer') return { type: a.type, token: a.bearer?.token ?? '', prefix: a.bearer?.prefix || 'Bearer' };
   if (a.type === 'basic') return { type: a.type, u: a.basic?.username ?? '', p: a.basic?.password ?? '' };
   if (a.type === 'apikey') return { type: a.type, k: a.apikey?.key ?? '', v: a.apikey?.value ?? '', in: a.apikey?.in || 'header' };
+  if (a.type === 'wsse') {
+    const w = a.wsse;
+    return { type: a.type, u: w?.username ?? '', p: w?.password ?? '', pt: w?.passwordType ?? 'text', n: w?.nonce !== false, t: w?.timestamp === true, ttl: String(w?.ttl ?? 300) };
+  }
   return { type: a.type };
 }
 

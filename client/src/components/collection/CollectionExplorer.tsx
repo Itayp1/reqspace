@@ -38,7 +38,7 @@ import { SoapOperationPicker, useCollectionSchemas, notInWsdl } from './SoapOper
 import { useWsdlRefresh } from './WsdlRefreshDialog';
 import { useFindReplace, useCanBulkEdit } from './FindReplaceDialog';
 import { operationLabel, severalServices } from '../../validation';
-import { exportCollection } from '../../utils/exportFiles';
+import { exportCollection, usesWsse } from '../../utils/exportFiles';
 import { savesInFlight } from '../../store/conflictStore';
 import { canEditCollection, useCanEditCollection } from '../../utils/collectionAccess';
 
@@ -1417,7 +1417,7 @@ export const CollectionExplorer: React.FC = () => {
       const ev = e as CustomEvent;
       // With attached environments, a dialog offers them too (collection-environment-spec); without, it downloads at once.
       const col = useCollectionStore.getState().collections.find(c => c._id === ev.detail.id);
-      if (attachedEnvironments(col, useEnvironmentStore.getState().environments).length) { setExportAsk({ id: ev.detail.id, name: ev.detail.name, withEnvs: true }); return; }
+      if (usesWsse(ev.detail.id) || attachedEnvironments(col, useEnvironmentStore.getState().environments).length) { setExportAsk({ id: ev.detail.id, name: ev.detail.name, withEnvs: true }); return; }
       void exportCollection(ev.detail.id, ev.detail.name, canEditCollection(ev.detail.id));
     };
     const handleRunCollection = (e: Event) => {
@@ -1791,12 +1791,12 @@ export const CollectionExplorer: React.FC = () => {
           tone="primary"
           confirmLabel="Export"
           confirmTestId="export-confirm"
-          message={exportEnvs.length ? (
+          message={<>{usesWsse(exportAsk.id) && <p data-testid="export-wsse-note" className="mb-2">WS-Security settings are saved for reqSpace only. Postman opens these requests without them.</p>}{exportEnvs.length ? (
             <label className="flex items-start gap-2 cursor-pointer">
               <input type="checkbox" data-testid="export-with-envs" className="accent-primary mt-1" checked={exportAsk.withEnvs} onChange={e => setExportAsk(a => a && { ...a, withEnvs: e.target.checked })} />
               <span><span className="block">Also export its environments: <bdi>{exportEnvs.map(e => e.name).join(', ')}</bdi></span><span className="block text-xs text-text-muted">Each environment is a separate file. Secret values are left empty.</span></span>
             </label>
-          ) : <span data-testid="export-no-envs">No environments are attached to this collection.</span>}
+          ) : <span data-testid="export-no-envs">No environments are attached to this collection.</span>}</>}
           onCancel={() => setExportAsk(null)}
           onConfirm={() => {
             const a = exportAsk; setExportAsk(null);

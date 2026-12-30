@@ -1,9 +1,23 @@
 /** The collection and environment files: the Export buttons of the tree, the environment tab and the runner. */
 import api from '../api/axios';
 import { useToastStore } from '../store/toastStore';
+import { useCollectionStore } from '../store/collectionStore';
 import { collectionExportName } from './runReport';
 import { varsForServer } from './scriptVarWrites';
 import { pickEnvSettings, type EnvSettings } from '../../../server/src/utils/envSettings';
+
+/** Something loaded of this collection signs in with WS-Security (Postman has no such type). */
+export function usesWsse(id: string): boolean {
+  const { collections, foldersByCollection, requestsByFolder } = useCollectionStore.getState();
+  // Folders and requests are listed under their parent: the collection or a folder.
+  const uses = (x: any) => x?.auth?.type === 'wsse';
+  const walk = (parent: string): boolean => {
+    const requests = requestsByFolder[parent];
+    const folders = foldersByCollection[parent];
+    return (Array.isArray(requests) && requests.some(uses)) || (Array.isArray(folders) && folders.some((f) => uses(f) || walk(f._id)));
+  };
+  return uses(collections.find((c) => c._id === id)) || walk(id);
+}
 
 /** `withEnvs` false: the file does not name the collection's environments (the dialog's box is unticked). */
 export async function exportCollection(id: string, name: string, canEdit: boolean, withEnvs = true) {

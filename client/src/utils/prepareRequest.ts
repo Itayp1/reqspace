@@ -9,6 +9,7 @@ import { applyRequestAuth, folderChainClosestFirst, resolveInheritedAuth } from 
 import { stripJsonComments } from './jsonComments';
 import { buildUrlWithParams } from './urlParams';
 import type { FileValue } from './varScopes';
+import { buildWsse, sentWithoutNote, isQuietReason, wsseReason, wsseTtlProblem, type WsseAuth, type WsseMessage } from './wsse';
 
 export interface RequestGroup {
   auth?: RequestAuth | null;
@@ -187,12 +188,39 @@ function encodeUrlText(url: string): string {
   }
 }
 
+/** What wire() did about WS-Security. Filled by each call of wire(). */
+export interface WsseReport {
+  sent?: WsseMessage & { at: Date };
+  /** Why the request went without the header. */
+  note?: string;
+  quiet?: boolean;
+}
+
+/** Built last, on the text that goes out: a new nonce and time on every call. */
+function addWsse<P extends { body?: any }>(payload: P, mode: string | undefined, auth: WsseAuth, report: WsseReport): P {
+  delete report.sent;
+  delete report.note;
+  delete report.quiet;
+  const ttl = wsseTtlProblem(auth);
+  if (ttl) throw new NotSentError('The timestamp needs a number of seconds from 1 to 86400.');
+  const text = typeof payload.body === 'string' ? payload.body : '';
+  const reason = wsseReason(mode, text, auth.username);
+  if (reason) {
+    report.note = sentWithoutNote(reason);
+    report.quiet = isQuietReason(reason);
+    return payload;
+  }
+  const at = new Date();
+  report.sent = { ...buildWsse(text, auth, at), at };
+  return { ...payload, body: report.sent.xml };
+}
+
 /**
  * `payload` is the request as written (a file variable stays `{{name}}`): history, the Console and scripts get it.
  * `wire()` is what the transport sends: the same payload with file variables filled in, or `payload` itself
  * when the request names none.
  */
-export async function prepareRequest(request: PreparableRequest, ctx: PrepareContext): Promise<{ payload: Omit<TransportRequest, 'signal'>; baseUrl: string; wire: () => Promise<Omit<TransportRequest, 'signal'>> }> {
+export async function prepareRequest(request: PreparableRequest, ctx: PrepareContext): Promise<{ payload: Omit<TransportRequest, 'signal'>; baseUrl: string; wire: () => Promise<Omit<TransportRequest, 'signal'>>; wsse: WsseReport }> {
   const { resolve, mods = {} } = ctx;
   const method = mods.method || request.method || 'GET';
 
@@ -281,5 +309,14 @@ export async function prepareRequest(request: PreparableRequest, ctx: PrepareCon
       timeout: ctx.settings.timeout ?? 0,
       localProxy: ctx.localProxy && proxyAppliesTo(ctx.localProxy, url) ? ctx.localProxy : undefined,
   };
-  return { baseUrl, payload, wire: () => fillFiles(payload, ctx, mode === 'urlencoded', authHeaders) };
+  // Variables in the name and password are filled now; the header itself is built by wire().
+  const wsse = auth?.type === 'wsse'
+    ? { ...auth.wsse, username: resolve(auth.wsse?.username || ''), password: resolve(auth.wsse?.password || '') }
+    : null;
+  const report: WsseReport = {};
+  const wire = async () => {
+    const filled = await fillFiles(payload, ctx, mode === 'urlencoded', authHeaders);
+    return wsse ? addWsse(filled, mode, wsse, report) : filled;
+  };
+  return { baseUrl, payload, wire, wsse: report };
 }

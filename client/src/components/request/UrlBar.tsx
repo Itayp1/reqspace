@@ -49,6 +49,8 @@ import { maskRequest } from '../../../../server/src/utils/secretMasks';
 import { waitForUploads } from '../../store/fileStore';
 import { buildUrlWithParams, parseUrlParams, paramsForUrl } from '../../utils/urlParams';
 import { prepareRequest, scriptChain, scriptRequest } from '../../utils/prepareRequest';
+import { wsseFaultHint } from '../../utils/wsse';
+import { wsseKey } from './Wsse';
 import { appRequestContext } from '../../utils/appRequestContext';
 import { variableLookup, resolveAllVariables } from '../../utils/variables';
 import { folderChainClosestFirst, resolveInheritedAuth } from '../../utils/requestAuth';
@@ -375,7 +377,7 @@ export function UrlBar() {
       // 2. Variables, params, auth, body and settings, the same way the runner and load tester do it.
       // pm.request changes made by the pre-request script (F1.2)
       const mods = diffRequestMods(origRequest, preResult?.requestMods);
-      const { payload, baseUrl, wire } = await prepareRequest(activeRequest, appRequestContext(colId, { collection, folders: allFolders, mods, scriptHeaders: preResult }, { localVariables }));
+      const { payload, baseUrl, wire, wsse } = await prepareRequest(activeRequest, appRequestContext(colId, { collection, folders: allFolders, mods, scriptHeaders: preResult }, { localVariables }));
       sentUrl = baseUrl;
       const hostBlocked = scripts.preRequest || fromScript ? await scriptHostChangeBlocked(ownUrl, payload.url, askScriptHost, fromScript) : null;
       if (hostBlocked) undoScript();
@@ -386,8 +388,9 @@ export function UrlBar() {
       const { method: reqMethod, url: finalUrl, headers: reqHeaders, body: requestBody } = payload as typeof payload & { headers: Record<string, string> };
 
       // name/rawUrl: restoring or saving from History must give back the {{variable}} form, not the resolved URL.
+      const sentAuth = resolveInheritedAuth(activeRequest.auth, folderChainClosestFirst(activeRequest.folderId, allFolders), collection);
       sentSnapshot = { method: reqMethod, url: finalUrl, rawUrl: activeRequest.url, name: activeRequest.name, requestId: activeRequest._id, headers: reqHeaders, body: requestBody, rawBody: mods?.body === undefined ? typedBody(activeRequest.body) : undefined,
-        ...typedCredentials(resolveInheritedAuth(activeRequest.auth, folderChainClosestFirst(activeRequest.folderId, allFolders), collection), activeRequest.headers?.filter((h) => !(h?.key in (mods?.headers ?? {})))) };
+        ...typedCredentials(sentAuth, activeRequest.headers?.filter((h) => !(h?.key in (mods?.headers ?? {})))) };
       const { sendRequest, getTransport, BrowserTransport, ExtensionTransport, getBrowserTransportWarnings } = await import('../../transport');
       const reqPayload = { ...payload, signal: abortController.signal };
       
@@ -416,6 +419,8 @@ export function UrlBar() {
 
       // File variables are filled in only here, for the transport: history, the Console and the scripts keep `payload`.
       const res = await sendRequest({ ...(await wire()), signal: abortController.signal });
+      // The Console and the response show the message that left, with its WS-Security header.
+      const sentBody = wsse.sent?.xml ?? requestBody;
       // Capture Set-Cookie into the jar when the transport exposes it
       // (extension/desktop; a plain browser fetch() hides this header).
       useCookieStore.getState().storeSetCookies(finalUrl, (res.headers as any)?.['set-cookie'] ?? (res.headers as any)?.['Set-Cookie']);
@@ -467,7 +472,10 @@ export function UrlBar() {
         oversized: res.oversized,
         blob: res.blob,
         viaProxy: !!payload.localProxy && !(transport instanceof BrowserTransport),
-        sendWarning,
+        sendWarning: wsse.note ?? sendWarning,
+        sendWarningQuiet: wsse.quiet,
+        wsse: wsse.sent && { xml: wsse.sent.xml, start: wsse.sent.start, end: wsse.sent.end, at: wsse.sent.at.toLocaleTimeString('en-GB'), key: wsseKey(sentAuth, activeRequest.body) },
+        wsseHint: wsse.sent ? wsseFaultHint(responseBody) : '',
         testResults,
         visualizerData,
       } as any);
@@ -494,7 +502,7 @@ export function UrlBar() {
         // form-data mode makes requestBody a {_isFormData, items} object.
         // The drawer renders this straight into a <pre>, and React throws on
         // an object child — so it has to be a string by the time it lands.
-        requestBody: typeof requestBody === 'string' ? requestBody : JSON.stringify(bodyWithoutFiles(requestBody), null, 2),
+        requestBody: typeof sentBody === 'string' ? sentBody : JSON.stringify(bodyWithoutFiles(sentBody), null, 2),
         responseHeaders: res.headers || {},
         responseBody,
       });

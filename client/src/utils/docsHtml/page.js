@@ -230,7 +230,7 @@
     if (params.length) parts.push(h('h4', { text: 'Query parameters' }), kvTable(params.map(function (x) { return [x.key, x.value || '', x.description || '']; }), ['Name', 'Value', 'Description']));
     var hs = enabled(r.headers);
     if (hs.length) parts.push(h('h4', { text: 'Headers' }), kvTable(hs.map(function (x) { return [x.key, x.value || '', x.description || '']; }), ['Name', 'Value', 'Description']));
-    if (a.type && a.type !== 'none' && a.type !== 'inherit') parts.push(h('h4', { text: 'Authorization' }), h('p', { text: a.type === 'apikey' ? 'API key' + (a.apikey && a.apikey.key ? ' "' + a.apikey.key + '" in ' + (a.apikey.in === 'query' ? 'the query' : 'a header') : '') : a.type.charAt(0).toUpperCase() + a.type.slice(1) + ' auth' }));
+    if (a.type && a.type !== 'none' && a.type !== 'inherit') parts.push(h('h4', { text: 'Authorization' }), h('p', { text: a.type === 'apikey' ? 'API key' + (a.apikey && a.apikey.key ? ' "' + a.apikey.key + '" in ' + (a.apikey.in === 'query' ? 'the query' : 'a header') : '') : a.type === 'wsse' ? 'WS-Security (SOAP)' : a.type.charAt(0).toUpperCase() + a.type.slice(1) + ' auth' }));
     if (p.mode && p.mode !== 'none') {
       // The same names as the preview in the app (DocumentationModal).
       parts.push(h('h4', { text: 'Body · ' + (p.mode === 'raw' ? LANG[p.rawLanguage || 'json'] || 'raw' : p.mode === 'urlencoded' ? 'x-www-form-urlencoded' : p.mode === 'graphql' ? 'GraphQL' : p.mode) }));

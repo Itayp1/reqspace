@@ -467,3 +467,15 @@ describe('[UX-1230-14] an unclosed {{ is not a variable', () => {
     expect([...usedVariableNames({ body: fields.body })]).toEqual([]);
   });
 });
+
+describe('WS-Security on the public share page', () => {
+  const lookup = (n: string) => ({ u: 'dana', p: 'secret' } as Record<string, string>)[n];
+  const send = (raw: string) => buildShareSend({ method: 'POST', url: 'https://x.test', headers: [], auth: { type: 'wsse', wsse: { username: '{{u}}', password: '{{p}}' } }, body: { mode: 'raw', rawLanguage: 'xml', raw } }, lookup);
+
+  it('adds the header to a SOAP body, and says when it cannot', () => {
+    const out = send('<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Body/></s:Envelope>');
+    expect(out.body).toContain('<wsse:Username>dana</wsse:Username>');
+    expect(out).not.toHaveProperty('wsseNote');
+    expect(send('<a/>')).toMatchObject({ body: '<a/>', wsseNote: 'Sent without the WS-Security header: the body is not a SOAP envelope.' });
+  });
+});

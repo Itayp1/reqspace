@@ -13,7 +13,7 @@ export const METHOD_STYLE: Record<string, string> = {
   PATCH: 'bg-patch/15 text-patch dark:bg-text/15 dark:text-text', DELETE: 'bg-delete/15 text-delete',
 };
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'].map(m => ({ value: m, label: m }));
-const AUTH_TYPES = ['none', 'bearer', 'basic', 'apikey'] as const;
+const AUTH_TYPES = ['none', 'bearer', 'basic', 'apikey', 'wsse'] as const;
 const TAB_LABEL: Record<string, string> = { params: 'Params', headers: 'Headers', body: 'Body', auth: 'Auth', variables: 'Variables' };
 
 export interface UsedVar { name: string; state: 'link' | 'you' | 'fill' }

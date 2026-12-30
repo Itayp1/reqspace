@@ -27,6 +27,7 @@ import { runResponseValidation } from '../../validation/run';
 import { responseExtension } from '../../utils/requestPayload';
 import { ValidationPanel, ValidateResponsesSelect } from '../request/ValidationPanel';
 import { useSampleStore, sampleAsResponse } from '../../store/sampleStore';
+import { WsseFaultHint, WsseSentButton } from '../request/Wsse';
 import { SnapshotDialog } from './SnapshotDialog';
 import { SavedResponsesPanel } from './SnapshotView';
 import { useSnapshotStore } from '../../store/snapshotStore';
@@ -558,6 +559,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
           {!networkError && !(status === 0 && !responseTime) && <span data-testid="response-meta" className="text-text-muted tabular-nums">
             {sample ? '—' : <>{responseTime}&nbsp;ms</>} · {oversized && !oversized.sizeKnown ? `over ${formatSize(MAX_RESPONSE_BYTES)}` : formatSize(size || 0)}
           </span>}
+          {activeResponse?.wsse && <WsseSentButton sent={activeResponse.wsse} />}
           {!oversized && !networkError && <button
             onClick={handleDownload}
             className="flex items-center justify-center text-text-muted hover:text-text ml-2 py-1 rounded pointer-coarse:min-w-8 pointer-coarse:min-h-8 max-sm:min-w-8 max-sm:min-h-8"
@@ -570,10 +572,12 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
       </div>
 
       {activeResponse?.sendWarning && (
-        <div role="note" data-testid="response-send-warning" className="flex items-center gap-2 px-3 py-1.5 border-b border-border bg-warning-subtle text-warning text-xs">
-          <TriangleAlert size={14} className="shrink-0" aria-hidden="true" /><span className="min-w-0 break-words">{activeResponse.sendWarning}</span>
+        <div role="note" data-testid="response-send-warning" className={`flex items-center gap-2 px-3 py-1.5 border-b border-border text-xs ${activeResponse.sendWarningQuiet ? 'bg-surface text-text-muted' : 'bg-warning-subtle text-warning'}`}>
+          {activeResponse.sendWarningQuiet ? <Info size={14} className="shrink-0" aria-hidden="true" /> : <TriangleAlert size={14} className="shrink-0" aria-hidden="true" />}<span className="min-w-0 break-words">{activeResponse.sendWarning}</span>
         </div>
       )}
+
+      {activeResponse?.wsseHint && <WsseFaultHint hint={activeResponse.wsseHint} />}
 
       {sample && activeTab !== 'saved' && (
         <div role="note" data-testid="response-sample-banner" className="flex flex-wrap items-center gap-2 px-3 py-1.5 border-b border-border bg-surface text-xs">

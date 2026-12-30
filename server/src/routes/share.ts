@@ -157,6 +157,16 @@ function safeAuth(auth: any) {
     }
     if (Object.keys(fields).length) out[kind] = fields;
   }
+  if (type === 'wsse' && auth.wsse && typeof auth.wsse === 'object') {
+    const { username, password, passwordType, nonce, timestamp, ttl } = auth.wsse;
+    out.wsse = {
+      username: typeof username === 'string' && placeholderOnly(username) ? username : '',
+      password: typeof password === 'string' && placeholderOnly(password) ? password : '',
+      passwordType: passwordType === 'digest' ? 'digest' : 'text',
+      nonce: nonce !== false, timestamp: timestamp === true,
+      ...(typeof ttl === 'string' && /^\d{1,5}$/.test(ttl) ? { ttl } : {}),
+    };
+  }
   return out;
 }
 

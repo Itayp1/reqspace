@@ -48,7 +48,8 @@ export function inheritedAuthSource(
   const a = owner.auth;
   const variable = (v?: string) => (v && /^\{\{[^}]+\}\}$/.test(v.trim()) ? ` ${v.trim()}` : '');
   const what = a.type === 'bearer' ? (variable(a.bearer?.token) ? `Bearer${variable(a.bearer?.token)}` : 'Bearer token')
-    : a.type === 'basic' ? 'Basic auth' : a.type === 'apikey' ? 'API key' : a.type === 'oauth2' ? 'OAuth 2.0' : a.type === 'ntlm' ? 'NTLM' : 'No auth';
+    : a.type === 'basic' ? 'Basic auth' : a.type === 'apikey' ? 'API key' : a.type === 'oauth2' ? 'OAuth 2.0' : a.type === 'ntlm' ? 'NTLM'
+    : a.type === 'wsse' ? `WS-Security (${a.wsse?.passwordType === 'digest' ? 'digest' : 'plain text'})` : 'No auth';
   return `Inherited from ${owner.label} · ${what}`;
 }
 

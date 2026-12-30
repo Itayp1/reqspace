@@ -151,6 +151,37 @@ export function parseAuth(raw: any, missing: 'inherit' | 'none'): AuthShape {
   }
 }
 
+/**
+ * WS-Security: Postman has no such type, so it travels as `_reqspace.auth` beside an auth block of `noauth` (or none).
+ * A real auth block set in the file since (in Postman) wins.
+ */
+function authOf(node: any, raw: any, missing: 'inherit' | 'none'): AuthShape {
+  const own = node?._reqspace?.auth;
+  if (own?.type !== 'wsse' || (raw?.type && raw.type !== 'noauth')) return parseAuth(raw, missing);
+  const w = own.wsse && typeof own.wsse === 'object' ? own.wsse : {};
+  return {
+    type: 'wsse',
+    wsse: {
+      username: str(w.username), password: str(unmask(w.password)),
+      passwordType: w.passwordType === 'digest' ? 'digest' : 'text',
+      nonce: w.nonce !== false, timestamp: w.timestamp === true,
+      ...(w.ttl !== undefined ? { ttl: str(w.ttl).slice(0, 20) } : {}),
+    },
+  };
+}
+
+/** The `_reqspace.auth` block of a node, or undefined for every type Postman knows. */
+function ownAuthOut(auth: AuthShape | undefined, includeSecrets: boolean) {
+  if (auth?.type !== 'wsse') return undefined;
+  const w = auth.wsse ?? {};
+  return { type: 'wsse', wsse: { ...w, password: w.password && !includeSecrets && !isVar(w.password) ? STRIPPED : w.password ?? '' } };
+}
+
+function withOwnAuth(node: any, auth: AuthShape | undefined, includeSecrets: boolean) {
+  const own = ownAuthOut(auth, includeSecrets);
+  if (own) node._reqspace = { ...(node._reqspace ?? {}), auth: own };
+}
+
 function scriptOf(events: unknown, listen: 'prerequest' | 'test'): string {
   if (!Array.isArray(events)) return '';
   const ev = events.find((e: any) => e && e.listen === listen && !e.disabled);
@@ -247,7 +278,7 @@ function parseExamples(list: unknown): ParsedExample[] {
       name: clip(str(e.name) || 'Example', 120),
       ...(meta.description ? { description: clip(description(meta.description), 2000) } : {}),
       isSample: !!meta.isSample,
-      request: { method: clip((str(o.method) || 'GET').toUpperCase(), 20), url, params, headers: headerList(o.header), auth: parseAuth(o.auth, 'none'), body: parseBody(o.body) },
+      request: { method: clip((str(o.method) || 'GET').toUpperCase(), 20), url, params, headers: headerList(o.header), auth: authOf(e, o.auth, 'none'), body: parseBody(o.body) },
       response: {
         status: Math.min(999, Math.max(0, Math.trunc(Number(e.code) || 0))), statusText: clip(str(e.status), 200), headers, body,
         isBase64: !!meta.binary, bodyTruncated: !!meta.truncated, responseTime: Math.max(0, Number(e.responseTime) || 0), size: Math.max(0, Number(meta.size) || new TextEncoder().encode(body).length),
@@ -307,7 +338,7 @@ function parseItems(items: unknown, counter: { n: number }): Array<ParsedFolder 
         kind: 'folder',
         name: clip(str(node.name) || 'Folder', 255),
         description: description(node.description),
-        auth: parseAuth(node.auth, 'inherit'),
+        auth: authOf(node, node.auth, 'inherit'),
         preRequestScript: scriptOf(node.event, 'prerequest'),
         testScript: scriptOf(node.event, 'test'),
         items: parseItems(node.item, counter),
@@ -315,7 +346,7 @@ function parseItems(items: unknown, counter: { n: number }): Array<ParsedFolder 
       continue;
     }
     const r = typeof node.request === 'string' ? { url: node.request, method: 'GET' } : (node.request || {});
-    const auth = parseAuth(r.auth, 'inherit');
+    const auth = authOf(node, r.auth, 'inherit');
     const { url, params } = parseUrl(r.url);
     let headers = headerList(r.header);
     // Exports made by this app used to add the auth as an extra header too;
@@ -355,7 +386,7 @@ export function parsePostmanCollection(json: any): ParsedCollection {
     variables: (Array.isArray(c.variable) ? c.variable : [])
       .filter((v: any) => v && v.key != null && String(v.key) !== '')
       .map((v: any) => ({ key: String(v.key), value: str(v.value), enabled: !v.disabled })),
-    auth: parseAuth(c.auth, 'none'),
+    auth: authOf(c, c.auth, 'none'),
     preRequestScript: scriptOf(c.event, 'prerequest'),
     testScript: scriptOf(c.event, 'test'),
     items: parseItems(c.item, counter),
@@ -467,6 +498,7 @@ function exampleOut(s: any, includeSecrets: boolean) {
   if (s.isSample) meta.isSample = true;
   if (s.response?.binary) { meta.binary = true; meta.size = s.response.size; }
   if (s.response?.bodyTruncated) { meta.truncated = true; meta.size = s.response.size; }
+  if (ownAuthOut(q.auth, includeSecrets)) meta.auth = ownAuthOut(q.auth, includeSecrets);
   if (Object.keys(meta).length) out._reqspace = meta;
   return out;
 }
@@ -487,6 +519,7 @@ export function toPostmanCollection(
       if (auth) node.auth = auth;
       const ev = eventsOut(f.preRequestScript, f.testScript);
       if (ev) node.event = ev;
+      withOwnAuth(node, f.auth, opts.includeSecrets);
       items.push(node);
     }
     for (const row of requests.filter(x => (x.folderId ?? null) === parentFolderId).sort((a, b) => (a.order || 0) - (b.order || 0))) {
@@ -504,6 +537,7 @@ export function toPostmanCollection(
       if (r.description) request.description = r.description;
       const node: any = { name: r.name, request };
       settingsOut(node, r.settings, opts.includeSecrets, refs);
+      withOwnAuth(node, r.auth, opts.includeSecrets);
       const ev = eventsOut(r.preRequestScript, r.testScript);
       if (ev) node.event = ev;
       // Saved responses become Postman examples.
@@ -539,5 +573,6 @@ export function toPostmanCollection(
   }
   // The attached environments, by name only (collection-environment-spec): never their values.
   if (opts.environments?.length) out._reqspace = { ...(out._reqspace ?? {}), environments: opts.environments };
+  withOwnAuth(out, collection.auth, opts.includeSecrets);
   return out;
 }
