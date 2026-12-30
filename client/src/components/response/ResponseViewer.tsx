@@ -275,6 +275,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
   const isPdf = contentType.includes('application/pdf');
   const previewable = !!(isHtml || isImage || isPdf);
   const bodyMode: BodyMode = chosenMode === 'preview' && !previewable ? 'pretty' : chosenMode;
+  // A 204 and any other empty body (a big one has no text but a blob).
+  const noBody = !body && !activeResponse?.blob && !oversized;
 
   const handleDownload = () => {
     if (!activeResponse) return;
@@ -593,7 +595,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
         </div>
       )}
 
-      {activeTab === 'body' && !isLargeResponse && !networkError && (
+      {activeTab === 'body' && !isLargeResponse && !networkError && !noBody && (
         <div className="@container flex flex-wrap items-center justify-between gap-1.5 border-b border-border p-1.5 text-xs">
           <div className="flex space-x-1">
             {(['pretty', 'raw', 'preview'] as BodyMode[]).map((mode) => (
@@ -760,6 +762,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
             ) : null}
             {oversized || isLargeResponse ? null : networkError ? (
               <NetworkErrorPanel body={body || ''} canRetry={!snapshot} />
+            ) : noBody ? (
+              <p data-testid="response-no-body" className="h-full flex items-center justify-center p-4 text-sm text-text-muted">No body</p>
             ) : isImage ? (
               <div className="w-full h-full flex items-center justify-center bg-surface p-4">
                 <img src={`data:${contentType};base64,${activeResponse?.body}`} alt="Response" className="max-w-full max-h-full object-contain shadow-lg" />

@@ -1903,6 +1903,11 @@ describe('[UX-1230-SEND] the response of a Send', () => {
     useRequestStore.setState({ activeTabId: null, activeRequest: null, activeResponse: null });
   });
 
+  it('[41] an empty body says "No body"', async () => {
+    await show({ status: 204, statusText: 'No Content' });
+    expect($('response-no-body')!.textContent).toBe('No body');
+  });
+
   describe('URL bar', () => {
     const open = async (url: string, extra: any = {}) => {
       const req = { tabId: 'u', name: 'R', method: 'GET', url, params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' }, tabType: 'request', isDirty: false, ...extra } as any;
