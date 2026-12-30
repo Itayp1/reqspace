@@ -4,6 +4,7 @@ import { use, expect, AssertionError } from 'chai';
 import _ from 'lodash';
 import Ajv from 'ajv';
 import Ajv04 from 'ajv-draft-04';
+import { jsPath } from '../utils/jsonPath';
 
 const unsupported = (path: string): never => { throw new Error(`pm.${path} is not supported`); };
 const isObj = (v: any) => v !== null && typeof v === 'object';
@@ -331,6 +332,24 @@ class Resp {
   toJSON() { return { code: this.code, status: this.status, header: this.headers.toJSON(), body: this.text(), responseTime: this.responseTime, cookie: this.cookies.toJSON() }; }
 }
 
+// ---- jsonSchema failures ----
+/** One line per problem, with the paths the response viewer shows: the first 10, then "and N more". */
+function schemaProblems(errors: any[], data: any, root: string): string {
+  const lines = errors.slice(0, 10).map((e) => {
+    let at = data;
+    const path = String(e.instancePath ?? '').split('/').slice(1).map((raw) => {
+      const key = raw.replace(/~1/g, '/').replace(/~0/g, '~');
+      const step = Array.isArray(at) ? Number(key) : key;
+      at = at?.[step];
+      return step;
+    });
+    const problem = e.keyword === 'type' && e.params?.type ? `must be ${String(e.params.type).split(',').join(' or ')}` : e.message ?? `fails "${e.keyword}"`;
+    return `${jsPath(path) || root} ${problem}`;
+  });
+  if (errors.length > 10) lines.push(`and ${errors.length - 10} more`);
+  return lines.join('\n');
+}
+
 // ---- chai assertions (pm.response.to.* / pm.request.to.*), behaviour of the chai-postman plugin ----
 // Deviation from chai-postman: status shortcuts (ok, notFound, ...) compare the status code only, not the reason text.
 use((chai: any, utils: any) => {
@@ -400,7 +419,8 @@ use((chai: any, utils: any) => {
     const draft4 = typeof schema.$schema === 'string' && schema.$schema.includes('draft-04');
     const ajv = new (draft4 ? Ajv04 : Ajv)({ allErrors: true, strict: false, logger: false, ...options });
     const ok = ajv.validate(schema, data);
-    this.assert(ok, `expected data to satisfy schema but found following errors: \n${ajv.errorsText()}`, 'expected data to not satisfy schema', true, ok);
+    const problems = ok ? '' : schemaProblems(ajv.errors ?? [], data, this._obj instanceof Resp ? 'the whole response' : 'data');
+    this.assert(ok, `expected data to satisfy schema but found following errors:\n${problems}`, 'expected data to not satisfy schema', true, ok);
   });
 });
 

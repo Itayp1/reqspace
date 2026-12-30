@@ -80,3 +80,14 @@ export function isMultiPath(expr: string): boolean {
     return false;
   }
 }
+
+/** The one place a path leads to, as keys and indexes. Null when it can match several values (`*`, `..`) or counts from the end. */
+export function singlePath(expr: string): (string | number)[] | null {
+  const steps = parse(expr);
+  if (steps.some((s) => s.recursive || s.kind === 'wildcard' || (s.kind === 'index' && s.index! < 0))) return null;
+  return steps.map((s) => (s.kind === 'index' ? s.index! : s.key!));
+}
+
+/** A path as the response viewer and a failed schema test write it: `data.items[0]["ship-to"]`. */
+export const jsPath = (path: (string | number)[]): string =>
+  path.map((s, i) => (typeof s === 'number' ? `[${s}]` : /^[A-Za-z_$][\w$]*$/.test(s) ? (i ? '.' : '') + s : `[${JSON.stringify(s)}]`)).join('');
