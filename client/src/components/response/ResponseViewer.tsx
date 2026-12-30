@@ -18,6 +18,8 @@ import type { CookieItem } from '../../store/cookieStore';
 import Editor from '../common/LazyEditor';
 import { Download, Loader2, Search, Cookie, Copy, Check, WrapText, ChevronDown, Info, FileCheck2, Bookmark, X, FlaskConical, TriangleAlert } from 'lucide-react';
 import { CookieManagerModal } from '../common/CookieManagerModal';
+import { useExtensionStore } from '../../store/extensionStore';
+import { isExtensionInstalled } from '../../transport/extension';
 import { formatXml, soapFaultSummary } from '../../validation/soap';
 import { useValidationStore, responseChipOf } from '../../validation/store';
 import { responseEditor } from '../../validation/editorBridge';
@@ -74,6 +76,11 @@ function NetworkErrorPanel({ body, canRetry }: { body: string; canRetry: boolean
           <h3 className="text-lg font-semibold">Blocked by CORS</h3>
           <div dir="ltr" className="font-mono text-xs bg-surface border border-border rounded px-2 py-1.5 [overflow-wrap:anywhere]">{url}</div>
           {paragraphs.map((p, i) => <p key={i} className={`whitespace-pre-line [overflow-wrap:anywhere] ${i === 0 ? 'font-semibold' : 'text-text-muted'}`}>{p}</p>)}
+          {/* Every blocked Send, also after the dialog and the banner were dismissed. */}
+          {!(window as any).electron && !isExtensionInstalled() && (
+            <button type="button" data-testid="network-error-get-extension" onClick={() => useExtensionStore.getState().setShowDownloadModal(true)}
+              className="self-start px-4 py-1.5 rounded-md border border-border hover:bg-hover font-medium pointer-coarse:min-h-11">Get the extension</button>
+          )}
           {buttons}
         </div>
       </div>
@@ -378,7 +385,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
   useEffect(() => { if (activeTab === 'saved' && !savedFor) setActiveTab('body'); }, [activeTab, savedFor]);
   // A new response (Send, another request tab) is shown on Body.
   const liveResponse = snapshot ? null : store.activeResponse;
-  useEffect(() => { if (liveResponse) setActiveTab((t) => (t === 'saved' ? 'body' : t)); }, [liveResponse]);
+  // A request that got no answer is explained on Body, so it is shown from any tab.
+  useEffect(() => { if (liveResponse) setActiveTab((t) => (t === 'saved' || liveResponse.statusText === 'Could not send' ? 'body' : t)); }, [liveResponse]);
   const savedTab = {
     id: 'saved', testId: 'response-tab-saved',
     label: (

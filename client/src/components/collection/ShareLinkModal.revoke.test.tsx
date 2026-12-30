@@ -1851,3 +1851,32 @@ it('[UX-1230-4] an environment whose secret is hidden from this person is not of
   act(() => root.unmount()); box.remove();
   useEnvironmentStore.setState({ environments: [] });
 });
+
+describe('[UX-1230-SEND] the response of a Send', () => {
+  let box: HTMLDivElement;
+  let root: Root;
+  const $ = (id: string) => document.body.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+  const click = async (el: HTMLElement) => { await act(async () => { el.click(); }); };
+  const render = async (node: any) => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    box = document.createElement('div');
+    document.body.appendChild(box);
+    root = createRoot(box);
+    await act(async () => { root.render(node); });
+  };
+  const response = (r: any) => ({ status: 200, statusText: 'OK', headers: {}, body: '', responseTime: 1, size: 0, ...r });
+  const show = (r: any) => render(<ResponseViewer snapshot={{ id: 's', response: response(r) }} />);
+  afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; useScriptHostStore.setState({ blocked: {} }); });
+
+  it('[21] every CORS block has a button that opens the install dialog, also after it was dismissed', async () => {
+    sessionStorage.clear();
+    useExtensionStore.getState().offerDownload();
+    useExtensionStore.getState().setShowDownloadModal(false);
+    const body = describeNetworkError('http://api.test/x', true);
+    expect(body).toContain('The browser blocked the response, not the server.');
+    await show({ status: 0, statusText: 'Could not send', body });
+    await click($('network-error-get-extension')!);
+    expect(useExtensionStore.getState().showDownloadModal).toBe(true);
+    useExtensionStore.getState().setShowDownloadModal(false);
+  });
+});

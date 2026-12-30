@@ -60,7 +60,7 @@ import { notifyHistoryUpdated } from '../../utils/historySync';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { findMissingVariables, type MissingVariable } from '../../utils/missingVariables';
 import { MissingVariablesModal } from '../collection/MissingVariablesModal';
-import { isExtensionInstalled, getExtensionTransportWarnings } from '../../transport/extension';
+import { isExtensionInstalled, isExtensionBlocked, getExtensionTransportWarnings } from '../../transport/extension';
 import { useExtensionStore } from '../../store/extensionStore';
 import { canEditCollection, useCanEditCollection, saveDeniedText, isUnsavedTab } from '../../utils/collectionAccess';
 
@@ -158,8 +158,10 @@ export function describeNetworkError(url: string, corsBlocked = false): string {
   if (corsBlocked) {
     const extension = (window as any).electron || isExtensionInstalled()
       ? 'The request was sent through the desktop app / extension, so check the extension is allowed for this site.'
-      : 'Extension not installed.\nInstall the reqSpace extension or the desktop app (Get app button) to send requests to servers that block CORS.';
-    return [`Blocked by CORS: ${url}`, '', `The server is reachable, but it does not allow requests from this web page (${window.location.origin}), so the browser blocked the response.`, '', extension, 'Alternatively, make the server send an Access-Control-Allow-Origin header for this origin.'].join('\n');
+      : isExtensionBlocked()
+        ? 'The reqSpace extension is installed, but this site is not in its allowed list.\nAllow this site in the extension, then send again.'
+        : 'Extension not installed.\nInstall the reqSpace extension or the desktop app (Get app button) to send requests to servers that block CORS.';
+    return [`Blocked by CORS: ${url}`, '', `The browser blocked the response, not the server. The server is reachable, but it does not allow requests from this web page (${window.location.origin}).`, '', extension, 'Alternatively, make the server send an Access-Control-Allow-Origin header for this origin.'].join('\n');
   }
   const target = hostPort(url);
   // The browser cannot tell a refused connection from a DNS or SSL failure, so the lead names the address only.

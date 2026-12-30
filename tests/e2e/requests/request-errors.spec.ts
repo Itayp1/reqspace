@@ -47,6 +47,14 @@ test('[CORS] a request blocked by CORS says so and points to the extension', asy
     const dialog = page.getByRole('dialog', { name: /Get the reqSpace extension or app/ });
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText('Allow this site');
+
+    // UX-1230-21: the next blocked Send does not open the dialog, but explains the same and offers it.
+    await page.keyboard.press('Escape');
+    await page.getByTestId('request-send-btn').click();
+    await expect(body).toContainText('The browser blocked the response, not the server.');
+    await expect(dialog).toHaveCount(0);
+    await page.getByTestId('network-error-get-extension').click();
+    await expect(dialog).toBeVisible();
   } finally { srv.close(); }
 });
 
