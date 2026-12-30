@@ -36,6 +36,30 @@ describe('requestStore', () => {
     }
   });
 
+  it('[UX-1230-12] keeps {{variable}} credentials in every auth type and auth header, still strips literal ones', () => {
+    useRequestStore.getState().newTab();
+    const stored = (updates: Partial<ActiveRequest>) => {
+      useRequestStore.getState().updateActiveRequest(updates);
+      flushDeferredWrites();
+      return JSON.parse(localStorage.getItem('request-storage:u-test')!).state.tabs[0];
+    };
+    const auths: any[] = [
+      { type: 'bearer', bearer: { token: '{{token}}', prefix: 'Token' } },
+      { type: 'basic', basic: { username: 'admin', password: '{{pw}}' } },
+      { type: 'apikey', apikey: { key: 'X-Key', value: '{{key}}', in: 'query' } },
+      { type: 'oauth2', oauth2: { token: 'Bearer-{{token}}' } },
+      { type: 'ntlm', ntlm: { username: 'alice', password: '{{pw}}' } },
+    ];
+    for (const auth of auths) expect(stored({ auth }).auth).toEqual(auth);
+    expect(stored({ auth: { type: 'basic', basic: { username: '{{user}}', password: 'hunter2' } } }).auth.basic).toEqual({ username: '{{user}}', password: '' });
+    expect(stored({ auth: { type: 'oauth2', oauth2: { token: '{{t}}', clientSecret: 'literal' } } }).auth.oauth2).toEqual({ token: '{{t}}', clientSecret: '' });
+    const headers = [
+      { key: 'Authorization', value: 'Bearer {{token}}', enabled: true },
+      { key: 'X-Api-Key', value: 'literal', enabled: true },
+    ];
+    expect(stored({ headers }).headers.map((h: any) => h.value)).toEqual(['Bearer {{token}}', '']);
+  });
+
   it('writes the tabs once per pause, and pagehide writes the last edit', () => {
     useRequestStore.getState().newTab();
     flushDeferredWrites();

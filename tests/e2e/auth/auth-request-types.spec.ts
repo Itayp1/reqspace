@@ -354,6 +354,21 @@ test.describe('Auth tokens (mock server)', () => {
       expect(seen.at(-1)!.headers['authorization']).toBe('Token tk');
     });
 
+    test('[UX-1230-12] a {{variable}} token of an unsaved tab is still there in another window', async ({ page }) => {
+      await scene(page, { request: {} });
+      await page.getByTestId('new-tab-btn').click();
+      await page.getByTestId('req-tab-authorization').click();
+      await page.getByTestId('auth-type-select').selectOption('bearer');
+      await page.getByTestId('auth-bearer-token').fill('{{token}}');
+      const other = await page.context().newPage();
+      // The first window writes its tabs after a short pause.
+      await page.waitForTimeout(1500);
+      await other.goto('/');
+      await other.getByTestId('req-tab-authorization').click();
+      await expect(other.getByTestId('auth-bearer-token')).toHaveValue('{{token}}');
+      await other.close();
+    });
+
     test('NTLM is not offered as an auth type (it is not implemented)', async ({ page }) => {
       await scene(page, { request: { auth: { type: 'none' } } });
       await page.getByTestId('req-tab-authorization').click();

@@ -333,15 +333,30 @@ export const freshFields = (r: any) => ({
 // token, basic password, apikey value, oauth2 secrets) and
 // sensitive header values are stripped before every persist — only the auth
 // TYPE survives, so the tab reopens on the right auth tab with fields empty.
+// A {{variable}} reference is a name, not a credential: it is kept (UX-1230-12),
+// so another window can still send the request.
+const hasVar = (v: unknown) => typeof v === 'string' && /\{\{[^{}]+\}\}/.test(v);
+const SECRET_FIELDS = new Set(['token', 'password', 'value', 'clientSecret']);
+
+function stripAuth(auth: RequestAuth): RequestAuth {
+  const part: Record<string, unknown> | undefined = auth.type === 'none' || auth.type === 'inherit' ? undefined : auth[auth.type];
+  if (!part || !Object.values(part).some(hasVar)) return { type: auth.type };
+  const kept = Object.fromEntries(Object.entries(part).map(([k, v]) => [k, SECRET_FIELDS.has(k) && !hasVar(v) ? '' : v]));
+  return { type: auth.type, [auth.type]: kept } as RequestAuth;
+}
 const SENSITIVE_HEADER_KEYS = /^(authorization|proxy-authorization|cookie|x-api-key|api-key|x-auth-token)$/i;
 
 function stripSecrets(tab: ActiveRequest): ActiveRequest {
   return {
     ...tab,
-    auth: tab.auth ? { type: tab.auth.type } : tab.auth,
-    connection: tab.connection ? { ...tab.connection, sioAuth: undefined, secrets: undefined } : tab.connection,
+    auth: tab.auth ? stripAuth(tab.auth) : tab.auth,
+    connection: tab.connection ? {
+      ...tab.connection,
+      sioAuth: hasVar(tab.connection.sioAuth) ? tab.connection.sioAuth : undefined,
+      secrets: tab.connection.secrets && Object.fromEntries(Object.entries(tab.connection.secrets).filter(([, v]) => hasVar(v))),
+    } : tab.connection,
     headers: (tab.headers ?? []).map(h =>
-      SENSITIVE_HEADER_KEYS.test(h.key) ? { ...h, value: '' } : h
+      SENSITIVE_HEADER_KEYS.test(h.key) && !hasVar(h.value) ? { ...h, value: '' } : h
     ),
   };
 }
