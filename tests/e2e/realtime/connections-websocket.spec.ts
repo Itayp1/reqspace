@@ -843,6 +843,8 @@ test('[UX-G12] SSE explains its disabled Send and its header rows fit a phone', 
 // the desktop app a broker that cannot be reached. A real match needs a real broker (see the unit tests).
 test.describe('KAFKA-WAIT', () => {
   const electron = process.env.REQSPACE_TARGET === 'electron';
+  // The wait needs the preload bridge (window.electron); the default Electron transport hides it.
+  test.use({ desktopTransport: 'real' } as any);
 
   async function seed(page: Page) {
     await registerUser(page, 'kwait', 'Wait User');

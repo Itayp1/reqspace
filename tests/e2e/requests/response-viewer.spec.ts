@@ -1158,7 +1158,8 @@ test('[TEST-FROM-RESPONSE] tests are added from a value, the status and the whol
   await menu.getByTestId('add-test-schema').click();
   await expectToast(page, 'success', 'Status code is 200 and Response structure');
   await page.getByTestId('toast-show-test').click();
-  await expect(page.getByTestId('monaco-editor-container').locator('.view-lines')).toContainText('jsonSchema');
+  // The first lines of what was added: the editor renders only what fits, and the desktop window is lower.
+  await expect(page.getByTestId('monaco-editor-container').locator('.view-lines')).toContainText('Response structure');
   await page.getByTestId('response-status').click();
   await expect(menu.getByTestId('add-test-schema')).toBeDisabled();
   await page.keyboard.press('Escape');
