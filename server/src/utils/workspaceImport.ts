@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { remapWait } from './waitConnection';
 import { v4 as uuidv4 } from 'uuid';
 import { SqlCollection, SqlFolder, SqlRequest, SqlApiSchema, SqlRequestSnapshot } from '../db/sql-models';
 import { FileRepository, FileQuotaError, bodyHashes, ownerHashes, withoutHashes, withoutVariableHashes, fileLimit, sha256Of } from '../repositories/FileRepository';
@@ -175,6 +176,8 @@ export async function importWorkspaceFile(path: string, workspaceId: string, use
           // The WSDL link points at the imported copy of the schema.
           const settings = parseJson(made.settings);
           if (schemaIds.has(settings?.schema?.id)) made.settings = JSON.stringify({ ...settings, schema: { ...settings.schema, id: schemaIds.get(settings.schema.id) } });
+          // And a wait for a Kafka message at the imported copy of its connection.
+          if (requestIds.has(settings?.waitForMessage?.connectionId)) made.settings = JSON.stringify(remapWait(parseJson(made.settings), requestIds));
           const body = parseJson(made.body);
           if (bodyHashes(body).length) made.body = JSON.stringify(withoutHashes(body, unsaved));
           rows.push(made);

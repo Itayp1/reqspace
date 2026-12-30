@@ -20,12 +20,13 @@ import { generatedMark, plannedAsRequest } from '../utils/wsdlRefresh';
 import { noteRouteError } from '../utils/errorReporter';
 import { parseCurl } from '../utils/curlParser';
 import { parseRawHttp } from '../utils/rawHttp';
-import { emitCollection, emitToCollection, forClient, readableEnvironmentIds } from '../utils/collectionAccess';
+import { effectiveRole, emitCollection, emitToCollection, forClient, readableEnvironmentIds } from '../utils/collectionAccess';
 import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
 import { getSequelize } from '../db/sequelize';
 import { logAudit } from '../repositories/AuditLogRepository';
 import { parsePostmanCollection, toPostmanCollection, ImportError, type ParsedCollection, type ParsedRequest } from '../utils/postmanCollection';
 import { maskRowSecrets } from '../utils/fieldSecrets';
+import { placeOf, samePlace, type ConnectionPlace } from '../utils/waitConnection';
 
 const router = Router();
 router.use(authenticate);
@@ -61,7 +62,9 @@ router.get('/collections/:id/export',
       ? (await EnvironmentRepository.findByWorkspace(collection.workspaceId)).filter((e) => readable === 'all' || !!readable?.has(String(e._id)))
       : [];
     const environments = collection.environmentIds.map((id) => envNames.find((e) => String(e._id) === id)?.name).filter((n): n is string => !!n);
-    res.json(toPostmanCollection(shown, folders, requests, { includeSecrets, snapshots, schemas: documents, environments }));
+    // A wait may use a connection saved in another collection: it is named in the file too.
+    const connections = requests.some((r) => r.settings?.waitForMessage?.connectionId) ? await kafkaConnections(req, collection.workspaceId) : undefined;
+    res.json(toPostmanCollection(shown, folders, requests, { includeSecrets, snapshots, schemas: documents, environments, connections }));
   });
 
 // A collection file with embedded WSDL documents can be larger than MAX_BODY_SIZE (and export must stay importable).
@@ -83,6 +86,18 @@ function importBody(req: Request, res: Response, next: NextFunction) {
 }
 
 const MAX_FILE_SCHEMAS = 20;
+
+/** The saved Kafka connections of a workspace that this user can open, by id. */
+async function kafkaConnections(req: AuthRequest, workspaceId: string): Promise<Map<string, ConnectionPlace>> {
+  const wsRole = await getUserWorkspaceRole(String(req.user!._id), workspaceId);
+  const out = new Map<string, ConnectionPlace>();
+  for (const c of await CollectionRepository.findByWorkspace(workspaceId)) {
+    if (!effectiveRole(String(req.user!._id), wsRole, c, !!req.user!.isSuperAdmin)) continue;
+    const [folders, requests] = await Promise.all([FolderRepository.findByCollection(c._id), RequestRepository.findByCollection(c._id)]);
+    for (const r of requests) if (r.method === 'KAFKA') out.set(String(r._id), placeOf(r.name, r.folderId, folders, c.name));
+  }
+  return out;
+}
 
 /** The file's WSDL documents, checked and rebuilt like a WSDL import. A broken one is skipped with a warning. */
 async function prepareSchemas(entries: unknown[], warnings: string[]) {
@@ -167,7 +182,10 @@ router.post('/collections/import',
       const folders: Parameters<typeof FolderRepository.bulkCreate>[0] = [];
       const requests: Parameters<typeof RequestRepository.bulkCreate>[0] = [];
       const snapshots: Parameters<typeof SnapshotRepository.bulkCreate>[0] = [];
-      const addLevel = (items: ParsedCollection['items'], parentFolderId: string | null) => {
+      // Waits and where the file's own Kafka connections ended up, to link them once everything has its id.
+      const waits: Array<{ settings: Record<string, any>; connection: ConnectionPlace }> = [];
+      const inFile: Array<{ id: string; place: ConnectionPlace }> = [];
+      const addLevel = (items: ParsedCollection['items'], parentFolderId: string | null, path: string[] = [parsed.name]) => {
         let folderOrder = 0;
         let requestOrder = 0;
         for (const node of items) {
@@ -184,8 +202,11 @@ router.post('/collections/import',
               testScript: node.testScript,
               order: folderOrder++,
             });
-            addLevel(node.items, id);
+            addLevel(node.items, id, [...path, node.name]);
           } else {
+            const settings = settingsOf(node);
+            if (node.waitConnection) waits.push({ settings, connection: node.waitConnection });
+            if (node.method === 'KAFKA') inFile.push({ id, place: { name: node.name, path } });
             requests.push({
               id,
               collectionId: newCol._id,
@@ -200,7 +221,7 @@ router.post('/collections/import',
               preRequestScript: node.preRequestScript,
               testScript: node.testScript,
               description: node.description,
-              settings: settingsOf(node),
+              settings,
               createdBy: userId,
               order: requestOrder++,
             });
@@ -210,6 +231,16 @@ router.post('/collections/import',
         }
       };
       addLevel(parsed.items, null);
+      // The connection from the file first, else one of the same name and place already in the workspace.
+      let here: Map<string, ConnectionPlace> | undefined;
+      for (const { settings, connection } of waits) {
+        let id = inFile.find((c) => samePlace(c.place, connection))?.id;
+        if (!id) {
+          here ??= await kafkaConnections(req, workspaceId);
+          id = [...here].find(([, place]) => samePlace(place, connection))?.[0];
+        }
+        if (id) settings.waitForMessage.connectionId = id;
+      }
 
       await ApiSchemaRepository.bulkCreate([...documents].map(([key, d]) => ({
         id: schemaIds.get(key)!,

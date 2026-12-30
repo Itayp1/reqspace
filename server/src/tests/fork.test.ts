@@ -617,3 +617,101 @@ describe('share link access code', () => {
     expect(view.body.environmentName).toBe('Staging');
   });
 });
+
+describe('KAFKA-WAIT a copy, an exported file and a fork point at the copied Kafka connection', () => {
+  let user: any, ws: any, personal: any, cookie: string;
+
+  beforeAll(async () => {
+    _setDbStatusForTest('ok');
+    initSequelize({ type: 'sqlite', storagePath: ':memory:' });
+    initSqlModels();
+    await getSequelize().sync();
+    await SystemConfigRepository.ensure();
+    user = await SqlUser.create({ name: 'Wait User', email: 'waituser@example.com', passwordHash: 'hash' });
+    ws = await SqlWorkspace.create({ name: 'Team', ownerId: user.id });
+    await writeWorkspaceMembers(ws.id, [{ userId: user.id, role: 'owner' }]);
+    personal = await SqlWorkspace.create({ name: 'Mine', ownerId: user.id, isPersonal: true });
+    await writeWorkspaceMembers(personal.id, [{ userId: user.id, role: 'owner' }]);
+    cookie = `token=${sign({ sub: user.id }, getJwtSecret() as string, { expiresIn: '1h' })}`;
+  });
+
+  const waitOn = (connectionId: string) => ({ on: true, connectionId, topic: 'orders', any: false, conditions: [{ in: 'json' as const, name: '$.orderId', from: 'response' as const, value: '$.id' }], seconds: '7' });
+
+  async function source(name: string) {
+    const col = await CollectionRepository.create({ workspaceId: ws.id, name, createdBy: user.id });
+    const folder = await FolderRepository.create({ collectionId: col._id, name: 'Brokers' });
+    // The request comes first, so a copy cannot rely on the connection having been copied already.
+    const post = await RequestRepository.create({ collectionId: col._id, name: 'Create order', method: 'POST', url: 'http://x/orders', createdBy: user.id });
+    const conn = await RequestRepository.create({
+      collectionId: col._id, folderId: folder._id, name: 'Orders Kafka', method: 'KAFKA', url: 'broker1:9092', createdBy: user.id,
+      settings: { connection: { kafkaTopic: 'orders', kafkaPassword: 'BROKER-PASSWORD' } } as any,
+    });
+    await RequestRepository.update(post._id, { settings: { waitForMessage: waitOn(conn._id) } as any }, { origin: null });
+    return { col, conn };
+  }
+
+  const waitOf = async (collectionId: string) => {
+    const rows = await RequestRepository.findByCollection(collectionId);
+    return {
+      wait: (rows.find((r) => r.name === 'Create order')!.settings as any)?.waitForMessage,
+      connectionId: rows.find((r) => r.method === 'KAFKA')?._id,
+    };
+  };
+  const api = (method: 'get' | 'post' | 'put', path: string) => request(server)[method](`/api${path}`).set('Cookie', cookie);
+  const made = async (workspaceId: string, name: string) => (await CollectionRepository.findByWorkspace(workspaceId)).find((c) => c.name === name)!;
+
+  it('a fork, and a request added upstream later', async () => {
+    const { col, conn } = await source('Forked');
+    const res = await api('post', `/collections/${col._id}/fork`).send({ targetWorkspaceId: personal.id }).expect(201);
+    const forkId = res.body.fork.collection._id;
+    const copy = await waitOf(forkId);
+    expect(copy.connectionId).not.toBe(conn._id);
+    expect(copy.wait).toEqual(waitOn(copy.connectionId!));
+
+    await RequestRepository.create({ collectionId: col._id, name: 'Added later', method: 'POST', url: 'http://x/2', createdBy: user.id, settings: { waitForMessage: waitOn(conn._id) } as any });
+    await syncForksOfCollection(col._id);
+    const added = (await RequestRepository.findByCollection(forkId)).find((r) => r.name === 'Added later')!;
+    expect((added.settings as any).waitForMessage).toEqual(waitOn(copy.connectionId!));
+  });
+
+  it('a duplicated workspace', async () => {
+    const { col } = await source('Duplicated');
+    const res = await api('post', `/workspaces/${ws.id}/duplicate`).send({ name: 'Team copy' });
+    expect(res.status).toBeLessThan(300);
+    const workspace = (await SqlWorkspace.findOne({ where: { name: 'Team copy' } }))!;
+    const copy = await waitOf((await made((workspace as any).id, col.name))._id);
+    expect(copy.wait).toEqual(waitOn(copy.connectionId!));
+  });
+
+  it('the exported file names the connection without id or sign-in, and import links it again', async () => {
+    const { col, conn } = await source('Exported');
+    const out = await api('get', `/collections/${col._id}/export`).expect(200);
+    const item = out.body.item.find((i: any) => i.name === 'Create order');
+    const { connectionId, ...wait } = waitOn(conn._id);
+    expect(item._reqspace.settings.waitForMessage).toEqual({ ...wait, connection: { name: 'Orders Kafka', path: ['Exported', 'Brokers'] } });
+    expect(JSON.stringify(item)).not.toContain(conn._id);
+    expect(JSON.stringify(item)).not.toContain('BROKER-PASSWORD');
+
+    await api('post', '/collections/import').send({ workspaceId: ws.id, collection: out.body }).expect(200);
+    const copy = await waitOf((await made(ws.id, 'Exported (2)'))._id);
+    expect(copy.connectionId).not.toBe(conn._id);
+    expect(copy.wait).toEqual(waitOn(copy.connectionId!));
+  });
+
+  it('a connection saved in another collection is found by its name and place', async () => {
+    const { conn } = await source('Connections');
+    const col = await CollectionRepository.create({ workspaceId: ws.id, name: 'Orders', createdBy: user.id });
+    await RequestRepository.create({ collectionId: col._id, name: 'Create order', method: 'POST', url: 'http://x/orders', createdBy: user.id, settings: { waitForMessage: waitOn(conn._id) } as any });
+    const out = await api('get', `/collections/${col._id}/export`).expect(200);
+    expect(out.body.item[0]._reqspace.settings.waitForMessage.connection).toEqual({ name: 'Orders Kafka', path: ['Connections', 'Brokers'] });
+    await api('post', '/collections/import').send({ workspaceId: ws.id, collection: out.body }).expect(200);
+    expect((await waitOf((await made(ws.id, 'Orders (2)'))._id)).wait).toEqual(waitOn(conn._id));
+  });
+
+  it('the server accepts the setting as the app sends it, and nothing extra inside it', async () => {
+    const { col, conn } = await source('Saved');
+    const post = (await RequestRepository.findByCollection(col._id)).find((r) => r.name === 'Create order')!;
+    await api('put', `/requests/${post._id}`).send({ settings: { waitForMessage: waitOn(conn._id) } }).expect(200);
+    await api('put', `/requests/${post._id}`).send({ settings: { waitForMessage: { ...waitOn(conn._id), password: 'x' } } }).expect(400);
+  });
+});
