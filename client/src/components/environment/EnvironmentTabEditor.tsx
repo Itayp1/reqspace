@@ -14,7 +14,8 @@ import { unsavedRowNames } from '../../utils/unsavedRows';
 import api from '../../api/axios';
 import { VariableNameInput } from '../common/VariableNameInput';
 import { suggestVariableNames } from '../../utils/variables';
-import type { EnvironmentVariable } from '../../store/environmentStore';
+import type { Environment, EnvironmentVariable } from '../../store/environmentStore';
+import { EnvironmentColorRow } from './EnvironmentColorRow';
 import { customConfirm, conflictChoice, confirmDiscardEdits } from '../../utils/dialog';
 import { useConflictBanner, savedByLabel } from '../../store/conflictStore';
 import { patchScopeVariable, refusal, sizeLabel } from '../../utils/saveVariable';
@@ -444,7 +445,7 @@ export function EnvironmentTabEditor() {
   };
 
   const handleExport = () => {
-    if (env) startEnvironmentExport(env.name, isGlobal, (localVars || []).filter((v) => !isPlaceholder(v)));
+    if (env) startEnvironmentExport(env.name, isGlobal, (localVars || []).filter((v) => !isPlaceholder(v)), undefined, env as Environment);
   };
 
   const handleCopyToWorkspace = async () => {
@@ -558,6 +559,8 @@ export function EnvironmentTabEditor() {
           )}
         </div>
       </div>
+
+      {!isGlobal && <EnvironmentColorRow envId={env._id} canWrite={canWrite} />}
 
       {!canWrite ? (
         <div data-testid="env-viewer-note" className="flex items-center gap-1.5 -mt-1.5 mb-3 text-[13px] text-text-muted"><Info size={14} aria-hidden="true" className="shrink-0" />You can view variables and download files. Only editors can change them.</div>

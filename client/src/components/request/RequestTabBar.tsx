@@ -8,6 +8,9 @@ import { useSettingsStore, getMaxOpenTabs } from '../../store/settingsStore';
 import { DEFAULT_SHORTCUTS, formatShortcut, matchesShortcut } from '../../utils/shortcuts';
 import { Plus, X, Settings, Plug, AlertTriangle, Loader2, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
 import { canEditCollection, isUnsavedTab } from '../../utils/collectionAccess';
+import { useEnvironmentStore } from '../../store/environmentStore';
+import { AskShield, EnvDot } from '../environment/EnvMark';
+import { asks, colorOf } from '../../utils/envSettings';
 
 const getMethodColor = (method?: string) => {
   switch (method?.toUpperCase()) {
@@ -57,6 +60,9 @@ export const RequestTabBar: React.FC = () => {
     }))
   );
   const sendingTabs = useRequestStore((s) => s.sendingTabs);
+  // An environment tab with a color or a question shows its dot (and shield) instead of the gear.
+  const environments = useEnvironmentStore((s) => s.environments);
+  const markedEnv = (id?: string) => environments.find((e) => e._id === id && (colorOf(e) || asks(e)));
   const shortcuts = useSettingsStore((s) => s.settings.shortcuts);
   useSettingsStore((s) => s.settings.maxOpenTabs); // re-render when the limit changes
   const limit = getMaxOpenTabs();
@@ -425,6 +431,7 @@ export const RequestTabBar: React.FC = () => {
                   className="flex items-center gap-2 min-w-0 flex-1 outline-none"
                 >
                   {tab.tabType === 'environment' ? (
+                    markedEnv(tab.environmentId) ? <><EnvDot env={markedEnv(tab.environmentId)} testId={`tab-env-dot-${tab.environmentId}`} /><AskShield env={markedEnv(tab.environmentId)} testId="tab-env-asks" /></> :
                     <Settings className="w-3 h-3 text-primary-strong dark:text-primary shrink-0" aria-hidden="true" />
                   ) : (
                     <span className={`text-2xs font-bold ${tabKindColor(tab)} shrink-0`}>

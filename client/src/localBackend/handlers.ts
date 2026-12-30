@@ -9,6 +9,7 @@ import { parseRawHttp } from '../../../server/src/utils/rawHttp';
 import { sanitizeRequestSnapshot } from '../../../server/src/utils/historySnapshot';
 import { MAX_SNAPSHOTS_PER_REQUEST, maskSnapshot, sanitizeSnapshot, type SnapshotInput } from '../../../server/src/utils/snapshotSanitize';
 import { copyFields, planCopyUpdate, type ShareOrigin } from '../utils/shareDrafts';
+import { pickEnvSettings } from '../../../server/src/utils/envSettings';
 
 export type LocalTable = 'collections' | 'folders' | 'requests' | 'environments' | 'kv' | 'history' | 'snapshots';
 
@@ -410,15 +411,22 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
   on('GET', '/workspaces/:id/environments', async () => ok((await store.all('environments')).sort((a, b) => a.name.localeCompare(b.name))));
   on('POST', '/workspaces/:id/environments', async (c) => {
     const now = clock();
-    const row = withId({ _id: newId(), workspaceId: LOCAL_WORKSPACE_ID, name: c.body.name, variables: c.body.variables || [], createdBy: GUEST_ID, version: 0, updatedBy: null, updatedBySession: null, createdAt: now, updatedAt: now });
+    const row = withId({ _id: newId(), workspaceId: LOCAL_WORKSPACE_ID, name: c.body.name, variables: c.body.variables || [], ...pickEnvSettings(c.body), createdBy: GUEST_ID, version: 0, updatedBy: null, updatedBySession: null, createdAt: now, updatedAt: now });
     await store.put('environments', row);
     return ok(row, 201);
   });
   on('PUT', '/environments/:id', async (c, [id]) => {
     const cur = await store.get('environments', id);
     if (!cur) return fail(404, 'Not found');
+    const settings = { ...('color' in c.body ? { color: c.body.color } : {}), ...('askBeforeSend' in c.body ? { askBeforeSend: c.body.askBeforeSend } : {}) };
+    // The settings alone keep the version, as on the server.
+    if (c.body.name === undefined && !c.body.variables) {
+      const next = { ...cur, ...settings };
+      await store.put('environments', next);
+      return ok(next);
+    }
     if (isStale(cur, c.body.baseVersion, c)) return fail(409, 'A newer version was saved', { code: 'STALE', current: cur });
-    const next = envNow(cur, c, c.body.variables ?? cur.variables, c.body.name !== undefined ? { name: c.body.name } : {});
+    const next = envNow(cur, c, c.body.variables ?? cur.variables, { ...settings, ...(c.body.name !== undefined ? { name: c.body.name } : {}) });
     await store.put('environments', next);
     return ok(next);
   });
@@ -429,7 +437,7 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
     let name = `${src.name} (Copy)`;
     for (let n = 2; taken.has(name); n++) name = `${src.name} (Copy ${n})`;
     const now = clock();
-    const row = withId({ _id: newId(), workspaceId: LOCAL_WORKSPACE_ID, name, variables: src.variables || [], createdBy: GUEST_ID, version: 0, updatedBy: null, updatedBySession: null, createdAt: now, updatedAt: now });
+    const row = withId({ _id: newId(), workspaceId: LOCAL_WORKSPACE_ID, name, variables: src.variables || [], ...pickEnvSettings(src), createdBy: GUEST_ID, version: 0, updatedBy: null, updatedBySession: null, createdAt: now, updatedAt: now });
     await store.put('environments', row);
     return ok(row, 201);
   });

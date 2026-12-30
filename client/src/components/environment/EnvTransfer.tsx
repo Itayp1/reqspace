@@ -14,13 +14,14 @@ import { useFileStore, fileBytes, uploadVariableFile } from '../../store/fileSto
 import { sha256Hex } from '../../utils/sha256';
 import { limitLabel, scopeFiles, sizeLabel } from '../../utils/saveVariable';
 import { exportEnvironment } from '../../utils/exportFiles';
+import { pickEnvSettings, type EnvSettings } from '../../utils/envSettings';
 import { fileFromBase64 } from './FileVariableRow';
 
 /** The most file bytes one environment export carries (bigger scopes use the workspace export). */
 export const EXPORT_FILES_MAX = 50 * 1024 * 1024;
 
 type View =
-  | { kind: 'export'; name: string; isGlobal: boolean; variables: EnvironmentVariable[]; include: boolean; busy?: boolean; fileName?: string }
+  | { kind: 'export'; name: string; isGlobal: boolean; variables: EnvironmentVariable[]; include: boolean; busy?: boolean; fileName?: string; settings?: EnvSettings }
   | { kind: 'quota'; doc: any; need: number }
   | { kind: 'progress'; name: string; i: number; n: number; bytes: number; total: number }
   | { kind: 'done'; label: string; scopeId: string; name: string; variables: number; files: number; size: number; notes: string[]; isGlobal: boolean };
@@ -32,9 +33,9 @@ export const useNotImported = () => useTransfer((s) => s.notImported);
 const fileRows = (variables: EnvironmentVariable[]) => variables.filter((v) => v.type === 'file' && v.key && v.file?.sha256);
 
 /** The Export button of the editor: at once when there are no files, else the dialog (Include files / too many). */
-export function startEnvironmentExport(name: string, isGlobal: boolean, variables: EnvironmentVariable[], fileName?: string) {
-  if (!fileRows(variables).length) return void exportEnvironment(name, variables, isGlobal, false, undefined, fileName);
-  show({ kind: 'export', name, isGlobal, variables, include: true, fileName });
+export function startEnvironmentExport(name: string, isGlobal: boolean, variables: EnvironmentVariable[], fileName?: string, settings?: EnvSettings) {
+  if (!fileRows(variables).length) return void exportEnvironment(name, variables, isGlobal, false, undefined, fileName, settings);
+  show({ kind: 'export', name, isGlobal, variables, include: true, fileName, settings });
 }
 
 async function toBase64(blob: Blob): Promise<string> {
@@ -48,7 +49,7 @@ async function toBase64(blob: Blob): Promise<string> {
 async function download(view: Extract<View, { kind: 'export' }>, withFiles: boolean) {
   const toast = useToastStore.getState().addToast;
   if (!withFiles) {
-    exportEnvironment(view.name, view.variables, view.isGlobal, true, undefined, view.fileName);
+    exportEnvironment(view.name, view.variables, view.isGlobal, true, undefined, view.fileName, view.settings);
     toast('success', 'File variables were exported by name only.', undefined, 'Exported');
     return show(null);
   }
@@ -61,7 +62,7 @@ async function download(view: Extract<View, { kind: 'export' }>, withFiles: bool
     if (!blob) { toast('error', `The file of {{${v.key}}} is no longer stored. Choose it again.`, undefined, 'Not exported'); return show({ ...view, busy: false }); }
     files[sha] = { contentType: v.file!.contentType, data: await toBase64(blob) };
   }
-  exportEnvironment(view.name, view.variables, view.isGlobal, true, files, view.fileName);
+  exportEnvironment(view.name, view.variables, view.isGlobal, true, files, view.fileName, view.settings);
   toast('success', 'The environment was downloaded as JSON.', undefined, 'Exported');
   show(null);
 }
@@ -138,7 +139,7 @@ export async function startEnvironmentImport(doc: any, noFiles = false): Promise
       const res = await api.put(`/workspaces/${ws}/global-environment`, { variables });
       store.setGlobalEnvironment({ ...res.data, isGlobal: true });
     } else {
-      const res = await api.post(`/workspaces/${ws}/environments`, { name: made, variables: rows });
+      const res = await api.post(`/workspaces/${ws}/environments`, { name: made, variables: rows, ...fileSettings(doc) });
       // The socket may have added it already.
       useEnvironmentStore.getState().setEnvironments([...useEnvironmentStore.getState().environments.filter((e) => e._id !== res.data._id), res.data]);
       scopeId = res.data._id;
@@ -154,6 +155,9 @@ export async function startEnvironmentImport(doc: any, noFiles = false): Promise
     toast('error', `${e?.response?.data?.message || 'The import failed.'} Nothing was created.`, undefined, 'Not imported');
   }
 }
+
+/** The color and "ask before sending" of an environment file; missing or unknown values mean No color / Never. */
+export const fileSettings = (doc: any) => pickEnvSettings({ color: doc?._reqSpace_color, askBeforeSend: doc?._reqSpace_askBeforeSend });
 
 /** The Import button of the Environments list: one environment file. */
 export async function importEnvironmentFile(file: File) {

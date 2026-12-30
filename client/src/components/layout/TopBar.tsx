@@ -21,6 +21,9 @@ import { useCollectionStore } from '../../store/collectionStore';
 import { attachedEnvironments, chooseEnvironment } from '../../utils/collectionEnvironments';
 import type { ListboxOption } from '../ui/Listbox';
 import { CookieManagerModal } from '../common/CookieManagerModal';
+import { AskShield, EnvDot } from '../environment/EnvMark';
+import { AskPausedChip } from './AskPausedChip';
+import { askText, asks, colorOf, envLine } from '../../utils/envSettings';
 
 import GlobalSettingsModal from '../common/GlobalSettingsModal';
 import GlobalSearchModal from '../common/GlobalSearchModal';
@@ -76,19 +79,22 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
   const canWriteEnvs = useAuthStore(s => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
   const { environments, activeEnvironmentId, setEnvironments, setGlobalEnvironment, fetchUserProfileVariables, restoreActiveEnvironment } = useEnvironmentStore();
   const openEnvironmentTab = useRequestStore(s => s.openEnvironmentTab);
+  const barEnv = environments.find(e => e._id === activeEnvironmentId);
+  const shownColor = onAdmin ? null : colorOf(barEnv);
   // The collection of the request in front: its attached environments are listed first (collection-environment-spec).
   const frontCollectionId = useRequestStore(s => (s.activeRequest?.tabType === 'environment' ? undefined : s.activeRequest?.collectionId));
   const frontCollection = useCollectionStore(s => (frontCollectionId ? s.collections.find(c => c._id === frontCollectionId) : undefined));
   const isLimited = activeWorkspace?.myRole === 'limited';
   const envOptions = (): ListboxOption[] => {
-    const describe = (env: Environment) => { const n = env.variables.filter(v => v.enabled).length; return `${n} variable${n === 1 ? '' : 's'}`; };
+    const describe = (env: Environment) => { const n = env.variables.filter(v => v.enabled).length; return `${n} variable${n === 1 ? '' : 's'}${asks(env) ? ` · ${askText(env.askBeforeSend).replace('Asks', 'asks')}` : ''}`; };
+    const marks = (env: Environment) => ({ lead: <EnvDot env={env} />, trail: <AskShield env={env} /> });
     const att = attachedEnvironments(frontCollection, environments);
     const rest = environments.filter(e => !att.includes(e));
     const restGroup = isLimited ? 'From your other collections' : att.length ? 'Other environments' : undefined;
     return [
-      { value: '', label: 'No environment', ...(isLimited && !environments.length ? { noteTestId: 'env-menu-empty', note: <><b className="text-text">No environments shared with you.</b><br />Ask the owner of the collection to attach one. You can still type the values when you send.</> } : {}) },
-      ...att.map((env, i) => ({ value: env._id, label: env.name, description: describe(env), group: `For ${frontCollection!.name}`, groupTestId: 'env-menu-for', ...(i === 0 ? { tag: 'default' } : {}) })),
-      ...rest.map((env) => ({ value: env._id, label: env.name, description: describe(env), ...(restGroup ? { group: restGroup } : {}) })),
+      { value: '', label: 'No environment', lead: <EnvDot env={null} />, ...(isLimited && !environments.length ? { noteTestId: 'env-menu-empty', note: <><b className="text-text">No environments shared with you.</b><br />Ask the owner of the collection to attach one. You can still type the values when you send.</> } : {}) },
+      ...att.map((env, i) => ({ value: env._id, label: env.name, ...marks(env), description: describe(env), group: `For ${frontCollection!.name}`, groupTestId: 'env-menu-for', ...(i === 0 ? { tag: 'default' } : {}) })),
+      ...rest.map((env) => ({ value: env._id, label: env.name, ...marks(env), description: describe(env), ...(restGroup ? { group: restGroup } : {}) })),
     ];
   };
   const [isCookieModalOpen, setIsCookieModalOpen] = useState(false);
@@ -217,7 +223,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
 
   return (
     <>
-      <header className="min-h-[3rem] py-2 border-b border-border bg-surface flex flex-nowrap items-center justify-end px-2 sm:px-4 gap-x-1 sm:gap-x-2 lg:gap-x-3 min-w-0" aria-label="Application toolbar">
+      <header data-testid="topbar" data-env-color={shownColor ?? ''} className={`min-h-[3rem] py-2 border-b border-border bg-surface flex flex-nowrap items-center justify-end px-2 sm:px-4 gap-x-1 sm:gap-x-2 lg:gap-x-3 min-w-0 ${onAdmin ? '' : envLine(barEnv)}`} aria-label="Application toolbar">
         {/* Mobile drawer toggle (replaces the old separate brand bar) */}
         <button
           onClick={onMenu}
@@ -292,8 +298,9 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
         <div className="hidden sm:block h-4 w-px bg-border my-auto mx-1" aria-hidden="true" />
 
         {/* Unified Environment Selector & Quick Look */}
-        <div title="The environment your requests are sent with. To edit one, use Environments in the sidebar." className="flex items-center gap-1 bg-surface border border-border rounded pl-1 sm:pl-2 relative min-w-0 flex-1 sm:flex-initial" ref={eyeRef}>
-          <span aria-hidden="true" data-testid="env-using-dot" className={`shrink-0 w-2 h-2 rounded-full ${activeEnvironmentId ? 'bg-success' : 'bg-border'}`} />
+        <AskPausedChip env={barEnv} />
+        <div title="The environment your requests are sent with. To edit one, use Environments in the sidebar." className={`flex items-center gap-1 border rounded pl-1 sm:pl-2 relative min-w-0 flex-1 sm:flex-initial ${shownColor ? `ec-${shownColor} border-(--ec) bg-[color-mix(in_srgb,var(--ec)_12%,var(--color-background))]` : 'bg-surface border-border'}`} ref={eyeRef}>
+          <EnvDot env={barEnv} testId="env-using-dot" />
           <label htmlFor="env-select" className="hidden lg:inline text-xs text-text-muted font-medium">Using</label>
           <Listbox
             id="env-select"
@@ -305,6 +312,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
             className="text-sm min-w-0 w-full sm:w-auto sm:min-w-[9rem] max-w-[14rem] max-sm:min-h-8"
             value={activeEnvironmentId || ''}
             onChange={(v) => chooseEnvironment(v || null)}
+            title={barEnv?.name}
             options={envOptions()}
             header="Send requests with"
             footer={[
@@ -312,6 +320,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
               { label: 'Edit environments…', testId: 'env-manage', onSelect: () => window.dispatchEvent(new Event('reqspace:open-environments')) },
             ]}
           />
+          <AskShield env={barEnv} testId="env-asks" />
 
           <div className="h-4 w-px bg-border my-auto mx-0.5 sm:mx-1 shrink-0" aria-hidden="true" />
 

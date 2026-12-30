@@ -3,6 +3,7 @@ import api from '../api/axios';
 import { useToastStore } from '../store/toastStore';
 import { collectionExportName } from './runReport';
 import { varsForServer } from './scriptVarWrites';
+import { pickEnvSettings, type EnvSettings } from '../../../server/src/utils/envSettings';
 
 /** `withEnvs` false: the file does not name the collection's environments (the dialog's box is unticked). */
 export async function exportCollection(id: string, name: string, canEdit: boolean, withEnvs = true) {
@@ -30,8 +31,8 @@ export async function exportCollection(id: string, name: string, canEdit: boolea
  * `quiet`: the caller says what was exported. `files`: the bytes of the file variables, by sha256 (base64), written
  * under `_reqSpace_files`; without them a file variable is exported by name only.
  */
-export function exportEnvironment(name: string | undefined, variables: any[], isGlobal = false, quiet = false, files?: Record<string, { contentType: string; data: string }>, fileName?: string) {
-  const exportable = environmentFile(name, variables, isGlobal, files);
+export function exportEnvironment(name: string | undefined, variables: any[], isGlobal = false, quiet = false, files?: Record<string, { contentType: string; data: string }>, fileName?: string, settings?: EnvSettings) {
+  const exportable = environmentFile(name, variables, isGlobal, files, settings);
   // A Blob and an object URL: a data: URL cannot hold megabytes of files.
   const url = URL.createObjectURL(new Blob([JSON.stringify(exportable, null, 2)], { type: 'application/json' }));
   const a = document.createElement('a');
@@ -48,7 +49,8 @@ export function exportEnvironment(name: string | undefined, variables: any[], is
  * The environment (or Globals) file in Postman's format, so it opens there, runs under Newman (`-e` / `-g`) and comes
  * back through Import > File here.
  */
-export function environmentFile(name: string | undefined, variables: any[], isGlobal = false, files?: Record<string, { contentType: string; data: string }>) {
+export function environmentFile(name: string | undefined, variables: any[], isGlobal = false, files?: Record<string, { contentType: string; data: string }>, settings?: EnvSettings) {
+  const { color, askBeforeSend } = pickEnvSettings(settings);
   return {
     id: crypto.randomUUID(),
     name: name || 'Globals',
@@ -70,5 +72,7 @@ export function environmentFile(name: string | undefined, variables: any[], isGl
     // A Globals export comes back into Globals.
     _reqSpace_variable_scope: isGlobal ? 'globals' : 'environment',
     ...(files ? { _reqSpace_files: files } : {}),
+    ...(color ? { _reqSpace_color: color } : {}),
+    ...(askBeforeSend ? { _reqSpace_askBeforeSend: askBeforeSend } : {}),
   };
 }

@@ -59,6 +59,7 @@ import { toRequestPayload } from '../../utils/requestPayload';
 import { useToastStore } from '../../store/toastStore';
 import { notifyHistoryUpdated } from '../../utils/historySync';
 import { useEnvironmentStore } from '../../store/environmentStore';
+import { askFirst, sendQuestion, useAskStore } from '../../store/askStore';
 import { findMissingVariables, type MissingVariable } from '../../utils/missingVariables';
 import { MissingVariablesModal } from '../collection/MissingVariablesModal';
 import { isExtensionInstalled, isExtensionBlocked, getExtensionTransportWarnings } from '../../transport/extension';
@@ -276,7 +277,8 @@ export function UrlBar() {
   const address = { problem: sentCheck && sentCheck.url === activeRequest?.url ? sentCheck.problem : null };
   const handleSend = () => {
     // One Send per tab at a time (the shortcut reaches here while Cancel is showing).
-    if (!activeRequest || useRequestStore.getState().sendingTabs[activeRequest.tabId!]) return;
+    // Nor while the question before sending is open: a second Enter or Ctrl+Enter never confirms it.
+    if (!activeRequest || useRequestStore.getState().sendingTabs[activeRequest.tabId!] || useAskStore.getState().question) return;
     // A file row with nothing to send stops the Send; sending without the file would look like success.
     const fileWhy = fileProblem(activeRequest.body);
     const last = useRequestStore.getState().responsesByTab[activeRequest.tabId!];
@@ -302,7 +304,19 @@ export function UrlBar() {
     const sources = [...scripts, { label: r.name || 'Request', fields: { url: r.url, params: r.params, headers: r.headers, auth: r.auth, body: r.body, preRequestScript: r.preRequestScript, testScript: r.testScript } }];
     const found = findMissingVariables(sources, keys, variableLookup(activeRequest.collectionId)).filter(m => !IGNORED_MISSING.has(m.name));
     usedNames.current = findMissingVariables(sources, [], variableLookup(activeRequest.collectionId)).map(m => m.name);
-    if (found.length) setMissing(found); else doSend();
+    if (found.length) setMissing(found); else sendAfterAsking();
+  };
+
+  // After the checks and before any script: an environment that asks before sending (environment-color-spec).
+  const sendAfterAsking = () => {
+    if (!activeRequest) return;
+    const question = sendQuestion(activeRequest);
+    if (!question) { void doSend(); return; }
+    const { tabId } = activeRequest;
+    void askFirst(question).then((ok) => {
+      const now = useRequestStore.getState();
+      if (ok && now.activeRequest?.tabId === tabId && !now.sendingTabs[tabId!]) void doSend();
+    });
   };
 
   const doSend = async () => {
@@ -1038,12 +1052,12 @@ export function UrlBar() {
           used={usedNames.current}
           collectionId={activeRequest.collectionId || ''}
           requestName={activeRequest.name}
-          onCreated={() => { setMissing(null); doSend(); }}
+          onCreated={() => { setMissing(null); sendAfterAsking(); }}
           onRunAnyway={() => {
             missing.forEach(m => IGNORED_MISSING.add(m.name));
             useToastStore.getState().addToast('info', `reqSpace will not ask about ${missing.map(m => m.name).join(', ')} again until you reload.`);
             setMissing(null);
-            doSend();
+            sendAfterAsking();
           }}
           onCancel={() => setMissing(null)}
         />

@@ -282,6 +282,13 @@ export function SocketSync() {
     socket.on('environment:deleted', (id) => useEnvironmentStore.getState().applyEnvironmentDeleted(id));
 
     socket.on('environment:updated', (updatedEnv: any) => {
+      // Only the color / "ask before sending" changed: the variables and whatever is being edited stay as they are.
+      if (updatedEnv.settingsOnly) {
+        const { _id, color, askBeforeSend } = updatedEnv;
+        const envs = useEnvironmentStore.getState();
+        if (envs.environments.some((e) => e._id === _id)) envs.applyEnvironmentUpserted({ _id, color, askBeforeSend } as any);
+        return;
+      }
       applyEnvironmentEvent(updatedEnv);
       // Environment tabs are keyed by environmentId ('global' for Globals), not by the env's _id. A clean tab simply
       // shows the new version (the editor rebases on it); unsaved edits stay, and another user's or session's save

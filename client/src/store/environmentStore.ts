@@ -1,5 +1,6 @@
 ﻿import { create } from 'zustand';
 import { scopedKey } from './userScope';
+import type { AskMode, EnvColor } from '../../../server/src/utils/envSettings';
 
 export interface EnvironmentVariable {
   key: string;
@@ -24,9 +25,19 @@ export interface Environment {
   version?: number;
   updatedBy?: string | null;
   updatedBySession?: string | null;
+  /** environment-color-spec: null = No color / Never. */
+  color?: EnvColor | null;
+  askBeforeSend?: AskMode | null;
 }
 
+/** How long "Don't ask again" lasts. */
+export const ASK_PAUSE_MINUTES = 10;
+
 interface EnvironmentStore {
+  /** "Don't ask again for 10 minutes": this window and one environment, in memory only. */
+  askPause: { envId: string; until: number; mode: AskMode | null | undefined } | null;
+  pauseAsking: (envId: string) => void;
+  resumeAsking: () => void;
   environments: Environment[];
   activeEnvironmentId: string | null;
   /** The workspace whose remembered selection has been restored (the collection default waits for it). */
@@ -73,8 +84,12 @@ export const useEnvironmentStore = create<EnvironmentStore>((set, get) => ({
   globalEnvironment: null,
   userProfileVariables: [],
   setEnvironments: (environments) => set({ environments }),
+  askPause: null,
+  pauseAsking: (envId) => set({ askPause: { envId, until: Date.now() + ASK_PAUSE_MINUTES * 60_000, mode: get().environments.find((e) => e._id === envId)?.askBeforeSend } }),
+  resumeAsking: () => set({ askPause: null }),
   setActiveEnvironmentId: (activeEnvironmentId) => {
-    set({ activeEnvironmentId });
+    // Switching environment ends "Don't ask again". (The runner's switch for a run sets the state directly.)
+    set((s) => ({ activeEnvironmentId, ...(s.askPause && s.askPause.envId !== activeEnvironmentId ? { askPause: null } : {}) }));
     const key = selectionKey(selectionWorkspaceId);
     if (!key) return;
     try {
@@ -100,6 +115,8 @@ export const useEnvironmentStore = create<EnvironmentStore>((set, get) => ({
     const exists = (id: string | null) => !!id && envs.some((e) => e._id === id);
     if (exists(picked)) get().setActiveEnvironmentId(picked);
     else set({ activeEnvironmentId: exists(saved) ? saved : null });
+    const pause = get().askPause;
+    if (pause && pause.envId !== get().activeEnvironmentId) set({ askPause: null });
     set({ restoredWorkspaceId: workspaceId });
   },
   setGlobalEnvironment: (globalEnvironment) => set({ globalEnvironment }),
@@ -150,3 +167,10 @@ export const useEnvironmentStore = create<EnvironmentStore>((set, get) => ({
   },
 
 }));
+
+// "Don't ask again" ends when the setting it was given under changes, or its environment is gone.
+useEnvironmentStore.subscribe((s, prev) => {
+  if (!s.askPause || s.environments === prev.environments) return;
+  const env = s.environments.find((e) => e._id === s.askPause!.envId);
+  if (!env || env.askBeforeSend !== s.askPause.mode) s.resumeAsking();
+});

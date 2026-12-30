@@ -9,6 +9,10 @@ import { useRequestStore, type ActiveRequest } from '../../store/requestStore';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { sendRequest } from '../../transport';
+import { useEnvironmentStore } from '../../store/environmentStore';
+import { askLoadTest } from '../../store/askStore';
+import { envLine } from '../../utils/envSettings';
+import { EnvRunNote } from '../environment/EnvMark';
 import { useCollectionStore, type Folder } from '../../store/collectionStore';
 
 export const MAX_ITERATIONS = 10000;
@@ -52,6 +56,7 @@ export function LoadTestModal({ onClose }: Props) {
   const requestClose = () => { if (isRunning) setAskStop(true); else onClose(); };
   useEscape(requestClose);
   const { activeRequest } = useRequestStore();
+  const environment = useEnvironmentStore((s) => s.environments.find((e) => e._id === s.activeEnvironmentId));
   
   const [iterations, setIterations] = useState(10);
   const [concurrency, setConcurrency] = useState(1);
@@ -94,10 +99,17 @@ export function LoadTestModal({ onClose }: Props) {
     const resolved = async () => (await (await buildIterationRequest(activeRequest)).wire()).url;
     startingRef.current = true;
     const refused = await scriptHostRefused(activeRequest.url || '', resolved, activeRequest.collectionId).catch((e: any) => String(e?.message || e));
-    startingRef.current = false;
     // Closed meanwhile, or another tab is now in front.
-    if (closedRef.current || useRequestStore.getState().activeRequest?.tabId !== activeRequest.tabId) return;
-    if (refused) { setConfigError(refused); return; }
+    const moved = () => closedRef.current || useRequestStore.getState().activeRequest?.tabId !== activeRequest.tabId;
+    if (moved() || refused) {
+      startingRef.current = false;
+      if (!moved()) setConfigError(refused);
+      return;
+    }
+    // Then the environment's question, before the first request.
+    const ok = await askLoadTest(activeRequest, iterations, concurrency);
+    startingRef.current = false;
+    if (!ok || moved()) return;
     setIsRunning(true);
     setStopped(false);
     setAskStop(false);
@@ -161,7 +173,7 @@ export function LoadTestModal({ onClose }: Props) {
 
   return (
     <ModalOverlay data-testid="load-test-modal" role="dialog" aria-modal="true" aria-labelledby="load-test-title">
-      <div className="bg-background text-text rounded-lg shadow-xl w-[600px] max-w-[95vw] border border-border flex flex-col">
+      <div className={`bg-background text-text rounded-lg shadow-xl w-[600px] max-w-[95vw] border border-border flex flex-col ${envLine(environment)}`}>
         <div className="flex items-center justify-between p-4 border-b border-border">
           <h2 id="load-test-title" className="flex items-center gap-2 text-text text-lg font-semibold">
             <Activity className="w-5 h-5 text-primary-strong dark:text-primary" aria-hidden="true" />
@@ -174,6 +186,7 @@ export function LoadTestModal({ onClose }: Props) {
         
         <div className="p-4 space-y-4">
           <p data-testid="load-test-note" className="text-sm text-text-muted">Sends real requests to the server. Scripts do not run here.</p>
+          <EnvRunNote env={environment} note="Asks once before the test starts" testId="load-test-env" />
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium mb-1">Iterations</label>

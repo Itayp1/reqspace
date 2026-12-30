@@ -14,6 +14,9 @@ import { X, Play, CheckCircle, XCircle, Loader2, RotateCcw, ChevronDown, Chevron
 import { resolveText, varMap, scopeValues } from '../../utils/varScopes';
 import { scopeLists } from '../../utils/variables';
 import { useEnvironmentStore } from '../../store/environmentStore';
+import { askRun, useAskStore } from '../../store/askStore';
+import { envLine } from '../../utils/envSettings';
+import { EnvRunNote } from '../environment/EnvMark';
 import { attachedEnvironments } from '../../utils/collectionEnvironments';
 import { variableLookup, resolveAllVariables } from '../../utils/variables';
 import { runPreRequestScript, runTestScript, diffRequestMods, hostFromScript, beforeScriptWrites } from '../../utils/scripts';
@@ -146,6 +149,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   const runCollection = useCollectionStore(s => s.collections.find(c => c._id === collectionId));
   const attachedEnvs = attachedEnvironments(runCollection, environments);
   const [runEnvId, setRunEnvId] = useState(() => (savedRuns.get(runKey)?.last?.envId && useEnvironmentStore.getState().environments.some(e => e._id === savedRuns.get(runKey)!.last!.envId) ? savedRuns.get(runKey)!.last!.envId : '') || attachedEnvironments(useCollectionStore.getState().collections.find(c => c._id === collectionId), useEnvironmentStore.getState().environments)[0]?._id || useEnvironmentStore.getState().activeEnvironmentId || '');
+  const runEnvironment = environments.find(e => e._id === runEnvId);
   const appEnv = useRef<{ app: string | null; run: string | null } | null>(null);
   const applyRunEnv = (envId = runEnvId) => {
     const app = appEnv.current ? appEnv.current.app : useEnvironmentStore.getState().activeEnvironmentId;
@@ -309,7 +313,13 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   }, [isRunning]);
 
   const startRun = async () => {
-    try { await runLoop(); } finally { restoreAppEnv(); }
+    // A second Run while the question is open changes nothing (the first one puts the app's environment back).
+    if (useAskStore.getState().question) return;
+    try {
+      // Asked once, before anything runs, by the environment the run is about to use.
+      if (!(await askRun(useEnvironmentStore.getState().activeEnvironmentId, runnable, iterations)) || closedRef.current) return;
+      await runLoop();
+    } finally { restoreAppEnv(); }
   };
 
   // What the last run used, so Rerun failed runs those rows the same way (requests, data rows, environment).
@@ -525,6 +535,8 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     if (!last) return;
     const rows = failedRows(results);
     if (dataFileError || !iterationsValid) return;
+    const again = rows.flatMap((i) => last.runList.find((r) => r._id === results[i].requestId) ?? []);
+    if (!(await askRun(runEnvId || null, again, 1)) || closedRef.current) return;
     setRerunRows(rows);
     // What the form shows is what runs: its environment, iterations and data file.
     lastRunRef.current = { ...last, data: dataArray, dataName: dataFileName, iterations, envId: runEnvId };
@@ -567,7 +579,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     <>
     <ModalOverlay outsideAlways data-testid="collection-runner-modal" role="dialog" aria-modal="true" aria-label={`Run ${folder?.name ?? collectionName}`} onClick={requestClose}>
       <div
-        className="bg-background border border-border rounded-xl shadow-2xl w-full max-w-2xl flex flex-col max-h-[85vh] overflow-hidden"
+        className={`bg-background border border-border rounded-xl shadow-2xl w-full max-w-2xl flex flex-col max-h-[85vh] overflow-hidden ${envLine(runEnvironment)}`}
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}
@@ -581,6 +593,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
 
         {/* Configuration Bar */}
         <div className="p-3 border-b border-border flex items-center justify-between gap-4 bg-background text-xs flex-wrap">
+          <div className="flex flex-col gap-1 min-w-0">
           <div className="flex items-center gap-2">
             <span className="text-text-muted">Environment:</span>
             <select
@@ -603,6 +616,8 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                 <option key={e._id} value={e._id} dir="auto">{e.name}</option>
               ))}
             </select>
+          </div>
+          <EnvRunNote env={runEnvironment} note="Asks once before the run starts" testId="runner-env-note" />
           </div>
 
           <div className="flex items-center gap-2">
