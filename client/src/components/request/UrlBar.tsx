@@ -287,13 +287,13 @@ export function UrlBar() {
     // Nor while the question before sending is open: a second Enter or Ctrl+Enter never confirms it.
     if (!activeRequest || useRequestStore.getState().sendingTabs[activeRequest.tabId!] || useAskStore.getState().question) return;
     noWait.current = skipWait === true;
+    useKafkaWaitStore.setState((s) => ({ showErrors: { ...s.showErrors, [activeRequest.tabId!]: false } }));
     const wait = noWait.current ? null : activeWait(activeRequest);
     if (wait && waitSupport() === 'ok' && hasProblems(waitProblems(wait))) {
       stopForSettings(activeRequest.tabId!);
       notSent(activeRequest.tabId, NOT_FILLED, useRequestStore.getState().responsesByTab[activeRequest.tabId!]);
       return;
     }
-    useKafkaWaitStore.setState((s) => ({ showErrors: { ...s.showErrors, [activeRequest.tabId!]: false } }));
     // A file row with nothing to send stops the Send; sending without the file would look like success.
     const fileWhy = fileProblem(activeRequest.body);
     const last = useRequestStore.getState().responsesByTab[activeRequest.tabId!];

@@ -950,7 +950,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                   <span data-testid="test-results-summary" className={`inline-flex items-center gap-1 text-sm font-medium tabular-nums ${failedTests ? 'text-danger' : 'text-text-muted'}`}>
                     {failedTests
                       ? <><TriangleAlert size={14} aria-hidden="true" />Failed {failedTests} of {checkedTests}</>
-                      : `Passed (${checkedTests}/${checkedTests})`}
+                      : checkedTests ? `Passed (${checkedTests}/${checkedTests})` : 'Not checked'}
                   </span>
                 </div>
                 <div className="flex-1 overflow-auto">

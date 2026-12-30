@@ -59,6 +59,7 @@ export function KafkaWaitStrip({ wait, onView, viewing }: { wait: TabWait; onVie
       {(v.phase === 'browser' || v.phase === 'old') && (
         <button type="button" data-testid="kafka-wait-getapp" className={link} onClick={() => useExtensionStore.getState().setShowDownloadModal(true)}>{v.phase === 'old' ? 'Update the desktop app' : 'Get the desktop app'}</button>
       )}
+      {v.phase === 'lost' && <button type="button" data-testid="kafka-wait-again" className={link} onClick={() => document.querySelector<HTMLElement>('[data-testid="request-send-btn"]')?.click()}>Send again</button>}
       {v.phase === 'noval' && <button type="button" data-testid="kafka-wait-open" className={link} onClick={() => window.dispatchEvent(new CustomEvent('select-request-tab', { detail: 'Tests' }))}>Open Tests</button>}
     </div>
   );
