@@ -384,7 +384,21 @@ router.post('/setup', validate(schemas.setupSchema), registerLimiter, async (req
   return res.json({ user: { id: user._id, name: user.name, email: user.email, isSuperAdmin: true, mustChangePassword: false, avatar: user.avatar } });
 });
 
+// ── PUT /api/auth/profile ───────────────────────────────────────────────────
+// The signed-in user's own name ("My account"). Nothing else can be changed here.
+router.put('/profile', validate(schemas.updateProfileSchema), authenticate, async (req: AuthRequest, res: Response) => {
+  if (req.authVia === 'token') return res.status(403).json({ message: 'Not available with an access token', code: 'TOKEN_NOT_ALLOWED' });
+  const user = req.user!;
+  const { name } = req.body;
+  if (name !== user.name) {
+    await UserRepository.update(String(user._id), { name });
+    await logAudit(user._id as any, 'auth.change_name', { ip: req.ip, details: { from: user.name, to: name } });
+  }
+  return res.json({ name });
+});
+
 // ── POST /api/auth/change-password ──────────────────────────────────────────
+const PW_CHANGE_WINDOW_MS = 15 * 60 * 1000;
 router.post('/change-password', validate(schemas.changePasswordSchema), authenticate, async (req: AuthRequest, res: Response) => {
   if (req.authVia === 'token') return res.status(403).json({ message: 'Not available with an access token', code: 'TOKEN_NOT_ALLOWED' });
   const { newPassword, currentPassword } = req.body;
@@ -397,9 +411,18 @@ router.post('/change-password', validate(schemas.changePasswordSchema), authenti
   // (CR#15b). The forced first-login change (mustChangePassword) is exempt —
   // the user just authenticated with the current password to get here.
   if (!user.mustChangePassword) {
+    // Wrong guesses are limited per user (same settings and store as the access-token limiter). Counted before the
+    // check, so parallel guesses cannot all pass, and taken back when the password is right.
+    const limit = getServerSettings().rateLimit;
+    const key = `pwchange-fail:${user._id}`;
+    if (limit.enabled && (await counters.incr(key, PW_CHANGE_WINDOW_MS)) > limit.loginMax) {
+      const minutes = Math.max(1, Math.ceil((await counters.ttl(key)) / 60_000));
+      return res.status(429).json({ message: `Too many wrong passwords. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.` });
+    }
     if (!currentPassword || !user.passwordHash || !(await bcrypt.compare(currentPassword, user.passwordHash))) {
       return res.status(400).json({ message: 'Current password is incorrect' });
     }
+    if (limit.enabled) await counters.decr(key);
   }
 
   // The new password must differ from the current one (A5.2).

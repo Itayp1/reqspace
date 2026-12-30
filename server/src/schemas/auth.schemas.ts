@@ -47,6 +47,10 @@ export const setupSchema = z.object({
   password: z.string().min(8, 'Password must be at least 8 characters'),
 }).strict();
 
+export const updateProfileSchema = z.object({
+  name: registerSchema.shape.name,
+}).strict();
+
 export const changePasswordSchema = z.object({
   currentPassword: z.string().optional(),
   newPassword: z.string().min(8, 'Password must be at least 8 characters')
