@@ -1,6 +1,6 @@
 import { useLocalStorageInfo } from '../../localBackend/storage';
 import { exportEverything } from '../../utils/localBackup';
-import { useState, useEffect, useRef } from 'react';
+import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import { useAuthStore } from '../../store/authStore';
 import { ServerCog, Settings2, DownloadCloud, LogOut, ChevronsLeft, UserPlus, Users, Trash2, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -22,8 +22,9 @@ import { ModalOverlay } from '../common/ModalOverlay';
 import { useIsGuest, useNeedInvite, useRegistrationOpen } from '../../utils/guestMode';
 import { signOutDestination, openMove } from '../../utils/localMove';
 import { useLocalWork } from '../common/LocalMove';
-import MyAccountModal from '../common/MyAccountModal';
 import { roleLabel } from '../../utils/collectionAccess';
+
+const MyAccountModal = lazy(() => import('../common/MyAccountModal'));
 
 export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   const { activeWorkspace, workspaces, setActiveWorkspace, user } = useAuthStore();
@@ -332,7 +333,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         </ModalOverlay>
       )}
 
-      {showAccount && hasAccount && <MyAccountModal onClose={closeAccount} />}
+      {showAccount && hasAccount && <Suspense fallback={null}><MyAccountModal onClose={closeAccount} /></Suspense>}
       {joiningByLink && <JoinWithLinkModal onClose={() => setJoiningByLink(false)} />}
       {showWorkspaceModal && <WorkspaceSettingsModal initialTab={wsModalTab} onClose={() => setShowWorkspaceModal(false)} />}
       {showImportModal && <ImportModal initialFiles={droppedFiles} initialTab={importTab} initialCurl={importCurl} onClose={() => { setShowImportModal(false); setDroppedFiles(undefined); setImportTab(undefined); setImportCurl(undefined); }} />}
