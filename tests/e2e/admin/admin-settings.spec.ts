@@ -74,6 +74,10 @@ test('[UI-P1-14] the admin page has a one-line title and no env selector or cook
   await expect(page.getByTestId('env-select')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Cookies', exact: true })).toHaveCount(0);
   await expect(page.getByTestId('settings-btn')).toBeVisible();
+  // UX-1230-38: a super admin has no Access tokens tab, and Settings says why.
+  await page.getByTestId('settings-btn').click();
+  await expect(page.getByTestId('settings-tab-tokens')).toHaveCount(0);
+  await expect(page.getByTestId('tokens-superadmin-note')).toContainText('Super admin accounts cannot use access tokens.');
 });
 
 test('clicking a Settings checkbox label toggles it', async ({ page }) => {
