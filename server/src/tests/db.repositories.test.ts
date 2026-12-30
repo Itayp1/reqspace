@@ -859,6 +859,20 @@ describe('EnvironmentRepository (SQL)', () => {
     expect(g!.variables[0].value).toBe('10000');
   });
 
+  it('[ENV-COLOR] saving only the color keeps the version and its writer, so a stale save from another session is still refused', async () => {
+    const me = { userId, session: 'env-color-mine-012345678' };
+    const other = { userId: uuidv4(), session: 'env-color-other-01234567' };
+    const env = await EnvironmentRepository.create({ workspaceId: wsId, name: 'Color', createdBy: userId, variables: [] });
+    const theirs = await EnvironmentRepository.update(env.id, { variables: [{ key: 'a', value: 'theirs', enabled: true }] }, { origin: other, baseVersion: 0 });
+    const colored = await EnvironmentRepository.update(env.id, { color: 'red', askBeforeSend: 'all' }, { origin: me });
+    expect(colored).toMatchObject({ color: 'red', askBeforeSend: 'all', version: theirs!.version, updatedBy: other.userId });
+    expect(colored!.variables).toEqual(theirs!.variables);
+    await expect(EnvironmentRepository.update(env.id, { variables: [] }, { origin: me, baseVersion: 0 })).rejects.toThrow('STALE');
+    // And the other person's save on their own version still passes.
+    const again = await EnvironmentRepository.update(env.id, { variables: [] }, { origin: other, baseVersion: theirs!.version });
+    expect(again).toMatchObject({ color: 'red', askBeforeSend: 'all' });
+  });
+
   // CONFLICT-SESSION phase 3: environments and globals use the same origin stamp and version compare-and-set.
   it('environment and global saves stamp the origin, bump version and refuse a stale base from another session', async () => {
     const me = { userId, session: 'env-sess-mine-0123456789' };
@@ -1771,6 +1785,22 @@ describe('migration 036 global environment updatedAt', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+describe('migration 046 environment color', () => {
+  it('[ENV-COLOR] adds the two columns to an existing environments table, keeps its rows, and runs twice', async () => {
+    const { Sequelize, DataTypes } = require('sequelize');
+    const db = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
+    const qi = db.getQueryInterface();
+    await qi.createTable('environments', { id: { type: DataTypes.STRING(36), primaryKey: true }, name: DataTypes.STRING(255) });
+    await qi.bulkInsert('environments', [{ id: 'e1', name: 'old' }]);
+    const mig = require('../db/migrations/046-environment-color');
+    await mig.up({ context: qi });
+    await mig.up({ context: qi });
+    const [rows] = await db.query('SELECT name, color, askBeforeSend FROM environments');
+    expect(rows).toEqual([{ name: 'old', color: null, askBeforeSend: null }]);
+    await db.close();
+  });
+});
+
 // CONFLICT-SESSION: migration 035 (version + origin columns)
 // ─────────────────────────────────────────────────────────────────────────────
 describe('migration 035 client session', () => {

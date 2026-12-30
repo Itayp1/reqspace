@@ -26,6 +26,7 @@ import { invalidateCache, emitToWorkspace, emitToUser, revokeWorkspaceAccess, dr
 
 import { FileRepository, bodyHashes, withoutHashes } from '../repositories/FileRepository';
 import { TrashRepository } from '../repositories/TrashRepository';
+import { pickEnvSettings } from '../utils/envSettings';
 
 const router = Router();
 router.use(authenticate);
@@ -297,7 +298,7 @@ router.post('/:id/duplicate', validate(schemas.duplicateWorkspaceSchema), requir
     // Rows are built first (ids are ours) and written in one transaction: all or nothing.
     const globals = includeEnvironments ? await EnvironmentRepository.findGlobal(req.params.id) : null;
     const envRows = includeEnvironments
-      ? (await EnvironmentRepository.findByWorkspace(req.params.id)).map((e) => ({ id: uuidv4(), from: String(e._id), workspaceId: copyId, name: e.name, variables: scrub(e.variables), createdBy: userId }))
+      ? (await EnvironmentRepository.findByWorkspace(req.params.id)).map((e) => ({ id: uuidv4(), from: String(e._id), workspaceId: copyId, name: e.name, variables: scrub(e.variables), ...pickEnvSettings(e), createdBy: userId }))
       : [];
     // The copies of the environments stay attached to the copies of the collections.
     const envCopy = new Map(envRows.map((e) => [e.from, e.id]));

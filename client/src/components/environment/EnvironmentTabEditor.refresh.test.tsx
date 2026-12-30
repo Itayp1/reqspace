@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   updateActiveRequest: vi.fn(),
   markSaved: vi.fn(),
   myRole: 'editor' as 'editor' | 'viewer',
+  otherWorkspaces: [] as { _id: string; name: string }[],
   activeRequest: {
     tabId: 'tab-env',
     environmentId: 'env-1',
@@ -26,7 +27,7 @@ vi.mock('../../api/axios', () => ({
 vi.mock('../../store/authStore', () => ({
   useAuthStore: Object.assign((select?: (s: any) => unknown) => {
     const state = {
-      workspaces: [{ _id: 'ws-1', name: 'Workspace' }],
+      workspaces: [{ _id: 'ws-1', name: 'Workspace' }, ...mocks.otherWorkspaces],
       activeWorkspace: { _id: 'ws-1', name: 'Workspace', myRole: mocks.myRole },
     };
     return select ? select(state) : state;
@@ -48,6 +49,10 @@ import { EnvironmentTabEditor } from './EnvironmentTabEditor';
 import api from '../../api/axios';
 import { useFileStore } from '../../store/fileStore';
 import { useToastStore } from '../../store/toastStore';
+import { askFirst, askLoadTest, askRun, sendQuestion, useAskStore } from '../../store/askStore';
+import { AskBeforeSendHost } from './AskBeforeSend';
+import { environmentFile } from '../../utils/exportFiles';
+import { fileSettings } from './EnvTransfer';
 
 const variable = (key: string) => ({
   key,
@@ -332,5 +337,164 @@ describe('EnvironmentTabEditor refresh', () => {
     await act(async () => { (list.querySelector('[data-testid="env-temp-remove-temp.big"]') as HTMLButtonElement).click(); });
     expect(useToastStore.getState().toasts.map((t) => `${t.title} / ${t.message}`).join('|')).toContain('Removed {{temp.big}} / Requests that use it show it as not set.');
     useFileStore.setState({ temp: {} });
+  });
+});
+
+describe('environment color and asking before sending (ENV-COLOR)', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  const env = (over: Record<string, unknown> = {}) => ({
+    _id: 'env-1', name: 'production', isGlobal: false,
+    variables: [{ key: 'host', initialValue: 'https://api.test', currentValue: '', enabled: true }, { key: 'key', initialValue: 'live-1', currentValue: '', enabled: true, isSecret: true }],
+    ...over,
+  });
+  const byId = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+  const click = (id: string, detail = 1) => act(async () => { byId(id)!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail })); });
+  const setEnv = (e: ReturnType<typeof env>) => useEnvironmentStore.setState({ environments: [e] as any, activeEnvironmentId: 'env-1', askPause: null });
+  const render = async (node: React.ReactNode) => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => { root.render(node); });
+  };
+  const request = { method: 'DELETE', url: '{{host}}/orders/7?key={{key}}' };
+
+  beforeEach(() => { mocks.myRole = 'editor'; mocks.activeRequest.environmentId = 'env-1'; localStorage.clear(); vi.mocked(api.put).mockReset(); setEnv(env()); });
+  afterEach(() => {
+    act(() => { root?.unmount(); });
+    container?.remove();
+    useAskStore.getState().question?.answer(false);
+  });
+
+  it('asks by the method: nothing set never asks, "changes" leaves GET, HEAD and OPTIONS alone, "all" asks for GET', () => {
+    expect(sendQuestion(request)).toBeNull();
+    setEnv(env({ askBeforeSend: 'changes' }));
+    for (const method of ['GET', 'HEAD', 'OPTIONS']) expect(sendQuestion({ ...request, method })).toBeNull();
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'PURGE']) expect(sendQuestion({ ...request, method })).not.toBeNull();
+    expect(sendQuestion(request)!.address).toBe('https://api.test/orders/7?key=••••••');
+    setEnv(env({ askBeforeSend: 'all' }));
+    expect(sendQuestion({ ...request, method: 'GET' })).not.toBeNull();
+    setEnv(env({ color: 'red' }));
+    expect(sendQuestion(request)).toBeNull();
+  });
+
+  it('"Don\'t ask again" ends after 10 minutes, on a switch of environment, when the setting changes, and only there', () => {
+    setEnv(env({ askBeforeSend: 'changes' }));
+    const store = useEnvironmentStore.getState;
+    store().pauseAsking('env-1');
+    expect(sendQuestion(request)).toBeNull();
+    vi.useFakeTimers({ now: Date.now() + 10 * 60_000 + 1 });
+    expect(sendQuestion(request)).not.toBeNull();
+    vi.useRealTimers();
+
+    store().pauseAsking('env-1');
+    store().setActiveEnvironmentId(null);
+    store().setActiveEnvironmentId('env-1');
+    expect(sendQuestion(request)).not.toBeNull();
+
+    store().pauseAsking('env-1');
+    store().applyEnvironmentUpserted({ _id: 'env-1', color: 'blue' } as any);
+    expect(sendQuestion(request)).toBeNull();
+    store().applyEnvironmentUpserted({ _id: 'env-1', askBeforeSend: 'all' } as any);
+    expect(store().askPause).toBeNull();
+  });
+
+  it('a run is asked once, counting every request it will send; a load test asks for GET too', async () => {
+    setEnv(env({ askBeforeSend: 'changes' }));
+    await expect(askRun('env-1', [{ method: 'GET' }], 3)).resolves.toBe(true);
+    await expect(askRun(null, [{ method: 'DELETE' }], 1)).resolves.toBe(true);
+    const run = askRun('env-1', [{ method: 'GET' }, { method: 'POST' }, { method: 'DELETE' }], 2);
+    expect(useAskStore.getState().question).toMatchObject({ count: 6, changes: '2 POST, 2 DELETE' });
+    // A second one while it is open is a no, and leaves the first open.
+    await expect(askLoadTest(request, 1, 1)).resolves.toBe(false);
+    useAskStore.getState().question!.answer(false);
+    await expect(run).resolves.toBe(false);
+    void askLoadTest({ ...request, method: 'GET' }, 100, 10);
+    expect(useAskStore.getState().question).toMatchObject({ kind: 'load', count: 100, concurrency: 10, method: 'GET' });
+  });
+
+  it('the question: Cancel has the focus, Enter and a double click never send', async () => {
+    setEnv(env({ askBeforeSend: 'changes', color: 'red' }));
+    await render(<AskBeforeSendHost />);
+    let answer: boolean | undefined;
+    await act(async () => { void askFirst(sendQuestion(request)!).then((ok) => { answer = ok; }); });
+    expect(byId('ask-dialog')!.textContent).toContain('Send DELETE to production?');
+    expect(byId('ask-url')!.textContent).toBe('DELETE https://api.test/orders/7?key=••••••');
+    expect(document.activeElement).toBe(byId('ask-cancel'));
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true })); });
+    await click('ask-send', 2);
+    expect(byId('ask-dialog')).not.toBeNull();
+    expect(answer).toBeUndefined();
+    await click('ask-send');
+    expect(answer).toBe(true);
+    expect(byId('ask-dialog')).toBeNull();
+    expect(useEnvironmentStore.getState().askPause).toBeNull();
+  });
+
+  it('the question closes and nothing is sent when its environment is switched or deleted', async () => {
+    for (const change of [() => useEnvironmentStore.getState().setActiveEnvironmentId(null), () => useEnvironmentStore.getState().applyEnvironmentDeleted('env-1')]) {
+      setEnv(env({ askBeforeSend: 'changes' }));
+      await render(<AskBeforeSendHost />);
+      let answer: boolean | undefined;
+      await act(async () => { void askFirst(sendQuestion(request)!).then((ok) => { answer = ok; }); });
+      await act(async () => { change(); });
+      expect(answer).toBe(false);
+      expect(byId('ask-dialog')).toBeNull();
+      act(() => { root.unmount(); });
+    }
+  });
+
+  it('the page: the suggestion turns nothing on by itself; the dialog saves only the two fields and keeps unsaved variables', async () => {
+    await render(<EnvironmentTabEditor />);
+    expect(byId('env-color-row')!.textContent).toContain('No color·Never asks before sending');
+    expect(byId('env-prod-suggestion')).not.toBeNull();
+    const before = useEnvironmentStore.getState().environments[0].variables;
+    await click('env-suggest-yes');
+    expect(api.put).not.toHaveBeenCalled();
+    expect((byId('env-color-red') as HTMLInputElement).checked).toBe(true);
+    expect((byId('env-ask-changes') as HTMLInputElement).checked).toBe(true);
+    vi.mocked(api.put).mockResolvedValue({ data: {} });
+    await click('env-color-save');
+    expect(api.put).toHaveBeenCalledWith('/environments/env-1', { color: 'red', askBeforeSend: 'changes' });
+    expect(byId('env-color-row')!.textContent).toContain('Asks before POST, PUT, PATCH and DELETE');
+    expect(byId('env-prod-suggestion')).toBeNull();
+    // The same variable list: an edit in the table is not replaced by the save.
+    expect(useEnvironmentStore.getState().environments[0].variables).toBe(before);
+  });
+
+  it('a failed save keeps the dialog open with the reason; a viewer has no button; "No thanks" is remembered', async () => {
+    await render(<EnvironmentTabEditor />);
+    await click('env-suggest-no');
+    expect(byId('env-prod-suggestion')).toBeNull();
+    vi.mocked(api.put).mockRejectedValue({ response: { data: { message: 'Forbidden' } } });
+    await click('env-color-btn');
+    await click('env-color-save');
+    expect(byId('env-color-error')!.textContent).toBe('Could not save the color and confirmationForbidden');
+    act(() => { root.unmount(); });
+    mocks.myRole = 'viewer';
+    await render(<EnvironmentTabEditor />);
+    expect(byId('env-color-row')).not.toBeNull();
+    expect(byId('env-color-btn')).toBeNull();
+    expect(byId('env-prod-suggestion')).toBeNull();
+  });
+
+  it('"Copy to workspace" on the page takes the two settings along', async () => {
+    setEnv(env({ color: 'red', askBeforeSend: 'all' }));
+    mocks.otherWorkspaces = [{ _id: 'ws-2', name: 'Other' }];
+    vi.mocked(api.post).mockResolvedValue({ data: {} });
+    await render(<EnvironmentTabEditor />);
+    const select = byId('env-copy-target') as HTMLSelectElement;
+    await act(async () => { select.value = 'ws-2'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => { (select.parentElement!.querySelector('button') as HTMLButtonElement).click(); });
+    expect(api.post).toHaveBeenCalledWith('/workspaces/ws-2/environments', expect.objectContaining({ color: 'red', askBeforeSend: 'all' }));
+    mocks.otherWorkspaces = [];
+  });
+
+  it('the export names the two settings only when set, and the import drops unknown values', () => {
+    const file = environmentFile('production', [], false, undefined, { color: 'red', askBeforeSend: 'all' });
+    expect(file).toMatchObject({ _reqSpace_color: 'red', _reqSpace_askBeforeSend: 'all' });
+    expect(fileSettings(file)).toEqual({ color: 'red', askBeforeSend: 'all' });
+    expect(environmentFile('dev', [])).not.toHaveProperty('_reqSpace_color');
+    expect(fileSettings({ _reqSpace_color: 'orange', _reqSpace_askBeforeSend: 'never' })).toEqual({});
   });
 });

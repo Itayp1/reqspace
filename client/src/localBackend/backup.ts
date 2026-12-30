@@ -1,4 +1,5 @@
 import { HISTORY_LIMIT, type LocalStore, type LocalTable } from './handlers';
+import { pickEnvSettings } from '../../../server/src/utils/envSettings';
 
 /**
  * "Export everything" / "Import a backup": one file with all the guest's local data, as the stored rows.
@@ -46,7 +47,7 @@ export async function buildImportPayload(store: LocalStore, migrationId: string)
       request: pick(s.request, ['method', 'url', 'resolvedUrl', 'params', 'headers', 'auth', 'body']),
       response: { ...pick(s.response, ['status', 'statusText', 'headers', 'responseTime', 'size', 'bodyTruncated']), body: s.response?.body ?? '', ...(s.response?.binary ? { isBase64: true } : {}) },
     })),
-    environments: (await all('environments')).map((e) => ({ id: e._id, name: e.name, variables: vars(e.variables) })),
+    environments: (await all('environments')).map((e) => ({ id: e._id, name: e.name, variables: vars(e.variables), ...pickEnvSettings(e) })),
     globalVariables: vars((await store.get('kv', 'globalEnvironment'))?.variables),
     profileVariables: vars((await store.get('kv', 'profileVariables'))?.variables),
     history: history.map((h) => ({ id: h._id, ...pick(h, ['method', 'url', 'createdAt', 'statusCode', 'duration', 'requestSnapshot']), responseSnapshot: { ...h.responseSnapshot, body: h.responseSnapshot?.body ?? '' } })),

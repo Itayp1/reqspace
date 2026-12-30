@@ -511,3 +511,29 @@ describe('a copy of a shared link that follows it (SHARE-COPY)', () => {
     expect((await call('POST', `/collections/${col._id}/share-update`, { view: view('v', []) })).status).toBe(404);
   });
 });
+
+describe('environment color and "ask before sending" in guest mode (ENV-COLOR)', () => {
+  it('is kept through create, a settings-only save, a rename, a duplicate, the backup and the move to an account', async () => {
+    const { call, store } = setup();
+    const env = (await call('POST', `${WS}/environments`, { name: 'production', variables: [], color: 'green' })).data;
+    expect(env.color).toBe('green');
+    const set = (await call('PUT', `/environments/${env._id}`, { color: 'red', askBeforeSend: 'changes' })).data;
+    expect(set).toMatchObject({ color: 'red', askBeforeSend: 'changes', version: 0 });
+    // The variables' save that was based on the version before the settings still passes, and keeps them.
+    const saved = await call('PUT', `/environments/${env._id}`, { name: 'production', variables: [{ key: 'a', value: '1' }], baseVersion: 0 }, 'other');
+    expect(saved.data).toMatchObject({ color: 'red', askBeforeSend: 'changes' });
+    const copy = (await call('POST', `/environments/${env._id}/duplicate`)).data;
+    expect(copy).toMatchObject({ color: 'red', askBeforeSend: 'changes' });
+
+    const backup = await createBackup(store, '2026-01-01T00:00:00.000Z');
+    const target = setup();
+    await restoreBackup(target.store, backup, () => `r${Math.random()}`);
+    expect((await target.call('GET', `${WS}/environments`)).data.map((e: any) => [e.color, e.askBeforeSend])).toEqual([['red', 'changes'], ['red', 'changes']]);
+    const payload = await buildImportPayload(store, 'm');
+    expect(payload.environments[0]).toMatchObject({ color: 'red', askBeforeSend: 'changes' });
+
+    const cleared = (await call('PUT', `/environments/${env._id}`, { color: null, askBeforeSend: null })).data;
+    expect([cleared.color, cleared.askBeforeSend]).toEqual([null, null]);
+    expect((await buildImportPayload(store, 'm')).environments.find((e: any) => e.id === env._id)).not.toHaveProperty('color');
+  });
+});

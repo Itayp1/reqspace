@@ -49,6 +49,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { Op } from 'sequelize';
 import { noteRouteError, recordHandledError } from '../utils/errorReporter';
 import { FileRepository } from '../repositories/FileRepository';
+import { pickEnvSettings } from '../utils/envSettings';
 
 const router = Router();
 router.use(authenticate);
@@ -313,6 +314,7 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
           name: `${sourceEnv.name} (copy)`,
           // Same masking as GET /environments: a viewer or a limited member of the source workspace gets secret values blanked.
           variables: maskSecretVariables(sourceEnv.variables, wsRole),
+          ...pickEnvSettings(sourceEnv),
           createdBy: userId,
         }, { from: sourceCol.workspaceId });
         await emitEnvironment(targetWorkspaceId, made._id, 'environment:created', { ...made, variables: maskSecretVariables(made.variables, 'viewer') });

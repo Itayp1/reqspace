@@ -15,6 +15,8 @@ import { CopyToWorkspaceModal } from '../collection/CopyToWorkspaceModal';
 import ConfirmModal from '../common/ConfirmModal';
 import { useCollectionStore } from '../../store/collectionStore';
 import { collectionsOfEnvironment } from '../../utils/collectionEnvironments';
+import { AskShield, EnvDot } from './EnvMark';
+import { EnvColorDialog } from './EnvColorDialog';
 
 export default function EnvironmentSidebar() {
   const { environments } = useEnvironmentStore();
@@ -26,6 +28,7 @@ export default function EnvironmentSidebar() {
   // Viewers can read shared environments but not change them (the server answers 403).
   const canWrite = useAuthStore(s => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
   const { showContextMenu } = useContextMenu();
+  const [colorFor, setColorFor] = useState<string | null>(null);
   const [copyEnv, setCopyEnv] = useState<{ id: string, name: string } | null>(null);
   // Deleting an environment attached to collections asks first, naming them (collection-environment-spec).
   const [deleting, setDeleting] = useState<{ id: string; name: string; collections: string[] } | null>(null);
@@ -140,6 +143,7 @@ export default function EnvironmentSidebar() {
             const menuOptions = canWrite ? [
               { label: 'Rename', onClick: () => setRenamingId(env._id) },
               { label: 'Duplicate', onClick: () => handleDuplicate(env) },
+              { label: 'Color and confirmation…', testId: 'env-color-open', onClick: () => setColorFor(env._id) },
               { label: 'Copy to workspace…', onClick: () => setCopyEnv({ id: env._id, name: env.name }) },
               { label: 'Delete', onClick: () => handleDelete(env._id), danger: true, separator: true },
             ] : [{ label: 'Copy to workspace…', onClick: () => setCopyEnv({ id: env._id, name: env.name }) }];
@@ -169,8 +173,9 @@ export default function EnvironmentSidebar() {
               >
                 {/* The click reaches the row's handler; the button is what the keyboard can press. */}
                 <button type="button" className="flex flex-1 min-w-0 items-center text-left rounded cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-focus">
-                  <Layers size={14} className="mr-2 shrink-0 text-text-muted" aria-hidden="true" />
+                  <EnvDot env={env} className="mr-2" />
                   <span data-testid={`env-node-${env.name}`} title={env.name} dir="auto" className="truncate flex-1 text-left">{env.name}</span>
+                  <AskShield env={env} testId={`env-node-asks-${env.name}`} />
                 </button>
                 <div className="flex opacity-80 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 items-center gap-1 shrink-0">
                   <button
@@ -235,6 +240,7 @@ export default function EnvironmentSidebar() {
             onConfirm={() => { const id = deleting.id; setDeleting(null); void handleDelete(id, true); }}
           />
         )}
+        {colorFor && <EnvColorDialog envId={colorFor} onClose={() => setColorFor(null)} />}
         {copyEnv && (
           <CopyToWorkspaceModal
             type="environment"

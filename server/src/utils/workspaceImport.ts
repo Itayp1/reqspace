@@ -5,6 +5,7 @@ import { FileRepository, FileQuotaError, bodyHashes, ownerHashes, withoutHashes,
 import { EnvironmentRepository, type IGlobalEnvRecord } from '../repositories/EnvironmentRepository';
 import { parseEnvironmentIds } from '../repositories/CollectionRepository';
 import { TransferError, foldersParentsFirst, readHeader, openEncrypted } from './systemTransfer';
+import { pickEnvSettings } from './envSettings';
 
 /** A workspace export with secrets is encrypted like a system backup, under its own format name. */
 export const WORKSPACE_FORMAT = 'reqspace-workspace-export';
@@ -194,7 +195,7 @@ export async function importWorkspaceFile(path: string, workspaceId: string, use
         } else {
           // Environments, through their repository; a file variable whose file was not stored is left "not set".
           const variables = withoutVariableHashes(parseJson(row.variables) || [], unsaved);
-          await EnvironmentRepository.create({ id: environmentIds.get(String(row.id)), workspaceId, name: row.name, variables, createdBy: row.createdBy }, { transaction: t });
+          await EnvironmentRepository.create({ id: environmentIds.get(String(row.id)), workspaceId, name: row.name, variables, ...pickEnvSettings(row), createdBy: row.createdBy }, { transaction: t });
         }
         for (const v of Object.values(row)) if (typeof v === 'string') chars += v.length;
         if (section !== 'folders' && (rows.length >= BATCH_ROWS || chars >= BATCH_CHARS)) await flush();

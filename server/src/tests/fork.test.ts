@@ -294,6 +294,35 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
     } finally { delete process.env.FILES_MAX_WORKSPACE_MB; }
   });
 
+  it('[ENV-COLOR] color and "ask before sending" are validated, cleared with null, and every copy keeps them', async () => {
+    const auth = (r: any) => r.set('Cookie', `token=${token}`);
+    const made = await auth(request(server).post(`/api/workspaces/${wsA.id}/environments`)).send({ name: 'production', variables: [{ key: 'k', value: 'v', enabled: true }], color: 'red', askBeforeSend: 'changes' });
+    expect(made.status).toBe(201);
+    expect(made.body).toMatchObject({ color: 'red', askBeforeSend: 'changes' });
+    const id = made.body._id;
+    for (const bad of [{ color: 'orange' }, { askBeforeSend: 'never' }, { color: '' }]) {
+      expect((await auth(request(server).put(`/api/environments/${id}`)).send(bad)).status).toBe(400);
+    }
+    // The settings alone are not an edit of the variables: the version stays.
+    const set = await auth(request(server).put(`/api/environments/${id}`)).send({ color: 'blue', askBeforeSend: 'all' });
+    expect(set.body).toMatchObject({ color: 'blue', askBeforeSend: 'all', version: made.body.version, variables: made.body.variables });
+
+    const want = { color: 'blue', askBeforeSend: 'all' };
+    expect((await auth(request(server).post(`/api/environments/${id}/duplicate`)).send({})).body).toMatchObject(want);
+    expect((await auth(request(server).post(`/api/environments/${id}/duplicate`)).send({ workspaceId: wsB.id })).body).toMatchObject(want);
+    const { col } = await makeSourceCollection();
+    await doFork(col._id, { copyEnvironmentIds: [id] });
+    expect((await EnvironmentRepository.findByWorkspace(wsB.id)).find((e) => e.name === 'production (copy)')).toMatchObject(want);
+    const dup = (await auth(request(server).post(`/api/workspaces/${wsA.id}/duplicate`)).send({ name: 'Colors copy' })).body;
+    expect((await EnvironmentRepository.findByWorkspace(dup._id)).find((e) => e.name === 'production')).toMatchObject(want);
+
+    const cleared = await auth(request(server).put(`/api/environments/${id}`)).send({ color: null, askBeforeSend: null });
+    expect(cleared.body).toMatchObject({ color: null, askBeforeSend: null });
+    // A rename or a variables save that does not name them keeps them as they are.
+    await auth(request(server).put(`/api/environments/${id}`)).send({ color: 'pink' });
+    expect((await auth(request(server).put(`/api/environments/${id}`)).send({ name: 'production 2', variables: [] })).body).toMatchObject({ color: 'pink' });
+  });
+
   it('honors copyVariables: false, and upstream variable changes still sync in afterward', async () => {
     const { col } = await makeSourceCollection();
     const forkedColId = await doFork(col._id, { copyVariables: false });

@@ -4,7 +4,7 @@ import { AlertTriangle, Info } from 'lucide-react';
 import { ModalOverlay, CONFIRM_Z } from './ModalOverlay';
 
 interface ConfirmModalProps {
-  title: string;
+  title: React.ReactNode;
   message: React.ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
@@ -25,6 +25,10 @@ interface ConfirmModalProps {
   saveAction?: { label: string; onClick: () => void };
   onConfirm: () => void;
   onCancel: () => void;
+  /** Extra classes of the dialog box (a width, a colored top line). */
+  className?: string;
+  /** The second click of a double click (on the button that opened the dialog) neither confirms nor closes it. */
+  noDoubleClick?: boolean;
 }
 
 export const ConfirmModal: React.FC<ConfirmModalProps> = ({
@@ -43,6 +47,8 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   saveAction,
   onConfirm,
   onCancel,
+  className,
+  noDoubleClick,
 }) => {
   // A destructive dialog opens with Cancel focused, so Enter must not confirm it from there.
   const enterConfirms = enterConfirmsProp ?? (tone === 'primary' || !!saveAction);
@@ -86,7 +92,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   return (
     <ModalOverlay
       z={CONFIRM_Z}
-      onClick={onCancel}
+      onClick={(e) => { if (!(noDoubleClick && e.detail > 1)) onCancel(); }}
       role="presentation"
       aria-hidden="false"
     >
@@ -95,8 +101,8 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
         data-testid={testId}
         aria-modal="true"
         aria-labelledby="confirm-modal-title"
-        aria-describedby="confirm-modal-description"
-        className={`bg-background border border-border rounded-lg shadow-xl w-full p-6 ${children ? 'max-w-2xl' : saveAction ? 'max-w-md' : 'max-w-sm'}`}
+        aria-describedby={message ? 'confirm-modal-description' : undefined}
+        className={`bg-background border border-border rounded-lg shadow-xl w-full p-6 ${className ?? (children ? 'max-w-2xl' : saveAction ? 'max-w-md' : 'max-w-sm')}`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-3 mb-4">
@@ -107,9 +113,9 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
               <AlertTriangle size={20} className="text-danger" />
             </div>
           )}
-          <h2 id="confirm-modal-title" className="text-base font-semibold text-text">{title}</h2>
+          <h2 id="confirm-modal-title" className="min-w-0 text-base font-semibold text-text [overflow-wrap:anywhere]">{title}</h2>
         </div>
-        <p id="confirm-modal-description" className="text-sm text-text-muted mb-6 leading-relaxed">{message}</p>
+        {message ? <p id="confirm-modal-description" className="text-sm text-text-muted mb-6 leading-relaxed">{message}</p> : null}
         {children}
         {requireText !== undefined && (
           <label className="block text-sm text-text mb-6 [overflow-wrap:anywhere]">
@@ -163,7 +169,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
           ) : (
             <button
               data-testid={confirmTestId}
-              onClick={confirmOnce}
+              onClick={(e) => { if (!(noDoubleClick && e.detail > 1)) confirmOnce(); }}
               disabled={locked}
               className={`disabled:opacity-60 disabled:cursor-not-allowed px-4 py-2 text-sm rounded-lg ${tone === 'danger' ? 'bg-danger-strong hover:bg-danger-strong-hover' : 'bg-primary-strong hover:bg-primary-strong-hover'} text-white font-medium transition-colors max-md:min-h-11`}
             >

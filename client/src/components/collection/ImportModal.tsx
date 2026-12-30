@@ -1,4 +1,4 @@
-import { hasFileRows, startEnvironmentImport } from '../environment/EnvTransfer';
+import { hasFileRows, startEnvironmentImport, fileSettings } from '../environment/EnvTransfer';
 import { useExtensionStore } from '../../store/extensionStore';
 import { renameAttached } from '../../utils/collectionEnvironments';
 import { revealCollection } from './CollectionExplorer';
@@ -360,7 +360,8 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
       
       const res = await api.post(`/workspaces/${activeWorkspace._id}/environments`, {
         name: json.name || 'Imported environment',
-        variables
+        variables,
+        ...fileSettings(json),
       });
       setEnvironments([...environments, res.data]);
       const asked = json.name || 'Imported environment';

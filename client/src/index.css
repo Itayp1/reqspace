@@ -361,3 +361,19 @@ input.ui-switch[type="checkbox"]:disabled { opacity: 0.5; cursor: not-allowed; }
     min-height: 2.75rem;
   }
 }
+
+/* Environment colors (environment-color-spec): one variable per color, 4.7:1 or better on the light and dark surfaces. */
+.ec-red { --ec: #c8190f; }
+.ec-yellow { --ec: #946200; }
+.ec-green { --ec: #15803d; }
+.ec-blue { --ec: #1d4ed8; }
+.ec-purple { --ec: #7e22ce; }
+.ec-pink { --ec: #be185d; }
+html.dark .ec-red { --ec: #ff6b5e; }
+html.dark .ec-yellow { --ec: #e3b341; }
+html.dark .ec-green { --ec: #3fb950; }
+html.dark .ec-blue { --ec: #58a6ff; }
+html.dark .ec-purple { --ec: #bc8cff; }
+html.dark .ec-pink { --ec: #f778ba; }
+/* A 3px line on top of the top bar and of the dialogs that send with a colored environment. */
+.env-line { border-top: 3px solid var(--ec) !important; }
