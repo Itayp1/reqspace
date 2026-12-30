@@ -100,7 +100,8 @@ export function changedFieldsText(fields: string[]): string {
 /** One activity line: the verb, the quoted name and the extra text after it (Workspace settings, Activity tab). */
 export function activityText(log: { action: string; details?: any }) {
   const d = log.details || {};
-  const verb = ACTION_TEXT[log.action] ?? log.action.replace(/[._]/g, ' ');
+  // UX-1230-37: entries from before the name was recorded keep "deleted a collection".
+  const verb = log.action === 'collection.delete' && d.name ? 'deleted collection' : ACTION_TEXT[log.action] ?? log.action.replace(/[._]/g, ' ');
   const name = d.requestName || d.name || d.email || d.memberName;
   const fields = Array.isArray(d.fields) && /\.update$/.test(log.action) ? changedFieldsText(d.fields) : '';
   const list = (v: unknown) => (Array.isArray(v) ? v.join(', ') : typeof v === 'number' ? `${v} environment${v === 1 ? '' : 's'}` : '');

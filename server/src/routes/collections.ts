@@ -363,12 +363,13 @@ router.delete('/collections/:id', checkPermission('collection', 'editor'), async
   // Who may hear about it is decided before it goes (its access row goes with it).
   const room = await roomOf(req);
   const envsAfter = await trackLimitedEnvironments(String((req as any).resolvedWorkspaceId));
+  const gone = await CollectionRepository.findById(req.params.id);
   // Folders, requests, share links and fork bookkeeping go with it.
   const detachedForks = (await TrashRepository.moveToTrash(req.params.id, String(req.user!._id)))?.detached ?? [];
   workspaceIdCache.delete(`collection:${req.params.id}`);
   // Its forks are kept as regular collections (FORK-DETACH); tell their owners.
   if (detachedForks.length) await (await import('./forks')).announceForksDetached(detachedForks, 'source-deleted');
-  logAudit(String(req.user!._id), 'collection.delete', { targetType: 'Workspace', targetId: String((req as any).resolvedWorkspaceId), details: { collectionId: req.params.id } });
+  logAudit(String(req.user!._id), 'collection.delete', { targetType: 'Workspace', targetId: String((req as any).resolvedWorkspaceId), details: { collectionId: req.params.id, name: gone?.name } });
   room.emit('collection:deleted', req.params.id);
   // Limited members who had an environment only through it lose that environment.
   await envsAfter({ reason: 'access' });
