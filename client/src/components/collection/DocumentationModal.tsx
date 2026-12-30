@@ -7,6 +7,8 @@ import { useEnvironmentStore } from '../../store/environmentStore';
 import { useToastStore } from '../../store/toastStore';
 import { downloadDocsHtml } from '../../utils/docsHtml';
 import { expandVariables } from '../../utils/dynamicVars';
+import { scopeValues, varMap } from '../../utils/varScopes';
+import { scopeLists } from '../../utils/variables';
 import { Markdown } from '../common/Description';
 import { useCanEditCollection } from '../../utils/collectionAccess';
 
@@ -54,15 +56,20 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
   const [envId, setEnvId] = useState(activeEnvironmentId || '');
   const [downloading, setDownloading] = useState(false);
   const chosenEnv = environments.find(e => e._id === envId);
-  // EXPLORE-R3-DOCSENV: the URLs show the chosen environment's values; a secret (by type or name) stays masked.
+  // EXPLORE-R3-DOCSENV: the URLs show what would be sent with the chosen environment: the same scopes in the same
+  // order, collection variables included. A secret (by type or name) stays masked.
+  useEnvironmentStore(s => s.globalEnvironment);
+  useEnvironmentStore(s => s.userProfileVariables);
+  useCollectionStore(s => s.collections);
+  const lists = { ...scopeLists(collectionId), environment: chosenEnv?.variables };
+  const values = varMap(scopeValues(lists));
+  const isSecret = (name: string) => SENSITIVE_KEY.test(name) || Object.values(lists).some(list => list?.some((v: any) => v.key === name && (v.type === 'secret' || v.isSecret === true)));
   const envValue = (name: string): string | undefined => {
-    const v = chosenEnv?.variables?.find((x: any) => x.enabled !== false && x.key === name && x.type !== 'file');
-    if (!v) return undefined;
-    const value = String(v.currentValue || v.initialValue || v.value || '');
+    const value = values.get(name);
     if (!value) return undefined;
-    return v.type === 'secret' || v.isSecret === true || SENSITIVE_KEY.test(name) ? '\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022' : value;
+    return isSecret(name) ? '\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022' : value;
   };
-  const shownUrl = (url: string) => (chosenEnv ? expandVariables(url, envValue, { keep: n => n.startsWith('$') }) : url);
+  const shownUrl = (url: string) => expandVariables(url, envValue, { keep: n => n.startsWith('$') });
   const localEnv = chosenEnv && chosenEnv.variables?.some((v: any) => /(^|\/\/)(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/i.test(String(v.currentValue || v.initialValue || v.value || ''))) ? chosenEnv.name : null;
   const download = async () => {
     setDownloading(true);

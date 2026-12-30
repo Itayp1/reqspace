@@ -127,6 +127,19 @@ describe('[UX-J8] documentation preview', () => {
     expect(document.body.textContent).toContain('what k is');
     act(() => root.unmount()); document.body.innerHTML = '';
   });
+  it('[UX-1230-40] URLs take collection variables, in the order sending does', async () => {
+    useCollectionStore.setState({ collections: [{ _id: 'c40', name: 'Col', variables: [
+      { key: 'host', value: 'col.example.test', enabled: true }, { key: 'v', value: 'from-collection', enabled: true }, { key: 'token', value: 'abc', enabled: true },
+    ] }] as any, foldersByCollection: { c40: [] } as any, requestsByFolder: { c40: [{ _id: 'r40', name: 'R', method: 'GET', url: 'https://{{host}}/{{v}}/{{g}}/{{token}}/{{nope}}', collectionId: 'c40' }] } as any });
+    useEnvironmentStore.setState({ activeEnvironmentId: null, environments: [], userProfileVariables: [], globalEnvironment: { variables: [
+      { key: 'v', currentValue: 'from-global', enabled: true }, { key: 'g', currentValue: 'glob', enabled: true },
+    ] } as any });
+    const root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => { root.render(<DocumentationModal collectionId="c40" collectionName="Col" onClose={() => {}} />); });
+    expect(document.querySelector('[data-testid="doc-request-url"]')!.textContent).toBe('https://col.example.test/from-collection/glob/••••••••/{{nope}}');
+    act(() => root.unmount()); document.body.innerHTML = '';
+    useEnvironmentStore.setState({ globalEnvironment: null });
+  });
 });
 
 describe('[UX-G15] comments', () => {
