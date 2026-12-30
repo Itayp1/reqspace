@@ -15,6 +15,8 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
   const { collections, foldersByCollection, openCollection, loadCollectionChildren, loadFolderChildren, createCollection, createFolder, applyRequestUpserted } = useCollectionStore();
   const { activeWorkspace } = useAuthStore();
   const [creating, setCreating] = useState<null | 'collection' | 'folder'>(null);
+  // The new collection or folder is on its way: saving now would put the request where it was selected before.
+  const [createPending, setCreatePending] = useState(false);
   const [newName, setNewName] = useState('');
   const { activeRequest, setActiveRequest, markSaved } = useRequestStore();
   // A guest's first Save, with no collection yet: no dialog, "My requests" is made and the request goes in it.
@@ -89,7 +91,8 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
 
   const handleCreate = async () => {
     const n = newName.trim();
-    if (!n || !creating) return;
+    if (!n || !creating || createPending) return;
+    setCreatePending(true);
     try {
       if (creating === 'collection') {
         if (!activeWorkspace) { useToastStore.getState().addToast('error', 'No workspace selected'); return; }
@@ -107,6 +110,8 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
     } catch (err) {
       console.error(err);
       useToastStore.getState().addToast('error', 'Failed to create ' + creating);
+    } finally {
+      setCreatePending(false);
     }
   };
 
@@ -176,7 +181,7 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !selectedLocation || !activeRequest || savingRef.current) return;
+    if (!name.trim() || !selectedLocation || !activeRequest || savingRef.current || createPending) return;
 
     savingRef.current = true;
     setLoading(true);
@@ -262,7 +267,7 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
                   onChange={e => setNewName(e.target.value)}
                   onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleCreate(); } else if (e.key === 'Escape') { e.preventDefault(); setCreating(null); } }}
                 />
-                <Button size="sm" onClick={handleCreate}>Create</Button>
+                <Button size="sm" disabled={createPending} onClick={handleCreate}>Create</Button>
                 <Button variant="secondary" size="sm" onClick={() => setCreating(null)}>Cancel</Button>
               </div>
             )}
@@ -296,7 +301,7 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
             <Button
               type="submit"
               data-testid="save-req-submit-btn"
-              disabled={!name.trim() || !selectedLocation || loading}
+              disabled={!name.trim() || !selectedLocation || loading || createPending}
             >
               {loading ? 'Saving…' : 'Save'}
             </Button>

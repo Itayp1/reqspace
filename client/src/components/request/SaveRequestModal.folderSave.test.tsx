@@ -122,4 +122,30 @@ describe('SaveRequestModal folder save', () => {
     );
     expect(mocks.openCollection).toHaveBeenCalledWith(COLLECTION_ID);
   });
+
+  it('Save and Create wait until the new folder exists, so the request is not saved outside it', async () => {
+    let made!: (folder: object) => void;
+    mocks.createFolder.mockReset().mockReturnValue(new Promise((r) => { made = r; }));
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => { root.render(<SaveRequestModal onClose={() => {}} />); });
+    const button = (text: string) => Array.from(document.body.querySelectorAll('button')).find(el => el.textContent!.trim() === text)!;
+    const submit = () => document.body.querySelector('[data-testid="save-req-submit-btn"]') as HTMLButtonElement;
+    await act(async () => { button('Parent').click(); });
+    await act(async () => { button('New folder').click(); });
+    const input = document.body.querySelector('[data-testid="save-req-new-name"]') as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'New one');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { button('Create').click(); });
+
+    expect(submit().disabled).toBe(true);
+    await act(async () => { button('Create').click(); });
+    expect(mocks.createFolder).toHaveBeenCalledTimes(1);
+
+    await act(async () => { made({ _id: 'fold-new' }); });
+    expect(submit().disabled).toBe(false);
+  });
 });
