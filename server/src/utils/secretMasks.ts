@@ -5,6 +5,7 @@ export const AUTH_SECRET_FIELDS: Record<string, string[]> = {
   apikey: ['value'],
   oauth2: ['token', 'accessToken', 'refreshToken', 'clientSecret', 'password', 'codeVerifier'],
   ntlm: ['password'],
+  wsse: ['password'],
   header: ['value'],
 };
 
@@ -101,7 +102,13 @@ export function maskHistorySnapshot<T extends Record<string, any>>(snapshot: T):
   }
   if (out.params) out.params = maskNamed(out.params, SECRET_FIELD, SNAPSHOT_MASK);
   // The auth and headers as typed: {{variables}} only, a credential written out never belongs here.
-  if (out.rawAuth) { out.rawAuth = JSON.parse(JSON.stringify(out.rawAuth)); maskAuth(out.rawAuth, SNAPSHOT_MASK); }
+  if (out.rawAuth) {
+    out.rawAuth = JSON.parse(JSON.stringify(out.rawAuth));
+    // WS-Security sends no header: a typed password is kept here and sealed at rest, as Basic's Authorization header is.
+    const wssePassword = out.rawAuth.wsse?.password;
+    maskAuth(out.rawAuth, SNAPSHOT_MASK);
+    if (wssePassword) out.rawAuth.wsse.password = wssePassword;
+  }
   if (out.rawHeaders) out.rawHeaders = maskNamed(out.rawHeaders, SECRET_HEADER, SNAPSHOT_MASK);
   if (out.body !== undefined) {
     const masked = maskSentBody(out.body);

@@ -33,6 +33,7 @@ function mapSecretStrings(kind: SecretJsonKind, data: any, fn: (v: string) => st
   } else if (kind === 'historyRequest' && data && typeof data === 'object') {
     // A History entry holds the headers as sent, with variables and auth already resolved: { name: value }.
     for (const name of Object.keys(data.headers ?? {})) if (SECRET_HEADER.test(name)) apply(data.headers, name);
+    apply(data.rawAuth?.wsse, 'password');
   } else if (kind === 'settings' && data && typeof data === 'object') {
     apply(data, 'proxyPassword');
     // Connection tab (request settings): WebSocket token/password, Kafka password, Kafka mTLS private key.

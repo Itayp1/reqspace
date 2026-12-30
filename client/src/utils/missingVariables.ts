@@ -1,4 +1,5 @@
 import { expandVariables, MAX_VARIABLE_DEPTH } from './dynamicVars';
+import { buildWsse, sentWithoutNote, wsseReason, wsseTtlProblem } from './wsse';
 export interface MissingVariable { name: string; usedIn: string[]; /** Public share page only: the value already known (from the link or typed in this tab), and where it came from. */ value?: string; from?: 'link' | 'you' }
 
 interface Source { label: string; fields: Record<string, unknown> }
@@ -267,7 +268,17 @@ export function buildShareSend(req: any, lookup: VarLookup) {
     body = JSON.stringify({ query: sub(b.graphql?.query), variables: sub(b.graphql?.variables) });
     if (has('content-type')) headers['Content-Type'] = 'application/json';
   }
-  return { method: req.method || 'GET', url, headers, body };
+  // WS-Security goes into the message, after its variables are filled. Without what it needs, the body goes as it is.
+  let wsseNote: string | undefined;
+  if (a?.type === 'wsse') {
+    const w = { ...a.wsse, username: sub(a.wsse?.username), password: sub(a.wsse?.password) };
+    const text = typeof body === 'string' ? body : '';
+    const reason = wsseReason(b?.mode, text, w.username);
+    if (wsseTtlProblem(w)) wsseNote = 'Sent without the WS-Security header: the timestamp needs a number of seconds from 1 to 86400.';
+    else if (reason) wsseNote = sentWithoutNote(reason);
+    else body = buildWsse(text, w).xml;
+  }
+  return { method: req.method || 'GET', url, headers, body, ...(wsseNote ? { wsseNote } : {}) };
 }
 
 /** Which of the link's needed variables the recipient still has to supply (no session value, no link value). */

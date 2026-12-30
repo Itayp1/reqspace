@@ -267,7 +267,7 @@ const expand = (replace: string, m: RegExpExecArray) => replace.replace(/\$(\$|&
 
 // ───────────────────────── planning ─────────────────────────
 
-const AUTH_ENUM_FIELDS = /^(in|type|grantType|clientAuthentication|challengeMethod|codeChallengeMethod|addTokenTo)$/;
+const AUTH_ENUM_FIELDS = /^(in|type|grantType|clientAuthentication|challengeMethod|codeChallengeMethod|addTokenTo|passwordType|ttl)$/;
 const SOAP_HEADERS = ['content-type', 'soapaction'];
 
 export function planRequest(req: PlanRequest, ctx: PlanContext): Plan {

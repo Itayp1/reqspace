@@ -319,6 +319,21 @@ describe('request saves tolerate client-side row extras (they were rejected with
   });
 });
 
+describe('WS-Security auth is saved, and shared without literal credentials', () => {
+  it('accepts it on a collection and a request; the public page gets placeholders and the choices', async () => {
+    const u = await register('Wsse User', `wsse_${ts}@example.com`);
+    const ws = await newWorkspace(u.cookie, `Wsse WS ${ts}`);
+    const auth = { type: 'wsse', wsse: { username: 'acme', password: '{{pw}}', passwordType: 'digest', nonce: true, timestamp: true, ttl: '60' } };
+    const col = (await call('POST', `/workspaces/${ws}/collections`, u.cookie, { name: 'Bank' })).data;
+    expect((await call('PUT', `/collections/${col._id}`, u.cookie, { auth })).data.auth).toEqual(auth);
+    const req = await call('POST', `/collections/${col._id}/requests`, u.cookie, { name: 'R', method: 'POST', url: 'http://x.test', auth: { type: 'inherit' } });
+    expect(req.status).toBeLessThan(300);
+    const share = await call('POST', `/share/collection/${col._id}`, u.cookie, { expiresInDays: 1, accessCode: { enabled: false } });
+    const shared = await call('GET', `/share/${share.data.shortId}`, '');
+    expect(shared.data.requests[0].auth).toEqual({ type: 'wsse', wsse: { ...auth.wsse, username: '' } });
+  });
+});
+
 describe('collection import keeps the whole tree (it used to create GET https://example.com stubs)', () => {
   it('imports folders, nesting, methods, urls, params, headers, bodies, auth and scripts', async () => {
     const u = await register('Import User', `import_${ts}@example.com`);

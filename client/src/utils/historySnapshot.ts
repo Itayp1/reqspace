@@ -8,7 +8,9 @@ export function typedCredentials(auth: any, headers: any[] | undefined): { rawAu
   const out: { rawAuth?: any; rawHeaders?: { key: string; value: string }[] } = {};
   const block = auth?.[auth?.type];
   const secrets = AUTH_SECRET_FIELDS[auth?.type] ?? [];
-  if (block && secrets.some((f) => block[f] && isVar(block[f])) && secrets.every((f) => !block[f] || isVar(block[f])) && !String(block.key ?? '').includes('{{')) {
+  // WS-Security is not a header: History keeps its settings, so a resend builds a new one.
+  if (auth?.type === 'wsse' && block) out.rawAuth = { type: auth.type, wsse: block };
+  else if (block && secrets.some((f) => block[f] && isVar(block[f])) && secrets.every((f) => !block[f] || isVar(block[f])) && !String(block.key ?? '').includes('{{')) {
     out.rawAuth = { type: auth.type, [auth.type]: block };
   }
   const rows = (headers ?? []).filter((h) => h?.key && h.enabled !== false && String(h.value ?? '').includes('{{') && (isVar(h.value) || !SECRET_HEADER.test(h.key)));
