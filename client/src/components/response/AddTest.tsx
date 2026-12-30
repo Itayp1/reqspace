@@ -117,7 +117,7 @@ export function useAddTest(source: AddTestSource) {
         } }
       : { label: 'Show in Tests', testId: 'toast-show-test', run: () => {
           if (!tabNow()) return;
-          useRequestStore.getState().selectTab(tabId);
+          if (useRequestStore.getState().activeTabId !== tabId) useRequestStore.getState().selectTab(tabId);
           revealInTests(choice.code);
         } },
       heading, GROUP);
@@ -187,6 +187,7 @@ export function useAddTest(source: AddTestSource) {
   /** A menu at a position of the editor (keyboard, or a right-click). */
   const openAtPosition = (position: any, point?: { x: number; y: number }) => {
     const editor = editorRef.current;
+    editor.focus(); // where the menu gives the focus back to, so the arrows and Shift+F10 go on working
     const seen = editor.getScrolledVisiblePosition(position);
     const rect = editor.getDomNode().getBoundingClientRect();
     const top = rect.top + (seen?.top ?? 0), bottom = top + (seen?.height ?? 0);

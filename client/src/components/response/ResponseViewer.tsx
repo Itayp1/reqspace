@@ -826,6 +826,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                 onMount={(ed: any, monaco: any) => { responseEditor.register(ed, monaco); responseEditor.setTab(vKey); addTest.onEditorMount(ed); setEditorMounted((n) => n + 1); }}
                 options={{
                   readOnly: true,
+                  // The "Add a test" menu (AddTest.tsx) takes its place, with Copy and Find in it.
+                  contextmenu: !addTest.available,
                   // Monaco hides markers in a read-only editor by default ('editable'): validation issues must show.
                   renderValidationDecorations: 'on',
                   stickyScroll: { enabled: false },
