@@ -1680,6 +1680,16 @@ describe('Import', () => {
     expect((q('import-raw-input') as HTMLTextAreaElement).value).toBe('');
   });
 
+  it('[UX-1230-29] a WSDL picked in the File tab is named as one, and goes to the WSDL tab with the file', async () => {
+    const wsdl = '<?xml version="1.0"?>\n<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" name="S"/>';
+    await open({ initialFiles: [new File([wsdl], 'svc.wsdl')] });
+    expect(q('import-error')?.textContent).toContain('“svc.wsdl” is a WSDL file.');
+    await click('import-open-wsdl');
+    expect(q('import-error')).toBeNull();
+    expect(q('import-wsdl-file-name')?.textContent).toContain('svc.wsdl');
+    expect((q('import-submit') as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it('[UX-J10] a failed import is said once, in the dialog', async () => {
     mocks.post.mockRejectedValue({ response: { data: { message: 'Not a collection.' } } });
     mocks.addToast.mockClear();
