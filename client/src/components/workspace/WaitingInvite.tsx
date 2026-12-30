@@ -1,3 +1,4 @@
+import api from '../../api/axios';
 import { useAuthStore } from '../../store/authStore';
 import { useToastStore } from '../../store/toastStore';
 import { ago } from './Invites';
@@ -6,10 +7,31 @@ export interface Waiting { email: string; role: string; invitedAt?: string; invi
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** The inviter's words are the same whether or not the email has an account. `was` is the role already waiting. */
-export function inviteSentToast(email: string, role: string, was?: string) {
+/** A one-time link with the invite's role, made only when asked for. */
+async function copyInviteLink(workspaceId: string, role: string) {
   const add = useToastStore.getState().addToast;
-  if (!was) add('success', 'They join when they accept.', undefined, `Invitation sent to ${email}`);
+  let url: string;
+  try {
+    const { data } = await api.post(`/workspaces/${workspaceId}/invite-links`, { role, singleUse: true, expiresIn: '1d' });
+    url = `${window.location.origin}/invite/${data.token}`;
+  } catch {
+    add('error', 'Could not create the invite link.');
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    add('success', 'It works once, for one day.', undefined, 'Invite link copied');
+  } catch {
+    // Plain http or a blocked clipboard. The link exists only here, so the toast stays.
+    add('error', `Copy it yourself: ${url}`, undefined, 'Could not copy the invite link', undefined, true);
+  }
+}
+
+/** The inviter's words are the same whether or not the email has an account. `was` is the role already waiting. */
+export function inviteSentToast(email: string, role: string, was: string | undefined, emailSent: boolean, workspaceId: string) {
+  const add = useToastStore.getState().addToast;
+  if (!was && emailSent) add('success', 'They join when they accept.', undefined, `Invitation sent to ${email}`);
+  else if (!was) add('success', 'No email was sent. Send them an invite link yourself.', { label: 'Copy invite link', testId: 'invite-copy-link', run: () => void copyInviteLink(workspaceId, role) }, `Invite saved for ${email}`);
   else if (was === role) add('info', 'They have not answered yet.', undefined, `${email} is already invited`);
   else add('success', 'They have not answered yet.', undefined, `Invite for ${email} changed to ${cap(role)}`);
 }

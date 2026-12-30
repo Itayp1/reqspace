@@ -190,9 +190,9 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
     setInviting(true);
     try {
       const waiting = invites.find((i) => i.email === email);
-      await api.post(`/workspaces/${activeWorkspace?._id}/members`, { email, role: inviteRole });
+      const { data } = await api.post(`/workspaces/${activeWorkspace?._id}/members`, { email, role: inviteRole });
       await refreshMembers();
-      inviteSentToast(email, inviteRole, waiting?.role);
+      inviteSentToast(email, inviteRole, waiting?.role, !!data?.emailSent, activeWorkspace!._id);
       setInviteEmail('');
       setError('');
     } catch (e: any) {

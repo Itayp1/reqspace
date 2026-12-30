@@ -1215,6 +1215,27 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect(after).toEqual([expect.objectContaining({ userId: lee.id, workspaceRole: 'limited', role: 'viewer' })]);
     });
 
+    it('[INVITE-NOMAIL] both invite routes say no email went out, with mail off and with mail on', async () => {
+      const before = (await SystemConfigRepository.getConfig())!.auth.smtp;
+      const invite = async () => {
+        const tag = randomUUID().slice(0, 8);
+        const w = await as('owner').post(`/api/workspaces/${ws.id}/members`, { email: `nm-w-${tag}@vendor.test`, role: 'viewer' }).expect(201);
+        const c = await as('owner').put(`/api/collections/${fresh.id}/access/people`, { email: `nm-c-${tag}@vendor.test`, role: 'viewer' }).expect(200);
+        expect(w.body.message).toBe('Invite saved');
+        expect(w.body.emailSent).toBe(false);
+        expect(c.body.emailSent).toBe(false);
+      };
+      try {
+        await SystemConfigRepository.updateConfig({ auth: { smtp: { enabled: false } } } as any);
+        await invite();
+        // A mail server is set up but nothing listens there: invites do not send mail, and do not wait for it.
+        await SystemConfigRepository.updateConfig({ auth: { smtp: { enabled: true, host: '127.0.0.1', port: 1, fromAddress: 'noreply@reqspace.test' } } } as any);
+        await invite();
+      } finally {
+        await SystemConfigRepository.updateConfig({ auth: { smtp: before ?? { enabled: false } } } as any);
+      }
+    });
+
     it('cancelling the invite of an email takes it out of the list', async () => {
       const email = `gone-${randomUUID().slice(0, 6)}@vendor.test`;
       await as('owner').put(`/api/collections/${fresh.id}/access/people`, { email, role: 'editor' }).expect(200);

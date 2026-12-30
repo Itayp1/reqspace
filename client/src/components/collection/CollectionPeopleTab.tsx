@@ -76,8 +76,8 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
 
   const put = async (body: { userId?: string; email?: string; role: Access | null }) => {
     setBusy(true);
-    try { setView((await api.put(`/collections/${collectionId}/access/people`, body)).data); return true; }
-    catch { failed(); return false; }
+    try { const { data } = await api.put(`/collections/${collectionId}/access/people`, body); setView(data); return data; }
+    catch { failed(); return null; }
     finally { setBusy(false); }
   };
 
@@ -109,8 +109,11 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
       }
       return;
     }
-    if (await put({ email: t.toLowerCase(), role: addRole })) {
-      toast('success', `${t.toLowerCase()} will see only “${col}” after they accept.`, undefined, 'Invitation sent');
+    const saved = await put({ email: t.toLowerCase(), role: addRole });
+    if (saved) {
+      if (saved.emailSent) toast('success', `${t.toLowerCase()} will see only “${col}” after they accept.`, undefined, 'Invitation sent');
+      // No workspace invite link here: it would open the whole workspace.
+      else toast('success', `No email was sent. Tell ${t.toLowerCase()} to sign in to reqSpace: the invite waits for them there.`, undefined, 'Invite saved');
       setText('');
       setAddError('');
     }
