@@ -23,7 +23,8 @@ test.describe('Collection Operations', () => {
     await page.getByTestId('login-email').fill('admin');
     await page.getByTestId('login-password').fill('admin123456');
     await page.getByTestId('login-submit').click();
-    await expect(page).toHaveURL(/.*\/$/);
+    // Sign-in reloads the page right after the URL changes: wait for the app, or the next goto collides with the reload.
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
   });
 
   test('Login and create workspace', async ({ page }) => {

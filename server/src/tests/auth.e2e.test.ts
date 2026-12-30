@@ -254,6 +254,61 @@ describe('Password reset by email (in-process, sendMail mocked)', () => {
     await SystemConfigRepository.updateConfig({ server: { rateLimit: { loginMax: 1000 } } });
   });
 
+  it('[MY-ACCOUNT] a user changes their own name: the name rules, nothing else, not with an access token, audit logged', async () => {
+    const user = await newUser();
+    const cookie = `token=${signToken(String(user.id), 1, 0)}`;
+    const save = (body: object) => request(server).put('/api/auth/profile').set('Cookie', cookie).send(body);
+    for (const body of [{ name: '   ' }, { name: 'x'.repeat(101) }, { name: '<b>' }, { name: 'Ok', email: 'other@example.com' }, { name: 'Ok', isSuperAdmin: true }, {}]) {
+      await save(body).expect(400);
+    }
+    expect((await save({ name: '  Dana Levi  ' }).expect(200)).body).toEqual({ name: 'Dana Levi' });
+    const row = (await SqlUser.findByPk(user.id))!;
+    expect([row.name, row.email, row.isSuperAdmin, row.tokenVersion]).toEqual(['Dana Levi', user.email, false, 0]);
+    const audit = await SqlAuditLog.findAll({ where: { userId: user.id, action: 'auth.change_name' }, raw: true }) as any[];
+    expect(audit).toHaveLength(1);
+    expect(JSON.parse(audit[0].details)).toEqual({ from: 'U', to: 'Dana Levi' });
+    const { token } = await AccessTokenRepository.create(user.id, 'agent', null);
+    expect((await request(server).put('/api/auth/profile').set('Authorization', `Bearer ${token}`).send({ name: 'Bot' }).expect(403)).body.code).toBe('TOKEN_NOT_ALLOWED');
+    await request(server).put('/api/auth/profile').send({ name: 'Nobody' }).expect(401);
+  });
+
+  it('[MY-ACCOUNT] changing the password keeps this session, ends the others and revokes access tokens', async () => {
+    const user = await newUser();
+    const other = `token=${signToken(String(user.id), 1, 0)}`;
+    const { token } = await AccessTokenRepository.create(user.id, 'agent', null);
+    const changed = await request(server).post('/api/auth/change-password').set('Cookie', `token=${signToken(String(user.id), 1, 0)}`)
+      .send({ currentPassword: 'old-password-1', newPassword: 'new-password-1' }).expect(200);
+    await request(server).get('/api/auth/me').set('Cookie', changed.headers['set-cookie'] as unknown as string[]).expect(200);
+    await request(server).get('/api/auth/me').set('Cookie', other).expect(401);
+    expect((await request(server).get('/api/workspaces').set('Authorization', `Bearer ${token}`).expect(401)).body.code).toBe('TOKEN_REVOKED');
+  });
+
+  it('[MY-ACCOUNT] wrong current passwords are limited per user; correct ones do not count, a forced change still works', async () => {
+    await SystemConfigRepository.updateConfig({ server: { rateLimit: { loginMax: 3 } } });
+    try {
+      const user = await newUser();
+      let cookie: string[] = [`token=${signToken(String(user.id), 1, 0)}`];
+      const change = (currentPassword: string, newPassword: string) => request(server).post('/api/auth/change-password').set('Cookie', cookie).send({ currentPassword, newPassword });
+      let password = 'old-password-1';
+      for (let i = 0; i < 2; i++) await change('wrong-password', 'another-password').expect(400);
+      // More correct ones than the limit: none of them counts.
+      for (let i = 0; i < 4; i++) {
+        cookie = (await change(password, `new-password-${i}`).expect(200)).headers['set-cookie'] as unknown as string[];
+        password = `new-password-${i}`;
+      }
+      await change('wrong-password', 'another-password').expect(400);
+      const blocked = await change(password, 'another-password').expect(429);
+      expect(blocked.body.message).toBe('Too many wrong passwords. Try again in 15 minutes.');
+      // Another user is not affected, and an admin's reset still ends in a new password.
+      const other = await newUser();
+      await request(server).post('/api/auth/change-password').set('Cookie', `token=${signToken(String(other.id), 1, 0)}`).send({ currentPassword: 'old-password-1', newPassword: 'another-password' }).expect(200);
+      await SqlUser.update({ mustChangePassword: true }, { where: { id: user.id } });
+      await request(server).post('/api/auth/change-password').set('Cookie', cookie).send({ newPassword: 'my-own-password-1' }).expect(200);
+    } finally {
+      await SystemConfigRepository.updateConfig({ server: { rateLimit: { loginMax: 1000 } } });
+    }
+  });
+
   describe('[PASSWORD-RESET] an admin resets a user\'s password', () => {
     const as = (u: { id: string; tokenVersion?: number }) => `token=${signToken(String(u.id), 1, u.tokenVersion ?? 0)}`;
     const reset = (cookie: string, id: string) => request(server).post(`/api/admin/users/${id}/reset-password`).set('Cookie', cookie).send({});

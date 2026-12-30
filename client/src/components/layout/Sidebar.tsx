@@ -22,6 +22,7 @@ import { ModalOverlay } from '../common/ModalOverlay';
 import { useIsGuest, useNeedInvite, useRegistrationOpen } from '../../utils/guestMode';
 import { signOutDestination, openMove } from '../../utils/localMove';
 import { useLocalWork } from '../common/LocalMove';
+import MyAccountModal from '../common/MyAccountModal';
 import { roleLabel } from '../../utils/collectionAccess';
 
 export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
@@ -65,6 +66,18 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   const [creatingWs, setCreatingWs] = useState(false);
   const [joiningByLink, setJoiningByLink] = useState(false);
   const [activeTab, setActiveTab] = useState<'collections' | 'history' | 'environments'>('collections');
+  const [showAccount, setShowAccount] = useState(false);
+  const meRef = useRef<HTMLButtonElement>(null);
+  // Focus goes back to the name; below 1000 px the dialog closed the drawer around it, so to the menu button then.
+  const closeAccount = () => {
+    setShowAccount(false);
+    setTimeout(() => {
+      meRef.current?.focus();
+      if (document.activeElement !== meRef.current) [...document.querySelectorAll<HTMLElement>('[aria-controls="sidebar-nav"]')].find((b) => b.getClientRects().length)?.focus();
+    });
+  };
+  // The desktop app's offline mode has one built-in local user: no account to manage.
+  const hasAccount = !!user && user.email !== 'local@reqspace.local';
 
   const [droppedFiles, setDroppedFiles] = useState<File[] | undefined>();
   const canImport = (!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || !!user?.isSuperAdmin);
@@ -259,15 +272,23 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
       ) : (
       <div className="p-4 border-t border-border">
         <div className="flex items-center justify-between">
-          <div className="flex items-center space-x-2 min-w-0">
-            <div className="w-8 h-8 rounded-full bg-primary-strong shrink-0 flex items-center justify-center text-white font-bold" aria-hidden="true">
-              {user?.name.charAt(0).toUpperCase()}
-            </div>
-            <div className="text-sm min-w-0">
-              <div data-testid="me-name" dir="auto" title={user?.name} className="font-semibold truncate text-left">{user?.name}</div>
-              {activeWorkspace?.myRole && <div className="text-xs text-text-muted" data-testid="me-role">{roleLabel(activeWorkspace.myRole)}</div>}
-            </div>
-          </div>
+          {(() => {
+            const who = (
+              <>
+                <span className="w-8 h-8 rounded-full bg-primary-strong shrink-0 flex items-center justify-center text-white font-bold" aria-hidden="true">
+                  {user?.name.charAt(0).toUpperCase()}
+                </span>
+                <span className="block text-sm min-w-0">
+                  <span data-testid="me-name" dir="auto" title={user?.name} className="block font-semibold truncate text-left">{user?.name}</span>
+                  {activeWorkspace?.myRole && <span className="block text-xs text-text-muted" data-testid="me-role">{roleLabel(activeWorkspace.myRole)}</span>}
+                </span>
+              </>
+            );
+            return hasAccount
+              ? <button ref={meRef} type="button" data-testid="my-account-btn" aria-haspopup="dialog" title="My account" aria-label={`My account, ${user!.name}`} onClick={() => setShowAccount(true)}
+                  className="flex flex-1 items-center gap-2 min-w-0 text-left rounded-md p-1.5 -m-1.5 mr-1 hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus max-md:min-h-11 pointer-coarse:min-h-11">{who}</button>
+              : <div className="flex items-center gap-2 min-w-0">{who}</div>;
+          })()}
           <div className="flex items-center gap-1 shrink-0">
             {user?.isSuperAdmin && (
               <Link data-testid="admin-dashboard-link" to="/admin" className="flex items-center gap-1 px-1.5 py-1 max-md:py-1.5 pointer-coarse:min-h-11 hover:bg-border rounded text-xs font-medium text-text-muted hover:text-text transition-colors" title="System settings (admin)" aria-label="System administration settings">
@@ -311,6 +332,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         </ModalOverlay>
       )}
 
+      {showAccount && hasAccount && <MyAccountModal onClose={closeAccount} />}
       {joiningByLink && <JoinWithLinkModal onClose={() => setJoiningByLink(false)} />}
       {showWorkspaceModal && <WorkspaceSettingsModal initialTab={wsModalTab} onClose={() => setShowWorkspaceModal(false)} />}
       {showImportModal && <ImportModal initialFiles={droppedFiles} initialTab={importTab} initialCurl={importCurl} onClose={() => { setShowImportModal(false); setDroppedFiles(undefined); setImportTab(undefined); setImportCurl(undefined); }} />}
