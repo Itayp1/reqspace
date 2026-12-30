@@ -1,4 +1,5 @@
 import { HISTORY_LIMIT, type LocalStore, type LocalTable } from './handlers';
+import { remapWait } from '../../../server/src/utils/waitConnection';
 import { pickEnvSettings } from '../../../server/src/utils/envSettings';
 
 /**
@@ -87,6 +88,11 @@ export async function restoreBackup(store: LocalStore, backup: any, newId: () =>
       const _id = fresh(r._id);
       await store.put('requests', { ...r, _id, id: _id, collectionId: ids.get(r.collectionId), folderId: r.folderId ? ids.get(r.folderId) ?? null : null });
       added.requests++;
+    }
+    // A wait for a Kafka message points at the restored copy of its connection (ids are all known only now).
+    for (const r of list('requests')) {
+      const row = ids.has(r._id) && r.settings?.waitForMessage ? await store.get('requests', ids.get(r._id)!) : null;
+      if (row) await store.put('requests', { ...row, settings: remapWait(row.settings, ids) });
     }
     for (const s of list('snapshots')) {
       if (!ids.has(s.requestId) || !ids.has(s.collectionId)) continue;
