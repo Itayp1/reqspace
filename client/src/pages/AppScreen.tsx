@@ -67,7 +67,13 @@ export default function AppScreen() {
     let inSidebar = false;
     const track = (e: Event) => { inSidebar = e.target instanceof Element && !!e.target.closest('#sidebar-nav'); };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (inSidebar) return;
+      if (inSidebar) {
+        // A field of the sidebar undoes its own text. Otherwise the browser would undo the last typing anywhere,
+        // the URL field included.
+        const inField = e.target instanceof Element && !!e.target.closest('#sidebar-nav')?.contains(e.target.closest('input, textarea, [contenteditable="true"]'));
+        if (!inField && ['ctrl+z', 'ctrl+shift+z', 'ctrl+y'].some((k) => matchesShortcut(e, k))) e.preventDefault();
+        return;
+      }
       // Ignore if user is typing in a native input and holding Ctrl+Z (it handles text-level undo).
       // Wait, actually, standard inputs handle their own undo. But if we want Request-level undo,
       // maybe we should intercept it? Yes, we can just intercept if it bubbles.

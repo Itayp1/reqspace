@@ -796,7 +796,7 @@ test.describe('Favorites', () => {
     await expect(url).toHaveValue('https://example.test/edited');
     await toasts(page).filter({ hasText: 'Moved “Get payment”' }).getByRole('button', { name: 'Undo' }).click();
     await expect(childrenOf(page, 'Payments').getByTestId('node-Get payment')).toBeVisible();
-    expect(await yOrder(page, ['Charge card', 'Get payment', 'List orders'])).toEqual(['Charge card', 'Get payment', 'List orders']);
+    await expect.poll(() => yOrder(page, ['Charge card', 'Get payment', 'List orders'])).toEqual(['Charge card', 'Get payment', 'List orders']);
     // In the editor the key still undoes the request.
     await url.click();
     await page.keyboard.press('Control+z');
