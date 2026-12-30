@@ -7,9 +7,10 @@ import { useAuthConfig } from '../utils/useAuthConfig';
 import { markSignedIn } from '../utils/localMove';
 import { rememberJoined, rememberReturnTo, takeReturnTo } from '../utils/returnTo';
 import { sessionCookieStored, SESSION_COOKIE_BLOCKED_MESSAGE } from '../utils/sessionCookie';
-import { inviteExpiry, inviteTitle, joinedText, toError, type InviteError } from '../utils/inviteText';
+import { inviteExpiry, inviteTitle, joinedNotice, toError, type InviteError } from '../utils/inviteText';
 
-interface Invite { workspaceName: string; role: string; invitedByName: string; expiresAt: string; signUp: boolean }
+// `email` and `hasAccount` come only with a mailed link: the address is fixed, and an account signs in instead.
+interface Invite { workspaceName: string; role: string; invitedByName: string; expiresAt: string; signUp: boolean; collectionName?: string; email?: string; hasAccount?: boolean }
 type Field = 'name' | 'email' | 'password';
 
 const btnPrimary = 'w-full bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2';
@@ -49,7 +50,12 @@ export default function InviteSignUp({ token }: { token: string }) {
     setInvite(null);
     setError(null);
     rememberReturnTo(`/invite/${token}`); // "I already have an account" and SSO come back here
-    api.get(url).then(r => setInvite(r.data)).catch(dead);
+    api.get(url).then(({ data }: { data: Invite }) => {
+      // The invited address has an account: sign in first, then back here.
+      if (data.hasAccount) return navigate('/login', { state: { email: data.email, invited: true }, replace: true });
+      if (data.email) setForm(f => ({ ...f, email: data.email! }));
+      setInvite(data);
+    }).catch(dead);
   }, [token, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (invite?.signUp) refs.name.current?.focus(); }, [invite]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -77,7 +83,7 @@ export default function InviteSignUp({ token }: { token: string }) {
       }
       takeReturnTo();
       markSignedIn('signup'); // a guest's work in this browser is offered to the new account
-      rememberJoined({ workspaceId: data.workspaceId, title: `You joined ${data.workspaceName}`, text: joinedText(data.role) });
+      rememberJoined({ workspaceId: data.workspaceId, ...joinedNotice(data, true) });
       window.location.assign('/'); // a fresh load, as after every sign-in
     } catch (err: any) {
       const status = err?.response?.status;
@@ -118,7 +124,7 @@ export default function InviteSignUp({ token }: { token: string }) {
         <form onSubmit={create} noValidate className="flex flex-col gap-3">
           <h1 data-testid="invite-title" className="text-xl font-bold text-center text-balance break-words">{inviteTitle(invite)}</h1>
           <p className="text-sm text-text-muted text-center">
-            {invite.signUp ? <>Create an account to join.<br /></> : <>Sign in to join.<br /></>}
+            {invite.signUp ? <>Create an account to {invite.collectionName ? 'open it' : 'join'}.<br /></> : <>Sign in to join.<br /></>}
             This invite expires {inviteExpiry(invite.expiresAt)}.
           </p>
           {!invite.signUp && <button type="button" data-testid="invite-signin-btn" autoFocus onClick={() => signIn()} className={btnPrimary}>Sign in</button>}
@@ -140,8 +146,8 @@ export default function InviteSignUp({ token }: { token: string }) {
             </label>
             <div>
               <label htmlFor="join-email" className="block text-sm font-medium mb-1">Email</label>
-              <input ref={refs.email} id="join-email" data-testid="join-email" type="email" name="email" autoComplete="email" spellCheck={false} placeholder="you@example.com" value={form.email} onChange={set('email')} className={input} {...invalid('email')} />
-              <p className="text-xs text-text-muted mt-1">You sign in with this email, so check that it is right.</p>
+              <input ref={refs.email} id="join-email" data-testid="join-email" type="email" name="email" autoComplete="email" spellCheck={false} placeholder="you@example.com" value={form.email} onChange={set('email')} readOnly={!!invite.email} className={input} {...invalid('email')} />
+              <p className="text-xs text-text-muted mt-1">{invite.email ? 'The invite was sent to this email. You sign in with it.' : 'You sign in with this email, so check that it is right.'}</p>
             </div>
             <div>
               <label htmlFor="join-password" className="block text-sm font-medium mb-1">Password</label>
@@ -152,8 +158,10 @@ export default function InviteSignUp({ token }: { token: string }) {
               <p className="text-xs text-text-muted mt-1">At least 8 characters.</p>
             </div>
             <button data-testid="join-create-btn" type="submit" disabled={busy} className={btnPrimary}>{busy ? 'Creating your account…' : 'Create account and join'}</button>
-            <div className="flex items-center gap-2 text-xs text-text-muted" aria-hidden="true"><span className="flex-1 h-px bg-border" />or<span className="flex-1 h-px bg-border" /></div>
-            <button type="button" data-testid="join-have-account" onClick={() => signIn()} className={btnSecondary}>I already have an account</button>
+            {!invite.email && <>
+              <div className="flex items-center gap-2 text-xs text-text-muted" aria-hidden="true"><span className="flex-1 h-px bg-border" />or<span className="flex-1 h-px bg-border" /></div>
+              <button type="button" data-testid="join-have-account" onClick={() => signIn()} className={btnSecondary}>I already have an account</button>
+            </>}
           </>}
         </form>
       )}

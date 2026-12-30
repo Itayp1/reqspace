@@ -21,12 +21,20 @@ export async function sendMail(smtp: Smtp, mail: { to: string; subject: string; 
     greetingTimeout: 8000,
     socketTimeout: 8000,
   });
+  // The timeouts above are per step: a server that dribbles could hold the request much longer.
+  let timer: NodeJS.Timeout | undefined;
   try {
-    await transporter.sendMail({ from: smtp.fromAddress, ...mail });
+    await Promise.race([
+      transporter.sendMail({ from: smtp.fromAddress, ...mail }),
+      new Promise((_resolve, reject) => { timer = setTimeout(() => reject(new Error('The mail server did not answer in time')), SEND_DEADLINE_MS); }),
+    ]);
   } finally {
+    clearTimeout(timer);
     transporter.close();
   }
 }
+
+const SEND_DEADLINE_MS = 10_000;
 
 const escapeHtml = (v: string) => v.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
 
@@ -148,6 +156,45 @@ export function passwordChangedMail(origin: string, email: string, when: Date = 
     title: 'Your password was changed',
     intro: `The password for <b>${escapeHtml(email)}</b> was changed on ${escapeHtml(date)}.`,
     footer: "If this wasn't you, contact your workspace admin.",
+  });
+  return { subject, text, html, attachments };
+}
+
+const WEB_ADDRESS = /(https?:\/\/|www\.|[\p{L}\p{N}-]{2,}\.\p{L}{2,})/iu;
+/** A name someone typed, for a mail: one line, at most 100 characters; one that holds a web address is left out. */
+function mailName(v: string | null | undefined, fallback: string): string {
+  const line = String(v ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!line || WEB_ADDRESS.test(line)) return fallback;
+  return [...line].slice(0, 100).join('');
+}
+
+const capital = (v: string) => v.charAt(0).toUpperCase() + v.slice(1);
+
+/** The mail of a waiting invite: to a workspace, or (with `collection`) to one collection as a limited member. */
+export function inviteMail(o: {
+  origin: string; link: string; inviterName?: string; inviterEmail?: string; workspaceName?: string; role: string;
+  collection?: { name: string; access: string } | null;
+}) {
+  const name = mailName(o.inviterName, 'A workspace owner');
+  const known = name !== 'A workspace owner';
+  const ws = mailName(o.workspaceName, 'a workspace');
+  const col = o.collection ? mailName(o.collection.name, 'a collection') : '';
+  const can = o.collection?.access === 'editor' ? 'view and edit' : 'view';
+  const by = `${name}${o.inviterEmail ? ` (${o.inviterEmail})` : ''}`;
+  const byHtml = `<b>${escapeHtml(name)}</b>${o.inviterEmail ? ` (${escapeHtml(o.inviterEmail)})` : ''}`;
+  const quoted = (v: string) => (v === 'a collection' ? v : `“${v}”`);
+  const subject = o.collection ? `${name} shared ${quoted(col)} with you on reqSpace` : `${name} invited you to ${ws} on reqSpace`;
+  const title = o.collection ? 'A collection was shared with you' : 'You are invited to a workspace';
+  const label = o.collection ? 'Open the collection' : 'Join the workspace';
+  const line = o.collection ? `${by} shared the collection ${col} with you. You can ${can} it.` : `${by} invited you to join ${ws} as ${capital(o.role)}.`;
+  const lineHtml = o.collection
+    ? `${byHtml} shared the collection <b>${escapeHtml(col)}</b> with you. You can ${can} it.`
+    : `${byHtml} invited you to join <b>${escapeHtml(ws)}</b> as <b>${capital(o.role)}</b>.`;
+  const ignore = `If you don't know ${known ? name : 'the sender'}, you can ignore this email. Nothing happens until you accept.`;
+  const text = `${line}\n\n${label}:\n\n${o.link}\n\nThe invite works for 7 days, and only once.\n${ignore}`;
+  const { html, attachments } = accountMail(o.origin, {
+    title, intro: lineHtml, button: { label, link: o.link },
+    footer: `The invite works for 7 days, and only once.<br>${escapeHtml(ignore)}`, fallbackLink: o.link,
   });
   return { subject, text, html, attachments };
 }

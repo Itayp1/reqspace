@@ -819,7 +819,7 @@ export default function AdminPage() {
                     <label htmlFor="admin-invite-signup" className="text-sm font-bold">Allow sign-up through invite links</label>
                   </div>
                   <div className="mt-2 ml-6 text-xs text-text-muted">
-                    Anyone who has a workspace invite link can create an account and join, so every workspace owner can bring new people to this server. Turn it off to let only existing accounts use invite links.
+                    Anyone who has a workspace invite link can create an account and join, so every workspace owner can bring new people to this server. Turn it off to let only existing accounts use invite links, the ones in invite emails too.
                   </div>
                 </div>
 
@@ -1019,6 +1019,7 @@ export default function AdminPage() {
                         ['readMax', 'Reads per minute (per IP)', 2000, 'admin-server-read-max'],
                         ['shareMax', 'Shared-link views per 15 min (per IP)', 100, 'admin-server-share-max'],
                         ['errorReportMax', 'Client error reports per minute (per IP)', 30, 'admin-server-error-report-max'],
+                        ['inviteMailMax', 'Invite emails per day (whole server, always applies)', 500, 'admin-server-invite-mail-max'],
                       ] as const).map(([field, text, fallback, testId]) => (
                         <div key={field}>
                           <label htmlFor={testId} className="block text-sm font-medium mb-1">{text}</label>
@@ -1295,7 +1296,7 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
     const waiting = workspace?.invites?.find((i: Waiting) => i.email === target);
     try {
       const { data } = await api.post(`/workspaces/${workspaceId}/members`, { email: target, role });
-      inviteSentToast(target, role, waiting?.role, !!data?.emailSent, workspaceId);
+      inviteSentToast(target, role, waiting?.role, data ?? {}, workspaceId);
       setEmail('');
       setPicked(null);
       fetchWorkspace();

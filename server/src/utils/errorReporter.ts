@@ -28,6 +28,8 @@ const recentFingerprints = new Map<string, { at: number; id?: string; pending?: 
 const FALLBACK_PATH = path.join(process.cwd(), 'fperrors-fallback.jsonl');
 
 const SECRET_PATTERNS: [RegExp, string][] = [
+  // The token of an invite link or an invite email, in a page or API path.
+  [/(\/invite(?:-links)?\/)[A-Za-z0-9_-]{20,}/g, '$1[redacted]'],
   [/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]'],
   [/((?:token|password|passwd|secret|authorization|api[_-]?key)["']?\s*[:=]\s*["']?)[^"'&\s;,}]+/gi, '$1[redacted]'],
 ];

@@ -1,5 +1,6 @@
 import { roleLabel } from '../../utils/collectionAccess';
-import { WaitingInviteRow, inviteSentToast } from './WaitingInvite';
+import { WaitingInviteRow, inviteSentToast, mailToast } from './WaitingInvite';
+import { useAuthConfig } from '../../utils/useAuthConfig';
 import { useEscape } from '../../hooks/useEscape';
 import { toastError } from '../../utils/apiError';
 import { LockPanel } from '../common/GuestLock';
@@ -192,13 +193,26 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
       const waiting = invites.find((i) => i.email === email);
       const { data } = await api.post(`/workspaces/${activeWorkspace?._id}/members`, { email, role: inviteRole });
       await refreshMembers();
-      inviteSentToast(email, inviteRole, waiting?.role, !!data?.emailSent, activeWorkspace!._id);
+      inviteSentToast(email, inviteRole, waiting?.role, data ?? {}, activeWorkspace!._id);
       setInviteEmail('');
       setError('');
     } catch (e: any) {
       setEmailError(apiErrorMessage(e, 'Failed to add member'));
     } finally {
       setInviting(false);
+    }
+  };
+
+  // Only offered when this server can send mail at all.
+  const canMail = !!useAuthConfig().config?.emailRegistration;
+  const resendInvite = async (i: { email: string; role: string }) => {
+    const workspaceId = activeWorkspace!._id;
+    try {
+      const { data } = await api.post(`/workspaces/${workspaceId}/invites/${encodeURIComponent(i.email)}/resend`);
+      mailToast(i.email, data, { workspaceId, role: i.role });
+      await refreshMembers();
+    } catch (e: any) {
+      useToastStore.getState().addToast('error', apiErrorMessage(e, 'Could not send the invite again'));
     }
   };
 
@@ -470,7 +484,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                     </div>
                   </li>
                 ))}
-                {invites.map(i => <WaitingInviteRow key={i.email} invite={i} onCancel={isOwner ? () => cancelInvite(i.email) : undefined} />)}
+                {invites.map(i => <WaitingInviteRow key={i.email} invite={i} onCancel={isOwner ? () => cancelInvite(i.email) : undefined} onResend={isOwner && canMail ? () => void resendInvite(i) : undefined} />)}
               </ul>
               {!isOwner && user && (
                 <button

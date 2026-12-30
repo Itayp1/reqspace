@@ -40,7 +40,8 @@ export default function LoginPage() {
   };
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const stateEmail = (useLocation().state as { email?: string } | null)?.email;
+  // `invited`: the link came by mail and the address already has an account, so there is nothing to create.
+  const { email: stateEmail, invited } = (useLocation().state as { email?: string; invited?: boolean } | null) ?? {};
   const emailParam = params.get('email') || stateEmail || '';
   const [showEmail, setShowEmail] = useState(!!emailParam);
   const [forgotHint, setForgotHint] = useState(false);
@@ -261,7 +262,12 @@ export default function LoginPage() {
               Don't have an account? <Link to="/register" data-testid="login-register" className={link}>Create account</Link>
             </div>
           )}
-          {!setupMode && invite && config.inviteSignUp !== false && (
+          {!setupMode && invite && invited && config.passwordReset && (
+            <div data-testid="login-invite-forgot" className="mt-4 text-center text-sm text-text-muted">
+              Don't know the password? Use “Forgot password?” to choose a new one.
+            </div>
+          )}
+          {!setupMode && invite && !invited && config.inviteSignUp !== false && (
             <div className="mt-4 text-center text-sm text-text-muted">
               Don't have an account? <Link to={pendingInvitePath()!} data-testid="login-create-join" className={link}>Create account and join</Link>
             </div>

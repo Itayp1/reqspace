@@ -39,15 +39,18 @@ export const ToastContainer: React.FC = () => {
         className={`flex items-start gap-2.5 p-3 rounded-lg shadow-(--shadow-raised) bg-surface-raised text-text border border-border border-l-4 ${edge}`}
       >
         <Icon size={16} aria-hidden="true" className={`shrink-0 mt-0.5 ${color}`} />
-        <span className="flex-1 min-w-0 text-sm break-words">
-          <span className="sr-only">{word}: </span>
-          {toast.title && <strong className="block">{toast.title}</strong>}
-          {isolateQuoted(String(toast.message))}
-        </span>
-        {toast.action && (
-          <button data-testid={toast.action.testId} onClick={() => { toast.action!.run(); removeToast(toast.id); }}
-            className="shrink-0 px-2 py-0.5 -my-0.5 text-sm font-semibold text-primary-strong dark:text-primary hover:bg-hover rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-focus">{toast.action.label}</button>
-        )}
+        {/* With a title, the action has its own line below the text; a one-line toast keeps it beside. */}
+        <div className={`flex-1 min-w-0 flex ${toast.title ? 'flex-col items-start gap-1.5' : 'items-start gap-2.5'}`}>
+          <span className="flex-1 min-w-0 max-w-full text-sm break-words">
+            <span className="sr-only">{word}: </span>
+            {toast.title && <strong className="block">{toast.title}</strong>}
+            {isolateQuoted(String(toast.message))}
+          </span>
+          {toast.action && (
+            <button data-testid={toast.action.testId} onClick={() => { toast.action!.run(); removeToast(toast.id); }}
+              className={`shrink-0 px-2 py-0.5 ${toast.title ? '-ml-2 pointer-coarse:min-h-11' : '-my-0.5'} text-sm font-semibold text-primary-strong dark:text-primary hover:bg-hover rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-focus`}>{toast.action.label}</button>
+          )}
+        </div>
         <button
           onClick={() => removeToast(toast.id)}
           className="hit -my-0.5 hover:bg-hover rounded text-text-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"

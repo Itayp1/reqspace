@@ -75,6 +75,8 @@ export interface IServerSettings {
     shareMax: number;
     /** Client error reports per minute per IP. */
     errorReportMax: number;
+    /** Invite emails per day over the whole server (always applies). */
+    inviteMailMax: number;
   };
   /** Identical errors inside this window are counted on one row; 0 records every occurrence. */
   errorDedupeMs: number;
@@ -108,6 +110,7 @@ const DEFAULT_SERVER_SETTINGS: IServerSettings = {
     readMax: 2000,
     shareMax: 100,
     errorReportMax: 30,
+    inviteMailMax: 500,
   },
   errorDedupeMs: 60_000,
   allowedOrigins: [],

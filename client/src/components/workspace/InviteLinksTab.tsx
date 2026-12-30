@@ -8,7 +8,7 @@ import { useToastStore } from '../../store/toastStore';
 import { useAuthConfig } from '../../utils/useAuthConfig';
 import { TriangleAlert } from 'lucide-react';
 
-interface Link { id: string; role: string; singleUse: boolean; expiresAt: string; useCount: number }
+interface Link { id: string; role: string; singleUse: boolean; expiresAt: string; useCount: number; collectionName?: string }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const USE_OPTIONS = [{ value: 'single', label: 'One-time' }, { value: 'multi', label: 'Multi-use' }];
@@ -149,7 +149,7 @@ export function InviteLinksTab({ workspaceId, confirm }: {
           {links.map(l => (
             <li key={l.id} data-testid="invite-link-row" className="flex items-center justify-between gap-2 p-2">
               <div className="min-w-0 text-sm">
-                <div>{cap(l.role)} · {l.singleUse ? 'One-time' : 'Multi-use'}</div>
+                <div className="break-words">{cap(l.role)} · {l.singleUse ? 'One-time' : 'Multi-use'}{l.collectionName && <> · only <bdi>{l.collectionName}</bdi></>}</div>
                 <div className="text-xs text-text-muted" title={new Date(l.expiresAt).toLocaleString()}>Expires {expiresIn(l.expiresAt)} · {l.singleUse ? `${l.useCount}/1` : l.useCount} used</div>
               </div>
               <button data-testid="invite-link-revoke-btn" aria-label={`Revoke ${l.role} link expiring ${expiresIn(l.expiresAt)}`} onClick={() => revoke(l)}

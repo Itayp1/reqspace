@@ -31,6 +31,7 @@ export const ACTION_TEXT: Record<string, string> = {
   'workspace.delete': 'deleted the workspace',
   'workspace.member.invite': 'invited',
   'workspace.invite.cancel': 'revoked the invite for',
+  'workspace.invite.email': 'emailed an invite to',
   'workspace.invite.accept': 'accepted an invite',
   'workspace.invite.decline': 'declined an invite',
   'workspace.invite_link.create': 'created an invite link',
@@ -104,7 +105,8 @@ export function changedFieldsText(fields: string[]): string {
 export function activityText(log: { action: string; details?: any }) {
   const d = log.details || {};
   // UX-1230-37: entries from before the name was recorded keep "deleted a collection".
-  const verb = log.action === 'collection.delete' && d.name ? 'deleted collection' : ACTION_TEXT[log.action] ?? log.action.replace(/[._]/g, ' ');
+  const verb = log.action === 'collection.delete' && d.name ? 'deleted collection' : log.action === 'workspace.invite.email' && d.sent === false ? 'could not email an invite to'
+    : ACTION_TEXT[log.action] ?? log.action.replace(/[._]/g, ' ');
   const name = d.requestName || d.name || d.email || d.memberName;
   const fields = Array.isArray(d.fields) && /\.update$/.test(log.action) ? changedFieldsText(d.fields) : '';
   const list = (v: unknown) => (Array.isArray(v) ? v.join(', ') : typeof v === 'number' ? `${v} environment${v === 1 ? '' : 's'}` : '');

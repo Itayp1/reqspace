@@ -13,6 +13,7 @@ import { getSequelize } from '../db/sequelize';
 import { SqlRequest, SqlRequestSnapshot, SqlCollectionFork, SqlUserProfileVariable } from '../db/sql-models';
 import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
 import { rateLimit } from '../middleware/rateLimit';
+import { sendInviteMail, mailReply } from '../utils/inviteSender';
 import { planRequest, runGuarded, compileFind, operationFits, insertedVariables, noDestructive, cacheFindReplace, takeFindReplace, FindReplaceError, MAX_MATCHES, MAX_SCOPE_REQUESTS, type Plan, type PlanContext } from '../utils/findReplace';
 import type { PlannedRequest, QName, ValidationSet } from '../utils/wsdlImport';
 import { CollectionRepository, SettingsStaleError } from '../repositories/CollectionRepository';
@@ -1492,8 +1493,9 @@ router.put('/collections/:id/access/people', validate(schemas.updateCollectionPe
   const existing = await UserRepository.findByEmail(e);
   if (existing && await WorkspaceRepository.maySignalInvite(existing, String(req.user!._id))) emitToUser(String(existing._id), 'invites:changed', { workspaceId: ws.id });
   emitToWorkspace(ws.id, 'workspace:members_changed', { workspaceId: ws.id });
-  // No invite mail exists (as for workspace invites).
-  return res.json({ ...(await accessView(req, req.params.id)), emailSent: false });
+  // A mail only for a new share: changing the access of someone already listed sends none.
+  const mailed = at < 0 ? await sendInviteMail({ workspaceId: ws.id, email: e, by: String(req.user!._id), ip: req.ip, collectionId: req.params.id }) : null;
+  return res.json({ ...(await accessView(req, req.params.id)), ...(mailed ? mailReply(mailed) : { emailSent: false }) });
 });
 
 export default router;

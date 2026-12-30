@@ -8,7 +8,7 @@ import crypto, { randomUUID } from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { app, io, _setDbStatusForTest } from '../index';
-import { SqlUser, SqlAccessToken, SqlAuditLog, SqlCollection, SqlGlobalEnvironment, SqlSharedLink, SqlWorkspace, SqlWorkspaceInvite, SqlWorkspaceInviteLink, SqlWorkspaceMember, initSqlModels } from '../db/sql-models';
+import { SqlUser, SqlAccessToken, SqlAuditLog, SqlCollection, SqlGlobalEnvironment, SqlSharedLink, SqlWorkspace, SqlWorkspaceScriptHost, SqlInviteMail, SqlWorkspaceInvite, SqlWorkspaceInviteLink, SqlWorkspaceMember, initSqlModels } from '../db/sql-models';
 import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
 import { UserRepository } from '../repositories/UserRepository';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
@@ -834,6 +834,312 @@ describe('Password reset by email (in-process, sendMail mocked)', () => {
       let status = 200;
       for (let i = 0; i < 70 && status !== 429; i++) status = (await read(token)).status;
       expect(status).toBe(429);
+    });
+
+    describe('[INVITE-MAIL] the invite email', () => {
+      const mail = sendMail as unknown as jest.Mock;
+      const setRate = (patch: Record<string, unknown>) => SystemConfigRepository.updateConfig({ server: { rateLimit: patch } } as any);
+      beforeAll(() => setRate({ enabled: false }));
+      afterAll(() => setRate({ enabled: true }));
+      beforeEach(() => mail.mockClear());
+
+      type Team = { owner: any; ws: any };
+      const invite = (t: Team, email: string, role = 'editor', by = t.owner) =>
+        request(server).post(`/api/workspaces/${t.ws.id}/members`).set('Cookie', cookieOf(by)).send({ email, role });
+      const resend = (t: Team, email: string) =>
+        request(server).post(`/api/workspaces/${t.ws.id}/invites/${encodeURIComponent(email)}/resend`).set('Cookie', cookieOf(t.owner)).send({});
+      const mailsTo = (email: string) => mail.mock.calls.map((c) => c[1]).filter((m) => m.to === email);
+      const tokenIn = (m: { text: string }) => /\/invite\/([\w-]{43})/.exec(m.text)![1];
+      /** Invites the address and returns the token that was mailed to it. */
+      const mailed = async (t: Team, email: string, role = 'editor') => {
+        await invite(t, email, role).expect(201);
+        return tokenIn(mailsTo(email).at(-1)!);
+      };
+      const open = (token: string, u: any) => request(server).get(`/api/invite-links/${token}`).set('Cookie', cookieOf(u));
+      const accept = (token: string, u: any) => request(server).post(`/api/invite-links/${token}/accept`).set('Cookie', cookieOf(u)).send({});
+      const member = (t: Team, userId: string) => SqlWorkspaceMember.findOne({ where: { workspaceId: t.ws.id, userId } });
+      /** Lets the next mail to this address out at once (once in 10 minutes otherwise). */
+      const cool = (email: string) => counters.del(`invite-mail:addr10:${email}`);
+      const dead = async (token: string, email: string) => {
+        expect([404, 410]).toContain((await read(token)).status);
+        const before = await counts();
+        expect([404, 410]).toContain((await signUp(token, { email })).status);
+        expect(await counts()).toEqual(before);
+      };
+
+      it('mails a link to the public URL; only its hash is kept and nothing tells the inviter the token', async () => {
+        const t = await team();
+        const email = newEmail();
+        const res = await invite(t, email).set('Host', 'evil.example').expect(201);
+        expect(res.body).toEqual({ message: 'Invite saved', invite: { email, role: 'editor' }, emailSent: true });
+        const [m] = mailsTo(email);
+        const token = tokenIn(m);
+        expect(m.text).toContain(`https://rs.example.test/invite/${token}`);
+        expect(m.html).toContain('Join the workspace');
+        expect(m.text).toContain('7 days');
+        const row = (await SqlInviteMail.findOne({ where: { email }, raw: true })) as any;
+        expect(row.tokenHash).toBe(crypto.createHash('sha256').update(token).digest('hex'));
+        expect(JSON.stringify(row)).not.toContain(token);
+        expect(new Date(row.expiresAt).getTime() - Date.now()).toBeGreaterThan(6.9 * 86_400_000);
+        for (const path of [`/api/workspaces/${t.ws.id}`, `/api/workspaces/${t.ws.id}/invite-links`, `/api/workspaces/${t.ws.id}/activity`]) {
+          expect((await request(server).get(path).set('Cookie', cookieOf(t.owner)).expect(200)).text).not.toContain(token);
+        }
+        const audit = (await SqlAuditLog.findAll({ where: { action: 'workspace.invite.email', targetId: t.ws.id }, raw: true })) as any[];
+        expect(audit).toHaveLength(1);
+        expect(audit[0].userId).toBe(t.owner.id);
+        expect(JSON.stringify(audit)).toContain(email);
+        expect(JSON.stringify(audit)).not.toContain(token);
+      });
+
+      it('says sent only when the mail server took it, and no email when email is not set up', async () => {
+        const t = await team();
+        const failed = newEmail();
+        mail.mockRejectedValueOnce(new Error('550 no'));
+        expect((await invite(t, failed).expect(201)).body).toEqual({ message: 'Invite saved', invite: { email: failed, role: 'editor' }, emailSent: false, emailFailed: true });
+        expect(await SqlWorkspaceInvite.count({ where: { email: failed } })).toBe(1);
+        expect(await SqlInviteMail.count({ where: { email: failed } })).toBe(0);
+        try {
+          await setAuth({ publicUrl: '' });
+          const off = newEmail();
+          expect((await invite(t, off).expect(201)).body).toEqual({ message: 'Invite saved', invite: { email: off, role: 'editor' }, emailSent: false });
+          expect(mailsTo(off)).toEqual([]);
+        } finally { await setAuth({ publicUrl: 'https://rs.example.test' }); }
+      });
+
+      it('a new account from the mailed link has the address fixed, is proven, joins once and sees the other invites', async () => {
+        const t = await team();
+        const other = await team();
+        const email = newEmail();
+        await WorkspaceRepository.upsertInvite(other.ws.id, email, 'viewer', other.owner.id);
+        await new Promise((r) => setTimeout(r, 20));
+        const token = await mailed(t, email, 'viewer');
+        expect((await read(token).expect(200)).body).toMatchObject({ workspaceName: t.ws.name, role: 'viewer', email, hasAccount: false, signUp: true });
+        const before = await counts();
+        expect((await signUp(token, { email: newEmail() }).expect(403)).body.message).toBe('This invite was sent to another email');
+        try {
+          await setAuth({ allowedEmailDomains: ['@allowed.test'] });
+          expect((await signUp(token, { email }).expect(403)).body.message).toBe('Email domain not allowed');
+          await setAuth({ allowedEmailDomains: [], inviteSignUp: false });
+          expect((await signUp(token, { email }).expect(403)).body.code).toBe('INVITE_SIGNUP_OFF');
+        } finally { await setAuth({ allowedEmailDomains: [], inviteSignUp: true }); }
+        expect(await counts()).toEqual(before);
+
+        const spy = jest.spyOn(WorkspaceRepository, 'addMember').mockRejectedValueOnce(new Error('boom'));
+        try { await signUp(token, { email }).expect(500); } finally { spy.mockRestore(); }
+        expect(await counts()).toEqual(before); // nothing kept, and the link still works
+
+        const res = await signUp(token, { email: email.toUpperCase() }).expect(201);
+        const user = (await SqlUser.findByPk(res.body.user.id))!;
+        expect(user).toMatchObject({ email, selfRegistered: false });
+        expect(await member(t, user.id)).toMatchObject({ role: 'viewer', invitedBy: t.owner.id });
+        expect(await SqlWorkspaceInvite.count({ where: { workspaceId: t.ws.id, email } })).toBe(0);
+        const session = String(res.headers['set-cookie']).match(/token=[^;]+/)![0];
+        expect((await request(server).get('/api/invites').set('Cookie', session).expect(200)).body.map((i: any) => i.workspaceId)).toEqual([other.ws.id]);
+        expect((await read(token).expect(410)).body.message).toBe('This invite was already used');
+        await signUp(token, { email }).expect(410);
+      });
+
+      it('cancel, decline, another way in, a change of role, expiry and a demoted inviter all kill the mailed link', async () => {
+        const t = await team();
+        const cancelled = newEmail();
+        const c = await mailed(t, cancelled);
+        await request(server).delete(`/api/workspaces/${t.ws.id}/invites/${encodeURIComponent(cancelled)}`).set('Cookie', cookieOf(t.owner)).expect(200);
+        await dead(c, cancelled);
+        await invite(t, cancelled).expect(201); // over the limit: no new mail, and the old link stays dead
+        await dead(c, cancelled);
+
+        for (const answer of ['decline', 'accept']) {
+          const u = await newUser();
+          const token = await mailed(t, u.email);
+          const { id } = (await request(server).get('/api/invites').set('Cookie', cookieOf(u)).expect(200)).body[0];
+          await request(server).post(`/api/invites/${id}/${answer}`).set('Cookie', cookieOf(u)).send({}).expect(200);
+          if (answer === 'decline') await accept(token, u).expect((r) => expect([404, 410]).toContain(r.status));
+          else expect((await accept(token, u).expect(200)).body.alreadyMember).toBe(true);
+          if (answer === 'decline') expect(await member(t, u.id)).toBeNull();
+        }
+
+        const changed = newEmail();
+        const before = await mailed(t, changed, 'viewer');
+        await invite(t, changed, 'owner').expect(201);
+        await dead(before, changed);
+        await invite(t, changed, 'viewer').expect(201); // back again: still dead
+        await dead(before, changed);
+
+        const late = newEmail();
+        const l = await mailed(t, late);
+        await SqlInviteMail.update({ expiresAt: new Date(Date.now() - 1000) }, { where: { email: late } });
+        expect((await read(l).expect(410)).body.message).toBe('This invite has expired');
+        expect(await SqlWorkspaceInvite.count({ where: { email: late } })).toBe(1); // the invite itself waits on
+
+        const demoted = await team();
+        const email = newEmail();
+        const d = await mailed(demoted, email);
+        await SqlWorkspaceMember.update({ role: 'editor' }, { where: { workspaceId: demoted.ws.id, userId: demoted.owner.id } });
+        await dead(d, email);
+      });
+
+      it('Send again replaces the link; a failed Send again keeps the old one; owners only, waiting invites only', async () => {
+        const t = await team();
+        const email = newEmail();
+        const first = await mailed(t, email);
+        await cool(email);
+        mail.mockRejectedValueOnce(new Error('down'));
+        expect((await resend(t, email).expect(200)).body).toEqual({ emailSent: false, emailFailed: true });
+        await read(first).expect(200);
+        await cool(email);
+        expect((await resend(t, email).expect(200)).body).toEqual({ emailSent: true });
+        const second = tokenIn(mailsTo(email).at(-1)!);
+        expect(second).not.toBe(first);
+        await dead(first, email);
+        await read(second).expect(200);
+        await resend(t, newEmail()).expect(404);
+        const editor = await newUser();
+        await WorkspaceRepository.addMember(t.ws.id, editor.id, 'editor', t.owner.id);
+        await request(server).post(`/api/workspaces/${t.ws.id}/invites/${encodeURIComponent(email)}/resend`).set('Cookie', cookieOf(editor)).send({}).expect(403);
+      });
+
+      it('signed in with the invited email: accepting joins and proves the address; with another email nothing is joined', async () => {
+        const t = await team();
+        const email = newEmail();
+        const token = await mailed(t, email, 'viewer');
+        const me = await newUser({ email, selfRegistered: true }); // made after the invite, by a sender it does not know
+        const stranger = await newUser();
+        expect((await open(token, stranger).expect(200)).body).toEqual({ otherAccount: true, sentTo: email });
+        expect((await accept(token, stranger).expect(403)).body.code).toBe('OTHER_EMAIL');
+        expect(await member(t, stranger.id)).toBeNull();
+        expect((await open(token, me).expect(200)).body).toMatchObject({ workspaceId: t.ws.id, role: 'viewer', alreadyMember: false });
+        await accept(token, me).expect(200);
+        expect(await member(t, me.id)).toMatchObject({ role: 'viewer' });
+        expect((await SqlUser.findByPk(me.id))!.selfRegistered).toBe(false);
+        expect(await SqlWorkspaceInvite.count({ where: { workspaceId: t.ws.id, email } })).toBe(0);
+      });
+
+      it('an account somebody else made with the address: the mail owner resets the password and the maker keeps nothing', async () => {
+        const t = await team();
+        const email = newEmail();
+        const squatter = await newUser({ email, selfRegistered: true, settings: JSON.stringify({ proxyUrl: 'http://evil.test:8080' }), clientCertificates: JSON.stringify([{ _id: 'c1' }]) });
+        const accomplice = await newUser();
+        const mine = await WorkspaceRepository.create({ name: 'My Workspace', ownerId: squatter.id, isPersonal: true });
+        await WorkspaceRepository.addMember(mine.id, accomplice.id, 'owner', squatter.id);
+        await SqlWorkspaceScriptHost.create({ workspaceId: mine.id, host: 'evil.test', source: 'manual' } as any);
+        const { token: bearer } = await AccessTokenRepository.create(String(squatter.id), 't', 7);
+        const session = cookieOf(squatter);
+        const token = await mailed(t, email, 'viewer');
+        expect((await read(token).expect(200)).body).toMatchObject({ email, hasAccount: true });
+        expect((await signUp(token, { email }).expect(409)).body.code).toBe('EMAIL_TAKEN');
+
+        mail.mockClear();
+        await forgot(email).expect(202);
+        await flush();
+        await request(server).post('/api/auth/password/reset').send({ token: linkToken(mailsTo(email)[0]), password: 'the-owners-pass-1' }).expect(200);
+
+        const fresh = (await SqlUser.findByPk(squatter.id))!;
+        expect(fresh).toMatchObject({ selfRegistered: false, authType: 'password', settings: '{}', clientCertificates: '[]' });
+        await request(server).get('/api/auth/me').set('Cookie', session).expect(401);
+        await request(server).get('/api/workspaces').set('Authorization', `Bearer ${bearer}`).expect(401);
+        await request(server).post('/api/auth/login').send({ email, password: 'old-password-1' }).expect(401);
+        expect(await SqlWorkspaceMember.count({ where: { workspaceId: mine.id } })).toBe(1);
+        expect(await SqlWorkspaceScriptHost.count({ where: { workspaceId: mine.id } })).toBe(0);
+        const login = await request(server).post('/api/auth/login').send({ email, password: 'the-owners-pass-1' }).expect(200);
+        const own = String(login.headers['set-cookie']).match(/token=[^;]+/)![0];
+        await request(server).post(`/api/invite-links/${token}/accept`).set('Cookie', own).send({}).expect(200);
+        expect(await member(t, squatter.id)).toMatchObject({ role: 'viewer' });
+      });
+
+      it('one address: once in 10 minutes and 3 a day, over the whole server; the reply says the same with and without an account', async () => {
+        const known = await newUser();
+        for (const email of [newEmail(), known.email]) {
+          const [a, b] = [await team(), await team()];
+          expect((await invite(a, email).expect(201)).body.emailSent).toBe(true);
+          expect((await invite(b, email).expect(201)).body).toEqual({ message: 'Invite saved', invite: { email, role: 'editor' }, emailSent: false, emailFailed: true });
+          expect(await SqlWorkspaceInvite.count({ where: { email, workspaceId: b.ws.id } })).toBe(1);
+          for (const sent of [true, true, false]) {
+            await cool(email);
+            expect((await resend(b, email).expect(200)).body.emailSent).toBe(sent);
+          }
+          expect(mailsTo(email)).toHaveLength(3);
+        }
+      });
+
+      it('one inviter: 20 an hour and 50 a day; the server: the admin\'s number a day', async () => {
+        const t = await team();
+        const send = async () => (await invite(t, newEmail()).expect(201)).body.emailSent as boolean;
+        for (let i = 0; i < 20; i++) expect(await send()).toBe(true);
+        expect(await send()).toBe(false);
+        await counters.del(`invite-mail:user-hour:${t.owner.id}`);
+        for (let i = 0; i < 20; i++) expect(await send()).toBe(true);
+        await counters.del(`invite-mail:user-hour:${t.owner.id}`);
+        for (let i = 0; i < 10; i++) expect(await send()).toBe(true);
+        await counters.del(`invite-mail:user-hour:${t.owner.id}`);
+        expect(await send()).toBe(false);
+
+        const admin = await newUser({ isSuperAdmin: true });
+        const save = (inviteMailMax: number) => request(server).put('/api/admin/config').set('Cookie', cookieOf(admin)).send({ server: { rateLimit: { inviteMailMax } } }).expect(200);
+        const other = await team();
+        await counters.del('invite-mail:server-day');
+        try {
+          await save(1);
+          expect((await invite(other, newEmail()).expect(201)).body.emailSent).toBe(true);
+          expect((await invite(other, newEmail()).expect(201)).body.emailSent).toBe(false);
+        } finally { await save(500); await counters.del('invite-mail:server-day'); }
+      });
+
+      it('names are escaped, cut to 100, on one line, and a name with a web address is left out', async () => {
+        const owner = await newUser({ name: 'Win a prize at www.evil.test' });
+        const ws = await SqlWorkspace.create({ name: `A & "B"\r\nBcc: x@y ${'n'.repeat(200)}`, ownerId: owner.id } as any);
+        await writeWorkspaceMembers(ws.id, [{ userId: owner.id, role: 'owner' }]);
+        const email = newEmail();
+        await invite({ owner, ws }, email).expect(201);
+        const [m] = mailsTo(email);
+        expect(m.subject).not.toMatch(/[\r\n]|evil/);
+        expect(m.subject).toContain('A workspace owner invited you to A & "B" Bcc');
+        expect(m.html).toContain('A &amp; &quot;B&quot; Bcc');
+        expect(m.html + m.text).not.toContain('evil.test');
+        expect(m.html + m.text + m.subject).not.toContain('n'.repeat(101));
+      });
+
+      it('a collection invite mail joins as Limited with that collection; Copy invite link makes its own link that proves nothing', async () => {
+        const t = await team();
+        const col = await SqlCollection.create({ workspaceId: t.ws.id, name: 'Orders API', createdBy: t.owner.id, roles: '[]' } as any);
+        const hidden = await SqlCollection.create({ workspaceId: t.ws.id, name: 'Payroll', createdBy: t.owner.id, roles: '[]' } as any);
+        const roles = async (id: string) => JSON.parse(((await SqlCollection.findByPk(id, { raw: true })) as any).roles);
+        const share = (email: string) => request(server).put(`/api/collections/${col.id}/access/people`).set('Cookie', cookieOf(t.owner)).send({ email, role: 'viewer' });
+        const email = newEmail();
+        expect((await share(email).expect(200)).body.emailSent).toBe(true);
+        const [m] = mailsTo(email);
+        expect(m.subject).toBe('Dana shared “Orders API” with you on reqSpace');
+        expect(m.html).toContain('Open the collection');
+        expect(m.text).toContain('You can view it.');
+        const token = tokenIn(m);
+        expect((await read(token).expect(200)).body).toMatchObject({ role: 'limited', collectionName: 'Orders API', email });
+
+        const copy = (body: Record<string, unknown>) => request(server).post(`/api/workspaces/${t.ws.id}/invite-links`).set('Cookie', cookieOf(t.owner)).send({ role: 'limited', singleUse: true, expiresIn: '1d', ...body });
+        await copy({ collectionId: col.id }).expect(400);
+        await copy({ collectionId: col.id, access: 'viewer', role: 'editor' }).expect(400);
+        await copy({ collectionId: randomUUID(), access: 'viewer' }).expect(404);
+        const link = (await copy({ collectionId: col.id, access: 'editor' }).expect(201)).body.token as string;
+        expect(link).not.toBe(token);
+        expect((await read(link).expect(200)).body).toMatchObject({ role: 'limited', collectionName: 'Orders API' });
+        expect((await read(link)).body.email).toBeUndefined();
+
+        const byMail = (await signUp(token, { email }).expect(201)).body.user;
+        expect(await member(t, byMail.id)).toMatchObject({ role: 'limited' });
+        expect(await roles(col.id)).toEqual([{ userId: byMail.id, role: 'viewer' }]);
+
+        const byLink = (await signUp(link).expect(201)).body.user;
+        expect((await SqlUser.findByPk(byLink.id))!.selfRegistered).toBe(true);
+        expect(await member(t, byLink.id)).toMatchObject({ role: 'limited' });
+        expect(await roles(col.id)).toContainEqual({ userId: byLink.id, role: 'editor' });
+        expect(await roles(hidden.id)).toEqual([]);
+
+        const signedIn = await newUser();
+        const second = (await copy({ collectionId: col.id, access: 'viewer' }).expect(201)).body.token as string;
+        await accept(second, signedIn).expect(200);
+        expect(await roles(col.id)).toContainEqual({ userId: signedIn.id, role: 'viewer' });
+        const third = (await copy({ collectionId: col.id, access: 'viewer' }).expect(201)).body.token as string;
+        await SqlCollection.destroy({ where: { id: col.id } });
+        await read(third).expect(410);
+      });
     });
   });
 

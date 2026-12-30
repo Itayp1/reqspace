@@ -1,6 +1,6 @@
 import { test, expect, API_URL, request as playwrightRequest, registerApi, request as pwRequest } from '../fixtures';
 import { pickOption, registerUser, createCollectionUi, openNodeMenu, apiAs, apiAsAdmin, activeWorkspaceId, selectWorkspace, expectWorkspaceListed, openNewWorkspace, loginUi, openEmailForm, acceptInvites } from '../helpers';
-import { makeUser, makeWorkspace, members, openSettingsTab, PASSWORD, newCtx, createLink } from './invite-helpers';
+import { makeUser, makeWorkspace, members, openSettingsTab, PASSWORD, newCtx, createLink, mailSink } from './invite-helpers';
 import fs from 'fs';
 import path from 'path';
 test.describe('email validation, owner role, revoke', () => {
@@ -492,7 +492,7 @@ test('SEC15 search hides strangers, and an invite does not reveal whether the ac
   expect(inviteExisting.status()).toBe(inviteGhost.status());
   // Same reply apart from echoing back what was sent.
   const [a, b] = [await inviteExisting.json(), await inviteGhost.json()];
-  expect(a).toEqual({ message: b.message, emailSent: b.emailSent, invite: { email: strangerEmail, role: 'editor' } });
+  expect(a).toEqual({ ...b, invite: { email: strangerEmail, role: 'editor' } });
   expect(b.invite).toEqual({ email: ghostEmail, role: 'viewer' });
 
   // Both stay pending invites until the invitee accepts.
@@ -1459,5 +1459,81 @@ test.describe('workspace invites wait for an answer: the invited person', () => 
     await page.reload();
     await expect(page.getByTestId('invite-bar')).toBeVisible();
     await expect(page.getByTestId('invite-page')).toHaveCount(0);
+  });
+});
+
+// INVITE-MAIL: the invite email, read from a throwaway mail server on this machine. SMTP is a server-wide setting;
+// the run has one worker, and the setting is put back after.
+test.describe('the invite email', () => {
+  let sink: Awaited<ReturnType<typeof mailSink>>;
+  const smtp = async (patch: Record<string, unknown>) => {
+    const res = await (await apiAsAdmin()).put('/api/admin/config', { data: { auth: { smtp: patch } } });
+    expect(res.ok(), 'smtp setting').toBeTruthy();
+  };
+  const on = () => smtp({ enabled: true, host: '127.0.0.1', port: sink.port, user: '', pass: '', fromAddress: 'noreply@reqspace.test' });
+  test.beforeAll(async () => { sink = await mailSink(); await on(); });
+  test.afterAll(async () => { await smtp({ enabled: false }); sink.close(); });
+
+  const inviteByUi = async (page: import('@playwright/test').Page, email: string) => {
+    await page.getByTestId('user-autocomplete-input').fill(email);
+    await page.getByTestId('workspace-invite-btn').click();
+  };
+
+  test('a new person joins from the mailed link with the address fixed; Send again replaces the link', async ({ page, browser }) => {
+    await registerUser(page, 'mail_owner');
+    const wsId = await activeWorkspaceId(page);
+    await openSettingsTab(page, 'workspace-members-tab');
+    const email = `mailed_${Date.now()}@example.com`;
+    await inviteByUi(page, email);
+    await expect(page.getByTestId('toast-success').filter({ hasText: `Invitation sent to ${email}` })).toContainText('They join when they accept.');
+    const token = await sink.token(email);
+    await expect(page.getByTestId('invite-resend-btn')).toBeVisible();
+    // Once in 10 minutes per address: the answer offers a link to pass on by hand instead.
+    await page.getByTestId('invite-resend-btn').click();
+    await expect(page.getByTestId('toast-warning').filter({ hasText: `Invite saved for ${email}` })).toContainText('The email could not be sent. Send them an invite link yourself.');
+
+    // Signed in as someone else (the owner): nothing is joined.
+    await page.goto(`/invite/${token}`);
+    await expect(page.getByTestId('invite-other-account')).toContainText(email);
+    await expect(page.getByTestId('invite-switch-account')).toBeVisible();
+
+    const ctx = await browser.newContext();
+    const guest = await ctx.newPage();
+    await guest.goto(`/invite/${token}`);
+    await expect(guest.getByTestId('join-email')).toHaveValue(email);
+    await expect(guest.getByTestId('join-email')).toHaveAttribute('readonly', '');
+    await expect(guest.getByTestId('join-have-account')).toHaveCount(0);
+    await guest.getByTestId('join-name').fill('Mailed Noa');
+    await guest.getByTestId('join-password').fill(PASSWORD);
+    await guest.getByTestId('join-create-btn').click();
+    await expect(guest.getByTestId('workspace-select')).toBeVisible();
+    expect(await activeWorkspaceId(guest)).toBe(wsId);
+    await ctx.close();
+  });
+
+  test('a collection invite by mail: an invited person who has an account signs in and opens the collection', async ({ page, browser }) => {
+    await registerUser(page, 'mail_col_owner');
+    await createCollectionUi(page, 'Mailed Col');
+    const invited = await makeUser('mail_col_joiner');
+    await openNodeMenu(page, 'Mailed Col');
+    await page.getByTestId('action-menu-share').click();
+    await page.getByTestId('share-add-input').fill(invited.email);
+    await page.getByTestId('share-add-btn').click();
+    await expect(page.getByTestId('toast-success').filter({ hasText: `Invitation sent to ${invited.email}` })).toContainText('They will see only “Mailed Col”.');
+    const token = await sink.token(invited.email);
+
+    const ctx = await browser.newContext();
+    const other = await ctx.newPage();
+    await other.goto(`/invite/${token}`);
+    await expect(other).toHaveURL(/\/login$/);
+    await expect(other.getByTestId('login-email')).toHaveValue(invited.email);
+    await expect(other.getByTestId('login-invite-forgot')).toBeVisible();
+    await expect(other.getByTestId('login-create-join')).toHaveCount(0);
+    await other.getByTestId('login-password').fill(PASSWORD);
+    await other.getByTestId('login-submit').click();
+    await expect(other.getByTestId('invite-title')).toContainText('shared the collection Mailed Col with you');
+    await other.getByTestId('invite-join-btn').click();
+    await expect(other.getByText('You see only this collection.')).toBeVisible();
+    await ctx.close();
   });
 });

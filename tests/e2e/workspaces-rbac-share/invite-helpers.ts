@@ -42,3 +42,40 @@ export async function openSettingsTab(page: Page, tab: 'workspace-members-tab' |
   await page.getByTestId('workspace-settings-btn').click();
   await page.getByTestId(tab).click();
 }
+
+/** A throwaway SMTP server on this machine that keeps what it is sent: nothing leaves the machine. */
+export async function mailSink() {
+  const net = await import('net');
+  const mails: string[] = [];
+  const server = net.createServer((sock) => {
+    let buf = '';
+    let data: string[] | null = null;
+    sock.on('error', () => {});
+    sock.write('220 sink ESMTP\r\n');
+    sock.on('data', (chunk) => {
+      buf += chunk.toString();
+      for (let i = buf.indexOf('\r\n'); i >= 0; i = buf.indexOf('\r\n')) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        if (data) {
+          if (line !== '.') { data.push(line); continue; }
+          // Undo quoted-printable, so links read as written.
+          mails.push(data.join('\n').replace(/=\n/g, '').replace(/=([0-9A-F]{2})/g, (_m, h) => String.fromCharCode(parseInt(h, 16))));
+          data = null;
+          sock.write('250 queued\r\n');
+        } else if (/^DATA/i.test(line)) { data = []; sock.write('354 go\r\n'); } else if (/^QUIT/i.test(line)) sock.end('221 bye\r\n'); else sock.write('250 ok\r\n');
+      }
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+  return {
+    port: (server.address() as import('net').AddressInfo).port,
+    /** The invite token of the last mail to this address. */
+    async token(email: string): Promise<string> {
+      let found: string | undefined;
+      await expect.poll(() => (found = mails.filter((m) => m.includes(`To: ${email}`)).at(-1)?.match(/\/invite\/([\w-]{43})/)?.[1])).toBeTruthy();
+      return found!;
+    },
+    close: () => server.close(),
+  };
+}
