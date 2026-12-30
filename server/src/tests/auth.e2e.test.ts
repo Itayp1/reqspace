@@ -309,7 +309,7 @@ describe('Password reset by email (in-process, sendMail mocked)', () => {
     } finally {
       await SystemConfigRepository.updateConfig({ server: { rateLimit: { loginMax: 1000 } } });
     }
-  });
+  }, 20_000); // many password hashes: slow on a CI runner
 
   describe('[PASSWORD-RESET] an admin resets a user\'s password', () => {
     const as = (u: { id: string; tokenVersion?: number }) => `token=${signToken(String(u.id), 1, u.tokenVersion ?? 0)}`;

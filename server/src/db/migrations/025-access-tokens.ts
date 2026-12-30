@@ -17,7 +17,8 @@ export async function up({ context: qi }: { context: QueryInterface }) {
     await qi.addIndex('access_tokens', ['userId']);
     console.log('  + created access_tokens');
   } catch (e: any) {
-    if (!/already exists/i.test(e?.message ?? '')) throw e;
+    // sync() made the table and its index already; MySQL then reports only the index.
+    if (!/already exists|Duplicate key name/i.test(e?.message ?? '')) throw e;
     console.log('  ~ access_tokens already exists, skipping');
   }
 }

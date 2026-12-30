@@ -18,7 +18,8 @@ export async function up({ context: qi }: { context: QueryInterface }) {
     await qi.addIndex('workspace_invite_links', ['workspaceId']);
     console.log('  + created workspace_invite_links');
   } catch (e: any) {
-    if (!/already exists/i.test(e?.message ?? '')) throw e;
+    // sync() made the table and its index already; MySQL then reports only the index.
+    if (!/already exists|Duplicate key name/i.test(e?.message ?? '')) throw e;
     console.log('  ~ workspace_invite_links already exists, skipping');
   }
 }

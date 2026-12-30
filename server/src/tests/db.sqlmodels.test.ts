@@ -680,6 +680,13 @@ describe('columns holding user content are LONGTEXT on MySQL', () => {
     expect(await run('mysql', 'LONGTEXT')).toEqual([]);
     for (const dialect of ['sqlite', 'postgres', 'mssql']) expect(await run(dialect, 'TEXT')).toEqual([]);
   });
+
+  // A new MySQL database: sync() made the table and its index, CREATE TABLE IF NOT EXISTS passes and only the index fails.
+  it.each(['023-workspace-invite-links', '025-access-tokens'])('migration %s passes on a new MySQL database', async (name) => {
+    const addIndex = jest.fn(async () => { throw new Error("Duplicate key name 'x'"); });
+    await require(`../db/migrations/${name}`).up({ context: { createTable: async () => {}, addIndex } });
+    expect(addIndex).toHaveBeenCalled();
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
