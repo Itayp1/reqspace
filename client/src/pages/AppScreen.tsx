@@ -62,7 +62,12 @@ export default function AppScreen() {
   const emptyPane = !isMobile && !!activeRequest && !snapshotId && !activeResponse && !sending && !hasSample && savedOpenFor !== activeTabId;
 
   useEffect(() => {
+    // Undo is the request's. While the user works in the sidebar (just dragged a row, types in its search) the key
+    // must not change the open request behind their back.
+    let inSidebar = false;
+    const track = (e: Event) => { inSidebar = e.target instanceof Element && !!e.target.closest('#sidebar-nav'); };
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (inSidebar) return;
       // Ignore if user is typing in a native input and holding Ctrl+Z (it handles text-level undo).
       // Wait, actually, standard inputs handle their own undo. But if we want Request-level undo,
       // maybe we should intercept it? Yes, we can just intercept if it bubbles.
@@ -80,7 +85,13 @@ export default function AppScreen() {
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('pointerdown', track, true);
+    window.addEventListener('focusin', track, true);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('pointerdown', track, true);
+      window.removeEventListener('focusin', track, true);
+    };
   }, [undo, redo]);
 
   // Drag the splitter: the response pane grows upwards; the request pane keeps its 220px minimum, the response its 120px.

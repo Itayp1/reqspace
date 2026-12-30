@@ -180,9 +180,37 @@ const flashRow = (id: string, focus: boolean) => {
   }, 50);
 };
 
+type ToastAction = { label: string; run: () => void };
+/** Taken before a move: the toast's Undo, which puts the item back in its list, at its place. */
+const undoMove = (type: 'request' | 'folder', id: string, name: string): ToastAction | undefined => {
+  const listsOf = () => { const st = useCollectionStore.getState(); return (type === 'request' ? st.requestsByFolder : st.foldersByCollection) as Record<string, unknown>; };
+  for (const [key, list] of Object.entries(listsOf())) {
+    const rows = Array.isArray(list) ? list as { _id: string; collectionId: string; folderId?: string | null; parentFolderId?: string | null }[] : [];
+    const at = rows.findIndex((r) => r._id === id);
+    if (at < 0) continue;
+    const { collectionId } = rows[at];
+    const parent = (type === 'request' ? rows[at].folderId : rows[at].parentFolderId) ?? null;
+    const next = rows.slice(at + 1).map((r) => r._id);
+    return { label: 'Undo', run: async () => {
+      try {
+        const st = useCollectionStore.getState();
+        const now = () => { const l = listsOf()[key]; return (Array.isArray(l) ? l as { _id: string }[] : []).map((r) => r._id); };
+        if (!now().includes(id)) await (type === 'request' ? st.moveRequest : st.moveFolder)(id, collectionId, parent);
+        // Before the first row that followed it and is still there; the rest may have changed meanwhile.
+        const ids = now().filter((x) => x !== id);
+        const before = next.find((x) => ids.includes(x));
+        ids.splice(before ? ids.indexOf(before) : ids.length, 0, id);
+        await st.reorderItems(type, ids.map((x, i) => ({ id: x, order: i })));
+        flashRow(id, false);
+      } catch (err) { toastError(`Could not move “${name}” back`, err); }
+    } };
+  }
+  return undefined;
+};
+
 /** After a drop or Move to…: the moved row flashes and a toast says where it went (it replaces the previous one). */
-const announceMove = (id: string, name: string, collectionId: string, folderId: string | null) => {
-  useToastStore.getState().addToast('success', `Moved “${name}” to ${placePath(collectionId, folderId)}.`, undefined, undefined, 'tree');
+const announceMove = (id: string, name: string, collectionId: string, folderId: string | null, undo?: ToastAction) => {
+  useToastStore.getState().addToast('success', `Moved “${name}” to ${placePath(collectionId, folderId)}.`, undo, undefined, 'tree');
   flashRow(id, false);
 };
 
@@ -231,6 +259,7 @@ const dropRequestAt = async (d: { id: string; name: string }, target: ApiRequest
   const key = folderId || target.collectionId;
   const current = st.requestsByFolder[key];
   const same = Array.isArray(current) && current.some(r => r._id === d.id);
+  const undo = undoMove('request', d.id, d.name);
   try {
     if (!same) await st.moveRequest(d.id, target.collectionId, folderId);
     const list = useCollectionStore.getState().requestsByFolder[key];
@@ -243,9 +272,9 @@ const dropRequestAt = async (d: { id: string; name: string }, target: ApiRequest
   }
   if (same) {
     // A reorder says next to which request it landed (R3-4).
-    useToastStore.getState().addToast('success', `Moved “${d.name}” ${pos === 'before' ? 'above' : 'below'} “${target.name}”.`, undefined, undefined, 'tree');
+    useToastStore.getState().addToast('success', `Moved “${d.name}” ${pos === 'before' ? 'above' : 'below'} “${target.name}”.`, undo, undefined, 'tree');
     flashRow(d.id, false);
-  } else announceMove(d.id, d.name, target.collectionId, folderId);
+  } else announceMove(d.id, d.name, target.collectionId, folderId, undo);
 };
 
 // The ring on a focused tree row (round 2, R2-4); on touch only for keyboard focus.
@@ -621,11 +650,12 @@ const FolderNodeImpl = ({
     setIsDragOver(false);
     const d = dragged;
     if (!d || !canDropHere()) return;
+    const undo = undoMove(d.type, d.id, d.name);
     try {
       if (d.type === 'request') await moveRequest(d.id, collectionId, folder._id);
       else { useCollectionStore.getState().setOpen(d.id, true); await moveFolder(d.id, collectionId, folder._id); } // comes back open (R2-12)
       setIsOpen(true);
-      announceMove(d.id, d.name, collectionId, folder._id);
+      announceMove(d.id, d.name, collectionId, folder._id, undo);
     } catch (err) {
       toastError(`Could not move “${d.name}”`, err);
     }
@@ -887,11 +917,12 @@ const CollectionNodeImpl = ({
     setIsDragOver(false);
     const d = dragged;
     if (!canEdit || !d) return;
+    const undo = undoMove(d.type, d.id, d.name);
     try {
       if (d.type === 'request') await moveRequest(d.id, collection._id, null);
       else { useCollectionStore.getState().setOpen(d.id, true); await moveFolder(d.id, collection._id, null); } // comes back open (R2-12)
       if (!isOpen) onToggle();
-      announceMove(d.id, d.name, collection._id, null);
+      announceMove(d.id, d.name, collection._id, null, undo);
     } catch (err) {
       toastError(`Could not move “${d.name}”`, err);
     }
@@ -1308,6 +1339,8 @@ export const CollectionExplorer: React.FC = () => {
   const [creatingCollection, setCreatingCollection] = useState(false);
   const [confirmConfig, setConfirmConfig] = useState<ConfirmConfig>({ isOpen: false, title: '', message: '', onConfirm: () => {} });
   const [moveConfig, setMoveConfig] = useState<MoveConfig>({ isOpen: false, requestId: '', requestName: '' });
+  // Where the item is while the dialog is open, for Undo after it.
+  const moveUndo = useMemo(() => (moveConfig.isOpen ? undoMove(moveConfig.kind === 'folder' ? 'folder' : 'request', moveConfig.requestId, moveConfig.requestName) : undefined), [moveConfig]);
   const [runnerConfig, setRunnerConfig] = useState<{ isOpen: boolean; collectionId: string; collectionName: string; folder?: { id: string; name: string } }>({
     isOpen: false,
     collectionId: '',
@@ -1701,7 +1734,7 @@ export const CollectionExplorer: React.FC = () => {
             setOpen(collectionId, true);
             for (let f = folderId, guard = 0; f && guard < 50; f = findFolder(f)?.parentFolderId ?? null, guard++) setOpen(f, true);
             if (moveConfig.kind === 'folder') setOpen(moveConfig.requestId, true);
-            announceMove(moveConfig.requestId, moveConfig.requestName, collectionId, folderId);
+            announceMove(moveConfig.requestId, moveConfig.requestName, collectionId, folderId, moveUndo);
           }}
         />
       )}
