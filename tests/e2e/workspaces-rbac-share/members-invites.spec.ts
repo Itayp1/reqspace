@@ -492,7 +492,7 @@ test('SEC15 search hides strangers, and an invite does not reveal whether the ac
   expect(inviteExisting.status()).toBe(inviteGhost.status());
   // Same reply apart from echoing back what was sent.
   const [a, b] = [await inviteExisting.json(), await inviteGhost.json()];
-  expect(a).toEqual({ message: b.message, invite: { email: strangerEmail, role: 'editor' } });
+  expect(a).toEqual({ message: b.message, emailSent: b.emailSent, invite: { email: strangerEmail, role: 'editor' } });
   expect(b.invite).toEqual({ email: ghostEmail, role: 'viewer' });
 
   // Both stay pending invites until the invitee accepts.
