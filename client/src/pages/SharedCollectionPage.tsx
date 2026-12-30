@@ -82,7 +82,7 @@ function usedIn(req: any): { name: string; fields: string[] }[] {
   for (const [field, v] of parts) {
     // Rows switched off are not sent, so a name only they use is not needed.
     const text = JSON.stringify(v ?? '', (_k, val) => (val && typeof val === 'object' && (val as any).enabled === false && 'key' in val ? undefined : val));
-    for (const m of text.matchAll(/\{\{([^{}]+)\}\}/g)) {
+    for (const m of text.matchAll(/\{\{([^{}"]+)\}\}/g)) {
       const name = m[1].trim();
       if (name.startsWith('$')) continue;
       const f = found.get(name) ?? [];

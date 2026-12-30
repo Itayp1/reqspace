@@ -140,7 +140,7 @@ export async function usedNamesOfCollection(collectionId: string): Promise<strin
     for (const r of Array.isArray(data) ? data : []) {
       scripts.push(r?.preRequestScript, r?.testScript);
       for (const n of usedVariableNames(r)) names.add(n);
-      for (const m of JSON.stringify(r?.auth ?? '').matchAll(/\{\{([^{}]+)\}\}/g)) { const n = m[1].trim(); if (n && !n.startsWith('$')) names.add(n); }
+      for (const m of JSON.stringify(r?.auth ?? '').matchAll(/\{\{([^{}"]+)\}\}/g)) { const n = m[1].trim(); if (n && !n.startsWith('$')) names.add(n); }
     }
     // Names a script sets are made at run time: no environment has to define them (same as the runner's Missing variables).
     for (const n of scriptSetNames(scripts)) names.delete(n);

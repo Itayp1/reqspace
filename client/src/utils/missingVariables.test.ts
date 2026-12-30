@@ -451,3 +451,11 @@ describe('R6-ACTIVITY-WORDING', () => {
     expect(activityText({ action: 'share.create', details: { collectionName: 'Pets' } }).extra).toBe(' for “Pets”');
   });
 });
+
+describe('[UX-1230-14] an unclosed {{ is not a variable', () => {
+  it('does not ask about `to"` for a token of {{to', () => {
+    const fields = { auth: { type: 'bearer', bearer: { token: '{{to' } }, body: { mode: 'raw', raw: '{"a":"{{x"}}' } };
+    expect(findMissingVariables([{ label: 'R', fields }], [])).toEqual([]);
+    expect([...usedVariableNames({ body: fields.body })]).toEqual([]);
+  });
+});

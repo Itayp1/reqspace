@@ -1210,6 +1210,39 @@ describe('auth secrets', () => {
   });
 });
 
+// UX-1230-14: a credential that names a variable is readable and offers the variables; a literal one stays dots.
+describe('[UX-1230-14] auth fields with variables', () => {
+  it('shows {{variables}} as text in all four fields, keeps a literal masked, and switches while typing', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    const fields = [
+      ['auth-bearer-token', (v: string) => ({ type: 'bearer', bearer: { token: v } })],
+      ['auth-basic-password', (v: string) => ({ type: 'basic', basic: { username: 'u', password: v } })],
+      ['auth-apikey-value', (v: string) => ({ type: 'apikey', apikey: { key: 'X', value: v, in: 'header' } })],
+      ['auth-oauth2-token', (v: string) => ({ type: 'oauth2', oauth2: { token: v } })],
+    ] as const;
+    for (const [testid, auth] of fields) {
+      const show = (v: string) => act(() => root.render(<AuthEditor value={auth(v) as any} onChange={() => {}} />));
+      const field = () => box.querySelector<HTMLInputElement>(`[data-testid="${testid}"]`)!;
+      show('literal');
+      expect(field().type).toBe('password');
+      const el = field();
+      el.focus();
+      show('{{');
+      expect(field()).toBe(el);
+      expect(document.activeElement).toBe(el);
+      expect(field().type).toBe('text');
+      show('{{token}}');
+      expect(box.textContent).toContain('{{token}}');
+      expect(box.querySelector('[aria-label^="Show "]')).toBeNull();
+    }
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
 // UX-G10: no response snippets before there is a response, and a snippet lands on its own line.
 describe('script snippets', () => {
   it('are filtered per script and inserted on their own line', () => {

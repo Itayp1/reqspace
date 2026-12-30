@@ -32,7 +32,7 @@ export function findMissingVariables(
     const value = valueOf?.(name);
     if (typeof value !== 'string' || !value || chain.includes(name) || chain.length >= MAX_VARIABLE_DEPTH) return;
     const via = [...chain, name];
-    for (const m of value.matchAll(/\{\{([^{}]+)\}\}/g)) {
+    for (const m of value.matchAll(/\{\{([^{}"]+)\}\}/g)) {
       const n = m[1].trim();
       if (!n || n.startsWith('$')) continue;
       add(n, `${where} (via ${via.join(' → ')})`);
@@ -47,7 +47,7 @@ export function findMissingVariables(
       if (field === 'preRequestScript' || field === 'testScript') {
         for (const m of text.matchAll(/\.set\(\s*['"]([^'"]+)['"]/g)) scriptSet.add(m[1].trim());
       }
-      for (const m of text.matchAll(/\{\{([^{}]+)\}\}/g)) {
+      for (const m of text.matchAll(/\{\{([^{}"]+)\}\}/g)) {
         const name = m[1].trim();
         if (!name || name.startsWith('$')) continue;
         const where = `${label} › ${FIELD_LABELS[field] ?? field}`;
@@ -113,7 +113,7 @@ export function usedVariableNames(req: Scanned | null | undefined): Set<string> 
   if (!req) return names;
   for (const part of [req.url, req.params, req.headers, req.body]) {
     if (part == null || part === '') continue;
-    for (const m of (typeof part === 'string' ? part : JSON.stringify(part)).matchAll(/\{\{([^{}]+)\}\}/g)) { const n = m[1].trim(); if (n && !n.startsWith('$')) names.add(n); }
+    for (const m of (typeof part === 'string' ? part : JSON.stringify(part)).matchAll(/\{\{([^{}"]+)\}\}/g)) { const n = m[1].trim(); if (n && !n.startsWith('$')) names.add(n); }
   }
   for (const row of Array.isArray(req.body?.formData) ? req.body.formData : []) if (row?.type === 'file' && typeof row.var === 'string' && row.var) names.add(row.var);
   if (typeof req.body?.binary?.var === 'string' && req.body.binary.var) names.add(req.body.binary.var);
@@ -167,7 +167,7 @@ export function substituteVars(text: string, lookup: VarLookup): string {
 export function splitVarChips(text: string): { type: 'text' | 'var'; value: string }[] {
   const out: { type: 'text' | 'var'; value: string }[] = [];
   let last = 0;
-  for (const m of (text || '').matchAll(/\{\{([^{}]+)\}\}/g)) {
+  for (const m of (text || '').matchAll(/\{\{([^{}"]+)\}\}/g)) {
     if (m.index! > last) out.push({ type: 'text', value: text.slice(last, m.index) });
     out.push({ type: 'var', value: m[1].trim() });
     last = m.index! + m[0].length;
@@ -180,7 +180,7 @@ export function splitVarChips(text: string): { type: 'text' | 'var'; value: stri
 export function emptyHostVariable(url: string, lookup: VarLookup): string | null {
   const m = /^\s*(?:[a-z][a-z0-9+.-]*:)?\/\/([^/?#]*)/i.exec(url || '') ?? /^\s*([^/?#]*)/.exec(url || '');
   const host = m ? m[1] : '';
-  for (const v of host.matchAll(/\{\{([^{}]+)\}\}/g)) {
+  for (const v of host.matchAll(/\{\{([^{}"]+)\}\}/g)) {
     const name = v[1].trim();
     if (!name.startsWith('$') && !lookup(name)) return name;
   }
