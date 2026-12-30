@@ -21,6 +21,8 @@ jobs:
           - { db: sqlite, url: '' }
           - { db: postgres, url: 'postgres://root@127.0.0.1:5432/reqspace_test' }
           - { db: mysql, url: 'mysql://root@127.0.0.1:3306/reqspace_test' }
+          # A throwaway container on the runner; the password protects nothing.
+          - { db: mssql, url: 'mssql://sa:Reqspace-test-1@127.0.0.1:1433/reqspace_test' }
     services:
       postgres:
         image: postgres:15
@@ -66,10 +68,22 @@ jobs:
           pnpm --dir client install --frozen-lockfile
           npm run build --prefix client
 
+      # Started here and not under `services`, so only this job runs it.
+      - name: Start SQL Server
+        if: matrix.db == 'mssql'
+        run: |
+          docker run -d --name mssql -p 1433:1433 -e ACCEPT_EULA=Y -e MSSQL_PID=Developer -e MSSQL_SA_PASSWORD=Reqspace-test-1 mcr.microsoft.com/mssql/server:2022-latest
+          for i in $(seq 1 60); do
+            docker exec mssql /opt/mssql-tools18/bin/sqlcmd -C -b -S localhost -U sa -P Reqspace-test-1 -Q 'CREATE DATABASE reqspace_test' && exit 0
+            sleep 2
+          done
+          docker logs --tail 50 mssql; exit 1
+
       # The migrations must also work on tables an older version made, not only on a new database: the released
       # version makes a database with one account, then this version starts on it (as in production) and signs in.
       - name: Upgrade a database of the released version (${{ matrix.db }})
-        if: matrix.db != 'sqlite'
+        # No released version ever started on SQL Server, so there is no older database to upgrade.
+        if: matrix.db == 'postgres' || matrix.db == 'mysql'
         env:
           DB_CONNECTION_STRING: ${{ matrix.url }}_upgrade
           PORT: 3006
@@ -131,7 +145,7 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
 
       - name: Run Playwright E2E tests
-        # Browser e2e runs on sqlite only: no bug has ever depended on the DB engine. postgres/mysql still run jest + core smoke.
+        # Browser e2e runs on sqlite only: no bug has ever depended on the DB engine. postgres/mysql/mssql still run jest + core smoke.
         if: matrix.db == 'sqlite'
         # The real-extension spec runs inside the sqlite project (headless Chromium), so no separate extension run.
         run: pnpm exec playwright test --project=${{ matrix.db }}
