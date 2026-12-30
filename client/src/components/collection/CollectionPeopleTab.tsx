@@ -6,6 +6,7 @@ import { ConfirmModal } from '../common/ConfirmModal';
 import { VIEWER_SECRETS_NOTE } from '../ui/Listbox';
 import { useCollectionStore } from '../../store/collectionStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
+import { mailToast } from '../workspace/WaitingInvite';
 import { attachedEnvironments, openCollectionEnvironments, usedNamesOfCollection } from '../../utils/collectionEnvironments';
 
 // Share > People (docs/plans/collection-access-spec.md): who in the workspace can open this collection.
@@ -17,7 +18,7 @@ type Access = 'viewer' | 'editor';
 interface Person { userId?: string; name?: string; email: string; workspaceRole?: string; role: Access; invited?: boolean }
 interface Member { userId: string; name: string; email: string; workspaceRole: string }
 interface View {
-  name: string; workspaceName: string; access: 'everyone'; canManage: boolean; activeLinks: number;
+  name: string; workspaceId: string; workspaceName: string; access: 'everyone'; canManage: boolean; activeLinks: number;
   owners: Array<{ userId: string; name: string; email: string }>; people: Person[]; members?: Member[];
 }
 
@@ -111,9 +112,8 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
     }
     const saved = await put({ email: t.toLowerCase(), role: addRole });
     if (saved) {
-      if (saved.emailSent) toast('success', `${t.toLowerCase()} will see only “${col}” after they accept.`, undefined, 'Invitation sent');
-      // No workspace invite link here: it would open the whole workspace.
-      else toast('success', `No email was sent. Tell ${t.toLowerCase()} to sign in to reqSpace: the invite waits for them there.`, undefined, 'Invite saved');
+      // For someone new the link offered opens only this collection: a workspace link would open all of it.
+      mailToast(t.toLowerCase(), saved, { workspaceId: view.workspaceId, role: 'limited', collection: { id: collectionId, name: col, access: addRole } });
       setText('');
       setAddError('');
     }

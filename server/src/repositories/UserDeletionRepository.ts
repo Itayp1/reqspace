@@ -12,6 +12,7 @@ import {
   SqlLocalVariable,
   SqlUserProfileVariable,
   SqlWorkspaceInvite,
+  SqlInviteMail,
   SqlWorkspaceInviteLink,
   SqlCollectionFork,
   SqlAccessToken,
@@ -308,6 +309,7 @@ export async function deleteUserAccount(userId: string, adminId: string, choices
     await SqlWorkspaceInviteLink.update({ revokedAt: new Date() }, { where: { createdBy: userId, revokedAt: null }, transaction });
     // Pending invites to this address would otherwise be redeemed by whoever registers it next.
     if (user) await SqlWorkspaceInvite.destroy({ where: { email: user.email.toLowerCase() }, transaction });
+    if (user) await SqlInviteMail.destroy({ where: { email: user.email.toLowerCase() }, transaction });
 
     await SqlAccessToken.destroy({ where: { userId }, transaction });
     await SqlHistory.destroy({ where: { userId }, transaction });

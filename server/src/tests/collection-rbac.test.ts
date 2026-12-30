@@ -1215,26 +1215,62 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect(after).toEqual([expect.objectContaining({ userId: lee.id, workspaceRole: 'limited', role: 'viewer' })]);
     });
 
-    it('[INVITE-NOMAIL] both invite routes say no email went out, with mail off and with mail on', async () => {
-      const before = (await SystemConfigRepository.getConfig())!.auth.smtp;
-      const invite = async () => {
+    it('[INVITE-MAIL] both invite routes say sent only when a mail server took the mail, and never hang on a slow one', async () => {
+      const before = (await SystemConfigRepository.getConfig())!.auth;
+      const net = await import('net');
+      /** A throwaway SMTP server on this machine; `silent` accepts the connection and says nothing. */
+      const listen = async (silent: boolean) => {
+        const socks = new Set<import('net').Socket>();
+        const srv = net.createServer((sock) => {
+          socks.add(sock);
+          sock.on('error', () => {});
+          if (silent) return;
+          let inData = false;
+          let buf = '';
+          sock.write('220 sink\r\n');
+          sock.on('data', (d) => {
+            buf += d.toString();
+            for (let i = buf.indexOf('\r\n'); i >= 0; i = buf.indexOf('\r\n')) {
+              const line = buf.slice(0, i);
+              buf = buf.slice(i + 2);
+              if (inData) { if (line === '.') { inData = false; sock.write('250 queued\r\n'); } continue; }
+              if (/^DATA/i.test(line)) { inData = true; sock.write('354 go\r\n'); } else if (/^QUIT/i.test(line)) sock.end('221 bye\r\n'); else sock.write('250 ok\r\n');
+            }
+          });
+        });
+        await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+        return { port: (srv.address() as import('net').AddressInfo).port, close: () => { socks.forEach((x) => x.destroy()); srv.close(); } };
+      };
+      const set = (port: number | null, publicUrl = 'https://rs.example.test') => SystemConfigRepository.updateConfig({
+        auth: { publicUrl, smtp: port === null ? { enabled: false } : { enabled: true, host: '127.0.0.1', port, user: '', pass: '', fromAddress: 'noreply@reqspace.test' } },
+      } as any);
+      const invite = async (expected: Record<string, boolean>) => {
         const tag = randomUUID().slice(0, 8);
         const w = await as('owner').post(`/api/workspaces/${ws.id}/members`, { email: `nm-w-${tag}@vendor.test`, role: 'viewer' }).expect(201);
         const c = await as('owner').put(`/api/collections/${fresh.id}/access/people`, { email: `nm-c-${tag}@vendor.test`, role: 'viewer' }).expect(200);
-        expect(w.body.message).toBe('Invite saved');
-        expect(w.body.emailSent).toBe(false);
-        expect(c.body.emailSent).toBe(false);
+        for (const res of [w, c]) expect({ emailSent: res.body.emailSent, ...(res.body.emailFailed ? { emailFailed: true } : {}) }).toEqual(expected);
       };
+      const sink = await listen(false);
+      const silent = await listen(true);
       try {
-        await SystemConfigRepository.updateConfig({ auth: { smtp: { enabled: false } } } as any);
-        await invite();
-        // A mail server is set up but nothing listens there: invites do not send mail, and do not wait for it.
-        await SystemConfigRepository.updateConfig({ auth: { smtp: { enabled: true, host: '127.0.0.1', port: 1, fromAddress: 'noreply@reqspace.test' } } } as any);
-        await invite();
+        await set(null);
+        await invite({ emailSent: false });
+        await set(sink.port, '');
+        await invite({ emailSent: false });
+        await set(sink.port);
+        await invite({ emailSent: true });
+        await set(1);
+        await invite({ emailSent: false, emailFailed: true });
+        await set(silent.port);
+        const t = Date.now();
+        await invite({ emailSent: false, emailFailed: true });
+        expect(Date.now() - t).toBeLessThan(25_000);
       } finally {
-        await SystemConfigRepository.updateConfig({ auth: { smtp: before ?? { enabled: false } } } as any);
+        sink.close();
+        silent.close();
+        await SystemConfigRepository.updateConfig({ auth: { publicUrl: before.publicUrl ?? '', smtp: before.smtp ?? { enabled: false } } } as any);
       }
-    });
+    }, 40_000);
 
     it('cancelling the invite of an email takes it out of the list', async () => {
       const email = `gone-${randomUUID().slice(0, 6)}@vendor.test`;

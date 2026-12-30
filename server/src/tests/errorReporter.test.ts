@@ -15,6 +15,15 @@ beforeEach(() => {
 });
 
 describe('recordError', () => {
+  it('[INVITE-MAIL] keeps the token of an invite link out of the stored entry', async () => {
+    const token = 'Abc123_-'.repeat(6).slice(0, 43);
+    await recordError({ source: 'client', kind: 'api', message: `GET /api/invite-links/${token}/signup failed`, route: `/invite/${token}` });
+
+    const row = create.mock.calls.at(-1)![0];
+    expect(JSON.stringify(row)).not.toContain(token);
+    expect(row.route).toBe('/invite/[redacted]');
+  });
+
   it('redacts secrets and clips oversized fields before insert', async () => {
     await recordError({
       source: 'client',

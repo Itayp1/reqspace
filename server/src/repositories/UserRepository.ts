@@ -98,22 +98,23 @@ export const UserRepository = {
    * INVITE-SIGNUP: the first SSO sign-in to an account whose email was never proven. Whoever made it may not own the
    * address, so its password, sessions, access tokens, settings (a proxy sees the traffic), client certificates and
    * the other ways into its personal workspace go before the flag does, all or nothing. Null when another sign-in got
-   * there first, or the email was already proven.
+   * there first, or the email was already proven. `passwordHash`: the claim is a password reset by mail
+   * (INVITE-MAIL), so the mail owner's new password takes the place of the old one.
    */
-  async claimUnproven(id: string) {
+  async claimUnproven(id: string, passwordHash?: string) {
     const { WorkspaceRepository } = await import('./WorkspaceRepository');
     const sq = SqlUser.sequelize!;
     return sq.transaction(async (transaction) => {
       const [n] = await SqlUser.update(
         {
-          passwordHash: '', authType: 'sso', mustChangePassword: false, tempPasswordExpiresAt: null, selfRegistered: false,
+          passwordHash: passwordHash ?? '', authType: passwordHash ? 'password' : 'sso', mustChangePassword: false, tempPasswordExpiresAt: null, selfRegistered: false,
           settings: '{}', clientCertificates: '[]',
           tokenVersion: sq.literal(`${sq.getQueryInterface().quoteIdentifier('tokenVersion')} + 1`),
         } as any,
         { where: { id, selfRegistered: true }, transaction },
       );
       if (!n) return null;
-      await AccessTokenRepository.revokeAllForUser(id, 'sso_claim', transaction);
+      await AccessTokenRepository.revokeAllForUser(id, passwordHash ? 'password_reset' : 'sso_claim', transaction);
       return WorkspaceRepository.closePersonalWorkspaces(id, transaction);
     });
   },

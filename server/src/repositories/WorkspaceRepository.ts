@@ -1,9 +1,10 @@
 import { decodeCursor, encodeCursor, getCursorWhere } from '../utils/pagination';
 import { Op, fn, col, where as sqlWhere, Transaction } from 'sequelize';
 import crypto from 'crypto';
-import { SqlUser, SqlWorkspace, SqlWorkspaceInvite, SqlWorkspaceInviteLink, SqlWorkspaceMember, SqlCollection, SqlSharedLink } from '../db/sql-models';
+import { SqlUser, SqlWorkspace, SqlWorkspaceInvite, SqlWorkspaceInviteLink, SqlWorkspaceMember, SqlCollection, SqlSharedLink, SqlWorkspaceScriptHost } from '../db/sql-models';
 import { writeWorkspaceMembers, syncWorkspaceMembers, readWorkspaceMembers } from '../db/workspaceMembersSync';
 import { UserRepository } from './UserRepository';
+import { InviteMailRepository } from './InviteMailRepository';
 import { v4 as uuidv4 } from 'uuid';
 
 export interface IWorkspaceMemberRecord {
@@ -131,7 +132,9 @@ export const WorkspaceRepository = {
   async upsertInvite(workspaceId: string, email: string, role: string, invitedBy: string): Promise<void> {
     // Replace, not update: a re-sent invite must count as new (SEC15).
     // The id stays, so a change of role doesn't turn the invite the person is looking at into a cancelled one.
-    const old = await SqlWorkspaceInvite.findOne({ where: { workspaceId, email }, attributes: ['id'], raw: true });
+    const old = await SqlWorkspaceInvite.findOne({ where: { workspaceId, email }, attributes: ['id', 'role'], raw: true });
+    // A mailed link must not come back to life if the role later changes back.
+    if (old && old.role !== role) await InviteMailRepository.drop(old.id);
     await SqlWorkspaceInvite.destroy({ where: { workspaceId, email } });
     await SqlWorkspaceInvite.create({ ...(old ? { id: old.id } : {}), workspaceId, email, role, invitedBy });
   },
@@ -214,10 +217,11 @@ export const WorkspaceRepository = {
   },
 
   // Invite links: the token is never stored, only its sha256.
-  async createInviteLink(workspaceId: string, createdBy: string, o: { role: string; singleUse: boolean; expiresIn: '1h' | '1d' }) {
+  async createInviteLink(workspaceId: string, createdBy: string, o: { role: string; singleUse: boolean; expiresIn: '1h' | '1d'; collectionId?: string; access?: string }) {
     const token = crypto.randomBytes(32).toString('base64url');
     const link = await SqlWorkspaceInviteLink.create({
       workspaceId, createdBy, role: o.role, singleUse: o.singleUse, useCount: 0, tokenHash: hashToken(token),
+      collectionId: o.collectionId ?? null, access: o.access ?? null,
       expiresAt: new Date(Date.now() + (o.expiresIn === '1h' ? 3600_000 : 86_400_000)),
     });
     return { token, link };
@@ -262,6 +266,7 @@ export const WorkspaceRepository = {
       await CollectionRepository.rewriteLists(workspaceId, (list) => (list.every((x) => String(x?.userId ?? '') === ownerId) ? null : list.filter((x) => String(x?.userId ?? '') === ownerId)), transaction);
       counts.cancelledInvites += await SqlWorkspaceInvite.destroy({ where: { workspaceId }, transaction });
       counts.revokedInviteLinks += await this.revokeAllInviteLinks(workspaceId, transaction);
+      await SqlWorkspaceScriptHost.destroy({ where: { workspaceId }, transaction });
       const collectionIds = (await SqlCollection.findAll({ where: { workspaceId }, attributes: ['id'], raw: true, transaction })).map(c => c.id);
       counts.deletedShareLinks += await SqlSharedLink.destroy({ where: { [Op.or]: [{ workspaceId }, { collectionId: collectionIds }] }, transaction });
       removed.push({ workspaceId, userIds });

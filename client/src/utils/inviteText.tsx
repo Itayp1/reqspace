@@ -18,11 +18,19 @@ export function toError(e: any): InviteError {
   return { title: 'Could not load the invite', body: 'Check your connection and try again.', retry: true };
 }
 
-export const inviteTitle = (i: { invitedByName: string; workspaceName: string; role: string }) =>
-  <><bdi>{i.invitedByName}</bdi> invited you to join <bdi>{i.workspaceName}</bdi> as {cap(i.role)}</>;
+export const inviteTitle = (i: { invitedByName: string; workspaceName: string; role: string; collectionName?: string }) =>
+  i.collectionName
+    ? <><bdi>{i.invitedByName}</bdi> shared the collection <bdi>{i.collectionName}</bdi> with you</>
+    : <><bdi>{i.invitedByName}</bdi> invited you to join <bdi>{i.workspaceName}</bdi> as {cap(i.role)}</>;
 
 export const inviteExpiry = (at: string) => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(at));
 
 /** The second line of the "You joined" notice for a new account. */
 export const joinedText = (role: string) =>
   `Your account is ready. You are ${role === 'limited' ? 'a Limited member' : `${/^[eo]/.test(role) ? 'an' : 'a'} ${cap(role)}`}.`;
+
+/** The notice after joining. `created`: the account was made just now. */
+export const joinedNotice = (i: { workspaceName: string; role: string; collectionName?: string }, created: boolean) => ({
+  title: i.collectionName ? `You can now open ${i.collectionName}` : `You joined ${i.workspaceName}`,
+  text: i.collectionName ? `${created ? 'Your account is ready. ' : ''}You see only this collection.` : created ? joinedText(i.role) : '',
+});

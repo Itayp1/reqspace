@@ -594,8 +594,12 @@ describe('ShareLinkModal revoke', () => {
       mocks.put.mockResolvedValue({ data: { ...view(), emailSent: false } });
       await act(async () => { $('share-sugg-invite').click(); });
       expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access/people', { email: 'lee@vendor.test', role: 'viewer' });
-      // [INVITE-NOMAIL] no email went out, and no workspace link is offered for a collection-only invite.
-      expect(mocks.addToast.mock.calls.at(-1)).toEqual(['success', 'No email was sent. Tell lee@vendor.test to sign in to reqSpace: the invite waits for them there.', undefined, 'Invite saved']);
+      // [INVITE-MAIL] no email went out: the link offered opens only this collection, never the whole workspace.
+      const last = mocks.addToast.mock.calls.at(-1)!;
+      expect([last[0], last[1], last[3]]).toEqual(['success', 'No email was sent. Send them an invite link yourself.', 'Invite saved for lee@vendor.test']);
+      mocks.post.mockResolvedValue({ data: { token: 'tok9' } });
+      await act(async () => { last[2].run(); });
+      expect(mocks.post).toHaveBeenCalledWith('/workspaces/w1/invite-links', { role: 'limited', singleUse: true, expiresIn: '1d', collectionId: 'col-1', access: 'viewer' });
     });
 
     it('R4-ADD-VIEWER-EDIT: Add stores the access chosen beside it (a viewer raised to Can edit), and clears the old error', async () => {
@@ -2290,12 +2294,12 @@ describe('[INVITE-NOMAIL] invite messages', () => {
   const writeText = vi.fn();
   const last = () => mocks.addToast.mock.calls.at(-1)!;
   const run = async () => { await act(async () => { last()[2].run(); }); };
-  const invite = () => inviteSentToast('lee@vendor.test', 'editor', undefined, false, 'w1');
+  const invite = () => inviteSentToast('lee@vendor.test', 'editor', undefined, { emailSent: false }, 'w1');
   beforeEach(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } }); });
   afterEach(() => { mocks.addToast.mockReset(); mocks.post.mockReset(); writeText.mockReset(); });
 
   it('an email that went out keeps the old words', () => {
-    inviteSentToast('lee@vendor.test', 'editor', undefined, true, 'w1');
+    inviteSentToast('lee@vendor.test', 'editor', undefined, { emailSent: true }, 'w1');
     expect(last()).toEqual(['success', 'They join when they accept.', undefined, 'Invitation sent to lee@vendor.test']);
   });
 
@@ -2310,6 +2314,15 @@ describe('[INVITE-NOMAIL] invite messages', () => {
     expect(mocks.post).toHaveBeenCalledWith('/workspaces/w1/invite-links', { role: 'editor', singleUse: true, expiresIn: '1d' });
     expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/invite/tok123`);
     expect(last()[3]).toBe('Invite link copied');
+  });
+
+  it('[INVITE-MAIL] an email that could not be sent says so, for a new invite and for a changed role', () => {
+    for (const was of [undefined, 'viewer']) {
+      inviteSentToast('lee@vendor.test', 'editor', was, { emailSent: false, emailFailed: true }, 'w1');
+      expect(last().slice(0, 2)).toEqual(['warning', 'The email could not be sent. Send them an invite link yourself.']);
+      expect(last()[2].label).toBe('Copy invite link');
+      expect(last()[3]).toBe('Invite saved for lee@vendor.test');
+    }
   });
 
   it('says when the link could not be created', async () => {

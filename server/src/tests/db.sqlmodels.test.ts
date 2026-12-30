@@ -580,6 +580,16 @@ describe('startup indexes (SCALE-6)', () => {
     expect(await SqlWorkspaceInvite.count()).toBe(0);
   }, 30_000);
 
+  it('migration 048 adds the collection columns to invite links that lack them, and is idempotent', async () => {
+    const qi = sq.getQueryInterface();
+    const mig = require('../db/migrations/048-invite-link-collection');
+    for (const c of ['collectionId', 'access']) if ((await qi.describeTable('workspace_invite_links'))[c]) await qi.removeColumn('workspace_invite_links', c);
+    await mig.up({ context: qi });
+    await mig.up({ context: qi });
+    expect(Object.keys(await qi.describeTable('workspace_invite_links'))).toEqual(expect.arrayContaining(['collectionId', 'access', 'tokenHash']));
+    expect(Object.keys(await qi.describeTable('workspace_invite_mails'))).toEqual(expect.arrayContaining(['inviteId', 'email', 'tokenHash', 'expiresAt', 'usedAt']));
+  });
+
   it('migration 031 adds the share-link variable columns to a table that lacks them, and is idempotent', async () => {
     const qi = sq.getQueryInterface();
     const mig = require('../db/migrations/031-share-link-variables');

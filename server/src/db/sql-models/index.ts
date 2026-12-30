@@ -357,6 +357,22 @@ export class SqlWorkspaceInviteLink extends Model {
   declare useCount: number;
   declare revokedAt: Date | null;
   declare createdBy: string;
+  declare collectionId: string | null;
+  declare access: string | null;
+  declare createdAt: Date;
+}
+
+/** A link mailed for a waiting email invite (INVITE-MAIL). */
+export class SqlInviteMail extends Model {
+  declare id: string;
+  declare inviteId: string;
+  declare workspaceId: string;
+  declare email: string;
+  declare role: string;
+  declare collectionId: string | null;
+  declare tokenHash: string;
+  declare expiresAt: Date;
+  declare usedAt: Date | null;
   declare createdAt: Date;
 }
 
@@ -789,8 +805,23 @@ export function initSqlModels() {
     useCount: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     revokedAt: { type: DataTypes.DATE, allowNull: true },
     createdBy: { type: DataTypes.STRING(36), allowNull: false },
+    collectionId: { type: DataTypes.STRING(36), allowNull: true },
+    access: { type: DataTypes.STRING(20), allowNull: true },
   }, { sequelize: sq, tableName: 'workspace_invite_links', timestamps: true, updatedAt: false,
     indexes: [{ fields: ['workspaceId'] }] });
+
+  SqlInviteMail.init({
+    id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },
+    inviteId: { type: DataTypes.STRING(36), allowNull: false },
+    workspaceId: { type: DataTypes.STRING(36), allowNull: false },
+    email: { type: DataTypes.STRING(255), allowNull: false },
+    role: { type: DataTypes.STRING(20), allowNull: false },
+    collectionId: { type: DataTypes.STRING(36), allowNull: true },
+    tokenHash: { type: DataTypes.STRING(64), allowNull: false, unique: true },
+    expiresAt: { type: DataTypes.DATE, allowNull: false },
+    usedAt: { type: DataTypes.DATE, allowNull: true },
+  }, { sequelize: sq, tableName: 'workspace_invite_mails', timestamps: true, updatedAt: false,
+    indexes: [{ fields: ['inviteId'] }] });
 
   SqlWorkspaceScriptHost.init({
     id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },

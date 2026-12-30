@@ -148,6 +148,24 @@ router.post('/register/complete', validate(schemas.completeRegistrationSchema), 
   });
 });
 
+/** What follows UserRepository.claimUnproven: live connections and caches of the account and of the people put out. */
+async function afterClaim(
+  user: { _id: string; email: string }, claimed: NonNullable<Awaited<ReturnType<typeof UserRepository.claimUnproven>>>,
+  action: string, method: string, ip?: string,
+) {
+  const id = String(user._id);
+  await counters.del(failKey(loginKey(user.email)));
+  disconnectUserSockets(id);
+  for (const { workspaceId, userIds } of claimed.removed) {
+    invalidateCache({ cache: 'role', op: 'suffix', key: `:${workspaceId}` });
+    for (const other of userIds) revokeWorkspaceAccess(other, workspaceId);
+    await dropNonMemberSockets(workspaceId, [id]);
+    await detachForksWithoutSourceAccess(workspaceId);
+    emitToWorkspace(workspaceId, 'workspace:members_changed', { workspaceId });
+  }
+  await logAudit(id as any, action, { ip, details: { method, ...claimed.counts } });
+}
+
 // ── Password reset by email ─────────────────────────────────────────────────
 // 1. POST /password/forgot   an email is entered; a mail goes out after the answer (always 202).
 // 2. GET  /password/verify   the page checks the link and shows the address.
@@ -216,8 +234,14 @@ router.post('/password/reset', validate(schemas.resetPasswordSchema), resetLimit
   const id = String(user._id);
   const passwordHash = await bcrypt.hash(req.body.password, BCRYPT_ROUNDS);
   // The reset link came by mail, so the address is proven now (INVITE-SIGNUP).
-  await UserRepository.update(id, { passwordHash, mustChangePassword: false, tempPasswordExpiresAt: null, tokenVersion: (user.tokenVersion ?? 0) + 1, selfRegistered: false } as any);
-  await AccessTokenRepository.revokeAllForUser(id, 'password_reset');
+  // INVITE-MAIL: whoever made an unproven account may not own the address. The mail owner takes it over with the
+  // same clean-up as the first SSO sign-in (their password is the only one that stays).
+  const claimed = user.selfRegistered ? await UserRepository.claimUnproven(id, passwordHash) : null;
+  if (claimed) await afterClaim(user, claimed, 'auth.account_claimed', 'password-reset', req.ip);
+  else {
+    await UserRepository.update(id, { passwordHash, mustChangePassword: false, tempPasswordExpiresAt: null, tokenVersion: (user.tokenVersion ?? 0) + 1, selfRegistered: false } as any);
+    await AccessTokenRepository.revokeAllForUser(id, 'password_reset');
+  }
   // The mailbox is proven and the old password gone: a stranger's failed tries no longer keep the owner out.
   await counters.del(failKey(loginKey(user.email)));
   disconnectUserSockets(id);
@@ -647,18 +671,7 @@ const oauthLogin = (provider: OAuthProviderId) => async (req: Request, res: Resp
     // personal workspace.
     if (user.selfRegistered) {
       const claimed = await UserRepository.claimUnproven(String(user._id));
-      if (claimed) {
-        await counters.del(failKey(loginKey(user.email)));
-        disconnectUserSockets(String(user._id));
-        for (const { workspaceId, userIds } of claimed.removed) {
-          invalidateCache({ cache: 'role', op: 'suffix', key: `:${workspaceId}` });
-          for (const id of userIds) revokeWorkspaceAccess(id, workspaceId);
-          await dropNonMemberSockets(workspaceId, [String(user._id)]);
-          await detachForksWithoutSourceAccess(workspaceId);
-          emitToWorkspace(workspaceId, 'workspace:members_changed', { workspaceId });
-        }
-        await logAudit(user._id as any, 'auth.sso_claimed', { ip: req.ip, details: { method: provider, ...claimed.counts } });
-      }
+      if (claimed) await afterClaim(user, claimed, 'auth.sso_claimed', provider, req.ip);
       user = (await UserRepository.findById(String(user._id)))!; // the new tokenVersion
     }
 

@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import api from '../api/axios';
+import api, { beginSignOut } from '../api/axios';
 import { AuthShell, authCard } from '../components/common/AuthShell';
 import { useAuthStore } from '../store/authStore';
 import { useToastStore } from '../store/toastStore';
 import { joinedHere, useInviteStore } from '../store/inviteStore';
-import { inviteExpiry, inviteTitle, toError, type InviteError } from '../utils/inviteText';
+import { inviteExpiry, inviteTitle, joinedNotice, toError, type InviteError } from '../utils/inviteText';
 import InviteSignUp from './InviteSignUp';
 
-interface Invite { workspaceId: string; workspaceName: string; role: string; invitedByName: string; expiresAt: string; alreadyMember: boolean }
+interface Invite { workspaceId: string; workspaceName: string; role: string; invitedByName: string; expiresAt: string; alreadyMember: boolean; collectionName?: string; otherAccount?: boolean; sentTo?: string }
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 const btnPrimary = 'w-full bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2';
@@ -29,6 +29,14 @@ function JoinInvite({ token }: { token: string }) {
   const [attempt, setAttempt] = useState(0);
   // Until a forced password change is done the server refuses every data call, this one included.
   const locked = useAuthStore(s => !!s.user?.mustChangePassword);
+  const me = useAuthStore(s => s.user?.email);
+
+  // A mailed link for another address: sign out and open it again, signed out.
+  const switchAccount = async () => {
+    beginSignOut();
+    try { await api.post('/auth/logout'); } catch { /* unreachable: the page load below shows it */ }
+    window.location.assign(`/invite/${encodeURIComponent(token)}`);
+  };
 
   useEffect(() => {
     setInvite(null);
@@ -46,7 +54,10 @@ function JoinInvite({ token }: { token: string }) {
     auth.setWorkspaces(data);
     void useInviteStore.getState().load(); // joining by link used up an email invite to the same workspace
     auth.setActiveWorkspace(data.find((w: any) => w._id === inv.workspaceId) || auth.activeWorkspace);
-    if (toast) useToastStore.getState().addToast('success', `You joined ${inv.workspaceName}`);
+    if (toast) {
+      const { title, text } = joinedNotice(inv, false);
+      useToastStore.getState().addToast('success', text || title, undefined, text ? title : undefined);
+    }
     navigate('/');
   };
 
@@ -64,7 +75,7 @@ function JoinInvite({ token }: { token: string }) {
     }
   };
 
-  const state = error ? 'error' : !invite ? 'loading' : invite.alreadyMember ? 'member' : 'ready';
+  const state = error ? 'error' : !invite ? 'loading' : invite.otherAccount ? 'other' : invite.alreadyMember ? 'member' : 'ready';
 
   return (
       <div data-testid="invite-page" data-state={state} className={authCard}>
@@ -82,6 +93,14 @@ function JoinInvite({ token }: { token: string }) {
             <button data-testid="invite-home-btn" onClick={() => navigate('/')} className={error.retry ? btnSecondary : btnPrimary}>Go to reqSpace</button>
           </div>
         )}
+        {state === 'other' && invite && (
+          <div data-testid="invite-other-account" className="flex flex-col gap-3 text-center">
+            <h1 className="text-xl font-bold text-text">This invite is for another email</h1>
+            <p className="text-sm text-text-muted">It was sent to <b className="break-all"><bdi>{invite.sentTo}</bdi></b>. You are signed in as <b className="break-all"><bdi>{me}</bdi></b>.</p>
+            <button data-testid="invite-switch-account" onClick={() => void switchAccount()} className={btnPrimary}>Sign out and continue</button>
+            <button data-testid="invite-home-btn" onClick={() => navigate('/')} className={btnSecondary}>Go to reqSpace</button>
+          </div>
+        )}
         {state === 'member' && invite && (
           <div className="flex flex-col gap-3 text-center">
             <h1 data-testid="invite-title" className="text-xl font-bold text-balance break-words">You are already a member of <bdi>{invite.workspaceName}</bdi></h1>
@@ -97,7 +116,7 @@ function JoinInvite({ token }: { token: string }) {
             <p className="text-sm text-text-muted text-center">
               This invite expires {inviteExpiry(invite.expiresAt)}.
             </p>
-            <button data-testid="invite-join-btn" type="submit" autoFocus disabled={joining} className={btnPrimary}>{joining ? 'Joining…' : 'Join workspace'}</button>
+            <button data-testid="invite-join-btn" type="submit" autoFocus disabled={joining} className={btnPrimary}>{joining ? 'Joining…' : invite.collectionName ? 'Open collection' : 'Join workspace'}</button>
             <button data-testid="invite-decline-btn" type="button" onClick={() => navigate('/')} className={btnSecondary}>Not now</button>
           </form>
         )}

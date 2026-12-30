@@ -80,6 +80,7 @@ export const updateConfigSchema = z.object({
       readMax: z.number().int().min(1).max(10_000_000).optional(),
       shareMax: z.number().int().min(1).max(10_000_000).optional(),
       errorReportMax: z.number().int().min(1).max(10_000_000).optional(),
+      inviteMailMax: z.number().int().min(1).max(10_000_000).optional(),
     }).optional(),
     allowedOrigins: z.array(z.string().refine((v) => /^https?:\/\//i.test(v) && URL.canParse(v), 'Must be an http(s) origin')).max(100).optional(),
     // Off, a hop count, or a comma-separated list of IPs/CIDRs/keywords (loopback, linklocal, uniquelocal).
