@@ -46,7 +46,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { InlineCreateRow } from '../common/InlineNameInput';
 import { ValidateResponsesSelect } from '../request/ValidationPanel';
 import { useRequestStore } from '../../store/requestStore';
-import { describeNetworkError } from '../request/UrlBar';
+import { describeNetworkError, UrlBar } from '../request/UrlBar';
 import { storedSidebarWidth } from '../../utils/sidebarWidth';
 import { useExtensionStore } from '../../store/extensionStore';
 import { snippetsFor, snippetText } from '../request/ScriptEditor';
@@ -1878,5 +1878,27 @@ describe('[UX-1230-SEND] the response of a Send', () => {
     await click($('network-error-get-extension')!);
     expect(useExtensionStore.getState().showDownloadModal).toBe(true);
     useExtensionStore.getState().setShowDownloadModal(false);
+  });
+
+  it('[22] a canceled request is neutral and has no "0"', async () => {
+    await show({ status: 0, statusText: 'Canceled', body: 'You canceled the request.' });
+    expect($('response-status')!.textContent).toBe('Canceled');
+    expect($('response-status')!.className).not.toContain('danger');
+  });
+
+  describe('URL bar', () => {
+    const open = async (url: string, extra: any = {}) => {
+      const req = { tabId: 'u', name: 'R', method: 'GET', url, params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' }, tabType: 'request', isDirty: false, ...extra } as any;
+      useRequestStore.setState({ tabs: [req], activeTabId: 'u', activeRequest: req, activeResponse: null, responsesByTab: {}, sendingTabs: {} });
+      await render(<MemoryRouter><UrlBar /></MemoryRouter>);
+    };
+    afterEach(() => { useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null }); useCollectionStore.setState({ collections: [] }); mocks.put.mockReset(); mocks.addToast.mockReset(); });
+
+    it('[22] an empty URL says so by the field and shows no response', async () => {
+      await open('');
+      await click($('request-send-btn')!);
+      await vi.waitFor(() => expect($('url-warning')?.textContent).toContain('Enter a request URL.'), { timeout: 5000 });
+      expect(useRequestStore.getState().responsesByTab.u).toBeUndefined();
+    });
   });
 });

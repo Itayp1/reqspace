@@ -500,11 +500,16 @@ export function UrlBar() {
         });
         return;
       }
+      // Nothing to send: say so by the URL field, not as a response.
+      if (err?.code === 'EMPTY_URL') {
+        setSentProblems((p) => ({ ...p, [tabId]: { url: activeRequest.url, problem: { level: 'error', code: 'empty', message: 'Enter a request URL.', resolved: '' } } }));
+        return;
+      }
       const isNetworkError = !err.response && err instanceof TypeError
         && /failed to fetch|networkerror|load failed/i.test(err.message);
       // Input the user must fix (e.g. empty URL) is not a server failure.
       // An address the browser cannot parse (EXPLORE-R2-BADURL) is the user's input too.
-      const isClientError = err?.code === 'EMPTY_URL' || err?.code === 'PRE_SCRIPT' || err?.code === 'INVALID_URL' || (!err.response && /failed to parse url|invalid url/i.test(String(err?.message ?? '')));
+      const isClientError = err?.code === 'PRE_SCRIPT' || err?.code === 'INVALID_URL' || (!err.response && /failed to parse url|invalid url/i.test(String(err?.message ?? '')));
       const corsBlocked = isNetworkError && !/\{\{/.test(sentUrl) && await isCorsBlocked(sentUrl);
       // Without the extension a CORS block can only be fixed by installing it (or allowing this site): show how.
       if (corsBlocked && !(window as any).electron && !isExtensionInstalled()) {

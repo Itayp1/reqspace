@@ -245,6 +245,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
   }, [currentDomainCookies, headers, requestDomain]);
 
   const getStatusColor = (status: number) => {
+    if (statusText === 'Canceled') return 'bg-hover text-text-muted'; // the user's own choice, not an error
     if (status >= 200 && status < 300) return 'bg-success-subtle text-success';
     if (status >= 300 && status < 400) return 'bg-warning-subtle text-warning';
     if (status >= 500 || status === 0) return 'bg-danger-subtle text-danger';
@@ -517,7 +518,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
             </span>
           ) : (
             <span data-testid="response-status" className={`inline-flex items-center rounded-md px-2 h-6 font-semibold tabular-nums ${stale ? 'text-text-muted bg-surface' : getStatusColor(status || 0)}`}>
-              {networkError || (status === 0 && statusText === 'Not sent') ? statusText : <>{status} {statusText}</>}
+              {status ? <>{status} {statusText}</> : statusText}
             </span>
           )}
           {chip && (
@@ -549,7 +550,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
               Proxy
             </span>
           )}
-          {!networkError && <span data-testid="response-meta" className="text-text-muted tabular-nums">
+          {!networkError && !(status === 0 && !responseTime) && <span data-testid="response-meta" className="text-text-muted tabular-nums">
             {sample ? '—' : <>{responseTime}&nbsp;ms</>} · {oversized && !oversized.sizeKnown ? `over ${formatSize(MAX_RESPONSE_BYTES)}` : formatSize(size || 0)}
           </span>}
           {!oversized && !networkError && <button
