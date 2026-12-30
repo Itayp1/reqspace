@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   updateActiveRequest: vi.fn(),
   markSaved: vi.fn(),
   myRole: 'editor' as 'editor' | 'viewer',
+  otherWorkspaces: [] as { _id: string; name: string }[],
   activeRequest: {
     tabId: 'tab-env',
     environmentId: 'env-1',
@@ -26,7 +27,7 @@ vi.mock('../../api/axios', () => ({
 vi.mock('../../store/authStore', () => ({
   useAuthStore: Object.assign((select?: (s: any) => unknown) => {
     const state = {
-      workspaces: [{ _id: 'ws-1', name: 'Workspace' }],
+      workspaces: [{ _id: 'ws-1', name: 'Workspace' }, ...mocks.otherWorkspaces],
       activeWorkspace: { _id: 'ws-1', name: 'Workspace', myRole: mocks.myRole },
     };
     return select ? select(state) : state;
@@ -475,6 +476,18 @@ describe('environment color and asking before sending (ENV-COLOR)', () => {
     expect(byId('env-color-row')).not.toBeNull();
     expect(byId('env-color-btn')).toBeNull();
     expect(byId('env-prod-suggestion')).toBeNull();
+  });
+
+  it('"Copy to workspace" on the page takes the two settings along', async () => {
+    setEnv(env({ color: 'red', askBeforeSend: 'all' }));
+    mocks.otherWorkspaces = [{ _id: 'ws-2', name: 'Other' }];
+    vi.mocked(api.post).mockResolvedValue({ data: {} });
+    await render(<EnvironmentTabEditor />);
+    const select = byId('env-copy-target') as HTMLSelectElement;
+    await act(async () => { select.value = 'ws-2'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => { (select.parentElement!.querySelector('button') as HTMLButtonElement).click(); });
+    expect(api.post).toHaveBeenCalledWith('/workspaces/ws-2/environments', expect.objectContaining({ color: 'red', askBeforeSend: 'all' }));
+    mocks.otherWorkspaces = [];
   });
 
   it('the export names the two settings only when set, and the import drops unknown values', () => {

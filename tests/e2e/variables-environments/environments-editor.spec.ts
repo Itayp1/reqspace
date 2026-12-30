@@ -1473,3 +1473,77 @@ test.describe('a failed environment action says so (UX-A9)', () => {
     await expect(toast).toContainText('Database is busy');
   });
 });
+
+test('[ENV-COLOR] an environment that asks: Cancel and a second Enter send nothing, on Send, the runner and the load test', async ({ page }) => {
+  const seen = await mockServer(page);
+  const script = "pm.sendRequest('https://mock.test/pre-script', () => {});";
+  const { wsId } = await scene(page, { method: 'DELETE', url: 'https://mock.test/orders/7', preRequestScript: script }, [envVar('host', 'h')]);
+  const historyTotal = async () => (await (await page.request.get(`/api/workspaces/${wsId}/history`)).json()).total;
+
+  // Set through the page, from the row under the environment's name.
+  await page.getByTestId('tab-environments').click();
+  await page.getByTestId('env-node-EnvA').click();
+  await page.getByTestId('env-color-btn').click();
+  await page.getByTestId('env-color-red').check({ force: true });
+  await page.getByTestId('env-ask-changes').check();
+  await page.getByTestId('env-color-save').click();
+  await expectToast(page, 'success', 'EnvA: red. Asks before POST, PUT, PATCH and DELETE.');
+  await expect(page.getByTestId('env-using-dot')).toHaveAttribute('data-color', 'red');
+  await expect(page.getByTestId('env-asks').first()).toBeVisible();
+  await page.getByTestId('tab-collections').click();
+  await page.getByTestId('node-Req').click();
+
+  // The button, then Cancel.
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('ask-dialog')).toContainText('Send DELETE to EnvA?');
+  await expect(page.getByTestId('ask-url')).toHaveText('DELETE https://mock.test/orders/7');
+  await expect(page.getByTestId('ask-cancel')).toBeFocused();
+  await page.getByTestId('ask-cancel').click();
+  await expect(page.getByTestId('ask-dialog')).toHaveCount(0);
+
+  // Enter in the URL opens it; Ctrl+Enter again does nothing; Enter is Cancel.
+  await page.getByTestId('request-url-input').press('Enter');
+  await expect(page.getByTestId('ask-dialog')).toBeVisible();
+  await page.keyboard.press('Control+Enter');
+  await expect(page.getByTestId('ask-dialog')).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('ask-dialog')).toHaveCount(0);
+
+  // A double press of Send does not send.
+  await page.getByTestId('request-send-btn').dblclick();
+  await expect(page.getByTestId('ask-dialog')).toBeVisible();
+  await page.getByTestId('ask-cancel').click();
+
+  // Load test.
+  await page.getByTestId('load-test-open-btn').click();
+  await page.getByTestId('load-test-start-btn').click();
+  await expect(page.getByTestId('ask-dialog')).toContainText('requests to EnvA?');
+  await page.getByTestId('ask-cancel').click();
+  await page.getByTestId('load-test-modal').getByRole('button', { name: 'Close' }).first().click();
+
+  // Runner.
+  await openNodeMenu(page, 'Col');
+  await page.getByTestId('action-menu-run-collection').click();
+  await page.getByTestId('collection-runner-run-btn').click();
+  await expect(page.getByTestId('ask-dialog')).toContainText('Run 1 request on EnvA?');
+  await page.getByTestId('ask-cancel').click();
+  await expect(page.getByTestId('ask-dialog')).toHaveCount(0);
+
+  // Nothing was sent by any of it: no request, no pre-request script, no history entry.
+  expect(seen).toHaveLength(0);
+  expect(await historyTotal()).toBe(0);
+
+  // Confirming sends; "Don't ask again" holds for the next one.
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('collection-runner-modal')).toHaveCount(0);
+  await page.getByTestId('request-send-btn').click();
+  await page.getByTestId('ask-pause').check();
+  await page.getByTestId('ask-send').click();
+  await expect.poll(() => seen.filter((r) => r.method === 'DELETE').length).toBe(1);
+  await expect(page.getByTestId('env-paused')).toBeVisible();
+  await page.getByTestId('request-send-btn').click();
+  await expect.poll(() => seen.filter((r) => r.method === 'DELETE').length).toBe(2);
+  await page.getByTestId('env-paused').click();
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('ask-dialog')).toBeVisible();
+});

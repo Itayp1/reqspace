@@ -1343,13 +1343,13 @@ test('[FILE-VARS] the top bar says which environment requests are sent with, and
   await scene(page, {}, [{ key: 'host', value: 'h', initialValue: 'h', currentValue: 'h', enabled: true }]);
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(page.locator('label[for="env-select"]')).toHaveText('Using');
-  await expect(page.getByTestId('env-using-dot')).toHaveClass(/bg-success/); // an environment is chosen
+  await expect(page.getByTestId('env-using-dot')).toHaveAttribute('data-color', 'none'); // an environment is chosen, no color
   await expect(page.getByTestId('tab-environments')).toHaveText('Environments');
   await page.getByTestId('env-select').click();
   await expect(page.getByTestId('env-select-header')).toHaveText('Send requests with');
   await expect(page.getByTestId('env-manage')).toHaveText('Edit environments…');
   await page.getByTestId('env-select-list').getByTestId('env-select-option-none').click();
-  await expect(page.getByTestId('env-using-dot')).not.toHaveClass(/bg-success/);
+  await expect(page.getByTestId('env-using-dot')).toHaveAttribute('data-color', 'no-environment');
 });
 
 test('[UX-D8] the sidebar is resized with the arrows, and a confirm dialog fits a short window', async ({ page }) => {
