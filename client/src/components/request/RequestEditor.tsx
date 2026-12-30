@@ -314,6 +314,7 @@ export function RequestEditor() {
               </div>
             )}
             <KeyValueEditor
+              headerNames
               items={activeRequest.headers || []}
               onChange={(items) => updateActiveRequest({ headers: items })}
             />

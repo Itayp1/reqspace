@@ -88,7 +88,7 @@ export function SharedRequestEditor({ draft, authFrom, changed, edited, stale, u
       <Tabs ariaLabel="Request sections" items={items} value={tab} onChange={setTab} />
       <div role="tabpanel" className="min-h-24">
         {tab === 'params' && <KeyValueEditor items={draft.params} onChange={p => onChange(withParams(draft, p))} />}
-        {tab === 'headers' && <KeyValueEditor items={draft.headers} onChange={h => onChange({ ...draft, headers: h })} />}
+        {tab === 'headers' && <KeyValueEditor headerNames items={draft.headers} onChange={h => onChange({ ...draft, headers: h })} />}
         {/* A definite height: the raw editor fills 100% of its parent and collapsed to one line in an auto-height card. */}
         {tab === 'body' && <div className="h-80"><BodyEditor value={draft.body} onChange={b => onChange({ ...draft, body: b })} allowFiles={false} /></div>}
         {tab === 'auth' && (

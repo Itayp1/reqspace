@@ -74,6 +74,25 @@ describe('KeyValueEditor bulk mode (UX-G1)', () => {
     await act(async () => root.unmount());
     div.remove();
   });
+  it('[UX-1230-33] suggests common header names for headers only, and takes any name', async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const div = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(div);
+    const onChange = vi.fn();
+    await act(async () => { root.render(createElement(KeyValueEditor, { items: [], onChange, headerNames: true })); });
+    const key = div.querySelector<HTMLInputElement>('[data-testid="kv-key-0"]')!;
+    const names = [...div.querySelectorAll<HTMLOptionElement>(`datalist[id="${key.getAttribute('list')}"] option`)].map((o) => o.value);
+    expect(names).toEqual(expect.arrayContaining(['Accept', 'Authorization', 'Content-Type', 'User-Agent']));
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(key, 'X-{{team}}');
+      key.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(onChange.mock.calls[0][0][0].key).toBe('X-{{team}}');
+    await act(async () => { root.render(createElement(KeyValueEditor, { items: [], onChange })); });
+    expect(div.querySelector('[list], datalist')).toBeNull();
+    await act(async () => root.unmount());
+    div.remove();
+  });
 });
 
 describe('cleanSettings', () => {
