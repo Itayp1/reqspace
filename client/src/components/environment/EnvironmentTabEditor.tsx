@@ -18,6 +18,8 @@ import { customConfirm, conflictChoice, confirmDiscardEdits } from '../../utils/
 import { useConflictBanner, savedByLabel } from '../../store/conflictStore';
 import { patchScopeVariable, refusal, sizeLabel } from '../../utils/saveVariable';
 import { usedBy } from '../../utils/usedBy';
+import { mergeRows } from '../../utils/mergeEdits';
+import { varsForServer } from '../../utils/scriptVarWrites';
 import { addMenuWanted } from '../../utils/useInRequest';
 import { openFileDialog, keepTemp } from '../request/FileDialog';
 import { removeTemp } from '../../store/fileStore';
@@ -39,7 +41,7 @@ function withStoreFiles(local: EnvironmentVariable[], stored: EnvironmentVariabl
 }
 
 // ENV-DRAFT: unsaved rows per tab, so switching tabs does not drop them. Memory only: a reload starts clean.
-const drafts = new Map<string, { vars: EnvironmentVariable[]; name: string; base?: number }>();
+const drafts = new Map<string, { vars: EnvironmentVariable[]; name: string; base?: number; from: { vars: EnvironmentVariable[]; name: string } }>();
 
 export function EnvironmentTabEditor() {
   const { activeRequest, updateActiveRequest, markSaved } = useRequestStore();
@@ -77,6 +79,8 @@ export function EnvironmentTabEditor() {
 
   // CONFLICT-SESSION: the server version the buffer is based on, sent with Save.
   const baseVersion = useRef<number | undefined>(draft ? draft.base : env?.version);
+  // Its content, so a save over a newer version can tell whose change is whose (UX-1230-1).
+  const baseFrom = useRef(draft?.from ?? { vars: env?.variables ?? [], name: env?.name ?? '' });
   // The env the buffer was filled from (none yet while the store is still loading, e.g. right after a reload).
   const shownEnvId = useRef(env || draft ? envId : undefined);
   // CONFLICT-RELOAD: with no draft there are no unsaved edits, so a dirty or conflict flag persisted with the tab
@@ -92,7 +96,7 @@ export function EnvironmentTabEditor() {
   dirty.current = !!activeRequest?.isDirty;
   useEffect(() => {
     if (!tabId) return;
-    if (dirty.current) drafts.set(tabId, { vars: localVars, name, base: baseVersion.current });
+    if (dirty.current) drafts.set(tabId, { vars: localVars, name, base: baseVersion.current, from: baseFrom.current });
     else drafts.delete(tabId);
   });
   useEffect(() => {
@@ -104,6 +108,7 @@ export function EnvironmentTabEditor() {
       const same = shownEnvId.current === envId;
       shownEnvId.current = envId;
       baseVersion.current = env.version;
+      baseFrom.current = { vars: env.variables, name: env.name ?? '' };
       setLocalVars((cur) => (same ? [...env.variables, ...cur.filter(isPlaceholder)] : env.variables));
       // Globals have no name, and an undefined value would make the input uncontrolled.
       setName(env.name ?? '');
@@ -122,6 +127,7 @@ export function EnvironmentTabEditor() {
     if (same && activeRequest?.isConflicted) {
       // CONFLICT-UX: the buffer equals the server's newer version: based on it now, nothing to resolve.
       baseVersion.current = env?.version;
+      baseFrom.current = { vars: env?.variables ?? [], name: env?.name ?? '' };
       if (tabId) useConflictBanner.getState().drop(tabId);
       updateActiveRequest({ isDirty: false, isConflicted: false });
       return;
@@ -132,6 +138,7 @@ export function EnvironmentTabEditor() {
   // CONFLICT-UX: replace the buffer with the server version (the caller has confirmed that edits are discarded).
   const loadServerVersion = (srv: { variables?: EnvironmentVariable[]; name?: string; version?: number }) => {
     baseVersion.current = srv.version;
+    baseFrom.current = { vars: srv.variables ?? [], name: srv.name ?? '' };
     setLocalVars(srv.variables || []);
     setName(srv.name ?? '');
     setRevealedIndices(new Set());
@@ -371,12 +378,15 @@ export function EnvironmentTabEditor() {
     if (long >= 0) { toast('error', `This value is too long for a variable (${sizeLabel(tooLong(localVars[long], long))}). Save it as a file variable.`, undefined, 'Not saved'); return false; }
     if (isGlobal && !activeWorkspace) return false;
     setSaving(true);
+    let keptNote = '';
     // The global env is a separate table/endpoint keyed by workspace, not a row in the regular environments table —
     // PUT /environments/:id would 404 since that id never exists there.
     const variables = localVars.filter((v) => !isPlaceholder(v)); // an empty File row is not saved
-    const put = (base?: number) => isGlobal
-      ? api.put(`/workspaces/${activeWorkspace!._id}/global-environment`, { variables, baseVersion: base })
-      : api.put(`/environments/${env._id}`, { name, variables, baseVersion: base });
+    const put = (base?: number, rows = variables, nm = name) => isGlobal
+      ? api.put(`/workspaces/${activeWorkspace!._id}/global-environment`, { variables: rows, baseVersion: base })
+      : api.put(`/environments/${env._id}`, { name: nm, variables: rows, baseVersion: base });
+    let merged: ReturnType<typeof mergeRows<EnvironmentVariable>> = null;
+    let savedName = name;
     try {
       let res;
       try {
@@ -387,20 +397,32 @@ export function EnvironmentTabEditor() {
         if (!cur) throw e;
         const who = savedByLabel(cur, useAuthStore.getState().user?.id);
         const when = cur.updatedAt ? ` (last saved ${new Date(cur.updatedAt).toLocaleString()})` : '';
-        const choice = await conflictChoice(`A newer version of this environment exists on the server, updated by ${who}${when}. Do you want to overwrite it?`,
-          envConflictDiff(cur, { name, variables: localVars }, isGlobal));
+        // UX-1230-1: what only the other side changed is kept; only what both changed is a question. File rows are
+        // saved on their own, so theirs are the current ones.
+        const text = (rows: EnvironmentVariable[]) => (varsForServer(rows) as EnvironmentVariable[]).filter((v) => !isFileRow(v) && (v.key || v.initialValue || v.currentValue));
+        const from = baseFrom.current;
+        merged = mergeRows(text(from.vars), text(localVars), text(cur.variables ?? []));
+        if (merged) merged.rows = withStoreFiles(merged.rows, cur.variables ?? []);
+        const theirName = cur.name ?? '';
+        const nameClash = !isGlobal && name !== from.name && theirName !== from.name && name !== theirName;
+        if (merged && !isGlobal && name === from.name) savedName = theirName;
+        const choice = merged && !merged.clash.length && !nameClash ? 'merge' : await conflictChoice(`A newer version of this environment exists on the server, updated by ${who}${when}. Do you want to overwrite it?${merged?.theirs.length ? ` Overwrite replaces only what is shown here; their other changes (${merged.theirs.join(', ')}) are kept.` : ''}`,
+          envConflictDiff(cur, { name, variables: localVars }, isGlobal || (!!merged && !nameClash), merged?.clash));
         if (choice === 'load') {
           if (await confirmDiscardEdits()) { loadServerVersion(cur); return false; }
         }
-        if (choice !== 'overwrite') {
+        if (choice !== 'overwrite' && choice !== 'merge') {
           // Cancel: the tab stays marked; its banner offers the server version later.
           updateActiveRequest({ isConflicted: true });
           if (tabId) useConflictBanner.getState().put(tabId, { by: who, server: cur });
           return false;
         }
-        res = await put(cur.version);
+        res = await put(cur.version, merged?.rows, savedName);
+        if (choice === 'merge' && (merged!.theirs.length || savedName !== name)) keptNote = `Saved together with a newer version by ${who}${merged!.theirs.length ? ` (${merged!.theirs.join(', ')})` : ''}.`;
       }
       baseVersion.current = res.data.version;
+      baseFrom.current = { vars: res.data.variables ?? variables, name: res.data.name ?? name };
+      if (merged) { setLocalVars((now) => (now === localVars ? res.data.variables ?? merged!.rows : now)); if (!isGlobal) setName((now) => (now === name ? savedName : now)); }
       if (isGlobal) {
         const saved = { ...res.data, isGlobal: true };
         setGlobalEnvironment(saved);
@@ -411,9 +433,9 @@ export function EnvironmentTabEditor() {
       }
       if (tabId) useConflictBanner.getState().drop(tabId);
       // Update tab name first — updateActiveRequest marks the tab dirty by default
-      updateActiveRequest(isGlobal ? { isConflicted: false } : { name, isDirty: false, isConflicted: false });
+      updateActiveRequest(isGlobal ? { isConflicted: false } : { name: savedName, isDirty: false, isConflicted: false });
       markSaved();
-      useToastStore.getState().addToast('success', 'Environment saved');
+      useToastStore.getState().addToast('success', keptNote || 'Environment saved', undefined, keptNote ? 'Environment saved' : undefined);
       return true;
     } catch (e) {
       console.error(e);
@@ -468,7 +490,7 @@ export function EnvironmentTabEditor() {
     <div className="flex-1 flex flex-col p-4 bg-background min-h-0">
       {conflict && !conflict.hidden && activeRequest?.isConflicted && (
         <div data-testid="conflict-banner" role="status" className="-mx-4 -mt-4 mb-3 px-4 py-1.5 text-xs bg-warning-subtle text-text border-b border-warning/30 flex flex-wrap items-center gap-2">
-          <span className="mr-auto">A newer version was saved by {conflict.by}. Your unsaved edits are still here; saving asks before overwriting it.</span>
+          <span className="mr-auto">A newer version was saved by {conflict.by}. Your unsaved edits are still here. Saving keeps both, and asks if you both changed the same variable.</span>
           <button type="button" data-testid="conflict-banner-load" onClick={conflictLoad} className="h-7 px-2.5 rounded bg-primary-strong text-white">Load server version</button>
           <button type="button" data-testid="conflict-banner-keep" onClick={() => tabId && useConflictBanner.getState().hide(tabId)} className="h-7 px-2.5 rounded border border-border hover:bg-hover">Keep my edits</button>
         </div>
@@ -618,7 +640,7 @@ export function EnvironmentTabEditor() {
                       onChange={e => handleUpdateVar(i, 'initialValue', e.target.value)}
                       readOnly={!canWrite}
                       className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus"
-                      placeholder="Initial value"
+                      placeholder={v.isSecret && !canWrite ? 'Hidden from viewers' : 'Initial value'}
                       aria-label="Initial value"
                     />
                   </td>
@@ -783,16 +805,16 @@ function EnvironmentAttachedTo({ envId, envName, canWrite }: { envId: string; en
 }
 
 /** CONFLICT-UX P3: the variables (and name) that differ between the server version and this buffer. */
-function envConflictDiff(server: { name?: string; variables?: EnvironmentVariable[] }, mine: { name: string; variables: EnvironmentVariable[] }, isGlobal: boolean) {
+function envConflictDiff(server: { name?: string; variables?: EnvironmentVariable[] }, mine: { name: string; variables: EnvironmentVariable[] }, noName: boolean, only?: string[]) {
   const show = (v?: EnvironmentVariable) => (!v ? '(not set)'
     : `${v.isSecret ? '(secret value)' : v.initialValue || v.value || '(empty)'}${v.enabled === false ? ' (disabled)' : ''}`);
   const byKey = (vs?: EnvironmentVariable[]) => new Map((vs || []).filter(v => v.key).map(v => [v.key, v] as const));
   const a = byKey(server.variables), b = byKey(mine.variables);
   const rows: [string, string, string][] = [];
-  if (!isGlobal && (server.name ?? '') !== mine.name) rows.push(['Name', server.name || '(empty)', mine.name || '(empty)']);
-  for (const k of new Set([...a.keys(), ...b.keys()])) {
+  if (!noName && (server.name ?? '') !== mine.name) rows.push(['Name', server.name || '(empty)', mine.name || '(empty)']);
+  for (const k of only ?? new Set([...a.keys(), ...b.keys()])) {
     const x = a.get(k), y = b.get(k);
-    if (show(x) !== show(y) || (x?.isSecret && y?.isSecret && x.initialValue !== y.initialValue)) rows.push([k, show(x), show(y)]);
+    if (only || show(x) !== show(y) || (x?.isSecret && y?.isSecret && x.initialValue !== y.initialValue)) rows.push([k, show(x), show(y)]);
   }
   if (!rows.length) return null;
   const cell = 'font-mono text-xs whitespace-pre-wrap break-all max-h-24 overflow-auto rounded border border-border bg-surface p-2';

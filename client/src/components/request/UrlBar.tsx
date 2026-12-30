@@ -10,7 +10,7 @@ import { xmlWellFormedProblem } from '../../validation/soap';
 import { useSampleStore } from '../../store/sampleStore';
 import { saveShortcutClaimed } from '../../hooks/useSaveShortcut';
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { useRequestStore } from '../../store/requestStore';
+import { useRequestStore, savedContent, contentOf } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
 import { useRefreshBanner } from '../collection/WsdlRefreshDialog';
 import { useConflictBanner, savedByLabel, serverFields, savesInFlight } from '../../store/conflictStore';
@@ -41,13 +41,16 @@ import { notSent } from '../../utils/notSent';
 import { usedVariableNames, hostPort } from '../../utils/missingVariables';
 import { useFileStore } from '../../store/fileStore';
 import { openSaveTemps } from './SaveTempsDialog';
-import { bodyWithoutFiles, typedBody } from '../../utils/historySnapshot';
+import { bodyWithoutFiles, typedBody, typedCredentials } from '../../utils/historySnapshot';
+import isEqual from 'lodash/isEqual';
+import { mergeEdits } from '../../utils/mergeEdits';
+import { maskRequest } from '../../../../server/src/utils/secretMasks';
 import { waitForUploads } from '../../store/fileStore';
 import { buildUrlWithParams, parseUrlParams, paramsForUrl } from '../../utils/urlParams';
 import { prepareRequest, scriptChain, scriptRequest } from '../../utils/prepareRequest';
 import { appRequestContext } from '../../utils/appRequestContext';
 import { variableLookup, resolveAllVariables } from '../../utils/variables';
-import { folderChainClosestFirst } from '../../utils/requestAuth';
+import { folderChainClosestFirst, resolveInheritedAuth } from '../../utils/requestAuth';
 import { runPreRequestScript, runTestScript, diffRequestMods, hostFromScript, beforeScriptWrites } from '../../utils/scripts';
 import { scriptHostChangeBlocked } from '../../utils/scriptHost';
 import { askScriptHost, takeBlockedCalls, useScriptHostStore } from '../../store/scriptHostStore';
@@ -101,25 +104,30 @@ function withAutoHeaders(headers: Record<string, string>, body: unknown): Record
 
 // A browser reports CORS, mixed-content, certificate and DNS failures all as the same
 // opaque TypeError, so the message lists the likely causes and names the ones we can detect.
-function conflictDiff(remote: any, local: any): React.ReactNode {
-  const fmt = (r: any) => {
-    const p: any = toRequestPayload(r);
-    const hdrs = (p.headers || []).map((h: any) => `${h.key}: ${h.value}`).join('\n');
-    const b = p.body;
-    const body = !b || b.mode === 'none' ? '' : b.raw ?? JSON.stringify(b, null, 2);
-    return { Method: p.method || '', URL: p.url || '', Headers: hdrs, Body: body };
+const CONFLICT_FIELDS: Record<string, string> = {
+  name: 'Name', method: 'Method', url: 'URL', params: 'Params', auth: 'Authorization', headers: 'Headers', body: 'Body',
+  preRequestScript: 'Pre-request script', testScript: 'Tests', description: 'Description', settings: 'Settings',
+};
+/** The fields that differ, side by side; `only` narrows it to what both sides changed. */
+function conflictDiff(remote: Record<string, any>, local: Record<string, any>, only?: string[]): React.ReactNode {
+  const text = (k: string, v: any): string => {
+    if (v == null || v === '') return '';
+    if (Array.isArray(v)) return v.map((h: any) => `${h.key}: ${h.value}${h.enabled === false ? ' (disabled)' : ''}`).join('\n');
+    if (k === 'auth') return v.type === 'none' ? '' : JSON.stringify(maskRequest({ auth: v }).auth, null, 2);
+    if (k === 'body') return v.mode === 'none' ? '' : v.raw ?? JSON.stringify(v, null, 2);
+    return typeof v === 'string' ? v : JSON.stringify(v, null, 2);
   };
-  const a = fmt(remote), b = fmt(local);
-  const rows = (Object.keys(a) as (keyof typeof a)[]).filter(k => a[k] !== b[k]);
+  const rows = Object.keys(CONFLICT_FIELDS).filter((k) => (!only || only.includes(k)) && !isEqual(remote[k] ?? '', local[k] ?? ''))
+    .map((k) => { const a = text(k, remote[k]), b = text(k, local[k]); return [k, a, a && a === b ? `${b}\n(a different value that is not shown)` : b]; });
   if (!rows.length) return null;
   const cell = 'font-mono text-xs whitespace-pre-wrap break-all max-h-24 overflow-auto rounded border border-border bg-surface p-2';
   return (
     <div data-testid="conflict-diff" className="mb-6 -mt-2 flex flex-col gap-3">
       <div className="grid grid-cols-2 gap-3 text-xs font-semibold text-text-muted"><span>On server</span><span>Your version</span></div>
-      {rows.map(k => (
+      {rows.map(([k, a, b]) => (
         <div key={k}>
-          <div className="text-xs text-text-muted mb-1">{k}</div>
-          <div className="grid grid-cols-2 gap-3"><pre className={cell}>{a[k] || '(empty)'}</pre><pre className={cell}>{b[k] || '(empty)'}</pre></div>
+          <div className="text-xs text-text-muted mb-1">{CONFLICT_FIELDS[k]}</div>
+          <div className="grid grid-cols-2 gap-3"><pre className={cell}>{a || '(empty)'}</pre><pre className={cell}>{b || '(empty)'}</pre></div>
         </div>
       ))}
     </div>
@@ -361,7 +369,8 @@ export function UrlBar() {
       const { method: reqMethod, url: finalUrl, headers: reqHeaders, body: requestBody } = payload as typeof payload & { headers: Record<string, string> };
 
       // name/rawUrl: restoring or saving from History must give back the {{variable}} form, not the resolved URL.
-      sentSnapshot = { method: reqMethod, url: finalUrl, rawUrl: activeRequest.url, name: activeRequest.name, requestId: activeRequest._id, headers: reqHeaders, body: requestBody, rawBody: mods?.body === undefined ? typedBody(activeRequest.body) : undefined };
+      sentSnapshot = { method: reqMethod, url: finalUrl, rawUrl: activeRequest.url, name: activeRequest.name, requestId: activeRequest._id, headers: reqHeaders, body: requestBody, rawBody: mods?.body === undefined ? typedBody(activeRequest.body) : undefined,
+        ...typedCredentials(resolveInheritedAuth(activeRequest.auth, folderChainClosestFirst(activeRequest.folderId, allFolders), collection), activeRequest.headers?.filter((h) => !(h?.key in (mods?.headers ?? {})))) };
       const { sendRequest, getTransport, BrowserTransport, ExtensionTransport, getBrowserTransportWarnings } = await import('../../transport');
       const reqPayload = { ...payload, signal: abortController.signal };
       
@@ -608,12 +617,13 @@ export function UrlBar() {
         // Instant UI update; the last-saved reference moves only once the server has the save.
         markSaved(true);
         const savedSnapshot = activeRequest;
-        const confirmSaved = (r: any) => {
-          if (savingTabId) useRequestStore.getState().confirmSaved(savingTabId, savedSnapshot, {
+        const confirmSaved = (r: any, saved = savedSnapshot, fields: Record<string, any> = {}) => {
+          if (savingTabId) useRequestStore.getState().confirmSaved(savingTabId, saved, {
+            ...fields,
             updatedAt: r.updatedAt, version: r.version, updatedBy: r.updatedBy ?? null, updatedBySession: r.updatedBySession ?? null, isConflicted: false,
           });
           import('../../db').then(({ db }) => {
-            if (activeRequest._id) db.requests.update(activeRequest._id, { updatedAt: r.updatedAt, version: r.version });
+            if (activeRequest._id) db.requests.update(activeRequest._id, { ...fields, updatedAt: r.updatedAt, version: r.version });
           });
         };
 
@@ -649,11 +659,38 @@ export function UrlBar() {
             if (savingTabId) useConflictBanner.getState().put(savingTabId, { by: who, server: bulk ? { ...remoteReq, _bulkReplace: bulk } : remoteReq });
           };
 
+          // UX-1230-1: what only the other side changed is kept; only what both changed is a question. With no known
+          // starting point (the page was reloaded since) the whole request is.
+          const base = savedContent(savingTabId);
+          const mine = contentOf(savedSnapshot), theirs = contentOf(remoteReq);
+          const merge = base ? mergeEdits(base, mine, theirs, [['url', 'params']]) : null;
+          const saveOver = async () => {
+            if (!merge) { confirmSaved((await put(remoteReq.version)).data); }
+            else {
+              const { data } = await api.put(`/requests/${activeRequest._id}`, { ...merge.merged, folderId: remoteReq.folderId ?? null, baseVersion: remoteReq.version });
+              const kept: any = Object.fromEntries(merge.theirs.map((k) => [k, (serverFields(remoteReq) as any)[k]]));
+              // What was typed into one of those fields while saving stays, as an unsaved edit.
+              const now = savingTabId ? useRequestStore.getState().tabs.find((t) => t.tabId === savingTabId) : null;
+              const cur = now ? contentOf(now) : mine;
+              const shown = Object.fromEntries(Object.entries(kept).filter(([k]) => isEqual(cur[k] ?? '', mine[k] ?? '')));
+              confirmSaved(data, { ...savedSnapshot, ...kept }, shown);
+            }
+            // Undo must not step back past the version this was saved over.
+            if (savingTabId) { useRequestStore.getState().clearHistory(savingTabId); useConflictBanner.getState().drop(savingTabId); }
+          };
+          if (merge && !merge.clash.length) {
+            await saveOver();
+            const parts = merge.theirs.map((k) => CONFLICT_FIELDS[k] ?? k).join(', ');
+            useToastStore.getState().addToast('success', parts ? `Your changes were saved together with a newer version by ${who} (${parts}).` : savedNote ?? 'Request saved', undefined, parts ? 'Request saved' : savedNote ? 'Saved' : undefined);
+            return true;
+          }
+          const alsoKept = merge?.theirs.length ? ` Overwrite replaces only what is shown here; their other changes (${merge.theirs.map((k) => CONFLICT_FIELDS[k] ?? k).join(', ')}) are kept.` : '';
+
           setConfirmConfig({
             isOpen: true,
             title: 'Conflict detected',
-            details: conflictDiff(remoteReq, updatePayload),
-            message: `A newer version of this request exists on the server, updated by ${who} (last saved ${new Date(remoteReq.updatedAt).toLocaleString()}). Do you want to overwrite it?`,
+            details: conflictDiff(theirs, mine, merge?.clash),
+            message: `A newer version of this request exists on the server, updated by ${who} (last saved ${new Date(remoteReq.updatedAt).toLocaleString()}). Do you want to overwrite it?${alsoKept}`,
             confirmLabel: 'Overwrite',
             // CONFLICT-UX: or take the server version, after a confirm that the unsaved edits are discarded.
             extraAction: { label: 'Load server version', onClick: async () => {
@@ -665,9 +702,7 @@ export function UrlBar() {
             onConfirm: async () => {
               setConfirmConfig((c: any) => ({ ...c, isOpen: false }));
               try {
-                confirmSaved((await put(remoteReq.version)).data);
-                // Undo must not step back past the version this overwrote.
-                if (savingTabId) useRequestStore.getState().clearHistory(savingTabId);
+                await saveOver();
               } catch (e) {
                 reportSaveFailure(e, savingTabId);
               }

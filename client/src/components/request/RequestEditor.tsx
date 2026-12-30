@@ -416,7 +416,7 @@ function ConflictBanner({ tabId }: { tabId?: string }) {
   };
   return (
     <div data-testid="conflict-banner" role="status" className="px-4 py-1.5 text-xs bg-warning-subtle text-text border-b border-warning/30 flex flex-wrap items-center gap-2">
-      <span className="mr-auto">A newer version was saved by {hit.by}. Your unsaved edits are still here; saving asks before overwriting it.</span>
+      <span className="mr-auto">A newer version was saved by {hit.by}. Your unsaved edits are still here. Saving keeps both, and asks if you both changed the same part.</span>
       <button type="button" data-testid="conflict-banner-load" onClick={load} className="h-7 px-2.5 rounded bg-primary-strong text-white">Load server version</button>
       <button type="button" data-testid="conflict-banner-keep" onClick={() => useConflictBanner.getState().hide(tabId)} className="h-7 px-2.5 rounded border border-border hover:bg-hover">Keep my edits</button>
     </div>

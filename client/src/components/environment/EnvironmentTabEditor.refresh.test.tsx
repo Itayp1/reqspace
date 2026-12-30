@@ -24,13 +24,13 @@ vi.mock('../../api/axios', () => ({
 }));
 
 vi.mock('../../store/authStore', () => ({
-  useAuthStore: (select?: (s: any) => unknown) => {
+  useAuthStore: Object.assign((select?: (s: any) => unknown) => {
     const state = {
       workspaces: [{ _id: 'ws-1', name: 'Workspace' }],
       activeWorkspace: { _id: 'ws-1', name: 'Workspace', myRole: mocks.myRole },
     };
     return select ? select(state) : state;
-  },
+  }, { getState: () => ({ user: { id: 'me' } }) }),
 }));
 
 // The request store is a double here: the used-by scan has nothing to read.
@@ -45,6 +45,7 @@ vi.mock('../../store/requestStore', () => ({
 }));
 
 import { EnvironmentTabEditor } from './EnvironmentTabEditor';
+import api from '../../api/axios';
 import { useFileStore } from '../../store/fileStore';
 import { useToastStore } from '../../store/toastStore';
 
@@ -232,6 +233,39 @@ describe('EnvironmentTabEditor refresh', () => {
       expect(unload()).toBe(false);
     } finally { ua.mockRestore(); }
     mocks.activeRequest.isDirty = false;
+  });
+  it('[UX-1230-1] a save over a newer version keeps the variables only the other person changed, and asks only about a clash', async () => {
+    const put = vi.mocked(api.put);
+    const v = (key: string, initialValue: string) => ({ ...variable(key), initialValue });
+    const stale = (variables: any[]) => Promise.reject({ response: { status: 409, data: { code: 'STALE', current: { _id: 'env-1', name: 'Dev', version: 5, variables, updatedByName: 'Bob' } } } });
+    const type = async (row: number, text: string) => act(async () => {
+      const el = container.querySelector(`[data-testid="env-var-initial-${row}"]`) as HTMLInputElement;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, text);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const save = async () => { await act(async () => { (container.querySelector('[data-testid="env-save-btn"]') as HTMLButtonElement).click(); }); await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
+    useEnvironmentStore.setState({ environments: [{ _id: 'env-1', name: 'Dev', isGlobal: false, version: 1, variables: [v('a', '1'), v('b', '1')] }] as any });
+    Object.assign(mocks.activeRequest, { isDirty: true, tabId: 'tab-merge' }); // a tab of its own: earlier tests leave drafts
+    try {
+      await renderEditor();
+      await type(0, 'mine');
+      put.mockImplementationOnce(() => stale([v('a', '1'), v('b', 'theirs'), v('c', 'new')])).mockImplementationOnce((_u, body: any) => Promise.resolve({ data: { _id: 'env-1', version: 6, ...body } }) as any);
+      await save();
+      expect(put.mock.calls[1][1]).toMatchObject({ name: 'Dev', baseVersion: 5, variables: [v('a', 'mine'), v('b', 'theirs'), v('c', 'new')] });
+      expect(document.body.querySelector('[data-testid="conflict-diff"]')).toBeNull();
+      expect((container.querySelector('[data-testid="env-var-key-2"]') as HTMLInputElement).value).toBe('c');
+
+      // Both changed `a`; `b` is theirs alone.
+      put.mockClear();
+      await type(0, 'mine 2');
+      put.mockImplementationOnce(() => stale([v('a', 'theirs 2'), v('b', 'theirs 2'), v('c', 'new')])).mockImplementationOnce((_u, body: any) => Promise.resolve({ data: { _id: 'env-1', version: 7, ...body } }) as any);
+      await save();
+      const diff = document.body.querySelector('[data-testid="conflict-diff"]')!;
+      expect(diff.textContent).toContain('mine 2');
+      expect(diff.querySelectorAll('pre').length).toBe(2);
+      await act(async () => { (document.body.querySelector('[data-testid="confirm-btn"]') as HTMLButtonElement).click(); await new Promise((r) => setTimeout(r, 0)); });
+      expect((put.mock.calls[1][1] as any).variables).toEqual([v('a', 'mine 2'), v('b', 'theirs 2'), v('c', 'new')]);
+    } finally { Object.assign(mocks.activeRequest, { isDirty: false, tabId: 'tab-env' }); put.mockReset(); }
   });
   it('[UX-H8] two text rows with one name say that only the last one is used', async () => {
     useEnvironmentStore.setState({ environments: [{ _id: 'env-1', name: 'Dev', isGlobal: false, variables: [variable('dup'), variable('dup'), variable('one')] }] as any });

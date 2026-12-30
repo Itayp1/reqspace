@@ -927,6 +927,20 @@ test.describe('environment conflicts across client sessions', () => {
     await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
   });
 
+  test('[UX-1230-1] another session changed another variable: Save keeps both without asking', async ({ page }) => {
+    const { wsId, envId } = await openEnv(page, 'envmerge');
+    await page.getByTestId('env-var-initial-0').fill('mine');
+    expect((await page.request.put(`/api/environments/${envId}`, { data: { name: 'Shared', variables: [ev('host', 'one'), ev('port', '8080')] } })).ok()).toBeTruthy();
+    await expect(page.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
+    await page.getByTestId('env-save-btn').click();
+    await expect(page.getByText(/Saved together with a newer version by .* \(port\)\./)).toBeVisible();
+    await expect(page.getByText('Conflict detected')).toHaveCount(0);
+    await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+    await expect(page.getByTestId('env-var-key-1')).toHaveValue('port');
+    const env = (await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json()).find((e: any) => e.name === 'Shared');
+    expect(env.variables.map((v: any) => [v.key, v.initialValue])).toEqual([['host', 'mine'], ['port', '8080']]);
+  });
+
   test('this same session saves from another window: edits kept, no conflict, Save goes through', async ({ page }) => {
     const { wsId, envId } = await openEnv(page, 'envsame');
     await page.getByTestId('env-var-initial-0').fill('mine');

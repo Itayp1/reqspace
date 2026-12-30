@@ -159,12 +159,14 @@ export interface ResponseData {
 
 /** TABS-LIMIT: what a full tab bar holds back until the limit dialog closes tabs (or is cancelled). */
 export type TabLimitPending =
-  | { kind: 'open'; req: ActiveRequest; createdNote?: string; onOpen?: () => void }
+  | { kind: 'open'; req: ActiveRequest; createdNote?: string; unsaved?: boolean; onOpen?: () => void }
   | { kind: 'duplicate'; sourceTabId: string };
 
 export interface OpenTabOptions {
   /** The item already exists on the server: Cancel in the limit dialog shows this toast. */
   createdNote?: string;
+  /** Nothing is stored yet (an imported cURL): the tab is unsaved from the start, so closing it asks. */
+  unsaved?: boolean;
   /** Runs once the tab is open: right away, or after the limit dialog's Confirm. */
   onOpen?: () => void;
 }
@@ -235,6 +237,11 @@ const fingerprint = (r: ActiveRequest) => {
   p.headers = p.headers.filter((i: any) => !blank(i));
   return JSON.stringify(p);
 };
+
+/** A request's content in the form the dirty check compares. */
+export const contentOf = (r: any): Record<string, any> => JSON.parse(fingerprint(r));
+/** The content a tab's edits started from; undefined when not known (after a page reload, or never saved). */
+export const savedContent = (tabId?: string | null): Record<string, any> | undefined => (tabId && savedMap[tabId] ? JSON.parse(savedMap[tabId]) : undefined);
 
 /** Server sync metadata: not a user edit (no dirty dot, no undo step). */
 const META_KEYS = new Set(['isConflicted', 'updatedAt', 'version', 'updatedBy', 'updatedBySession', 'isDirty', 'comments']);
@@ -471,7 +478,7 @@ export const useRequestStore = create<RequestStore>()(
         let name = '';
         try {
           if (pending.kind === 'open') {
-            get().setActiveRequest(pending.req, { onOpen: pending.onOpen });
+            get().setActiveRequest(pending.req, { unsaved: pending.unsaved, onOpen: pending.onOpen });
             name = pending.req.name;
           } else if (source) {
             const copy = copyOf(source);
@@ -532,7 +539,7 @@ export const useRequestStore = create<RequestStore>()(
         }
 
         const tabId = activeRequest.tabId || activeRequest._id || newTabId();
-        const reqWithTabId = { ...activeRequest, tabId, isDirty: false };
+        const reqWithTabId = { ...activeRequest, tabId, isDirty: !!opts?.unsaved };
         // A saved connection comes back from the server as a plain request that
         // carries its connection settings; reopen it as a connection tab.
         if (reqWithTabId.tabType !== 'connection' && reqWithTabId.settings?.connection) {
@@ -544,7 +551,7 @@ export const useRequestStore = create<RequestStore>()(
         const existingIndex = tabs.findIndex(t => (t._id && t._id === reqWithTabId._id) || t.tabId === tabId);
         // TABS-LIMIT: the one gate for every path that adds a tab (re-selecting an open one never counts).
         if (existingIndex < 0 && !bypassGate && tabs.length >= getMaxOpenTabs()) {
-          set({ tabLimit: { pending: { kind: 'open', req: activeRequest, createdNote: opts?.createdNote, onOpen: opts?.onOpen } } });
+          set({ tabLimit: { pending: { kind: 'open', req: activeRequest, createdNote: opts?.createdNote, unsaved: opts?.unsaved, onOpen: opts?.onOpen } } });
           return autoCloseForLimit();
         }
 

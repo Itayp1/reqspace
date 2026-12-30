@@ -925,6 +925,39 @@ test('after a reload a conflicted tab still shows the banner and clears when it 
   await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
 });
 
+// UX-1230-1: Overwrite sent the whole tab, so a change the teammate had made to another part was deleted without a word.
+test('[UX-1230-1] a teammate changed another part: Save keeps both without asking', async ({ page }) => {
+  const { id, bob } = await openTeamRequest(page, 'mergeparts');
+  await page.getByTestId('request-url-input').fill('https://mock.test/mine');
+  expect((await bob.put(`/api/requests/${id}`, { data: { testScript: '// by bob', headers: [{ key: 'X-Bob', value: '1', enabled: true }] } })).ok()).toBeTruthy();
+  await expect(page.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
+  await page.getByTestId('request-save-btn').click();
+  await expect(page.getByText('Your changes were saved together with a newer version by Bob Editor (Headers, Tests).')).toBeVisible();
+  await expect(page.getByText('Conflict detected')).toHaveCount(0);
+  await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+  await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
+  const saved = await (await page.request.get(`/api/requests/${id}`)).json();
+  expect([saved.url, saved.testScript, saved.headers[0]?.key]).toEqual(['https://mock.test/mine', '// by bob', 'X-Bob']);
+  await page.getByTestId('req-tab-headers').click();
+  await expect(page.getByTestId('kv-key-0')).toHaveValue('X-Bob'); // the open tab has it too
+  await bob.dispose();
+});
+
+test('[UX-1230-1] both changed the URL: the dialog shows only that, and Overwrite keeps their other changes', async ({ page }) => {
+  const { id, bob } = await openTeamRequest(page, 'mergeclash');
+  await page.getByTestId('request-url-input').fill('https://mock.test/mine');
+  expect((await bob.put(`/api/requests/${id}`, { data: { url: 'https://mock.test/bob', testScript: '// by bob' } })).ok()).toBeTruthy();
+  await expect(page.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
+  await page.getByTestId('request-save-btn').click();
+  const diff = page.getByTestId('conflict-diff');
+  await expect(diff).toContainText('https://mock.test/bob');
+  await expect(diff).not.toContainText('// by bob');
+  await expect(page.locator('#confirm-modal-description')).toContainText('their other changes (Tests) are kept');
+  await page.getByTestId('confirm-btn').click();
+  await expect.poll(async () => { const r = await (await page.request.get(`/api/requests/${id}`)).json(); return [r.url, r.testScript]; }).toEqual(['https://mock.test/mine', '// by bob']);
+  await bob.dispose();
+});
+
 test('typing the server version back clears the conflict mark', async ({ page }) => {
   const { id, bob } = await openTeamRequest(page, 'cuxsame');
   await page.getByTestId('request-url-input').fill('https://mock.test/local');

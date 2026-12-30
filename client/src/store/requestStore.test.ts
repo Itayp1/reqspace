@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { useRequestStore, suggestTabsToClose, leastRecentlyUsedToClose, type ActiveRequest } from './requestStore';
+import { useRequestStore, savedContent, suggestTabsToClose, leastRecentlyUsedToClose, type ActiveRequest } from './requestStore';
 import { useSettingsStore } from './settingsStore';
 import { useToastStore } from './toastStore';
 import { switchUserScope, flushDeferredWrites } from './userScope';
 import { getClientSession, isOwnVersion } from '../utils/clientSession';
+import { mergeEdits, mergeRows } from '../utils/mergeEdits';
 
 switchUserScope('u-test');
 
@@ -356,4 +357,54 @@ describe('client session ownership', () => {
     expect(isOwnVersion({ updatedBy: me, updatedBySession: null }, me)).toBe(false);
     expect(isOwnVersion({ updatedBy: null, updatedBySession: null }, null)).toBe(false);
   });
+});
+
+// UX-1230-1: a save over a teammate's newer version put back every field, also the ones only they had changed.
+describe('merging my unsaved edits with a newer server version', () => {
+  const base = { name: 'Create pet', url: 'http://x', params: [], body: { mode: 'raw', raw: 'old' }, testScript: '' };
+  it('keeps both when each side changed something else', () => {
+    const r = mergeEdits(base, { ...base, testScript: 'mine' }, { ...base, body: { raw: 'theirs', mode: 'raw' } });
+    expect(r).toEqual({ merged: { ...base, testScript: 'mine', body: { mode: 'raw', raw: 'theirs' } }, clash: [], theirs: ['body'] });
+  });
+  it('names what both changed, and mine wins there only', () => {
+    const r = mergeEdits(base, { ...base, body: { mode: 'raw', raw: 'mine' } }, { ...base, body: { mode: 'raw', raw: 'theirs' }, name: 'New name' });
+    expect(r.clash).toEqual(['body']);
+    expect(r.theirs).toEqual(['name']);
+    expect(r.merged).toMatchObject({ name: 'New name', body: { raw: 'mine' } });
+  });
+  it('the same change on both sides is no clash; the address and its params go together', () => {
+    expect(mergeEdits(base, { ...base, url: 'http://y' }, { ...base, url: 'http://y' }).clash).toEqual([]);
+    const r = mergeEdits(base, { ...base, url: 'http://x?a=1', params: [{ key: 'a' }] }, { ...base, url: 'http://z' }, [['url', 'params']]);
+    expect(r.clash).toEqual(['url', 'params']);
+    expect(r.merged).toMatchObject({ url: 'http://x?a=1', params: [{ key: 'a' }] });
+  });
+  it('environment rows merge by name; a repeated or unnamed row cannot be told apart', () => {
+    const v = (key: string, initialValue: string) => ({ key, initialValue });
+    const b = [v('a', '1'), v('b', '1'), v('gone', '1')];
+    const r = mergeRows(b, [v('a', 'mine'), v('b', '1'), v('gone', '1')], [v('a', '1'), v('b', 'theirs'), v('new', '1')])!;
+    expect(r.rows).toEqual([v('a', 'mine'), v('b', 'theirs'), v('new', '1')]);
+    expect(r).toMatchObject({ clash: [], theirs: ['b', 'gone', 'new'] });
+    expect(mergeRows(b, [v('a', 'mine')], [v('a', 'theirs'), v('b', '1'), v('gone', '1')])!.clash).toEqual(['a']);
+    expect(mergeRows(b, [v('a', '1'), v('a', '2')], b)).toBeNull();
+    expect(mergeRows(b, [...b, v('', 'x')], b)).toBeNull();
+  });
+  it('a tab knows the version its edits started from', () => {
+    useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null });
+    useRequestStore.getState().setActiveRequest({ _id: 'r9', tabId: 't9', collectionId: 'c', name: 'R', method: 'GET', url: 'http://x', params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' } } as any);
+    useRequestStore.getState().updateActiveRequest({ url: 'http://mine' });
+    useRequestStore.getState().markSaved(true); // a save on its way
+    expect(savedContent('t9')).toMatchObject({ url: 'http://x' });
+  });
+});
+
+// UX-1230-10: an imported cURL is marked Unsaved but closed without asking.
+it('a request opened as unsaved stays unsaved, also after an edit is taken back', () => {
+  useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null });
+  useRequestStore.getState().setActiveRequest({ name: 'GET x', method: 'GET', url: 'http://x', params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' } } as any, { unsaved: true });
+  const st = () => useRequestStore.getState();
+  expect(st().activeRequest!.isDirty).toBe(true);
+  expect(st().tabs[0].isDirty).toBe(true);
+  st().updateActiveRequest({ url: 'http://y' });
+  st().updateActiveRequest({ url: 'http://x' });
+  expect(st().tabs[0].isDirty).toBe(true);
 });
