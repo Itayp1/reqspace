@@ -7,6 +7,26 @@ test.describe('email validation, owner role, revoke', () => {
   // 4xx answers (409 last owner, 400) are the point of several tests; the browser reports 401/403 as failed API calls.
   test.use({ allowFpErrors: [/server-auth|status code 40[13]/] });
 
+  test('[INVITE-NOMAIL] an invite says no email was sent and offers a one-time link with its role', async ({ page }) => {
+    await registerUser(page, 'nomail_owner');
+    await openSettingsTab(page, 'workspace-members-tab');
+    const wsId = await activeWorkspaceId(page);
+    const email = `nomail_${Date.now()}@example.com`;
+    await page.getByTestId('user-autocomplete-input').fill(email);
+    await pickOption(page, 'workspace-invite-role', { value: 'editor' });
+    await page.getByTestId('workspace-invite-btn').click();
+    const toast = page.getByTestId('toast-success').filter({ hasText: `Invite saved for ${email}` });
+    await expect(toast).toContainText('No email was sent. Send them an invite link yourself.');
+    const links = async () => (await (await page.request.get(`/api/workspaces/${wsId}/invite-links`)).json()) as any[];
+    expect(await links()).toHaveLength(0);
+    const created = page.waitForResponse((r) => r.url().endsWith('/invite-links') && r.request().method() === 'POST');
+    await page.getByTestId('invite-copy-link').click();
+    expect((await created).status()).toBe(201);
+    // Copied, or (a blocked clipboard) the link shown to copy by hand.
+    await expect(page.getByText(/Invite link copied|Copy it yourself: .*\/invite\//).first()).toBeVisible();
+    expect(await links()).toEqual([expect.objectContaining({ role: 'editor', singleUse: true })]);
+  });
+
   test('invalid email shows an inline error and sends nothing; a valid one becomes a pending invite', async ({ page }) => {
     await registerUser(page, 'inv_owner');
     await openSettingsTab(page, 'workspace-members-tab');

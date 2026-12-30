@@ -1278,8 +1278,8 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
     if (!picked && !EMAIL_RE.test(target)) return;
     const waiting = workspace?.invites?.find((i: Waiting) => i.email === target);
     try {
-      await api.post(`/workspaces/${workspaceId}/members`, { email: target, role });
-      inviteSentToast(target, role, waiting?.role);
+      const { data } = await api.post(`/workspaces/${workspaceId}/members`, { email: target, role });
+      inviteSentToast(target, role, waiting?.role, !!data?.emailSent, workspaceId);
       setEmail('');
       setPicked(null);
       fetchWorkspace();

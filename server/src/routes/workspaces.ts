@@ -441,7 +441,8 @@ router.post(
     if (existing) emitToUser(String(existing._id), 'invites:changed', { workspaceId: req.params.id });
     emitToWorkspace(req.params.id, 'workspace:members_changed', { workspaceId: req.params.id });
 
-    return res.status(201).json({ message: 'Invitation sent', invite: { email: normalized, role } });
+    // No invite mail exists (utils/mailer.ts is for sign-up and passwords only): the inviter has to tell the person.
+    return res.status(201).json({ message: 'Invite saved', invite: { email: normalized, role }, emailSent: false });
   }
 );
 

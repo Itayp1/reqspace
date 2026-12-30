@@ -1492,7 +1492,8 @@ router.put('/collections/:id/access/people', validate(schemas.updateCollectionPe
   const existing = await UserRepository.findByEmail(e);
   if (existing) emitToUser(String(existing._id), 'invites:changed', { workspaceId: ws.id });
   emitToWorkspace(ws.id, 'workspace:members_changed', { workspaceId: ws.id });
-  return res.json(await accessView(req, req.params.id));
+  // No invite mail exists (as for workspace invites).
+  return res.json({ ...(await accessView(req, req.params.id)), emailSent: false });
 });
 
 export default router;

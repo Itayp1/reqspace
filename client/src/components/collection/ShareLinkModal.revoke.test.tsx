@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { connectionLabel } from '../../store/connectionStore';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -25,6 +25,7 @@ vi.mock('../../store/toastStore', () => ({
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
+import { inviteSentToast } from '../workspace/WaitingInvite';
 import { TreeNew, noteChosenPlace } from './TreeNew';
 import { FindReplaceHost, useFindReplace } from './FindReplaceDialog';
 import { ErrorBoundary } from '../common/ErrorBoundary';
@@ -590,9 +591,11 @@ describe('ShareLinkModal revoke', () => {
       expect($('share-add-error').textContent).toBe('Dana is a workspace owner and always has access.');
       await type('lee@vendor.test');
       expect($('share-sugg-invite').textContent).toContain('After they accept, they join Acme team as a limited member and see only this collection.');
-      mocks.put.mockResolvedValue({ data: view() });
+      mocks.put.mockResolvedValue({ data: { ...view(), emailSent: false } });
       await act(async () => { $('share-sugg-invite').click(); });
       expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access/people', { email: 'lee@vendor.test', role: 'viewer' });
+      // [INVITE-NOMAIL] no email went out, and no workspace link is offered for a collection-only invite.
+      expect(mocks.addToast.mock.calls.at(-1)).toEqual(['success', 'No email was sent. Tell lee@vendor.test to sign in to reqSpace: the invite waits for them there.', undefined, 'Invite saved']);
     });
 
     it('R4-ADD-VIEWER-EDIT: Add stores the access chosen beside it (a viewer raised to Can edit), and clears the old error', async () => {
@@ -2280,5 +2283,51 @@ describe('[TEST-FROM-RESPONSE] adding a test from the response', () => {
     expect([title, action.label]).toEqual(['Structure test replaced', 'Undo']);
     await act(async () => { action.run(); });
     expect(script()).toBe(old);
+  });
+});
+
+describe('[INVITE-NOMAIL] invite messages', () => {
+  const writeText = vi.fn();
+  const last = () => mocks.addToast.mock.calls.at(-1)!;
+  const run = async () => { await act(async () => { last()[2].run(); }); };
+  const invite = () => inviteSentToast('lee@vendor.test', 'editor', undefined, false, 'w1');
+  beforeEach(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } }); });
+  afterEach(() => { mocks.addToast.mockReset(); mocks.post.mockReset(); writeText.mockReset(); });
+
+  it('an email that went out keeps the old words', () => {
+    inviteSentToast('lee@vendor.test', 'editor', undefined, true, 'w1');
+    expect(last()).toEqual(['success', 'They join when they accept.', undefined, 'Invitation sent to lee@vendor.test']);
+  });
+
+  it('no email: says so, and makes a one-time link with the role of the invite only on click', async () => {
+    invite();
+    expect(last()[1]).toBe('No email was sent. Send them an invite link yourself.');
+    expect(last()[3]).toBe('Invite saved for lee@vendor.test');
+    expect(last()[2].label).toBe('Copy invite link');
+    expect(mocks.post).not.toHaveBeenCalled();
+    mocks.post.mockResolvedValue({ data: { token: 'tok123' } });
+    await run();
+    expect(mocks.post).toHaveBeenCalledWith('/workspaces/w1/invite-links', { role: 'editor', singleUse: true, expiresIn: '1d' });
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/invite/tok123`);
+    expect(last()[3]).toBe('Invite link copied');
+  });
+
+  it('says when the link could not be created', async () => {
+    mocks.post.mockRejectedValue(new Error('x'));
+    invite();
+    await run();
+    expect(last().slice(0, 2)).toEqual(['error', 'Could not create the invite link.']);
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it('shows the link to copy by hand when the clipboard refuses', async () => {
+    mocks.post.mockResolvedValue({ data: { token: 'tok123' } });
+    writeText.mockRejectedValue(new Error('denied'));
+    invite();
+    await run();
+    expect(last()[0]).toBe('error');
+    expect(last()[1]).toBe(`Copy it yourself: ${window.location.origin}/invite/tok123`);
+    expect(last()[3]).toBe('Could not copy the invite link');
+    expect(last()[5]).toBe(true); // stays until closed: the link is shown only here
   });
 });
