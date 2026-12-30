@@ -1004,7 +1004,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
     });
     get().openCollection(collectionId);
     // Open the new request in a tab so the editor does not keep showing the previous draft.
-    const { useRequestStore } = await import('./requestStore');
+    const { useRequestStore, focusUrlField } = await import('./requestStore');
     useRequestStore.getState().setActiveRequest({
       ...res.data,
       tabType: 'request',
@@ -1012,7 +1012,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
       headers: res.data.headers || [],
       auth: res.data.auth || { type: 'none' },
       body: res.data.body || { mode: 'none' },
-    }, { createdNote: `Request created in ${get().collections.find(c => c._id === collectionId)?.name ?? 'the collection'} - not opened (tab limit)` });
+    }, { createdNote: `Request created in ${get().collections.find(c => c._id === collectionId)?.name ?? 'the collection'} - not opened (tab limit)`, onOpen: focusUrlField });
     return res.data;
   },
 

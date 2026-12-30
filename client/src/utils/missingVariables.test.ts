@@ -459,3 +459,11 @@ describe('[UX-1230-37] a deleted collection in Activity', () => {
     expect(activityText({ action: 'collection.delete', details: {} })).toEqual({ verb: 'deleted a collection', name: '', extra: '' });
   });
 });
+
+describe('[UX-1230-14] an unclosed {{ is not a variable', () => {
+  it('does not ask about `to"` for a token of {{to', () => {
+    const fields = { auth: { type: 'bearer', bearer: { token: '{{to' } }, body: { mode: 'raw', raw: '{"a":"{{x"}}' } };
+    expect(findMissingVariables([{ label: 'R', fields }], [])).toEqual([]);
+    expect([...usedVariableNames({ body: fields.body })]).toEqual([]);
+  });
+});

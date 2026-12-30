@@ -16,6 +16,43 @@ export const AUTH_TYPES: Array<{ value: RequestAuth['type']; label: string }> = 
 ];
 
 /**
+ * A token or password. A literal one is dots until shown; text with a `{{` is a variable reference, so it is
+ * readable and there is nothing to show or hide (UX-1230-14). Same input either way: focus and caret stay.
+ */
+function CredentialInput({ testId, label, name, placeholder, value, shown, onToggle, onChange }: {
+  testId: string; label: string; name: string; placeholder: string; value: string;
+  shown: boolean; onToggle: () => void; onChange: (v: string) => void;
+}) {
+  const hasVar = value.includes('{{');
+  return (
+    <div className="flex-1 min-w-0 relative">
+      <VariableInput
+        data-testid={testId}
+        aria-label={label}
+        type={shown || hasVar ? 'text' : 'password'}
+        mono
+        className="w-full border border-border rounded bg-background has-[input:focus-visible]:border-focus"
+        style={{ padding: '0.375rem 0.75rem', paddingRight: hasVar ? '0.75rem' : '2.25rem' }}
+        placeholder={placeholder} autoComplete="off" spellCheck={false}
+        value={value}
+        onChange={onChange}
+      />
+      {!hasVar && (
+        <button
+          type="button"
+          onClick={onToggle}
+          title={shown ? 'Hide value' : 'Show value'}
+          aria-label={`${shown ? 'Hide' : 'Show'} ${name}`}
+          className="absolute right-2 top-1/2 -translate-y-1/2 z-20 text-text-muted hover:text-text rounded"
+        >
+          {shown ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
  * Drives the active request's auth by default. Pass `value`/`onChange` to
  * reuse the same editor for a collection's or folder's own auth — that's what
  * gives a request set to `inherit` something to inherit from.
@@ -96,26 +133,9 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
         </div>
         <div className="flex items-center gap-3">
           <label className="text-sm font-medium text-text-muted w-28 shrink-0">Token</label>
-          <div className="flex-1 relative">
-            <input
-              data-testid="auth-bearer-token"
- aria-label="Token"
-              type={showToken ? 'text' : 'password'}
-              className="w-full border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-focus font-mono pr-9"
-              placeholder="Enter token…" autoComplete="off" spellCheck={false}
-              value={auth.bearer?.token || ''}
-              onChange={e => update({ bearer: { ...auth.bearer, token: e.target.value } })}
-            />
-            <button
-              type="button"
-              onClick={() => setShowToken(v => !v)}
- title={showToken ? 'Hide value' : 'Show value'}
- aria-label={showToken ? 'Hide token' : 'Show token'}
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-text-muted hover:text-text rounded"
-            >
-              {showToken ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
-            </button>
-          </div>
+          <CredentialInput testId="auth-bearer-token" label="Token" name="token" placeholder="Enter token…"
+            value={auth.bearer?.token || ''} shown={showToken} onToggle={() => setShowToken(v => !v)}
+            onChange={token => update({ bearer: { ...auth.bearer, token } })} />
         </div>
         </div>
       )}
@@ -137,26 +157,9 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
           </div>
           <div className="flex items-center gap-3">
             <label className="text-sm font-medium text-text-muted w-28 shrink-0">Password</label>
-            <div className="flex-1 relative">
-              <input
-                data-testid="auth-basic-password"
- aria-label="Password"
-                type={showPassword ? 'text' : 'password'}
-                className="w-full border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-focus pr-9"
-                placeholder="Enter password…" autoComplete="off"
-                value={auth.basic?.password || ''}
-                onChange={e => update({ basic: { username: auth.basic?.username || '', password: e.target.value } })}
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(v => !v)}
- title={showPassword ? 'Hide value' : 'Show value'}
- aria-label={showPassword ? 'Hide password' : 'Show password'}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-text-muted hover:text-text rounded"
-              >
-                {showPassword ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
-              </button>
-            </div>
+            <CredentialInput testId="auth-basic-password" label="Password" name="password" placeholder="Enter password…"
+              value={auth.basic?.password || ''} shown={showPassword} onToggle={() => setShowPassword(v => !v)}
+              onChange={password => update({ basic: { username: auth.basic?.username || '', password } })} />
           </div>
           <p className="text-xs text-text-muted ml-31">
             Credentials are encoded as Base64 and sent as an <code className="bg-surface px-1 rounded">Authorization</code> header.
@@ -181,28 +184,9 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
           </div>
           <div className="flex items-center gap-3">
             <label className="text-sm font-medium text-text-muted w-28 shrink-0">Value</label>
-            <div className="flex-1 min-w-0 relative">
-              <VariableInput
-                data-testid="auth-apikey-value"
-                aria-label="Value"
-                type={showApiKey ? 'text' : 'password'}
-                mono
-                className="w-full border border-border rounded bg-background has-[input:focus-visible]:border-focus"
-                style={{ padding: '0.375rem 0.75rem', paddingRight: '2.25rem' }}
-                placeholder="Enter API key value…" autoComplete="off" spellCheck={false}
-                value={auth.apikey?.value || ''}
-                onChange={val => update({ apikey: { key: auth.apikey?.key || '', value: val, in: auth.apikey?.in || 'header' } })}
-              />
-              <button
-                type="button"
-                onClick={() => setShowApiKey(v => !v)}
-                title={showApiKey ? 'Hide value' : 'Show value'}
-                aria-label={showApiKey ? 'Hide API key value' : 'Show API key value'}
-                className="absolute right-2 top-1/2 -translate-y-1/2 z-20 text-text-muted hover:text-text rounded"
-              >
-                {showApiKey ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
-              </button>
-            </div>
+            <CredentialInput testId="auth-apikey-value" label="Value" name="API key value" placeholder="Enter API key value…"
+              value={auth.apikey?.value || ''} shown={showApiKey} onToggle={() => setShowApiKey(v => !v)}
+              onChange={value => update({ apikey: { key: auth.apikey?.key || '', value, in: auth.apikey?.in || 'header' } })} />
           </div>
           <div className="flex items-center gap-3">
             <label className="text-sm font-medium text-text-muted w-28 shrink-0">Add to</label>
@@ -238,28 +222,9 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
         <div className="flex flex-col gap-3">
           <div className="flex items-center gap-3">
             <label className="text-sm font-medium text-text-muted w-28 shrink-0">Access token</label>
-            <div className="flex-1 min-w-0 relative">
-              <VariableInput
-                data-testid="auth-oauth2-token"
-                aria-label="Access token"
-                type={showOauth ? 'text' : 'password'}
-                mono
-                className="w-full border border-border rounded bg-background has-[input:focus-visible]:border-focus"
-                style={{ padding: '0.375rem 0.75rem', paddingRight: '2.25rem' }}
-                placeholder="Token" autoComplete="off" spellCheck={false}
-                value={auth.oauth2?.token || ''}
-                onChange={val => update({ oauth2: { ...auth.oauth2, token: val } })}
-              />
-              <button
-                type="button"
-                onClick={() => setShowOauth(v => !v)}
-                title={showOauth ? 'Hide value' : 'Show value'}
-                aria-label={showOauth ? 'Hide access token' : 'Show access token'}
-                className="absolute right-2 top-1/2 -translate-y-1/2 z-20 text-text-muted hover:text-text rounded"
-              >
-                {showOauth ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
-              </button>
-            </div>
+            <CredentialInput testId="auth-oauth2-token" label="Access token" name="access token" placeholder="Token"
+              value={auth.oauth2?.token || ''} shown={showOauth} onToggle={() => setShowOauth(v => !v)}
+              onChange={token => update({ oauth2: { ...auth.oauth2, token } })} />
           </div>
           <div className="text-xs text-text-muted">
             More OAuth 2.0 configuration (Client ID, Auth URL, etc.) can be managed via pre-request scripts or by fetching the token manually for now.

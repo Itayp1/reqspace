@@ -354,6 +354,38 @@ test.describe('Auth tokens (mock server)', () => {
       expect(seen.at(-1)!.headers['authorization']).toBe('Token tk');
     });
 
+    test('[UX-1230-14] a {{variable}} token is readable, offers variables, and switching keeps the caret; [UX-1230-34] dot', async ({ page }) => {
+      await scene(page, { request: { auth: { type: 'inherit' } }, env: [v('tok', 'abc123')] });
+      // Nothing above sets auth: no dot.
+      await expect(page.getByTestId('req-tab-authorization').getByRole('img')).toHaveCount(0);
+      await page.getByTestId('req-tab-authorization').click();
+      await page.getByTestId('auth-type-select').selectOption('bearer');
+      await expect(page.getByTestId('req-tab-authorization').getByRole('img')).toHaveCount(1);
+      const token = page.getByTestId('auth-bearer-token');
+      await expect(token).toHaveAttribute('type', 'password');
+      await token.pressSequentially('a{{to');
+      await expect(token).toHaveAttribute('type', 'text');
+      await expect(page.getByRole('option', { name: '{{tok}}' })).toBeVisible();
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('z');
+      await expect(token).toHaveValue('a{{tok}}z');
+    });
+
+    test('[UX-1230-12] a {{variable}} token of an unsaved tab is still there in another window', async ({ page }) => {
+      await scene(page, { request: {} });
+      await page.getByTestId('new-tab-btn').click();
+      await page.getByTestId('req-tab-authorization').click();
+      await page.getByTestId('auth-type-select').selectOption('bearer');
+      await page.getByTestId('auth-bearer-token').fill('{{token}}');
+      const other = await page.context().newPage();
+      // The first window writes its tabs after a short pause.
+      await page.waitForTimeout(1500);
+      await other.goto('/');
+      await other.getByTestId('req-tab-authorization').click();
+      await expect(other.getByTestId('auth-bearer-token')).toHaveValue('{{token}}');
+      await other.close();
+    });
+
     test('NTLM is not offered as an auth type (it is not implemented)', async ({ page }) => {
       await scene(page, { request: { auth: { type: 'none' } } });
       await page.getByTestId('req-tab-authorization').click();

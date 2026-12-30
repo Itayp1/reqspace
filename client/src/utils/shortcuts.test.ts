@@ -83,3 +83,11 @@ describe('shortcuts', () => {
     setShortcutRecording(false);
   });
 });
+
+describe('[UX-1230-27] tab shortcuts', () => {
+  it('has browser-safe, distinct defaults for new, close, next and previous tab', () => {
+    const d = DEFAULT_SHORTCUTS as Record<string, string>;
+    expect([d.newTab, d.closeTab, d.nextTab, d.prevTab]).toEqual(['alt+shift+n', 'alt+shift+w', 'alt+pagedown', 'alt+pageup']);
+    for (const name of ['newTab', 'closeTab', 'nextTab', 'prevTab'] as const) expect(validateShortcut(d[name], name as any, {})).toBeNull();
+  });
+});

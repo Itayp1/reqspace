@@ -21,6 +21,7 @@ import { BodyEditor } from './BodyEditor';
 import { ScriptEditor } from './ScriptEditor';
 import { ScriptHostsHint } from '../script/ScriptHostNotes';
 import { AuthEditor } from './AuthEditor';
+import { folderChainClosestFirst, resolveInheritedAuth } from '../../utils/requestAuth';
 import { CommentsEditor } from './CommentsEditor';
 import { LockPanel } from '../common/GuestLock';
 import { useIsGuest } from '../../utils/guestMode';
@@ -188,6 +189,12 @@ export function RequestEditor() {
       rs.takeServerVersion(dropTab, freshFields(res.data));
     }).catch(() => {}); // offline: the tab keeps what it has
   }, [dropId, dropTab]);
+  const sentAuthType = useCollectionStore((st) => {
+    if (!activeRequest) return undefined;
+    const folders = st.foldersByCollection[activeRequest.collectionId ?? ''];
+    return resolveInheritedAuth(activeRequest.auth, folderChainClosestFirst(activeRequest.folderId, Array.isArray(folders) ? folders : []),
+      st.collections.find(c => c._id === activeRequest.collectionId))?.type;
+  });
   // The tree's "Validate against WSDL" and the phone menu open the Body tab first.
   useEffect(() => {
     const h = (e: Event) => { const t = (e as CustomEvent).detail; if ((TABS as readonly string[]).includes(t)) setActiveTab(t); };
@@ -209,7 +216,8 @@ export function RequestEditor() {
   // Badge helpers
   const activeParamCount = (activeRequest.params || []).filter(p => p.enabled && p.key).length;
   const activeHeaderCount = (activeRequest.headers || []).filter(h => h.enabled && h.key).length;
-  const hasAuth = activeRequest.auth?.type && activeRequest.auth.type !== 'none';
+  // The dot means auth that is really sent: an inherited one counts only when a folder or the collection sets it.
+  const hasAuth = !!sentAuthType && sentAuthType !== 'none' && sentAuthType !== 'inherit';
   const hasBody = activeRequest.body?.mode && activeRequest.body.mode !== 'none';
   const hasPreScript = !!activeRequest.preRequestScript?.trim();
   const hasTests = !!activeRequest.testScript?.trim();

@@ -1,4 +1,4 @@
-export type ShortcutName = 'search' | 'save' | 'send' | 'validate' | 'validateResponse' | 'saveSnapshot' | 'objectToJson' | 'moveTabLeft' | 'moveTabRight';
+export type ShortcutName = 'search' | 'save' | 'send' | 'validate' | 'validateResponse' | 'saveSnapshot' | 'objectToJson' | 'moveTabLeft' | 'moveTabRight' | 'newTab' | 'closeTab' | 'nextTab' | 'prevTab';
 
 export const DEFAULT_SHORTCUTS: Record<ShortcutName, string> = {
   search: 'ctrl+k',
@@ -13,9 +13,14 @@ export const DEFAULT_SHORTCUTS: Record<ShortcutName, string> = {
   // Move the focused (else the active) request tab. Not Ctrl+Shift+PgUp/PgDn: the browser moves its own tab with those.
   moveTabLeft: 'alt+shift+pageup',
   moveTabRight: 'alt+shift+pagedown',
+  // The browser keeps Ctrl+T / W / Tab for its own tabs, and Alt+Shift+T for its toolbar.
+  newTab: 'alt+shift+n',
+  closeTab: 'alt+shift+w',
+  nextTab: 'alt+pagedown',
+  prevTab: 'alt+pageup',
 };
 
-export const SHORTCUT_LABELS: Record<ShortcutName, string> = { search: 'Global search', save: 'Save request', send: 'Send request', validate: 'Validate against WSDL', validateResponse: 'Validate the response', saveSnapshot: 'Save response', objectToJson: 'Convert object to JSON', moveTabLeft: 'Move tab left', moveTabRight: 'Move tab right' };
+export const SHORTCUT_LABELS: Record<ShortcutName, string> = { search: 'Global search', save: 'Save request', send: 'Send request', validate: 'Validate against WSDL', validateResponse: 'Validate the response', saveSnapshot: 'Save response', objectToJson: 'Convert object to JSON', moveTabLeft: 'Move tab left', moveTabRight: 'Move tab right', newTab: 'New tab', closeTab: 'Close tab', nextTab: 'Next tab', prevTab: 'Previous tab' };
 
 /** A removed shortcut. Stored as its own value: an empty string would bring the default back. */
 export const NOT_SET = 'none';

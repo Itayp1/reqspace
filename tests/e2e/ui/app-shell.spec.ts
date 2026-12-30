@@ -616,6 +616,30 @@ test.describe('Tab close and context menu', () => {
     await page.getByTestId('confirm-cancel-btn').click();
     await expect(tabs(page)).toHaveCount(2);
   });
+
+  test('[UX-1230-27] keys open, switch and close tabs; Close all tabs asks about unsaved ones', async ({ page }) => {
+    await openTabs(page, ['https://a.example.test', 'https://b.example.test']);
+    const url = page.getByTestId('request-url-input');
+    await page.keyboard.press('Alt+PageDown');
+    await expect(url).toHaveValue('https://a.example.test');
+    await page.keyboard.press('Alt+PageUp');
+    await expect(url).toHaveValue('https://b.example.test');
+    // [UX-1230-26] A new request is ready to type its URL.
+    await page.keyboard.press('Alt+Shift+N');
+    await expect(tabs(page)).toHaveCount(3);
+    await expect(url).toBeFocused();
+    await page.keyboard.press('Alt+Shift+W');
+    await expect(tabs(page)).toHaveCount(2);
+
+    await tabs(page).first().click({ button: 'right' });
+    await page.getByTestId('tab-menu-close-all').click();
+    await page.getByTestId('confirm-cancel-btn').click();
+    await expect(tabs(page)).toHaveCount(2);
+    await tabs(page).first().click({ button: 'right' });
+    await page.getByTestId('tab-menu-close-all').click();
+    await page.getByTestId('confirm-btn').click();
+    await expect(tabs(page)).toHaveCount(0);
+  });
 });
 
 /**
