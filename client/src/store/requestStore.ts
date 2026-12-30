@@ -657,7 +657,7 @@ export const useRequestStore = create<RequestStore>()(
         const cur = state.tabs.find(t => t.tabId === tabId);
         if (typeof updates.version === 'number' && typeof cur?.version === 'number' && cur.version > updates.version) return state;
         savedMap[tabId] = fingerprint(saved);
-        const fix = (t: ActiveRequest): ActiveRequest => ({ ...t, ...updates, isDirty: fingerprint(t) !== savedMap[tabId] });
+        const fix = (t: ActiveRequest): ActiveRequest => ({ ...t, ...updates, isDirty: fingerprint({ ...t, ...updates }) !== savedMap[tabId] });
         return {
           tabs: state.tabs.map(t => (t.tabId === tabId ? fix(t) : t)),
           activeRequest: state.activeRequest?.tabId === tabId ? fix(state.activeRequest) : state.activeRequest,

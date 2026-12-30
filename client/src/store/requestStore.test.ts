@@ -388,6 +388,14 @@ describe('merging my unsaved edits with a newer server version', () => {
     expect(mergeRows(b, [v('a', '1'), v('a', '2')], b)).toBeNull();
     expect(mergeRows(b, [...b, v('', 'x')], b)).toBeNull();
   });
+  it('a merged save that brings their fields into the tab leaves it saved', () => {
+    useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null });
+    const st = () => useRequestStore.getState();
+    st().setActiveRequest({ _id: 'r8', tabId: 't8', collectionId: 'c', name: 'R', method: 'GET', url: 'http://x', params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' }, version: 1 } as any);
+    st().updateActiveRequest({ url: 'http://mine' });
+    st().confirmSaved('t8', { ...st().activeRequest!, testScript: '// theirs' }, { testScript: '// theirs', version: 3 });
+    expect([st().activeRequest!.testScript, st().activeRequest!.isDirty, st().tabs[0].isDirty]).toEqual(['// theirs', false, false]);
+  });
   it('a tab knows the version its edits started from', () => {
     useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null });
     useRequestStore.getState().setActiveRequest({ _id: 'r9', tabId: 't9', collectionId: 'c', name: 'R', method: 'GET', url: 'http://x', params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' } } as any);

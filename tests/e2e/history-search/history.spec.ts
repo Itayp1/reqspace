@@ -237,7 +237,7 @@ test('[UX-1230-6] a request reopened from History has its {{variables}} back, no
 
   await page.getByTestId('tab-history').click();
   await page.getByTestId('history-item').first().click();
-  await expect(page.getByTestId('request-breadcrumb')).not.toContainText('SecCol');
+  await expect(page.getByTestId('request-breadcrumb')).toHaveCount(0); // a tab of its own, in no collection
   await page.getByTestId('req-tab-authorization').click();
   await expect(page.getByTestId('auth-bearer-token')).toHaveValue('{{token}}');
   await page.getByTestId('req-tab-headers').click();
