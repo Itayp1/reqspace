@@ -4,6 +4,7 @@ import { useEnvironmentStore } from '../../store/environmentStore';
 import { useRequestStore } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
 import { Button } from '../ui/Button';
+import { Menu } from '../common/Menu';
 import { Lock, Eye, EyeOff, Trash2, Download, Save, Plus, ArrowLeftToLine, AlertTriangle, Braces, ChevronDown, File as FileIcon, Info } from 'lucide-react';
 import { useToastStore } from '../../store/toastStore';
 import { useSaveShortcut } from '../../hooks/useSaveShortcut';
@@ -42,6 +43,8 @@ function withStoreFiles(local: EnvironmentVariable[], stored: EnvironmentVariabl
 
 // ENV-DRAFT: unsaved rows per tab, so switching tabs does not drop them. Memory only: a reload starts clean.
 const drafts = new Map<string, { vars: EnvironmentVariable[]; name: string; base?: number; from: { vars: EnvironmentVariable[]; name: string } }>();
+
+const BLANK: EnvironmentVariable = { key: '', initialValue: '', currentValue: '', isSecret: false, enabled: true };
 
 export function EnvironmentTabEditor() {
   const { activeRequest, updateActiveRequest, markSaved } = useRequestStore();
@@ -149,14 +152,15 @@ export function EnvironmentTabEditor() {
 
   const handleAddVar = () => {
     focusNewVar.current = true;
-    const newVars = [...localVars, { key: '', initialValue: '', currentValue: '', isSecret: false, enabled: true }];
+    const newVars = [...localVars, { ...BLANK }];
     setLocalVars(newVars);
     markDirty(newVars, name);
   };
 
   const handleUpdateVar = (index: number, field: keyof EnvironmentVariable, value: any) => {
     const newVars = [...localVars];
-    newVars[index] = { ...newVars[index], [field]: value };
+    // Past the end: the always-empty last row, which becomes a variable on the first thing typed in it.
+    newVars[index] = { ...(newVars[index] ?? BLANK), [field]: value };
     setLocalVars(newVars);
     markDirty(newVars, name);
   };
@@ -171,9 +175,9 @@ export function EnvironmentTabEditor() {
   const [fileUi, setFileUi] = useState<Record<string, FileRowUi>>({});
   const [pasteFor, setPasteFor] = useState<FileVar | null>(null);
   const [addMenu, setAddMenu] = useState(false);
+  const addBtnRef = useRef<HTMLButtonElement>(null);
   const limits = useFileStore((st) => st.limits);
   useEffect(() => { useFileStore.getState().loadLimits().catch(() => {}); }, [activeWorkspace?._id]);
-  const addMenuRef = useRef<HTMLSpanElement>(null);
   // "Open Globals" of an empty file list opens this menu.
   useEffect(() => {
     if (!isGlobal) return;
@@ -182,13 +186,6 @@ export function EnvironmentTabEditor() {
     window.addEventListener('reqspace:add-variable-menu', want);
     return () => window.removeEventListener('reqspace:add-variable-menu', want);
   }, [isGlobal]);
-  useEffect(() => {
-    if (!addMenu) return;
-    const close = (e: Event) => { if (!addMenuRef.current?.contains(e.target as Node) || (e as KeyboardEvent).key === 'Escape') setAddMenu(false); };
-    document.addEventListener('mousedown', close);
-    document.addEventListener('keydown', close);
-    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close); };
-  }, [addMenu]);
   const setUi = (v: FileVar, ui: FileRowUi) => setFileUi((m) => ({ ...m, [rowId(v)]: ui }));
   const scopeKey = isGlobal ? 'global' : env?._id ?? '';
   const scopeName = isGlobal ? 'Global' : env?.name ?? '';
@@ -588,7 +585,8 @@ export function EnvironmentTabEditor() {
             </tr>
           </thead>
           <tbody className="max-lg:block">
-            {localVars.map((v, i) => {
+            {[...localVars, ...(canWrite ? [BLANK] : [])].map((v, i) => {
+              const isNew = i === localVars.length;
               const isRevealed = revealedIndices.has(i);
               if (isFileRow(v)) {
                 const fv = v as FileVar;
@@ -611,13 +609,13 @@ export function EnvironmentTabEditor() {
                 <Fragment key={i}>
                 <tr className="border-b border-border hover:bg-surface group max-lg:grid max-lg:grid-cols-[2rem_minmax(0,1fr)_auto_auto] max-lg:py-1">
                   <td className="p-2 text-center max-lg:row-span-3">
-                    <input type="checkbox" className="accent-primary" disabled={!canWrite} aria-label={`Enable ${v.key || 'variable'}`} checked={v.enabled} onChange={e => handleUpdateVar(i, 'enabled', e.target.checked)} />
+                    {!isNew && <input type="checkbox" className="accent-primary" disabled={!canWrite} aria-label={`Enable ${v.key || 'variable'}`} checked={v.enabled} onChange={e => handleUpdateVar(i, 'enabled', e.target.checked)} />}
                   </td>
                   <td className="p-0 border-l border-border relative max-lg:border-l-0 max-lg:col-start-2 max-lg:row-start-1">
-                    <VariableNameInput data-testid={`env-var-key-${i}`} readOnly={!canWrite} value={v.key} onChange={val => handleUpdateVar(i, 'key', val)} getSuggestions={q => suggestVariableNames(q, localVars.filter((_, j) => j !== i).map(x => x.key), 'This environment', envId)} className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus" placeholder="New key" aria-label="Variable name" />
+                    <VariableNameInput data-testid={isNew ? 'env-var-new-key' : `env-var-key-${i}`} readOnly={!canWrite} value={v.key} onChange={val => handleUpdateVar(i, 'key', val)} getSuggestions={q => suggestVariableNames(q, localVars.filter((_, j) => j !== i).map(x => x.key), 'This environment', envId)} className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus" placeholder={isNew ? 'Add variable' : 'New key'} aria-label={isNew ? 'New variable name' : 'Variable name'} />
                   </td>
                   <td className="p-1 border-l border-border text-center max-lg:border-l-0 max-lg:col-start-3 max-lg:row-start-1 max-lg:self-center">
-                    <button
+                    {!isNew && <button
                       type="button" role="switch" aria-checked={v.isSecret} disabled={!canWrite}
                       aria-label={`Mask value of ${v.key || 'variable'}`}
                       onClick={() => {
@@ -629,32 +627,32 @@ export function EnvironmentTabEditor() {
                     >
                       {v.isSecret && <Lock className="w-3 h-3" aria-hidden="true" />}
                       <span>{v.isSecret ? 'Yes' : 'No'}</span>
-                    </button>
+                    </button>}
                   </td>
                   <td className="p-0 border-l border-border relative max-lg:border-l-0 max-lg:col-start-2 max-lg:col-span-3 max-lg:row-start-2 max-lg:flex max-lg:items-center">
                     <span className="lg:hidden shrink-0 w-14 pl-2 text-xs text-text-muted" aria-hidden="true">Initial</span>
                     <input
-                      data-testid={`env-var-initial-${i}`} dir="auto"
+                      data-testid={isNew ? 'env-var-new-initial' : `env-var-initial-${i}`} dir="auto"
                       type={v.isSecret && !isRevealed ? 'password' : 'text'}
                       value={v.initialValue}
                       onChange={e => handleUpdateVar(i, 'initialValue', e.target.value)}
                       readOnly={!canWrite}
                       className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus"
-                      placeholder={v.isSecret && !canWrite ? 'Hidden from viewers' : 'Initial value'}
-                      aria-label="Initial value"
+                      placeholder={isNew ? '' : v.isSecret && !canWrite ? 'Hidden from viewers' : 'Initial value'}
+                      aria-label={isNew ? 'New initial' : 'Initial value'}
                     />
                   </td>
                   <td className="p-0 border-l border-border relative max-lg:border-l-0 max-lg:col-start-2 max-lg:col-span-3 max-lg:row-start-3 max-lg:flex max-lg:items-center">
                     <span className="lg:hidden shrink-0 w-14 pl-2 text-xs text-text-muted" aria-hidden="true">Current</span>
                     <input
-                      data-testid={`env-var-current-${i}`} dir="auto"
+                      data-testid={isNew ? 'env-var-new-current' : `env-var-current-${i}`} dir="auto"
                       type={v.isSecret && !isRevealed ? 'password' : 'text'}
                       value={v.currentValue}
                       onChange={e => handleUpdateVar(i, 'currentValue', e.target.value)}
                       readOnly={!canWrite}
                       className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus"
-                      placeholder="(uses initial)"
-                      aria-label="Current value"
+                      placeholder={isNew ? '' : '(uses initial)'}
+                      aria-label={isNew ? 'New current' : 'Current value'}
                     />
                   </td>
                   <td className="p-2 text-center flex items-center justify-center gap-1 max-lg:col-start-4 max-lg:row-start-1">
@@ -669,7 +667,7 @@ export function EnvironmentTabEditor() {
                         {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                       </button>
                     )}
-                    {canWrite && <button onClick={() => handleRemoveVar(i)} aria-label="Remove variable" title="Remove variable" className="hit text-text-muted hover:text-danger opacity-0 max-lg:opacity-100 pointer-coarse:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity">
+                    {canWrite && !isNew && <button onClick={() => handleRemoveVar(i)} aria-label="Remove variable" title="Remove variable" className="hit text-text-muted hover:text-danger opacity-0 max-lg:opacity-100 pointer-coarse:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity">
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>}
                   </td>
@@ -703,18 +701,16 @@ export function EnvironmentTabEditor() {
             {canWrite && <tr className="max-lg:block">
               <td className="p-2 max-lg:hidden"></td>
               <td className="p-1 border-l border-border text-text-muted max-lg:block max-lg:border-l-0" colSpan={5}>
-                <span ref={addMenuRef} className="relative inline-block">
-                  <button type="button" data-testid="add-env-var-btn" aria-haspopup="menu" aria-expanded={addMenu} onClick={() => setAddMenu((m) => !m)}
-                    className="inline-flex items-center gap-1.5 h-8 px-1.5 rounded text-text-muted hover:text-text hover:bg-surface focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11">
-                    <Plus className="w-4 h-4" aria-hidden="true" />Add variable<ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                  {addMenu && (
-                    <div role="menu" data-testid="add-var-menu" className="absolute left-0 top-full z-20 min-w-44 rounded border border-border bg-surface-raised shadow-(--shadow-raised) py-1 text-sm text-text">
-                      <button type="button" role="menuitem" data-testid="add-var-text" className="w-full flex items-center gap-2 text-left px-3 min-h-9 hover:bg-hover pointer-coarse:min-h-11" onClick={() => { setAddMenu(false); handleAddVar(); }}><Braces size={14} aria-hidden="true" />Text variable</button>
-                      <button type="button" role="menuitem" data-testid="add-var-file" className="w-full flex items-center gap-2 text-left px-3 min-h-9 hover:bg-hover pointer-coarse:min-h-11" onClick={() => { setAddMenu(false); newFileRow.current = addFileVar(); }}><FileIcon size={14} aria-hidden="true" />File variable</button>
-                    </div>
-                  )}
-                </span>
+                <button ref={addBtnRef} type="button" data-testid="add-env-var-btn" aria-haspopup="menu" aria-expanded={addMenu} onClick={() => setAddMenu((m) => !m)}
+                  className="inline-flex items-center gap-1.5 h-8 px-1.5 rounded text-text-muted hover:text-text hover:bg-surface focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11">
+                  <Plus className="w-4 h-4" aria-hidden="true" />Add variable<ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+                {addMenu && addBtnRef.current && (
+                  <Menu at={addBtnRef.current} testId="add-var-menu" label="Add variable" onClose={() => setAddMenu(false)} items={[
+                    { label: 'Text variable', testId: 'add-var-text', icon: <Braces size={14} aria-hidden="true" />, onClick: handleAddVar },
+                    { label: 'File variable', testId: 'add-var-file', icon: <FileIcon size={14} aria-hidden="true" />, onClick: () => { newFileRow.current = addFileVar(); } },
+                  ]} />
+                )}
               </td>
             </tr>}
           </tbody>

@@ -1,7 +1,7 @@
 import { useEscape } from '../../hooks/useEscape';
 import React, { useState } from 'react';
 import { ModalOverlay } from './ModalOverlay';
-import { X, Trash2, Plus, Globe, Cookie, ShieldCheck } from 'lucide-react';
+import { X, Trash2, Plus, Globe, Cookie, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { useCookieStore, type CookieItem } from '../../store/cookieStore';
 import { useToastStore } from '../../store/toastStore';
 import { isExtensionInstalled } from '../../transport';
@@ -201,7 +201,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
             <div className="px-3 md:px-5 py-3 border-b border-border flex flex-wrap items-center justify-between gap-2 bg-surface">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="text-xs text-text-muted">Domain:</span>
-                <span className="text-xs font-semibold text-text truncate">{domains.includes(activeDomain) ? activeDomain : 'None'}</span>
+                <span className="text-xs font-semibold text-text truncate">{activeDomain || 'None'}</span>
               </div>
               <div className="flex items-center gap-2">
               <button
@@ -230,8 +230,8 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
               {domainCookies.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-text-muted text-xs">
                   <Cookie size={32} className="text-text-muted mb-2" />
-                  <p>No cookies for {activeDomain || 'this domain'}.</p>
-                  <p className="text-2xs text-text-muted mt-1">Click “Add cookie” above to create one.</p>
+                  <p>{activeDomain ? `No cookies for ${activeDomain}.` : 'No cookies yet.'}</p>
+                  <p className="text-2xs text-text-muted mt-1">{activeDomain ? 'Click “Add cookie” above to create one.' : 'Add a domain under Domains to create one.'}</p>
                 </div>
               ) : (
                 <div className="border border-border rounded-md overflow-x-auto">
@@ -339,10 +339,9 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
         {/* Footer */}
         <div className="px-3 md:px-5 py-3 border-t border-border bg-surface flex flex-col sm:flex-row gap-2 justify-between sm:items-center text-xs text-text-muted">
           <div className="flex items-center gap-1.5">
-            <ShieldCheck size={14} className="text-success" />
             {(window as any).electron || isExtensionInstalled()
-              ? <span>With “Send cookies automatically” on, cookies matching the request host are attached.</span>
-              : <span data-testid="cookie-browser-warning" className="text-warning">A plain browser can't send these cookies or read Set-Cookie: use the desktop app or the browser extension.</span>}
+              ? <><ShieldCheck size={14} aria-hidden="true" className="shrink-0 text-success" /><span>With “Send cookies automatically” on, cookies matching the request host are attached.</span></>
+              : <><TriangleAlert size={14} aria-hidden="true" className="shrink-0 text-warning" /><span data-testid="cookie-browser-warning" className="text-warning">A plain browser can't send these cookies or read Set-Cookie: use the desktop app or the browser extension.</span></>}
           </div>
           <button
             data-testid="cookie-close-btn"

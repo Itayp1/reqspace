@@ -129,6 +129,19 @@ describe('[UX-J8] documentation preview', () => {
     expect(document.body.textContent).toContain('what k is');
     act(() => root.unmount()); document.body.innerHTML = '';
   });
+  it('[UX-1230-40] URLs take collection variables, in the order sending does', async () => {
+    useCollectionStore.setState({ collections: [{ _id: 'c40', name: 'Col', variables: [
+      { key: 'host', value: 'col.example.test', enabled: true }, { key: 'v', value: 'from-collection', enabled: true }, { key: 'token', value: 'abc', enabled: true },
+    ] }] as any, foldersByCollection: { c40: [] } as any, requestsByFolder: { c40: [{ _id: 'r40', name: 'R', method: 'GET', url: 'https://{{host}}/{{v}}/{{g}}/{{token}}/{{nope}}', collectionId: 'c40' }] } as any });
+    useEnvironmentStore.setState({ activeEnvironmentId: null, environments: [], userProfileVariables: [], globalEnvironment: { variables: [
+      { key: 'v', currentValue: 'from-global', enabled: true }, { key: 'g', currentValue: 'glob', enabled: true },
+    ] } as any });
+    const root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => { root.render(<DocumentationModal collectionId="c40" collectionName="Col" onClose={() => {}} />); });
+    expect(document.querySelector('[data-testid="doc-request-url"]')!.textContent).toBe('https://col.example.test/from-collection/glob/••••••••/{{nope}}');
+    act(() => root.unmount()); document.body.innerHTML = '';
+    useEnvironmentStore.setState({ globalEnvironment: null });
+  });
 });
 
 describe('[UX-G15] comments', () => {
@@ -1503,6 +1516,26 @@ describe('cookie manager', () => {
     act(() => root.unmount());
     box.remove();
   });
+  it('[UX-1230-36] the header names the same domain as the list, and the browser warning looks like one', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    useCookieStore.setState({ cookies: [], selectedDomain: 'localhost' });
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    act(() => root.render(<CookieManagerModal isOpen onClose={() => {}} />));
+    const modal = () => document.querySelector('[data-testid="cookie-manager-modal"]')!;
+    expect(modal().textContent).toContain('Domain:localhost');
+    expect(modal().textContent).toContain('No cookies for localhost.');
+    const warning = document.querySelector('[data-testid="cookie-browser-warning"]')!;
+    const icon = warning.parentElement!.querySelector('svg')!;
+    expect(icon.getAttribute('class')).toContain('text-warning');
+    expect(icon.getAttribute('class')).toContain('triangle-alert');
+    act(() => useCookieStore.setState({ selectedDomain: null }));
+    expect(modal().textContent).toContain('Domain:None');
+    expect(modal().textContent).toContain('No cookies yet.');
+    act(() => root.unmount());
+    box.remove();
+  });
 });
 
 // UX-G5: a viewer changes what they like; nothing is saved. Only changes MADE as a known viewer may be dropped.
@@ -1986,6 +2019,28 @@ describe('a request reopened from History', () => {
     const req = requestFromHistory({ requestSnapshot: { method: 'GET', url: 'http://x.test', headers: { Authorization: 'Bearer S3CRET-LONG' } } });
     expect(req.headers[0].value).toBe('Bearer {{token}}');
     useEnvironmentStore.setState({ activeEnvironmentId: null, environments: [] });
+  });
+  it('[UX-1230-32] typing in the empty last row adds a variable in place', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const tab = { tabId: 'pv2', tabType: 'environment', environmentId: 'profile-variables', name: 'Personal', isDirty: false, params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' } } as any;
+    useRequestStore.setState({ activeRequest: tab, activeTabId: 'pv2', tabs: [tab] });
+    useEnvironmentStore.setState({ userProfileVariables: [] });
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    act(() => root.render(<ProfileVariablesEditor />));
+    expect(useRequestStore.getState().activeRequest!.isDirty).toBe(false);
+    const value = box.querySelector<HTMLInputElement>('[data-testid="env-var-new-value"]')!;
+    act(() => {
+      value.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(value, 'x');
+      value.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(box.querySelector('input[aria-label="Value"]')).toBe(value);
+    expect(document.activeElement).toBe(value);
+    expect(box.querySelector<HTMLInputElement>('[data-testid="env-var-new-value"]')!.value).toBe('');
+    act(() => root.unmount());
+    box.remove();
   });
 });
 

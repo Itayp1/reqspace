@@ -1180,6 +1180,23 @@ test.describe('[FILE-VARS] file variables in file fields', () => {
   });
 });
 
+test('[UX-1230-25] a focused body editor says how Tab gets out of it, and that key does', async ({ page }) => {
+  await registerUser(page, 'tabhint');
+  await page.getByTestId('create-request-btn').click();
+  await page.getByTestId('req-tab-body').click();
+  await page.getByTestId('body-mode-raw').click();
+  const box = page.getByTestId('monaco-editor-container');
+  const hint = page.getByTestId('body-tab-hint');
+  await expect(hint).toBeHidden();
+  await box.locator('.view-lines').click();
+  const mac = await page.evaluate(() => /^Mac/.test(navigator.platform));
+  await expect(hint).toHaveText(`Tab indents here. ${mac ? '⌃⇧M' : 'Ctrl+M'} switches it to move to the next field.`);
+  await page.keyboard.press(mac ? 'Control+Shift+M' : 'Control+M');
+  await page.keyboard.press('Tab');
+  await expect.poll(() => box.evaluate((el) => el.contains(document.activeElement))).toBe(false);
+  await expect(hint).toBeHidden();
+});
+
 test.describe('[URL-CHECK] address warning on Send, after the pre-request scripts', () => {
   test('nothing is checked while typing; Send names and underlines an invalid host, a missing scheme is a hint, ws:// is not an http address; Send still goes', async ({ page }) => {
     await mockServer(page);

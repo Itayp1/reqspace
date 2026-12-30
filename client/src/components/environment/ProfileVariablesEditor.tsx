@@ -19,6 +19,7 @@ function VariableTable({
   vars,
   onUpdate,
   onAdd,
+  newId,
   onRemove,
   showSecret,
   onToggleSecret,
@@ -26,6 +27,8 @@ function VariableTable({
   vars: (EnvironmentVariable & { id: string })[];
   onUpdate: (id: string, field: keyof EnvironmentVariable, val: any) => void;
   onAdd: () => void;
+  /** Id of the always-empty last row; typing in it adds a variable under that id, so the inputs stay. */
+  newId: string;
   onRemove: (id: string) => void;
   showSecret: Record<string, boolean>;
   onToggleSecret: (id: string) => void;
@@ -54,28 +57,31 @@ function VariableTable({
           </tr>
         </thead>
         <tbody className="max-lg:block">
-          {vars.map((v) => (
+          {[...vars, { id: newId, key: '', value: '', enabled: true, type: 'default' as const }].map((v) => {
+            const isNew = v.id === newId;
+            return (
             <tr key={v.id} className="border-b border-border hover:bg-surface group max-lg:grid max-lg:grid-cols-[2rem_minmax(0,1fr)_auto_auto] max-lg:py-1">
               <td className="p-2 text-center max-lg:row-span-2">
-                <input
+                {!isNew && <input
                   type="checkbox" className="accent-primary"
                   aria-label={`Enable ${v.key || 'variable'}`}
                   checked={v.enabled}
                   onChange={(e) => onUpdate(v.id, 'enabled', e.target.checked)}
-                />
+                />}
               </td>
               <td className="p-0 border-l border-border max-lg:border-l-0 max-lg:col-start-2 max-lg:row-start-1">
                 <VariableNameInput
                   dir="auto" className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus"
                   value={v.key}
-                  placeholder="New variable"
-                  aria-label="Variable name"
+                  data-testid={isNew ? 'env-var-new-key' : undefined}
+                  placeholder={isNew ? 'Add variable' : 'New variable'}
+                  aria-label={isNew ? 'New variable name' : 'Variable name'}
                   onChange={(val) => onUpdate(v.id, 'key', val)}
                   getSuggestions={(q) => suggestVariableNames(q, vars.filter(x => x.id !== v.id).map(x => x.key), 'Personal', 'profile')}
                 />
               </td>
               <td className="p-1 border-l border-border text-center max-lg:border-l-0 max-lg:col-start-3 max-lg:row-start-1 max-lg:self-center">
-                <button
+                {!isNew && <button
                   type="button" role="switch" aria-checked={v.type === 'secret'}
                   aria-label={`Mask value of ${v.key || 'variable'}`}
                   onClick={() => {
@@ -87,7 +93,7 @@ function VariableTable({
                 >
                   {v.type === 'secret' ? <Lock className="w-3 h-3" aria-hidden="true" /> : <Eye className="w-3 h-3" aria-hidden="true" />}
                   <span>{v.type === 'secret' ? 'Yes' : 'No'}</span>
-                </button>
+                </button>}
               </td>
               <td className="p-0 border-l border-border max-lg:border-l-0 max-lg:col-start-2 max-lg:col-span-3 max-lg:row-start-2 max-lg:flex max-lg:items-center">
                 <span className="lg:hidden shrink-0 w-14 pl-2 text-xs text-text-muted" aria-hidden="true">Value</span>
@@ -95,8 +101,9 @@ function VariableTable({
                   dir="auto" className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus"
                   value={v.value || ''}
                   type={v.type === 'secret' && !showSecret[v.id] ? 'password' : 'text'}
-                  placeholder="Value"
-                  aria-label="Value"
+                  data-testid={isNew ? 'env-var-new-value' : undefined}
+                  placeholder={isNew ? '' : 'Value'}
+                  aria-label={isNew ? 'New value' : 'Value'}
                   onChange={(e) => onUpdate(v.id, 'value', e.target.value)}
                 />
               </td>
@@ -113,7 +120,7 @@ function VariableTable({
                       {showSecret[v.id] ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                     </button>
                   )}
-                  <button
+                  {!isNew && <button
                     type="button"
                     className="hit text-text-muted hover:text-danger opacity-0 max-lg:opacity-100 pointer-coarse:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                     onClick={() => onRemove(v.id)}
@@ -121,11 +128,12 @@ function VariableTable({
                     aria-label="Remove variable"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  </button>}
                 </div>
               </td>
             </tr>
-          ))}
+            );
+          })}
           {vars.length === 0 && (
             <tr className="max-lg:block">
               <td colSpan={5} className="max-lg:block p-4 text-center text-text-muted">
@@ -240,9 +248,15 @@ export default function ProfileVariablesEditor() {
   useSaveShortcut(() => { if (dirty && !saving) handleSave(); });
   useSaveAndClose(tabId, handleSave);
 
+  const [newId, setNewId] = useState<string>(() => uuidv4());
   const updateVar = (id: string, field: keyof EnvironmentVariable, val: any) => {
     edits.current++;
     setDirty(true);
+    if (id === newId) {
+      setNewId(uuidv4());
+      setVars(prev => [...prev, { id, key: '', value: '', enabled: true, type: 'default', [field]: val }]);
+      return;
+    }
     setVars(prev => prev.map(v => v.id === id ? { ...v, [field]: val, ...(field === 'value' ? { setByScript: undefined } : {}) } : v));
   };
 
@@ -323,6 +337,7 @@ export default function ProfileVariablesEditor() {
         vars={vars}
         onUpdate={updateVar}
         onAdd={addVar}
+        newId={newId}
         onRemove={removeVar}
         showSecret={showSecret}
         onToggleSecret={toggleSecret}

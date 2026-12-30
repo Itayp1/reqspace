@@ -267,6 +267,39 @@ describe('EnvironmentTabEditor refresh', () => {
       expect((put.mock.calls[1][1] as any).variables).toEqual([v('a', 'mine 2'), v('b', 'theirs 2'), v('c', 'new')]);
     } finally { Object.assign(mocks.activeRequest, { isDirty: false, tabId: 'tab-env' }); put.mockReset(); }
   });
+  it('[UX-1230-32] typing in the empty last row adds a text variable in place; the empty row is never saved', async () => {
+    const put = vi.mocked(api.put);
+    Object.assign(mocks.activeRequest, { isDirty: false, tabId: 'tab-new-row' });
+    try {
+      await renderEditor();
+      expect(mocks.updateActiveRequest).not.toHaveBeenCalled();
+      const input = container.querySelector('[data-testid="env-var-new-key"]') as HTMLInputElement;
+      expect(input).toBeTruthy();
+      await act(async () => {
+        input.focus();
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'h');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(container.querySelector('[data-testid="env-var-key-1"]')).toBe(input);
+      expect(document.activeElement).toBe(input);
+      expect(mocks.updateActiveRequest).toHaveBeenLastCalledWith({ isDirty: true });
+      expect((container.querySelector('[data-testid="env-var-new-key"]') as HTMLInputElement).value).toBe('');
+      mocks.activeRequest.isDirty = true;
+      put.mockImplementationOnce((_u, body: any) => Promise.resolve({ data: { _id: 'env-1', version: 2, ...body } }) as any);
+      await act(async () => { root.render(<EnvironmentTabEditor />); });
+      await act(async () => { (container.querySelector('[data-testid="env-save-btn"]') as HTMLButtonElement).click(); });
+      expect((put.mock.calls[0][1] as any).variables.map((v: any) => v.key)).toEqual(['OLD_KEY', 'h']);
+    } finally { Object.assign(mocks.activeRequest, { isDirty: false, tabId: 'tab-env' }); put.mockReset(); }
+  });
+
+  it('[UX-1230-32] the arrow keys move in the Add variable menu', async () => {
+    await renderEditor();
+    await act(async () => { (container.querySelector('[data-testid="add-env-var-btn"]') as HTMLButtonElement).click(); });
+    const focused = () => (document.activeElement as HTMLElement).dataset.testid;
+    expect(focused()).toBe('add-var-text');
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); });
+    expect(focused()).toBe('add-var-file');
+  });
   it('[UX-H8] two text rows with one name say that only the last one is used', async () => {
     useEnvironmentStore.setState({ environments: [{ _id: 'env-1', name: 'Dev', isGlobal: false, variables: [variable('dup'), variable('dup'), variable('one')] }] as any });
     await renderEditor();
