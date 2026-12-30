@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { VariableInput } from '../common/VariableInput';
 import { useCollectionStore } from '../../store/collectionStore';
 import { folderChainClosestFirst, inheritedAuthSource } from '../../utils/requestAuth';
+import { WsseBelow, WsseForm } from './Wsse';
 
 export const AUTH_TYPES: Array<{ value: RequestAuth['type']; label: string }> = [
   { value: 'inherit', label: 'Inherit auth from parent' },
@@ -13,6 +14,7 @@ export const AUTH_TYPES: Array<{ value: RequestAuth['type']; label: string }> = 
   { value: 'basic', label: 'Basic auth' },
   { value: 'apikey', label: 'API key' },
   { value: 'oauth2', label: 'OAuth 2.0' },
+  { value: 'wsse', label: 'WS-Security (SOAP)' },
 ];
 
 /**
@@ -231,6 +233,14 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
           </div>
         </div>
       )}
+
+      {auth.type === 'wsse' && (
+        <WsseForm auth={auth.wsse} onChange={wsse => update({ wsse })}
+          password={<CredentialInput testId="auth-wsse-password" label="Password" name="password" placeholder="Enter password…"
+            value={auth.wsse?.password || ''} shown={showPassword} onToggle={() => setShowPassword(v => !v)}
+            onChange={password => update({ wsse: { ...auth.wsse, username: auth.wsse?.username || '', password } })} />} />
+      )}
+      {!controlled && <WsseBelow showPassword={showPassword} />}
 
       {/* NTLM Auth: not implemented; kept only so saved requests show a note instead of crashing */}
       {auth.type === 'ntlm' && (

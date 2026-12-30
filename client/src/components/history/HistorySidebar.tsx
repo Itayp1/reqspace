@@ -58,7 +58,7 @@ const credentialsFromSnapshot = (snap: any) => {
   const typed = new Map<string, string>((snap.rawHeaders ?? []).map((h: any) => [String(h.key).toLowerCase(), h.value]));
   const auth = snap.rawAuth ?? { type: 'none' as const };
   // The header the auth tab writes itself.
-  const own = auth.type === 'apikey' ? (auth.apikey?.in === 'query' ? '' : String(auth.apikey?.key ?? '').toLowerCase()) : auth.type === 'none' || auth.type === 'ntlm' ? '' : 'authorization';
+  const own = auth.type === 'apikey' ? (auth.apikey?.in === 'query' ? '' : String(auth.apikey?.key ?? '').toLowerCase()) : auth.type === 'none' || auth.type === 'ntlm' || auth.type === 'wsse' ? '' : 'authorization';
   return {
     auth,
     headers: Object.entries(snap.headers || {}).filter(([k]) => !own || k.toLowerCase() !== own).map(([k, v]) => ({

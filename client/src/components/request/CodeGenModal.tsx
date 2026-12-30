@@ -13,6 +13,7 @@ import { resolveAllVariables } from '../../utils/variables';
 import { applyRequestAuth, folderChainClosestFirst, resolveInheritedAuth } from '../../utils/requestAuth';
 import { useCollectionStore, type Folder } from '../../store/collectionStore';
 import { bodyForCode, generateSnippet, type Language } from '../../utils/codegen';
+import { buildWsse, wsseReason, wsseTtlProblem } from '../../utils/wsse';
 
 const LANGUAGES: { id: Language; label: string }[] = [
   { id: 'curl', label: 'cURL' },
@@ -26,8 +27,8 @@ const LANGUAGES: { id: Language; label: string }[] = [
 
 // Resolves the tab the same way Send does (variables, inherited auth, the
 // body as it would be sent), then renders it for the chosen language.
-function generateCode(language: Language, req: ReturnType<typeof useRequestStore.getState>['activeRequest']): string {
-  if (!req) return '';
+function generateCode(language: Language, req: ReturnType<typeof useRequestStore.getState>['activeRequest']): { code: string; wsse?: boolean } {
+  if (!req) return { code: '' };
 
   const { collectionId } = req;
   const { collections, foldersByCollection } = useCollectionStore.getState();
@@ -39,19 +40,31 @@ function generateCode(language: Language, req: ReturnType<typeof useRequestStore
   for (const h of req.headers || []) {
     if (h.enabled && h.key.trim()) baseHeaders[h.key] = resolve(h.value);
   }
+  const auth = resolveInheritedAuth(req.auth, folderChainClosestFirst(req.folderId, allFolders), collection);
   const applied = applyRequestAuth({
-    auth: resolveInheritedAuth(req.auth, folderChainClosestFirst(req.folderId, allFolders), collection),
+    auth,
     headers: baseHeaders,
     url: resolveAllVariables(req.url || '', collectionId, undefined, undefined, { url: true }),
     resolve,
   });
 
-  return generateSnippet(language, {
+  let body = bodyForCode(req.body as any, resolve);
+  // WS-Security: the message with a header made now.
+  let wsse = false;
+  if (auth?.type === 'wsse' && (body.kind === 'json' || body.kind === 'text')) {
+    const creds = { ...auth.wsse, username: resolve(auth.wsse?.username || ''), password: resolve(auth.wsse?.password || '') };
+    if (!wsseTtlProblem(creds) && !wsseReason(req.body?.mode, body.text, creds.username)) {
+      wsse = true;
+      body = { kind: 'text', text: buildWsse(body.text, creds).xml, contentType: body.kind === 'text' ? body.contentType : 'application/json' };
+    }
+  }
+
+  return { wsse, code: generateSnippet(language, {
     method: (req.method || 'GET').toUpperCase(),
     url: applied.url,
     headers: Object.entries(applied.headers),
-    body: bodyForCode(req.body as any, resolve),
-  });
+    body,
+  }) };
 }
 
 export const CodeGenModal: React.FC<CodeGenModalProps> = ({ onClose }) => {
@@ -60,7 +73,7 @@ export const CodeGenModal: React.FC<CodeGenModalProps> = ({ onClose }) => {
   const [language, setLanguage] = useState<Language>('curl');
   const [copied, setCopied] = useState(false);
 
-  const code = useMemo(() => generateCode(language, activeRequest), [language, activeRequest]);
+  const { code, wsse } = useMemo(() => generateCode(language, activeRequest), [language, activeRequest]);
 
   const handleCopy = async () => {
     if (!(await copyText(code))) return;
@@ -101,6 +114,8 @@ export const CodeGenModal: React.FC<CodeGenModalProps> = ({ onClose }) => {
         </div>
 
         <p data-testid="snippet-note" className="px-4 py-2 text-xs text-text-muted border-b border-border">Includes the current values of your variables.</p>
+
+        {wsse && <p data-testid="codegen-wsse-note" className="px-4 py-2 text-xs bg-warning-subtle text-warning border-b border-border">The WS-Security header below was made just now. Most services accept it once, and only for a few minutes.</p>}
 
         {/* Code Block */}
         <div className="flex-1 overflow-y-auto relative">

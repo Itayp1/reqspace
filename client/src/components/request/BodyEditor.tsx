@@ -1,4 +1,5 @@
 import { Menu } from '../common/Menu';
+import { WsseBodyNote } from './Wsse';
 import { useId, useEffect, useRef, useState } from 'react';
 import { useRequestStore } from '../../store/requestStore';
 import { useCollectionStore } from '../../store/collectionStore';
@@ -449,6 +450,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
       )}
       </div>
       {!controlled && linked && body.mode === 'raw' && body.rawLanguage === 'xml' && <ValidationPanel tabId={tabId} currentBody={rawNow} />}
+      {!controlled && <WsseBodyNote />}
     </div>
   );
 }

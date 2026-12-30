@@ -380,7 +380,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         if (preRes && preRes.nextRequest !== undefined) nextReqName = preRes.nextRequest;
         mods = diffRequestMods(orig, preRes?.requestMods);
       }
-      const { payload, wire } = await prepareRequest(req, appRequestContext(collectionId, { collection, folders, mods, scriptHeaders: preRes }, { iterationData, localVariables }));
+      const { payload, wire, wsse } = await prepareRequest(req, appRequestContext(collectionId, { collection, folders, mods, scriptHeaders: preRes }, { iterationData, localVariables }));
       const { method: reqMethod, url: sentUrl, headers: sentHeaders = {}, body: requestBody } = payload;
       const reqBody = capBody(bodyWithoutFiles(requestBody));
       // The runner does not ask (prompts are off while it runs): a host that is not allowed fails the row.
@@ -390,7 +390,9 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       sent = { method: reqMethod, url: sentUrl, requestHeaders: { ...sentHeaders }, requestBody: reqBody.text || undefined, requestTruncated: reqBody.truncated, requestSize: reqBody.size };
 
       // The transport gets the file variables filled in; history and the scripts keep `payload` ({{name}} as written).
-      const res = await sendRequest({ ...(await wire()), signal: abortController.signal });
+      const wired = await wire();
+      if (wsse.sent) sent = { ...sent, requestBody: capBody(wsse.sent.xml).text };
+      const res = await sendRequest({ ...wired, signal: abortController.signal });
       useCookieStore.getState().storeSetCookies(sentUrl, (res.headers as any)?.['set-cookie'] ?? (res.headers as any)?.['Set-Cookie']);
 
       const duration = Date.now() - startTime;
@@ -433,6 +435,8 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         statusText: res.statusText || 'OK',
         time: duration,
         passed: testPassed,
+        note: wsse.note,
+        noteQuiet: wsse.quiet,
         tests: [...preTests, ...testResults],
         blockedHosts: takeBlockedHosts(),
         details,
@@ -892,6 +896,9 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                       <span className="text-text-muted">{stopped ? 'Not run (stopped)' : 'Pending'}</span>
                     ) : null}
                   </div>
+                  {res?.note && (
+                    <div data-testid="runner-wsse-note" className={`basis-full mt-1 pl-6 [overflow-wrap:anywhere] ${res.noteQuiet ? 'text-text-muted' : 'text-warning'}`}>{res.note}</div>
+                  )}
                   {res?.blockedHosts && res.blockedHosts.length > 0 && (
                     <div data-testid="runner-blocked-host" className="basis-full mt-1 pl-6 text-warning" title="Workspace settings > Script hosts">
                       A script call was blocked: {res.blockedHosts.join(', ')} is not an allowed script host. A workspace owner can add it in Workspace settings &gt; Script hosts.

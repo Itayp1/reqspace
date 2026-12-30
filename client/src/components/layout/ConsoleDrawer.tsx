@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useConsoleStore } from '../../store/consoleStore';
 import { Terminal, Trash2, X, ChevronDown, ChevronRight } from 'lucide-react';
 import { CopyButton } from '../common/CopyButton';
+import { maskWssePassword } from '../../utils/wsse';
 
 const SENSITIVE_HEADERS = new Set(['authorization', 'proxy-authorization', 'x-api-key', 'api-key', 'cookie', 'set-cookie']);
 
@@ -181,7 +182,7 @@ export const ConsoleDrawer: React.FC = () => {
                     {log.requestBody && (
                       <div>
                         <div className="text-text-muted font-semibold mb-0.5">Request body:</div>
-                        <pre className="text-text-muted font-mono whitespace-pre-wrap">{log.requestBody}</pre>
+                        <pre className="text-text-muted font-mono whitespace-pre-wrap">{revealSecrets ? log.requestBody : maskWssePassword(log.requestBody)}</pre>
                       </div>
                     )}
                     {log.responseHeaders && Object.keys(log.responseHeaders).length > 0 && (

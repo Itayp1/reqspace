@@ -1225,6 +1225,29 @@ describe('auth secrets', () => {
   });
 });
 
+describe('WS-Security form', () => {
+  it('shows the defaults, locks the nonce with a digest, and checks the lifetime', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    const el = <T extends HTMLElement = HTMLInputElement>(id: string) => box.querySelector<T>(`[data-testid="${id}"]`)!;
+    const show = (w: any) => act(async () => root.render(<AuthEditor value={{ type: 'wsse', ...(w ? { wsse: w } : {}) } as any} onChange={() => {}} />));
+    await show(undefined);
+    expect(el<HTMLSelectElement>('auth-type-select').selectedOptions[0].textContent).toBe('WS-Security (SOAP)');
+    expect([el('auth-wsse-type-text').checked, el('auth-wsse-nonce').checked, el('auth-wsse-nonce').disabled, el('auth-wsse-timestamp').checked]).toEqual([true, true, false, false]);
+    expect(el('auth-wsse-password').type).toBe('password');
+    expect(box.querySelector('[data-testid="auth-wsse-ttl"]')).toBeNull();
+    await show({ username: 'u', password: '{{pw}}', passwordType: 'digest', nonce: false, timestamp: true, ttl: '0' });
+    expect([el('auth-wsse-nonce').checked, el('auth-wsse-nonce').disabled]).toEqual([true, true]);
+    expect(box.textContent).toContain('Always sent with a digest.');
+    expect(el('auth-wsse-password').type).toBe('text');
+    expect(el<HTMLElement>('wsse-ttl-error').textContent).toBe('Enter a whole number from 1 to 86400.');
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
 // UX-1230-14: a credential that names a variable is readable and offers the variables; a literal one stays dots.
 describe('[UX-1230-14] auth fields with variables', () => {
   it('shows {{variables}} as text in all four fields, keeps a literal masked, and switches while typing', () => {
