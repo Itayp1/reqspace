@@ -80,7 +80,6 @@ export default function ForcePasswordChangeModal() {
             <input
               id="force-pw-new"
               name="new-password"
-              autoComplete="new-password"
               autoFocus
               data-testid="new-password-input"
               type="password"
@@ -96,7 +95,6 @@ export default function ForcePasswordChangeModal() {
             <input
               id="force-pw-confirm"
               name="confirm-password"
-              autoComplete="new-password"
               data-testid="confirm-password-input"
               type="password"
               value={confirmPassword}

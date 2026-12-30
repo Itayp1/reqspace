@@ -103,10 +103,10 @@ export function SystemBackupPanel() {
       <div className="space-y-3">
         <h3 className="font-semibold text-sm">Export</h3>
         <label className="block text-sm">Password for the file (min 8 characters)
-          <input type="password" autoComplete="new-password" data-testid="system-export-password" value={exportPw} onChange={e => setExportPw(e.target.value)} className={`${FIELD} mt-1`} />
+          <input type="password" data-testid="system-export-password" value={exportPw} onChange={e => setExportPw(e.target.value)} className={`${FIELD} mt-1`} />
         </label>
         <label className="block text-sm">Confirm password
-          <input type="password" autoComplete="new-password" data-testid="system-export-password-confirm" aria-invalid={!!exportPw2 && exportPw !== exportPw2} aria-describedby="system-export-mismatch" value={exportPw2} onChange={e => setExportPw2(e.target.value)} className={`${FIELD} mt-1`} />
+          <input type="password" data-testid="system-export-password-confirm" aria-invalid={!!exportPw2 && exportPw !== exportPw2} aria-describedby="system-export-mismatch" value={exportPw2} onChange={e => setExportPw2(e.target.value)} className={`${FIELD} mt-1`} />
         </label>
         <p id="system-export-mismatch" role="alert" className="text-xs text-danger">{exportPw2 && exportPw !== exportPw2 ? 'The passwords do not match.' : ''}</p>
         <label className="flex items-center gap-2 text-sm">
@@ -115,7 +115,7 @@ export function SystemBackupPanel() {
         </label>
         {needsAccountPw && (
           <label className="block text-sm">Your account password
-            <input type="password" autoComplete="current-password" data-testid="system-export-account-password" value={exportAccountPw} onChange={e => setExportAccountPw(e.target.value)} className={`${FIELD} mt-1`} />
+            <input type="password" data-testid="system-export-account-password" value={exportAccountPw} onChange={e => setExportAccountPw(e.target.value)} className={`${FIELD} mt-1`} />
           </label>
         )}
         <button type="button" data-testid="system-export-btn" className={BTN} disabled={busy || exportPw.length < 8 || exportPw !== exportPw2 || (needsAccountPw && !exportAccountPw)} onClick={doExport}>Download encrypted backup</button>
@@ -150,7 +150,7 @@ export function SystemBackupPanel() {
         </label>
         {needsAccountPw && destructive && (
           <label className="block text-sm">Your account password
-            <input type="password" autoComplete="current-password" data-testid="system-import-account-password" value={importAccountPw} onChange={e => setImportAccountPw(e.target.value)} className={`${FIELD} mt-1`} />
+            <input type="password" data-testid="system-import-account-password" value={importAccountPw} onChange={e => setImportAccountPw(e.target.value)} className={`${FIELD} mt-1`} />
           </label>
         )}
         <div className="flex gap-3">

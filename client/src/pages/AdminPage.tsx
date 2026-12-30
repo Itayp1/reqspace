@@ -713,7 +713,7 @@ export default function AdminPage() {
                         </div>
                         <div>
                           <label htmlFor="admin-smtp-pass" className="block text-xs mb-1 text-text-muted">Password</label>
-                          <input id="admin-smtp-pass" autoComplete="new-password" data-testid="admin-smtp-pass" type="password" value={config.auth.smtp.pass || ''} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, pass: e.target.value}}})} className="w-full p-2 border border-border rounded bg-background text-sm" />
+                          <input id="admin-smtp-pass" data-testid="admin-smtp-pass" type="password" value={config.auth.smtp.pass || ''} onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth.smtp, pass: e.target.value}}})} className="w-full p-2 border border-border rounded bg-background text-sm" />
                         </div>
                       </div>
                       <button 
@@ -869,7 +869,7 @@ export default function AdminPage() {
                           </div>
                           <div>
                             <label htmlFor={`admin-${provider}-client-secret`} className="block text-xs mb-1 text-text-muted">Client secret</label>
-                            <input id={`admin-${provider}-client-secret`} autoComplete="new-password" data-testid={`admin-${provider}-client-secret`} type="password" value={p.clientSecret || ''} onChange={e => setP({ clientSecret: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" />
+                            <input id={`admin-${provider}-client-secret`} data-testid={`admin-${provider}-client-secret`} type="password" value={p.clientSecret || ''} onChange={e => setP({ clientSecret: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" />
                           </div>
                           <div>
                             <label htmlFor={`admin-${provider}-proxy-url`} className="block text-xs mb-1 text-text-muted">Proxy URL (optional, for the server's calls to the provider)</label>
@@ -1005,7 +1005,7 @@ export default function AdminPage() {
                       const field = (key: string, label: string, type = 'text', numeric = false) => (
                         <div key={key}>
                           <label htmlFor={`admin-redis-${key}`} className="block text-xs mb-1 text-text-muted">{label}</label>
-                          <input id={`admin-redis-${key}`} autoComplete={type === 'password' ? 'new-password' : 'off'} type={type} data-testid={`admin-redis-${key}`}
+                          <input id={`admin-redis-${key}`} type={type} data-testid={`admin-redis-${key}`}
                             value={redis[key] ?? (numeric ? 0 : '')}
                             onChange={e => setRedis({ [key]: numeric ? +e.target.value : e.target.value })}
                             className="w-full p-2 border border-border rounded bg-background text-sm" />

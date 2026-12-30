@@ -180,7 +180,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
         {needsPassword ? (
           <div>
             <label htmlFor="token-password" className="block text-xs font-medium mb-1">Current password</label>
-            <input id="token-password" type="password" data-testid="token-password-input" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)}
+            <input id="token-password" type="password" data-testid="token-password-input" value={password} onChange={(e) => setPassword(e.target.value)}
               className="w-full p-2 border border-border rounded bg-background text-sm" />
             <p className="text-xs text-text-muted mt-1">A token outlives your session, so creating one needs your password.</p>
           </div>
@@ -271,7 +271,7 @@ function RotateDialog({ token, needsPassword, onCancel, onDone }: {
         {needsPassword ? (
           <div>
             <label htmlFor="token-rotate-password" className="block text-xs font-medium mb-1">Current password</label>
-            <input id="token-rotate-password" type="password" autoFocus data-testid="token-rotate-password-input" autoComplete="current-password" value={password}
+            <input id="token-rotate-password" type="password" autoFocus data-testid="token-rotate-password-input" value={password}
               onChange={(e) => setPassword(e.target.value)} className="w-full p-2 border border-border rounded bg-background text-sm" />
           </div>
         ) : (

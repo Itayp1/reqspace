@@ -242,7 +242,7 @@ function ClientCertificatesManager() {
           </div>
           <div>
             <label htmlFor="cert-passphrase" className="block text-xs mb-1">Passphrase (Optional)</label>
-            <input id="cert-passphrase" autoComplete="new-password" type="password" data-testid="cert-passphrase-input" value={passphrase} onChange={e => setPassphrase(e.target.value)} className="w-full bg-surface border border-border p-1.5 rounded text-sm" />
+            <input id="cert-passphrase" type="password" data-testid="cert-passphrase-input" value={passphrase} onChange={e => setPassphrase(e.target.value)} className="w-full bg-surface border border-border p-1.5 rounded text-sm" />
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <button onClick={() => setIsAdding(false)} className="px-3 py-1 text-xs hover:bg-hover rounded">Cancel</button>

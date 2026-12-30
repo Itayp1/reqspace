@@ -368,14 +368,16 @@ test.describe('Auth tokens (mock server)', () => {
       await expect(page.getByTestId('auth-type-select')).toHaveValue('ntlm');
     });
 
-    test('the browser never fills saved logins into auth fields; the sign-in page still lets it', async ({ page }) => {
+    test('the browser never fills or offers to save logins in auth fields; the sign-in page still lets it', async ({ page }) => {
       await scene(page, { request: { auth: { type: 'basic', basic: { username: 'u', password: 'p' } } } });
       await page.getByTestId('req-tab-authorization').click();
       // Browsers ignore autocomplete="off" on password fields; one-time-code keeps the password manager out.
       await expect(page.getByTestId('auth-basic-username')).toHaveAttribute('autocomplete', 'off');
       await expect(page.getByTestId('auth-basic-password')).toHaveAttribute('autocomplete', 'one-time-code');
       await page.getByRole('button', { name: 'Show password' }).click();
-      await expect(page.getByTestId('auth-basic-password')).toHaveAttribute('autocomplete', 'off');
+      // Still a password field to Chrome: with "off" here it offers to save what is typed while the value shows.
+      await expect(page.getByTestId('auth-basic-password')).toHaveAttribute('type', 'text');
+      await expect(page.getByTestId('auth-basic-password')).toHaveAttribute('autocomplete', 'one-time-code');
       await page.getByRole('button', { name: 'Hide password' }).click();
       await expect(page.getByTestId('auth-basic-password')).toHaveAttribute('autocomplete', 'one-time-code');
 
