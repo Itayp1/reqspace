@@ -372,6 +372,7 @@ test.describe('Auth tokens (mock server)', () => {
     });
 
     test('[UX-1230-12] a {{variable}} token of an unsaved tab is still there in another window', async ({ page }) => {
+      test.skip(process.env.REQSPACE_TARGET === 'electron', 'Playwright cannot open a second page in the desktop app');
       await scene(page, { request: {} });
       await page.getByTestId('new-tab-btn').click();
       await page.getByTestId('req-tab-authorization').click();
