@@ -68,11 +68,15 @@ export function WaitingInviteRow({ invite, onCancel, onResend }: { invite: Waiti
         </div>
       </div>
       <span data-testid="invite-waiting" className="text-xs font-medium px-2 py-0.5 rounded-full bg-warning-subtle text-warning">Invited, waiting for an answer</span>
-      {onResend && (
-        <button type="button" data-testid="invite-resend-btn" aria-label={`Send the invite to ${invite.email} again`} onClick={onResend} className="text-sm text-text-muted hover:text-text px-2 py-1 pointer-coarse:min-h-11 rounded-md focus-visible:ring-2 focus-visible:ring-focus">Send again</button>
-      )}
-      {onCancel && (
-        <button type="button" data-testid="invite-cancel-btn" aria-label={`Cancel invite for ${invite.email}`} onClick={onCancel} className="text-sm text-text-muted hover:text-danger px-2 py-1 pointer-coarse:min-h-11 rounded-md focus-visible:ring-2 focus-visible:ring-focus">Cancel invite</button>
+      {(onResend || onCancel) && (
+        <div className="flex items-center gap-1 ml-auto">
+          {onResend && (
+            <button type="button" data-testid="invite-resend-btn" aria-label={`Send the invite to ${invite.email} again`} onClick={onResend} className="text-sm text-text-muted hover:text-text px-2 py-1 pointer-coarse:min-h-11 rounded-md focus-visible:ring-2 focus-visible:ring-focus">Send again</button>
+          )}
+          {onCancel && (
+            <button type="button" data-testid="invite-cancel-btn" aria-label={`Cancel invite for ${invite.email}`} onClick={onCancel} className="text-sm text-text-muted hover:text-danger px-2 py-1 pointer-coarse:min-h-11 rounded-md focus-visible:ring-2 focus-visible:ring-focus">Cancel invite</button>
+          )}
+        </div>
       )}
     </li>
   );
