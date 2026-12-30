@@ -5,6 +5,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import api from '../../api/axios';
 import { DeleteUserDialog } from './DeleteUserDialog';
 import { ResetPasswordDialog } from './ResetPasswordDialog';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import InvitePage from '../../pages/InvitePage';
+import { useAuthStore } from '../../store/authStore';
 
 vi.mock('../../api/axios', () => ({ default: { get: vi.fn(), delete: vi.fn(), post: vi.fn() } }));
 
@@ -186,5 +189,50 @@ describe('[PASSWORD-RESET] ResetPasswordDialog', () => {
     expect($('reset-password-error').textContent).toBe(text);
     expect(document.activeElement).toBe($('reset-password-confirm'));
     expect(onReset).not.toHaveBeenCalled();
+  });
+});
+
+describe('[INVITE-RELOAD] the invite page during a forced password change', () => {
+  let root: Root;
+  let container: HTMLDivElement;
+  const $ = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+  const user = (mustChangePassword: boolean) => ({ id: 'u1', name: 'Dana', email: 'dana@x.test', mustChangePassword }) as any;
+  const render = () => act(async () => {
+    root.render(createElement(MemoryRouter, { initialEntries: ['/invite/tok'] },
+      createElement(Routes, null, createElement(Route, { path: '/invite/:token', element: createElement(InvitePage) }))));
+  });
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    useAuthStore.setState({ user: null });
+  });
+
+  it('loads the invite by itself once the password is changed', async () => {
+    useAuthStore.setState({ user: user(true), isAuthenticated: true });
+    // What the server does: everything but the password change is refused until it is done.
+    vi.mocked(api.get).mockImplementation(async () => {
+      if (useAuthStore.getState().user?.mustChangePassword) throw { response: { status: 403, data: { code: 'PASSWORD_CHANGE_REQUIRED' } } };
+      return { data: { workspaceId: 'w', workspaceName: 'Team', role: 'viewer', invitedByName: 'Bob', expiresAt: '2030-01-05T12:00:00.000Z', alreadyMember: false } };
+    });
+    await render();
+    expect($('invite-error')).toBeNull();
+    await act(async () => { useAuthStore.setState({ user: user(false) }); });
+    expect($('invite-error')).toBeNull();
+    expect($('invite-title')?.textContent).toContain('Team');
+  });
+
+  it('makes Try again the primary button when the load can be retried', async () => {
+    useAuthStore.setState({ user: user(false), isAuthenticated: true });
+    vi.mocked(api.get).mockRejectedValue({ message: 'Network Error' });
+    await render();
+    expect($('invite-retry-btn')!.className).toContain('bg-primary-strong');
+    expect($('invite-home-btn')!.className).not.toContain('bg-primary-strong');
   });
 });

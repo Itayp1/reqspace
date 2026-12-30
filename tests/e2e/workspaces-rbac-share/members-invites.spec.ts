@@ -920,6 +920,32 @@ test.describe('invite links UI', () => {
     await page.getByTestId('invite-home-btn').click();
     await expect(page).toHaveURL(/\/$/);
   });
+
+  test.describe('temporary password', () => {
+    // The server refuses data calls with 403 until the password is changed; those refusals are expected here.
+    test.use({ allowFpErrors: [/server-auth|status code 403/] });
+
+    test('[INVITE-RELOAD] the invite loads by itself once the forced password change is done', async ({ page }) => {
+      const owner = await makeUser('forced_owner');
+      const wsName = `Forced ${Date.now()}`;
+      const ws = await makeWorkspace(owner.ctx, wsName);
+      const { token } = await createLink(owner.ctx, ws);
+      const email = `forced_${Date.now()}@example.com`;
+      const admin = await apiAsAdmin();
+      expect((await admin.post('/api/admin/users', { data: { name: 'Forced Invitee', email, password: PASSWORD } })).ok()).toBeTruthy();
+
+      await page.goto('/invite/' + token);
+      await openEmailForm(page);
+      await page.getByTestId('login-email').fill(email);
+      await page.getByTestId('login-password').fill(PASSWORD);
+      await page.getByTestId('login-submit').click();
+      await page.getByTestId('new-password-input').fill('my-own-password-1');
+      await page.getByTestId('confirm-password-input').fill('my-own-password-1');
+      await page.getByTestId('change-password-submit').click();
+      await expect(page.getByTestId('invite-title')).toContainText(wsName);
+      await expect(page.getByTestId('invite-error')).toHaveCount(0);
+    });
+  });
 });
 });
 

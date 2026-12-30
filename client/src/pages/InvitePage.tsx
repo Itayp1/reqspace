@@ -36,14 +36,17 @@ export default function InvitePage() {
   const [error, setError] = useState<Err | null>(null);
   const [joining, setJoining] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // Until a forced password change is done the server refuses every data call, this one included.
+  const locked = useAuthStore(s => !!s.user?.mustChangePassword);
 
   useEffect(() => {
     setInvite(null);
     setError(null);
+    if (locked) return;
     api.get(`/invite-links/${encodeURIComponent(token)}`)
       .then(r => setInvite(r.data))
       .catch(e => setError(toError(e)));
-  }, [token, attempt]);
+  }, [token, attempt, locked]);
 
   // Refresh the workspace list, make the joined workspace active, go to the app.
   const open = async (inv: Invite, toast: boolean) => {
@@ -85,8 +88,8 @@ export default function InvitePage() {
           <div role="alert" data-testid="invite-error" className="flex flex-col gap-3 text-center">
             <h1 className="text-xl font-bold text-text">{error.title}</h1>
             <p className="text-sm text-text-muted">{error.body}</p>
-            {error.retry && <button data-testid="invite-retry-btn" onClick={() => setAttempt(a => a + 1)} className={btnSecondary}>Try again</button>}
-            <button data-testid="invite-home-btn" onClick={() => navigate('/')} className={btnPrimary}>Go to reqSpace</button>
+            {error.retry && <button data-testid="invite-retry-btn" onClick={() => setAttempt(a => a + 1)} className={btnPrimary}>Try again</button>}
+            <button data-testid="invite-home-btn" onClick={() => navigate('/')} className={error.retry ? btnSecondary : btnPrimary}>Go to reqSpace</button>
           </div>
         )}
         {state === 'member' && invite && (

@@ -1,6 +1,6 @@
 import { test, expect, API_URL, fetchFpErrorsSince, registerApi } from '../fixtures';
 import net, { type AddressInfo } from 'net';
-import { apiAsAdmin, acceptInvites } from '../helpers';
+import { apiAsAdmin, acceptInvites, registerUser } from '../helpers';
 import fs from 'fs';
 import path from 'path';
 import { newCtx } from '../workspaces-rbac-share/invite-helpers';
@@ -138,6 +138,23 @@ test.describe('App shell', () => {
 
     // The failed health poll is noise (a restart in progress), so nothing reaches fperrors (ERR-NOISE).
     expect((await fetchFpErrorsSince(fpErrorsApi, since)).filter(g => g.route === '/api/health')).toEqual([]);
+  });
+
+  test('[DB-SCREEN] the database-error screen leaves by itself when the server is back, keeping the open tab', async ({ page }) => {
+    await registerUser(page, 'dbback');
+    await page.getByTestId('new-tab-btn').click();
+    await page.getByTestId('request-url-input').fill('http://unsaved.example/keep-me');
+    await page.route('**/api/health', (route) => route.fulfill({
+      status: 503,
+      contentType: 'application/json',
+      body: JSON.stringify({ status: 'error', dbType: 'sqlite', dbError: 'down' }),
+    }));
+    await page.reload();
+    await expect(page.getByTestId('db-error')).toBeVisible();
+    await page.unroute('**/api/health');
+    // No click: the screen checks again on its own.
+    await expect(page.getByTestId('request-url-input')).toHaveValue('http://unsaved.example/keep-me', { timeout: 20_000 });
+    await expect(page.getByTestId('db-error')).toHaveCount(0);
   });
   });
 });
