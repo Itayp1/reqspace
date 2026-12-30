@@ -66,19 +66,34 @@ jobs:
           pnpm --dir client install --frozen-lockfile
           npm run build --prefix client
 
-      # The migrations must also work on tables an older version made, not only on a new database.
-      - name: Create the database with the released version (${{ matrix.db }})
+      # The migrations must also work on tables an older version made, not only on a new database: the released
+      # version makes a database with one account, then this version starts on it (as in production) and signs in.
+      - name: Upgrade a database of the released version (${{ matrix.db }})
         if: matrix.db != 'sqlite'
+        env:
+          DB_CONNECTION_STRING: ${{ matrix.url }}_upgrade
+          PORT: 3006
+          NODE_ENV: production
+          JWT_SECRET: playwright-test-jwt-secret-0123456789abcdef
+          CERT_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
         run: |
+          if [ "${{ matrix.db }}" = postgres ]; then docker exec ${{ job.services.postgres.id }} createdb -U root reqspace_test_upgrade
+          else docker exec ${{ job.services.mysql.id }} mysql -e 'CREATE DATABASE reqspace_test_upgrade'; fi
+          B=http://localhost:3006/api
+          up() { for i in $(seq 1 60); do curl -sf $B/health | grep '"dbType":"${{ matrix.db }}"' && return 0; sleep 1; done; return 1; }
+          post() { curl -sf -o /dev/null -X POST "$B/auth/$1" -H 'Content-Type: application/json' -d "$2"; }
           git fetch --depth 1 origin master
           V=$(git show FETCH_HEAD:package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).version')
-          echo "released version: $V"
-          docker run -d --name released --network host -e PORT=3006 -e DB_CONNECTION_STRING='${{ matrix.url }}' \
-            -e JWT_SECRET=playwright-test-jwt-secret-0123456789abcdef \
-            -e CERT_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef "itayp/reqspace:$V"
-          for i in $(seq 1 60); do curl -sf http://localhost:3006/api/health && break; sleep 1; done
-          curl -sf http://localhost:3006/api/health | grep -q '"dbType":"${{ matrix.db }}"' || (docker logs released; exit 1)
+          docker run -d --name released --network host -e PORT -e DB_CONNECTION_STRING -e JWT_SECRET -e CERT_ENCRYPTION_KEY "itayp/reqspace:$V"
+          SEEDED=
+          if up; then post setup '{"name":"Admin","email":"admin","password":"admin123456"}'; SEEDED=1
+          else docker logs --tail 5 released; echo "::warning::$V does not start on a new ${{ matrix.db }} database; upgrading what it left"; fi
           docker rm -f released
+          node server/dist/index.js > /tmp/upgrade.log 2>&1 &
+          SRV=$!
+          up || (tail -n 100 /tmp/upgrade.log; exit 1)
+          if [ -n "$SEEDED" ]; then post login '{"email":"admin","password":"admin123456"}'; fi
+          kill $SRV
 
       # The server picks its database from DB_CONNECTION_STRING only (none = SQLite).
       - name: Start server (${{ matrix.db }} backend)
