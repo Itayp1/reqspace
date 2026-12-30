@@ -449,7 +449,8 @@ function createWindow() {
   mainWindow.webContents.on('did-navigate', adoptHosted);
   mainWindow.webContents.on('did-navigate-in-page', adoptHosted);
 
-  mainWindow.on('closed', () => { mainWindow = null; docsWindow?.close(); });
+  // A closed window takes its live connections with it (on macOS the app itself stays running).
+  mainWindow.on('closed', () => { mainWindow = null; docsWindow?.close(); closeConnections(); });
   // The page's beforeunload guard (a running collection, unsaved edits) shows nothing by itself here: the
   // window would just refuse to close. Ask; preventDefault on this event lets the page unload.
   mainWindow.webContents.on('will-prevent-unload', (event) => {
@@ -824,6 +825,7 @@ app.on('activate', () => {
 });
 
 app.on('will-quit', () => {
+  if (connectionsUsed) void conns().closeAll(); // live readers (Kafka) end with the app
   if (serverProcess) {
     serverProcess.kill();
     serverProcess = null;

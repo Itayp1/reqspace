@@ -723,6 +723,47 @@ describe('desktop Kafka connection (electron/connections.js)', () => {
     await expect(conns.send('t', { value: 'x' })).rejects.toThrow('Not connected');
   });
 
+  it('KAFKA-WAIT: a wait reads from the newest message without a producer, and never sends', async () => {
+    const k = fakeKafka({ committed: { 0: '1', 1: '1' } });
+    k.log[0] = ['0', '1']; k.state.latest = '2';
+    const events: any[] = [];
+    await conns.open('w', 'kafka-wait', { ...cfg, groupId: 'billing' }, (_id: string, e: any) => events.push(e));
+    k.log[1] = ['2'];
+    await vi.waitFor(() => expect(shown(events)).toEqual(['1:2'])); // nothing from before the wait, whatever the saved connection says
+    expect(k.producer.connect).not.toHaveBeenCalled();
+    expect(k.consumer).not.toHaveBeenCalled();
+    expect(k.fetchOffsets).not.toHaveBeenCalled();
+    await expect(conns.send('w', { value: 'x' })).rejects.toThrow('only reads');
+    await conns.close('w');
+    expect(k.disconnect).toHaveBeenCalled();
+  });
+
+  it('KAFKA-WAIT: closed while still connecting leaves nothing open', async () => {
+    const k = fakeKafka();
+    let connected!: () => void;
+    k.addTargetTopic.mockImplementation(() => new Promise<void>((r) => { connected = r; }));
+    const opening = conns.open('w', 'kafka-wait', cfg, () => {});
+    await vi.waitFor(() => expect(connected).toBeTypeOf('function'));
+    await conns.close('w'); // Cancel
+    connected();
+    await expect(opening).rejects.toThrow('Canceled');
+    expect(k.disconnect).toHaveBeenCalled();
+    await expect(conns.send('w', { value: 'x' })).rejects.toThrow('Not connected');
+  });
+
+  it('KAFKA-WAIT: gives up connecting after 15 seconds and closes what connects later', async () => {
+    const k = fakeKafka();
+    let connected!: () => void;
+    k.addTargetTopic.mockImplementation(() => new Promise<void>((r) => { connected = r; }));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const opening = expect(conns.open('w', 'kafka-wait', cfg, () => {})).rejects.toThrow('15 seconds');
+    await vi.advanceTimersByTimeAsync(15_100);
+    await opening;
+    connected();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(k.disconnect).toHaveBeenCalled();
+  });
+
   it('one chosen partition: the others are not read, and one that does not exist is refused', async () => {
     const k = fakeKafka();
     k.log[0] = ['0']; k.log[1] = ['0'];
