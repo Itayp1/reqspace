@@ -1163,10 +1163,10 @@ describe('connection status', () => {
 
 // Chrome offers to save a password typed into a field whose autocomplete is a password token, "off" or missing.
 describe('the browser is not offered passwords inside the app', () => {
-  it('only the sign-in page names a password autocomplete', () => {
+  it('only the sign-in and sign-up pages name a password autocomplete', () => {
     const sources = import.meta.glob('../../**/*.tsx', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
     const bad = Object.entries(sources)
-      .filter(([file, src]) => !/\.test\.tsx$|\/LoginPage\.tsx$/.test(file) && /autoComplete=("|\{[^}]*')(current|new)-password/.test(src))
+      .filter(([file, src]) => !/\.test\.tsx$|\/(LoginPage|InviteSignUp)\.tsx$/.test(file) && /autoComplete=("|\{[^}]*')(current|new)-password/.test(src))
       .map(([file]) => file);
     expect(Object.keys(sources).length).toBeGreaterThan(50);
     expect(bad).toEqual([]);

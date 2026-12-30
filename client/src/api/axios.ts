@@ -61,7 +61,7 @@ api.interceptors.response.use(
     if (status === 403 && (error.response?.data?.code === 'REAUTH_REQUIRED' || /^\/api\/admin\/system\//.test(url))) return Promise.reject(error);
     // 401 from the session probe / login attempt is normal for a signed-out visitor; every other
     // 401/403 means the session or a permission is wrong and is worth a record.
-    if ((status === 401 || status === 403) && !/^\/api\/(auth\/(me|login|logout)|errors)$/.test(url)) {
+    if ((status === 401 || status === 403) && !/^\/api\/(auth\/(me|login|logout)|errors|invite-links\/[^/]+\/signup)$/.test(url)) {
       reportClientError({ kind: 'api', message: error.message || `Request failed with status code ${status}`, method: error.config?.method?.toUpperCase(), status, route: url });
     }
     if (error.response?.status === 401) {
@@ -69,7 +69,7 @@ api.interceptors.response.use(
       window.dispatchEvent(new CustomEvent('unauthorized'));
     } else if (error.response?.status === 403) {
       // Handle forbidden (the sign-in/setup/register forms show their own inline error; a toast would repeat it)
-      if (/^\/api\/auth\/(setup|login|register|google|github|microsoft|custom)$/.test(url)) return Promise.reject(error);
+      if (/^\/api\/(auth\/(setup|login|register|google|github|microsoft|custom)|invite-links\/[^/]+\/signup)$/.test(url)) return Promise.reject(error);
       const message = plainRefusal(error.response.data?.message) || 'You do not have permission to perform this action.';
       useToastStore.getState().addToast('error', message);
     } else if (

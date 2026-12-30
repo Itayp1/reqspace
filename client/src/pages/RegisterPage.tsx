@@ -55,10 +55,17 @@ export default function RegisterPage() {
   );
 
   if (config && !config.emailRegistration && !providers.length) {
+    const byLink = config.inviteSignUp !== false;
     return (
-      <AuthShell title="You need an invite">
+      <AuthShell title={byLink ? 'You need an invite link' : 'You need an account'}>
         <div data-testid="register-closed" className={authCard}>
-          <p className="text-sm text-text-muted mb-4">New accounts on this server are made by invite only. Ask your workspace admin for an invite link.</p>
+          {byLink ? (
+            <div className="text-sm text-text-muted mb-4 flex flex-col gap-2">
+              <p>New accounts on this server are made with an invite link.</p>
+              <p><span className="font-semibold text-text">Have a link?</span> Open it. You create your account on the page it opens.</p>
+              <p><span className="font-semibold text-text">No link?</span> Ask the owner of the workspace you want to join.</p>
+            </div>
+          ) : <p className="text-sm text-text-muted mb-4">New accounts on this server are made by the administrator. Ask them for one.</p>}
           <Link to="/login" data-testid="register-signin" className={`${primary} block text-center`}>Sign in</Link>
           <ContinueWithoutAccount enabled={!!config.guestMode} />
         </div>

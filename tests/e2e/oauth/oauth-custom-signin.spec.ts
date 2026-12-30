@@ -2,6 +2,7 @@ import { test, expect, registerApi, expandAdminSections, API_URL } from '../fixt
 import { apiAsAdmin, expectWorkspaceListed, loginAdminUi } from '../helpers';
 import { startMockIdp, enableCustomProvider, disableCustomProvider, type MockIdp } from '../mock-idp';
 import { request as pwRequest } from '@playwright/test';
+import { makeUser, makeWorkspace, createLink } from '../workspaces-rbac-share/invite-helpers';
 
 test.describe("oauth-custom-signin", () => {
 
@@ -155,7 +156,9 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
 
   test('[UX-B2] signing in from an invite link comes back to that link', async ({ page }) => {
     idp.userinfo = { email: `oidc_inv_${Date.now()}@example.com`, name: 'Invited', email_verified: true };
-    const path = '/invite/' + 'z'.repeat(43);
+    const owner = await makeUser('sso_invite_owner');
+    const { token } = await createLink(owner.ctx, await makeWorkspace(owner.ctx));
+    const path = '/invite/' + token;
     await page.goto(path);
     await page.getByTestId('oauth-custom').click();
     await expect(page).toHaveURL(new RegExp(`${path}$`), { timeout: 20000 });

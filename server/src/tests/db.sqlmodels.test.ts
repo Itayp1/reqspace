@@ -721,4 +721,25 @@ describe('migration 045 recycle bin collections only', () => {
     expect(await SqlFileRef.count({ where: { ownerType: 'trash', ownerId: 'm045-request' } })).toBe(0);
     expect(await SqlFileRef.count({ where: { ownerType: 'trash', ownerId: 'm045-inbin' } })).toBe(0);
   });
+
+  it('migration 047: an account of the old open sign-up that has signed in with SSO is proven, the others are not', async () => {
+    const { SqlUser, SqlAuditLog } = require('../db/sql-models');
+    const make = async (selfRegistered: boolean, log?: { action: string; details: string | null }) => {
+      const u = await SqlUser.create({ name: 'm047', email: `m047-${uuidv4()}@example.com`, passwordHash: 'h', selfRegistered });
+      if (log) await SqlAuditLog.create({ id: uuidv4(), userId: u.id, ...log });
+      return u.id;
+    };
+    const sso = await make(true, { action: 'auth.login', details: JSON.stringify({ method: 'custom' }) });
+    const byPassword = await make(true, { action: 'auth.login', details: null });
+    const byMail = await make(true, { action: 'user.register', details: JSON.stringify({ method: 'google' }) });
+    const never = await make(true);
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await require('../db/migrations/047-sso-proven-self-registered').up({ context: sq.getQueryInterface() });
+    } finally { (console.log as any).mockRestore?.(); }
+    const flags = [];
+    for (const id of [sso, byPassword, byMail, never]) flags.push(!!(await SqlUser.findByPk(id)).selfRegistered);
+    expect(flags).toEqual([false, true, true, true]);
+    expect((await SqlUser.findByPk(sso)).passwordHash).toBe('h');
+  });
 });

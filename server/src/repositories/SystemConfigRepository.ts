@@ -12,6 +12,8 @@ export interface ISystemConfigRecord {
     disableAdminLogin?: boolean;
     /** Visitors may use the web app without an account (their work stays in the browser). Absent = the default below. */
     guestMode?: boolean;
+    /** Sign-up through an invite link; missing = on. */
+    inviteSignUp?: boolean;
     /** Public base URL of the server (sign-up e-mail links, agent skill). Empty = the legacy PUBLIC_URL variable, then the request's Host for the skill only. */
     publicUrl?: string;
     /** Everyone can search every user, not only people who share a workspace. Absent = the legacy USER_DIRECTORY_GLOBAL variable, else off. */
@@ -215,6 +217,7 @@ export const userDirectoryGlobalOf = (config: { auth?: { userDirectoryGlobal?: b
 const DEFAULT_CONFIG = {
   auth: {
     guestMode: GUEST_MODE_DEFAULT,
+    inviteSignUp: true,
     allowedEmailDomains: [] as string[],
     jwtTtlDays: 7,
     jwtRefreshHoursBeforeExpiry: 24,

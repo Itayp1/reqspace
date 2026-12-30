@@ -117,7 +117,14 @@ router.get('/:id', requireWorkspaceRole('limited'), async (req: AuthRequest, res
   }
   if (isOwner) {
     const sees = await memberSees(req.params.id, workspace.members);
-    members = members.map((m) => ({ ...m, ...sees.get(String(typeof m.userId === 'object' ? m.userId._id : m.userId)) }));
+    // INVITE-SIGNUP: who joined by a link passed on by hand, so nobody checked that the address is theirs.
+    const unproven = new Set((await SqlUser.findAll({
+      where: { id: workspace.members.map((m) => String(m.userId)), selfRegistered: true }, attributes: ['id'], raw: true,
+    }) as any[]).map((u) => String(u.id)));
+    members = members.map((m) => {
+      const id = String(typeof m.userId === 'object' ? m.userId._id : m.userId);
+      return { ...m, ...sees.get(id), ...(unproven.has(id) ? { emailNotVerified: true } : {}) };
+    });
   }
   return res.json({ ...workspace, members, invites });
 });
@@ -438,7 +445,7 @@ router.post(
       details: { email: normalized, role },
     });
     // Someone signed in now sees the invite at once.
-    if (existing) emitToUser(String(existing._id), 'invites:changed', { workspaceId: req.params.id });
+    if (existing && await WorkspaceRepository.maySignalInvite(existing, String(req.user!._id))) emitToUser(String(existing._id), 'invites:changed', { workspaceId: req.params.id });
     emitToWorkspace(req.params.id, 'workspace:members_changed', { workspaceId: req.params.id });
 
     // No invite mail exists (utils/mailer.ts is for sign-up and passwords only): the inviter has to tell the person.
@@ -455,7 +462,7 @@ router.delete('/:id/invites/:email', requireWorkspaceRole('owner'), async (req: 
   // The collections shared with that email stop listing it (collection access).
   await CollectionRepository.dropFromLists(req.params.id, { email });
   const invitee = await UserRepository.findByEmail(email);
-  if (invitee) emitToUser(String(invitee._id), 'invites:changed', { workspaceId: req.params.id });
+  if (invitee && await WorkspaceRepository.maySignalInvite(invitee, String(req.user!._id))) emitToUser(String(invitee._id), 'invites:changed', { workspaceId: req.params.id });
   emitToWorkspace(req.params.id, 'workspace:members_changed', { workspaceId: req.params.id });
   logAudit(String(req.user!._id), 'workspace.invite.cancel', {
     targetType: 'Workspace', targetId: req.params.id, ip: req.ip, details: { email },

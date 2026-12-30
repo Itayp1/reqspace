@@ -33,14 +33,28 @@ export function enterGuestMode() {
 /** Can a guest make an account here? Only by an emailed link or by a sign-in provider (R5-SHARE-SAVE-ACCOUNT). */
 export const registrationOpen = (config: any): boolean => !!config?.emailRegistration || enabledOAuthProviders(config).length > 0;
 
-let registrationAnswer: Promise<boolean> | null = null;
+/** The public sign-in settings, asked once per page load; null while the server cannot be asked. */
+let configAnswer: Promise<any> | null = null;
+const publicConfig = () => (configAnswer ??= fetch('/api/auth/config', { credentials: 'omit' }).then(r => (r.ok ? r.json() : null)).catch(() => null));
+
+export const NEED_INVITE = 'Need an account? Open your invite link, or ask a workspace owner for one.';
+/** What to tell someone who cannot make an account on their own. */
+export function useNeedInvite(): string {
+  const [off, setOff] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void publicConfig().then(c => { if (live) setOff(c?.inviteSignUp === false); });
+    return () => { live = false; };
+  }, []);
+  return off ? 'Need an account? Ask your server administrator.' : NEED_INVITE;
+}
+
 /** True until the server says registration is off, so "Save to account" is not a dead end. Asked once per page load. */
 export function useRegistrationOpen(): boolean {
   const [open, setOpen] = useState(true);
   useEffect(() => {
-    registrationAnswer ??= fetch('/api/auth/config', { credentials: 'omit' }).then(r => (r.ok ? r.json() : null)).then(c => (c ? registrationOpen(c) : true)).catch(() => true);
     let live = true;
-    void registrationAnswer.then(v => { if (live) setOpen(v); });
+    void publicConfig().then(c => { if (live) setOpen(c ? registrationOpen(c) : true); });
     return () => { live = false; };
   }, []);
   return open;

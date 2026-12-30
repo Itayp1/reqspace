@@ -1476,7 +1476,7 @@ router.put('/collections/:id/access/people', validate(schemas.updateCollectionPe
     if (pending?.role === 'limited' && !stillListed) {
       await WorkspaceRepository.deleteInvite(ws.id, e);
       const invitee = await UserRepository.findByEmail(e);
-      if (invitee) emitToUser(String(invitee._id), 'invites:changed', { workspaceId: ws.id });
+      if (invitee && await WorkspaceRepository.maySignalInvite(invitee, String(req.user!._id))) emitToUser(String(invitee._id), 'invites:changed', { workspaceId: ws.id });
       emitToWorkspace(ws.id, 'workspace:members_changed', { workspaceId: ws.id });
     }
     return res.json(await accessView(req, req.params.id));
@@ -1490,7 +1490,7 @@ router.put('/collections/:id/access/people', validate(schemas.updateCollectionPe
   await saveAccess(req, before, { roles: list }, { email: e, to: role });
   // Signed in now: they see the invite at once (as for workspace invites).
   const existing = await UserRepository.findByEmail(e);
-  if (existing) emitToUser(String(existing._id), 'invites:changed', { workspaceId: ws.id });
+  if (existing && await WorkspaceRepository.maySignalInvite(existing, String(req.user!._id))) emitToUser(String(existing._id), 'invites:changed', { workspaceId: ws.id });
   emitToWorkspace(ws.id, 'workspace:members_changed', { workspaceId: ws.id });
   // No invite mail exists (as for workspace invites).
   return res.json({ ...(await accessView(req, req.params.id)), emailSent: false });

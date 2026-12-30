@@ -113,6 +113,29 @@ test('[GUEST-ADMIN-SETTING] the guest-mode checkbox in Admin > Settings is what 
   expect(await config()).toBe(false);
 });
 
+test('[INVITE-SIGNUP] sign-up through invite links is on by default, and Admin > Settings turns it off', async ({ page }) => {
+  const config = async () => (await (await page.request.get(`${API_URL}/api/auth/config`)).json()).inviteSignUp;
+  expect(await config()).toBe(true);
+  await openAdminTab(page, 'settings');
+  await expandAdminSections(page);
+  const box = page.getByTestId('admin-invite-signup');
+  await expect(box).toBeChecked();
+  const save = async () => {
+    const saved = page.waitForResponse(r => r.url().includes('/admin/config') && r.request().method() === 'PUT');
+    await page.getByTestId('admin-save-config').click();
+    expect((await saved).status()).toBe(200);
+  };
+  await box.uncheck();
+  await save();
+  try {
+    expect(await config()).toBe(false);
+  } finally {
+    await box.check();
+    await save();
+  }
+  expect(await config()).toBe(true);
+});
+
 // Public URL and global user search are admin settings (the PUBLIC_URL / USER_DIRECTORY_GLOBAL variables are only a fallback).
 test('[PUBLIC-URL-DIRECTORY-SETTINGS] Public URL and Global user search are saved from Admin > Settings; global search lets a stranger be found', async ({ page }) => {
   const mk = async (prefix: string) => {

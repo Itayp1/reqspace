@@ -56,6 +56,7 @@ export const ACTION_TEXT: Record<string, string> = {
   'auth.access_token.revoke': 'revoked an access token',
   'auth.access_token.rotate': 'regenerated an access token',
   'auth.password_reset': 'reset their password',
+  'auth.sso_claimed': 'signed in with SSO: the unproven password, sessions and tokens of this account were removed',
   'auth.password_reset_requested': 'asked for a password reset',
   'user.register': 'signed up',
   'collection.access_change': 'changed who has access to',

@@ -8,10 +8,10 @@ import { afterGuestWrite, isVersionProblem, markOutdated, reportSaveFailure } fr
  * pages' own endpoints (so a guest can sign in or create an account). Every other /api call is answered here.
  */
 const NETWORK = /^\/(health|errors|bootstrap\/status)$|^\/auth\/(config|me|login|logout|setup|state|register(\/[^/]+)?|google|github|microsoft|custom)$/;
-// The public pages a signed-out visitor can open: a share link (page, unlock code, snapshot), an invite link lookup.
+// The public pages a signed-out visitor can open: a share link (page, unlock code, snapshot), an invite link (look up, sign up).
 // "mine" and "collection/..." under /share are the owner's calls, so they stay local (501).
-const PUBLIC_GET = /^\/share\/(?!mine$|collection\/)[^/]+(\/snapshots\/[^/]+)?$|^\/invite-links\/[^/]+$/;
-const PUBLIC_POST = /^\/share\/(?!mine\/|collection\/)[^/]+\/unlock$/;
+const PUBLIC_GET = /^\/share\/(?!mine$|collection\/)[^/]+(\/snapshots\/[^/]+)?$|^\/invite-links\/[^/]+(\/signup)?$/;
+const PUBLIC_POST = /^\/share\/(?!mine\/|collection\/)[^/]+\/unlock$|^\/invite-links\/[^/]+\/signup$/;
 export const goesToNetwork = (url: string | undefined, method = 'get'): boolean => {
   const path = (url ?? '').split('?')[0];
   const m = method.toLowerCase();
