@@ -765,6 +765,34 @@ test('variable name field suggests current-env names, then other sources, then s
 });
 
 test.describe('Environment quick look: copy and inline edit', () => {
+  // UX-1230-4: a viewer saw dots as if the value were there, and Send was offered the environment whose secret is blank for them.
+  test('[UX-1230-4] a viewer is told that a shared secret is hidden, and is not offered it to send with', async ({ page, browser }) => {
+    const ownerEmail = await registerUser(page, 'hidowner');
+    const wsId = await activeWorkspaceId(page);
+    const owner = await apiAs(ownerEmail);
+    const env = await (await owner.post(`/api/workspaces/${wsId}/environments`, {
+      data: { name: 'Hid Env', variables: [{ key: 'hid_token', initialValue: 'real', currentValue: '', type: 'secret', isSecret: true, enabled: true }] },
+    })).json();
+    const col = await (await owner.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'HidCol' } })).json();
+    await owner.post(`/api/collections/${col._id}/requests`, { data: { name: 'HidReq', method: 'GET', url: 'http://hid.example.test/{{hid_token}}' } });
+    const viewerPage = await browser.newPage();
+    const viewerEmail = await registerUser(viewerPage, 'hidviewer');
+    expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).ok()).toBeTruthy();
+    await acceptInvites(viewerPage.request);
+    await viewerPage.reload();
+    await selectWorkspace(viewerPage, wsId);
+    await viewerPage.getByTestId('node-HidCol').click();
+    await viewerPage.getByTestId('node-HidReq').click();
+    await viewerPage.getByTestId('request-send-btn').click();
+    await expect(viewerPage.getByTestId('missing-var-secret-note')).toContainText('its value is hidden from you');
+    await expect(viewerPage.getByTestId('missing-var-best')).toHaveCount(0);
+    await viewerPage.keyboard.press('Escape');
+    await pickOption(viewerPage, 'env-select', { value: env._id });
+    await viewerPage.getByRole('button', { name: /^Environment quick look/ }).click();
+    await expect(viewerPage.getByRole('dialog', { name: 'Environment variables quick look' })).toContainText('Hidden from viewers');
+    await viewerPage.close();
+  });
+
   test('owner edits a value inline (persists); viewer can copy but not edit', async ({ page, browser }) => {
     const ownerEmail = await registerUser(page, 'qlowner');
     const wsId = await activeWorkspaceId(page);
@@ -1396,4 +1424,25 @@ test('[PENTEST] a script that replaces baseUrl does not reach the shared environ
   expect(vars.find((v: any) => v.key === 'baseUrl')).toMatchObject({ initialValue: 'https://api.test', currentValue: 'https://api.test' });
   expect(vars.find((v: any) => v.key === 'other')).toMatchObject({ initialValue: 'o', currentValue: 'o2' }); // UX-D7: Current only
   expect(vars.some((v: any) => v.key === 'planted')).toBe(false);
+});
+
+// UX-1230-2: the {{ list was cut off by the URL bar's and the table cell's overflow: in the page, but not on the screen.
+test('[UX-1230-2] the {{ suggestions are on the screen in the URL bar and in a header cell', async ({ page }) => {
+  await registerUser(page, 'suggvisible');
+  await page.getByTestId('create-request-btn').click();
+  const list = page.getByRole('listbox', { name: 'Variable suggestions' });
+  const onTop = () => list.getByRole('option').first().evaluate((el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); });
+  const url = page.getByTestId('request-url-input');
+  await url.click();
+  await page.keyboard.type('{{');
+  await expect(list).toBeVisible();
+  await expect.poll(onTop).toBe(true);
+  await list.getByRole('option').first().click();
+  await expect(url).toHaveValue(/^\{\{.+\}\}$/);
+  await page.getByTestId('req-tab-headers').click();
+  await page.getByTestId('kv-val-0').click();
+  await page.keyboard.type('{{');
+  await expect.poll(onTop).toBe(true);
+  await url.click();
+  await expect(list).toHaveCount(0);
 });

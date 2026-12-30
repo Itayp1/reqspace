@@ -2,13 +2,14 @@ import { z } from 'zod';
 import { wsdlBundleFileSchema } from './importExport.schemas';
 
 export const requestAuthSchema = z.object({
-  type: z.enum(['none', 'basic', 'bearer', 'oauth2', 'header', 'apikey', 'ntlm', 'inherit']),
+  type: z.enum(['none', 'basic', 'bearer', 'oauth2', 'header', 'apikey', 'ntlm', 'wsse', 'inherit']),
   basic: z.object({ username: z.string(), password: z.string() }).optional(),
   bearer: z.object({ token: z.string(), prefix: z.string().max(50).optional() }).optional(),
   header: z.object({ key: z.string(), value: z.string() }).optional(),
   apikey: z.object({ key: z.string(), value: z.string(), in: z.enum(['header', 'query']) }).optional(),
   ntlm: z.object({ username: z.string().optional(), password: z.string().optional(), domain: z.string().optional(), workstation: z.string().optional() }).optional(),
-  oauth2: z.record(z.string(), z.any()).optional()
+  oauth2: z.record(z.string(), z.any()).optional(),
+  wsse: z.object({ username: z.string().optional(), password: z.string().optional(), passwordType: z.enum(['text', 'digest']).optional(), nonce: z.boolean().optional(), timestamp: z.boolean().optional(), ttl: z.string().max(20).optional() }).optional()
 }).strict();
 
 // Descriptions (docs/plans/descriptions-spec.md): an edit from the app or the API may set at most this many characters.
@@ -116,7 +117,16 @@ export const requestSettingsSchema = z.object({
   // Validate the response against the WSDL after every send (unset = the global setting).
   validateResponse: z.boolean().optional(),
   // Values for the `:name` segments of the URL path (Postman's url.variable).
-  pathVariables: z.array(z.object({ key: z.string(), value: z.string() }).strict()).max(100).optional()
+  pathVariables: z.array(z.object({ key: z.string(), value: z.string() }).strict()).max(100).optional(),
+  // "Wait for a Kafka message": the saved connection by id (never its sign-in), and what the message must match.
+  waitForMessage: z.object({
+    on: z.boolean(),
+    connectionId: z.string().max(36),
+    topic: z.string().max(500),
+    any: z.boolean(),
+    conditions: z.array(z.object({ in: z.enum(['json', 'key', 'header']), name: z.string().max(500), from: z.enum(['response', 'text']), value: z.string().max(2000) }).strict()).max(5),
+    seconds: z.string().max(10)
+  }).strict().optional()
 }).strict();
 
 const requestFieldsSchema = z.object({

@@ -4,11 +4,13 @@ import { Play, Square, Trash2, Save, X } from 'lucide-react';
 import { SaveRequestModal } from './SaveRequestModal';
 import { useSaveAndClose, closeIfSaved } from '../../hooks/useSaveAndClose';
 import { toRequestPayload } from '../../utils/requestPayload';
+import { saveErrorText } from '../../utils/apiError';
 import { useToastStore } from '../../store/toastStore';
 import api from '../../api/axios';
 import { io, Socket } from 'socket.io-client';
 import { resolveAllVariables } from '../../utils/variables';
 import { scriptHostRefused } from '../../utils/scripts';
+import { buildKafkaCfg } from '../../utils/kafkaCfg';
 import { VariableInput } from '../common/VariableInput';
 import { AddressWarning, addressBorder, badInField, useAddressCheck } from './AddressWarning';
 import { isAppOrigin, type AddressKind } from '../../transport/url';
@@ -215,24 +217,11 @@ export const ConnectionEditor: React.FC = () => {
   }, []);
 
   // Kafka settings resolved against the active environment, in the shape the main process expects.
-  const kafkaCfg = () => ({
-    brokers: resolve(rawUrl).replace(/^kafka:\/\//, ''),
-    topic: resolve(conn.kafkaTopic ?? '').trim(),
+  const kafkaCfg = () => {
+    const cfg = buildKafkaCfg(rawUrl, conn, secrets, resolve);
     // An older desktop app would join this group and take messages from its service, so it is not told the group.
-    groupId: (desktop()?.kafkaReadOnly && resolve(conn.kafkaGroup ?? '').trim()) || undefined,
-    clientId: resolve(conn.kafkaClientId ?? '').trim() || undefined,
-    fromBeginning: !!conn.kafkaFromBeginning,
-    partition: /^\d+$/.test((conn.kafkaPartition ?? '').trim()) ? Number(conn.kafkaPartition) : undefined,
-    sasl: !!conn.kafkaSasl,
-    mechanism: conn.kafkaMechanism ?? 'plain',
-    username: resolve(conn.kafkaUsername ?? ''),
-    password: resolve(secrets.kafkaPassword ?? ''),
-    ssl: !!conn.kafkaSsl,
-    rejectUnauthorized: conn.kafkaVerifySsl !== false,
-    ca: secrets.kafkaCa || undefined,
-    cert: secrets.kafkaCert || undefined,
-    key: secrets.kafkaKey || undefined,
-  });
+    return { ...cfg, groupId: desktop()?.kafkaReadOnly ? cfg.groupId : undefined };
+  };
 
   const loadKafkaLists = async () => {
     const api = desktop();
@@ -485,7 +474,7 @@ export const ConnectionEditor: React.FC = () => {
       useToastStore.getState().addToast('success', 'Connection saved');
       return true;
     } catch (err: any) {
-      useToastStore.getState().addToast('error', err?.response?.data?.message || err?.message ? `Not saved: ${err?.response?.data?.message || err.message}` : 'Not saved. Try again.');
+      useToastStore.getState().addToast('error', saveErrorText(err));
       return false;
     }
   };

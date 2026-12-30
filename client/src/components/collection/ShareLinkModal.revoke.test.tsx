@@ -21,11 +21,11 @@ vi.mock('../../api/axios', () => ({
 }));
 
 vi.mock('../../store/toastStore', () => ({
-  useToastStore: { getState: () => ({ addToast: mocks.addToast }) },
+  useToastStore: { getState: () => ({ addToast: mocks.addToast, toasts: [], removeToast: () => {} }) },
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
-import { TreeNew } from './TreeNew';
+import { TreeNew, noteChosenPlace } from './TreeNew';
 import { FindReplaceHost, useFindReplace } from './FindReplaceDialog';
 import { ErrorBoundary } from '../common/ErrorBoundary';
 import { AuthShell } from '../common/AuthShell';
@@ -46,11 +46,18 @@ import { MemoryRouter } from 'react-router-dom';
 import { InlineCreateRow } from '../common/InlineNameInput';
 import { ValidateResponsesSelect } from '../request/ValidationPanel';
 import { useRequestStore } from '../../store/requestStore';
-import { describeNetworkError } from '../request/UrlBar';
+import { describeNetworkError, UrlBar } from '../request/UrlBar';
 import { storedSidebarWidth } from '../../utils/sidebarWidth';
 import { useExtensionStore } from '../../store/extensionStore';
 import { snippetsFor, snippetText } from '../request/ScriptEditor';
+import { typedCredentials } from '../../utils/historySnapshot';
+import HistorySidebar, { requestFromHistory } from '../history/HistorySidebar';
+import { MissingVariablesModal } from './MissingVariablesModal';
+import { buildResponse } from '../../sandbox/pmApi';
+import * as chai from 'chai';
 import { AuthEditor } from '../request/AuthEditor';
+import { RequestTabBar } from '../request/RequestTabBar';
+import { RequestEditor } from '../request/RequestEditor';
 import { installNoAutofill } from '../../utils/noAutofill';
 import { GroupEditModal } from './GroupEditModal';
 import { ConfirmModal } from '../common/ConfirmModal';
@@ -62,10 +69,11 @@ import { Listbox } from '../ui/Listbox';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useCollectionStore } from '../../store/collectionStore';
-import { forRole } from './CollectionExplorer';
+import { forRole, findReplaceItems } from './CollectionExplorer';
 import { CommentsEditor } from '../request/CommentsEditor';
 import docsPageJs from '../../utils/docsHtml/page.js?raw';
 import { ResponseViewer } from '../response/ResponseViewer';
+import { ContextMenuProvider } from '../common/ContextMenuProvider';
 import { DocumentationModal } from './DocumentationModal';
 import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
 
@@ -78,7 +86,7 @@ it('[F-v] a viewer keeps the collection and folder settings in the menu, as View
 describe('[UX-I7] header search', () => {
   it('says so when no header matches', async () => {
     const root = createRoot(document.body.appendChild(document.createElement('div')));
-    await act(async () => { root.render(<ResponseViewer snapshot={{ id: 's1', response: { status: 200, statusText: 'OK', headers: { 'content-type': 'text/plain' }, body: 'x', responseTime: 1, size: 1 } }} />); });
+    await act(async () => { root.render(<ContextMenuProvider><ResponseViewer snapshot={{ id: 's1', response: { status: 200, statusText: 'OK', headers: { 'content-type': 'text/plain' }, body: 'x', responseTime: 1, size: 1 } }} /></ContextMenuProvider>); });
     const tab = document.body.querySelector('[data-testid="response-tab-headers"]') as HTMLElement;
     await act(async () => { tab.click(); });
     const input = document.body.querySelector('input[aria-label="Search headers"]') as HTMLInputElement;
@@ -121,6 +129,19 @@ describe('[UX-J8] documentation preview', () => {
     expect(document.body.textContent).toContain('Body · x-www-form-urlencoded');
     expect(document.body.textContent).toContain('what k is');
     act(() => root.unmount()); document.body.innerHTML = '';
+  });
+  it('[UX-1230-40] URLs take collection variables, in the order sending does', async () => {
+    useCollectionStore.setState({ collections: [{ _id: 'c40', name: 'Col', variables: [
+      { key: 'host', value: 'col.example.test', enabled: true }, { key: 'v', value: 'from-collection', enabled: true }, { key: 'token', value: 'abc', enabled: true },
+    ] }] as any, foldersByCollection: { c40: [] } as any, requestsByFolder: { c40: [{ _id: 'r40', name: 'R', method: 'GET', url: 'https://{{host}}/{{v}}/{{g}}/{{token}}/{{nope}}', collectionId: 'c40' }] } as any });
+    useEnvironmentStore.setState({ activeEnvironmentId: null, environments: [], userProfileVariables: [], globalEnvironment: { variables: [
+      { key: 'v', currentValue: 'from-global', enabled: true }, { key: 'g', currentValue: 'glob', enabled: true },
+    ] } as any });
+    const root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => { root.render(<DocumentationModal collectionId="c40" collectionName="Col" onClose={() => {}} />); });
+    expect(document.querySelector('[data-testid="doc-request-url"]')!.textContent).toBe('https://col.example.test/from-collection/glob/••••••••/{{nope}}');
+    act(() => root.unmount()); document.body.innerHTML = '';
+    useEnvironmentStore.setState({ globalEnvironment: null });
   });
 });
 
@@ -1205,6 +1226,117 @@ describe('auth secrets', () => {
   });
 });
 
+describe('WS-Security form', () => {
+  it('shows the defaults, locks the nonce with a digest, and checks the lifetime', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    const el = <T extends HTMLElement = HTMLInputElement>(id: string) => box.querySelector<T>(`[data-testid="${id}"]`)!;
+    const show = (w: any) => act(async () => root.render(<AuthEditor value={{ type: 'wsse', ...(w ? { wsse: w } : {}) } as any} onChange={() => {}} />));
+    await show(undefined);
+    expect(el<HTMLSelectElement>('auth-type-select').selectedOptions[0].textContent).toBe('WS-Security (SOAP)');
+    expect([el('auth-wsse-type-text').checked, el('auth-wsse-nonce').checked, el('auth-wsse-nonce').disabled, el('auth-wsse-timestamp').checked]).toEqual([true, true, false, false]);
+    expect(el('auth-wsse-password').type).toBe('password');
+    expect(box.querySelector('[data-testid="auth-wsse-ttl"]')).toBeNull();
+    await show({ username: 'u', password: '{{pw}}', passwordType: 'digest', nonce: false, timestamp: true, ttl: '0' });
+    expect([el('auth-wsse-nonce').checked, el('auth-wsse-nonce').disabled]).toEqual([true, true]);
+    expect(box.textContent).toContain('Always sent with a digest.');
+    expect(el('auth-wsse-password').type).toBe('text');
+    expect(el<HTMLElement>('wsse-ttl-error').textContent).toBe('Enter a whole number from 1 to 86400.');
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+// UX-1230-14: a credential that names a variable is readable and offers the variables; a literal one stays dots.
+describe('[UX-1230-14] auth fields with variables', () => {
+  it('shows {{variables}} as text in all four fields, keeps a literal masked, and switches while typing', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    const fields = [
+      ['auth-bearer-token', (v: string) => ({ type: 'bearer', bearer: { token: v } })],
+      ['auth-basic-password', (v: string) => ({ type: 'basic', basic: { username: 'u', password: v } })],
+      ['auth-apikey-value', (v: string) => ({ type: 'apikey', apikey: { key: 'X', value: v, in: 'header' } })],
+      ['auth-oauth2-token', (v: string) => ({ type: 'oauth2', oauth2: { token: v } })],
+    ] as const;
+    for (const [testid, auth] of fields) {
+      const show = (v: string) => act(() => root.render(<AuthEditor value={auth(v) as any} onChange={() => {}} />));
+      const field = () => box.querySelector<HTMLInputElement>(`[data-testid="${testid}"]`)!;
+      show('literal');
+      expect(field().type).toBe('password');
+      const el = field();
+      el.focus();
+      show('{{');
+      expect(field()).toBe(el);
+      expect(document.activeElement).toBe(el);
+      expect(field().type).toBe('text');
+      show('{{token}}');
+      expect(box.textContent).toContain('{{token}}');
+      expect(box.querySelector('[aria-label^="Show "]')).toBeNull();
+    }
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+// UX-1230-27 / 34
+describe('[UX-1230-27] tab keys and Close all', () => {
+  it('opens, switches and closes tabs from the keyboard, and Close all tabs empties the bar', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null });
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    Element.prototype.scrollIntoView ??= () => {};
+    await act(async () => root.render(<RequestTabBar />));
+    const press = (key: string, mods: KeyboardEventInit) => act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key, ...mods, cancelable: true })); });
+    const st = () => useRequestStore.getState();
+    const at = () => st().tabs.findIndex((t) => t.tabId === st().activeTabId);
+    for (let i = 0; i < 3; i++) await press('n', { altKey: true, shiftKey: true });
+    expect([st().tabs.length, at()]).toEqual([3, 2]);
+    await press('PageDown', { altKey: true });
+    expect(at()).toBe(0);
+    await press('PageUp', { altKey: true });
+    expect(at()).toBe(2);
+    await press('w', { altKey: true, shiftKey: true });
+    expect(st().tabs.length).toBe(2);
+    await act(async () => { box.querySelector('[data-tab-id]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); });
+    await act(async () => { document.querySelector<HTMLElement>('[data-testid="tab-menu-close-all"]')!.click(); });
+    expect([st().tabs.length, st().activeTabId, st().activeRequest]).toEqual([0, null, null]);
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+describe('[UX-1230-34] the Authorization dot', () => {
+  it('marks only auth that is really sent', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null });
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    await act(async () => useRequestStore.getState().newTab());
+    await act(async () => root.render(<MemoryRouter><RequestEditor /></MemoryRouter>));
+    const dot = () => box.querySelector('[data-testid="req-tab-authorization"] [role="img"]')?.getAttribute('aria-label') ?? null;
+    expect(dot()).toBeNull();
+    const set = (auth: any, collection: any) => act(async () => {
+      useCollectionStore.setState({ collections: [{ _id: 'c34', name: 'C', auth: collection }] as any });
+      useRequestStore.getState().updateActiveRequest({ collectionId: 'c34', auth });
+    });
+    await set({ type: 'inherit' }, { type: 'none' });
+    expect(dot()).toBeNull();
+    await set({ type: 'inherit' }, { type: 'bearer', bearer: { token: 't' } });
+    expect(dot()).toBe('Inherited from parent');
+    await set({ type: 'bearer', bearer: { token: 't' } }, undefined);
+    expect(dot()).toBe('Has content');
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
 // UX-G10: no response snippets before there is a response, and a snippet lands on its own line.
 describe('script snippets', () => {
   it('are filtered per script and inserted on their own line', () => {
@@ -1213,6 +1345,15 @@ describe('script snippets', () => {
     expect(snippetsFor('test').length).toBeGreaterThan(5);
     expect(snippetText('', 'x()', '')).toBe('x()');
     expect(snippetText('a();', 'x()', 'b();')).toBe('\nx()\n');
+  });
+  it('[UX-1230-7] "Check Status Code is 200" passes on 200 OK and fails on 404 (it compared the text "OK" to 200)', () => {
+    const { code } = snippetsFor('test').find((s) => s.label === 'Check Status Code is 200')!;
+    const run = (status: number, text: string) => {
+      const pm = { response: buildResponse({ code: status, status: text, responseTime: 1, body: '', headers: {} }), expect: chai.expect, test: (_: string, fn: () => void) => fn() };
+      new Function('pm', code)(pm);
+    };
+    expect(() => run(200, 'OK')).not.toThrow();
+    expect(() => run(404, 'Not Found')).toThrow();
   });
 });
 
@@ -1332,7 +1473,10 @@ describe('variable suggestions', () => {
       input.selectionStart = input.selectionEnd = 2;
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    const list = box.querySelector('[role="listbox"]')!;
+    // UX-1230-2: outside the field's own box, whose overflow (the URL bar, a table cell) cut it off.
+    expect(box.querySelector('[role="listbox"]')).toBeNull();
+    const list = document.body.querySelector('[role="listbox"]')! as HTMLElement;
+    expect(list.style.position).toBe('fixed');
     expect(list.getAttribute('aria-label')).toBe('Variable suggestions');
     expect(list.textContent).toContain('Variables');
     expect(list.textContent).not.toContain('Environment Variables');
@@ -1342,6 +1486,8 @@ describe('variable suggestions', () => {
     expect(input.getAttribute('aria-expanded')).toBe('true');
     expect(input.getAttribute('aria-activedescendant')).toBe(options[0].id);
     expect(options[0].getAttribute('aria-selected')).toBe('true');
+    act(() => { input.focus(); input.blur(); });
+    expect(document.body.querySelector('[role="listbox"]')).toBeNull();
     act(() => root.unmount());
     box.remove();
   });
@@ -1391,6 +1537,26 @@ describe('cookie manager', () => {
     expect(document.activeElement).toBe(names[1]);
     expect(document.querySelector<HTMLInputElement>('[data-testid="cookie-expires-input"]')!.placeholder).toBe('2030-01-01T00:00:00Z');
     expect(useCookieStore.getState().getCookiesHeaderForUrl('https://mv.example.test/')).toBe('');
+    act(() => root.unmount());
+    box.remove();
+  });
+  it('[UX-1230-36] the header names the same domain as the list, and the browser warning looks like one', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    useCookieStore.setState({ cookies: [], selectedDomain: 'localhost' });
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    act(() => root.render(<CookieManagerModal isOpen onClose={() => {}} />));
+    const modal = () => document.querySelector('[data-testid="cookie-manager-modal"]')!;
+    expect(modal().textContent).toContain('Domain:localhost');
+    expect(modal().textContent).toContain('No cookies for localhost.');
+    const warning = document.querySelector('[data-testid="cookie-browser-warning"]')!;
+    const icon = warning.parentElement!.querySelector('svg')!;
+    expect(icon.getAttribute('class')).toContain('text-warning');
+    expect(icon.getAttribute('class')).toContain('triangle-alert');
+    act(() => useCookieStore.setState({ selectedDomain: null }));
+    expect(modal().textContent).toContain('Domain:None');
+    expect(modal().textContent).toContain('No cookies yet.');
     act(() => root.unmount());
     box.remove();
   });
@@ -1458,6 +1624,20 @@ describe('tree: New request / New folder (UX-E3)', () => {
     expect((await show('owner', [{ _id: 'c1', name: 'Orders' }])).names).toEqual(['New request in Orders', 'New folder in Orders', 'New items go into Orders. Change']);
     expect((await show('editor', [])).text).toContain('a new collection “My requests”');
     expect((await show('viewer', [{ _id: 'c1', name: 'Orders', myRole: 'viewer' }])).text).toBe('');
+  });
+  it('[UX-1230-11] opening an empty tab does not change the target', async () => {
+    useAuthStore.setState({ activeWorkspace: { _id: 'w-tab', name: 'W', myRole: 'owner' } as any, user: { id: 'u' } as any });
+    const collections = [{ _id: 'c1', name: 'My requests' }, { _id: 'c2', name: 'Orders' }] as any;
+    useCollectionStore.setState({ collections, foldersByCollection: {} });
+    useRequestStore.setState({ activeRequest: { tabId: 'a', collectionId: 'c2' } as any });
+    const div = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(div);
+    await act(async () => root.render(<TreeNew collections={collections} onCreated={() => {}} />));
+    const caption = () => div.querySelector('[data-testid="tree-new-caption"]')?.textContent;
+    expect(caption()).toBe('Orders');
+    await act(async () => useRequestStore.setState({ activeRequest: { tabId: 'b' } as any }));
+    expect(caption()).toBe('Orders');
+    act(() => root.unmount()); div.remove();
   });
 });
 
@@ -1544,6 +1724,43 @@ describe('Import', () => {
   afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; mocks.post.mockReset(); });
   const file = (name: string, doc: unknown) => new File([JSON.stringify(doc)], name);
 
+  // [UX-1230-11] The target ("Goes into") the tree shows for new items.
+  const target = async (activeRequest: unknown = null) => {
+    useRequestStore.setState({ activeRequest: activeRequest as any });
+    const at = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(at);
+    await act(async () => r.render(<TreeNew collections={useCollectionStore.getState().collections} onCreated={() => {}} />));
+    const text = at.querySelector('[data-testid="tree-new-caption"]')?.textContent;
+    act(() => r.unmount()); at.remove();
+    return text;
+  };
+  const twoCollections = () => {
+    useCollectionStore.setState({ collections: [{ _id: 'mine', name: 'My requests' }, { _id: 'new', name: 'Payments' }] as any, foldersByCollection: {}, openCollectionIds: new Set() });
+    const row = document.createElement('div');
+    row.setAttribute('data-node-id', 'mine');
+    noteChosenPlace(row); // the user last chose "My requests"
+  };
+
+  it.each([
+    ['a collection file', { initialFiles: [new File([JSON.stringify({ info: { name: 'Payments' }, item: [] })], 'c.json')] }],
+    ['an OpenAPI file', { initialFiles: [new File([JSON.stringify({ openapi: '3.0.0', info: { title: 'Payments' }, paths: {} })], 'o.json')] }],
+    ['a WSDL', { initialTab: 'wsdl' }],
+  ])('[UX-1230-11] [UX-1230-28] importing %s opens the new collection and makes it the target; a new tab keeps it', async (_kind, props) => {
+    mocks.post.mockResolvedValue({ data: { collectionId: 'new', name: 'Payments', requests: 0, folders: 0 } });
+    await open(props);
+    twoCollections();
+    if ('initialTab' in props) await act(async () => {
+      const box = q('import-wsdl-text') as HTMLTextAreaElement;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, '<definitions/>');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('import-submit');
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(useCollectionStore.getState().openCollectionIds.has('new')).toBe(true);
+    expect(await target()).toBe('Payments');
+    expect(await target({ tabId: 't', name: 'New request' })).toBe('Payments');
+  });
+
   it('[UX-J4] a failed file does not stop the others, and only the failed one is sent again', async () => {
     mocks.post.mockImplementation(async (_u: string, b: any) => {
       if (b.collection.name === 'Bad') throw { response: { data: { message: 'Not a collection.' } } };
@@ -1608,6 +1825,16 @@ describe('Import', () => {
     });
     await click('import-tab-raw');
     expect((q('import-raw-input') as HTMLTextAreaElement).value).toBe('');
+  });
+
+  it('[UX-1230-29] a WSDL picked in the File tab is named as one, and goes to the WSDL tab with the file', async () => {
+    const wsdl = '<?xml version="1.0"?>\n<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" name="S"/>';
+    await open({ initialFiles: [new File([wsdl], 'svc.wsdl')] });
+    expect(q('import-error')?.textContent).toContain('“svc.wsdl” is a WSDL file.');
+    await click('import-open-wsdl');
+    expect(q('import-error')).toBeNull();
+    expect(q('import-wsdl-file-name')?.textContent).toContain('svc.wsdl');
+    expect((q('import-submit') as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('[UX-J10] a failed import is said once, in the dialog', async () => {
@@ -1794,5 +2021,264 @@ describe('[UX-F-hh] the URL box after a press that was released outside the wind
       expect(box.rows).toBe(1);
     }
     act(() => root.unmount()); wide.mockRestore(); document.body.innerHTML = '';
+  });
+});
+
+// UX-1230-6: History filled the variables in, so reopening an entry showed the secret, one Save away from a shared collection.
+describe('a request reopened from History', () => {
+  const token = { type: 'bearer', bearer: { token: '{{token}}' } };
+  it('gets its {{variables}} back in the auth and the headers', () => {
+    const typed = typedCredentials(token, [{ key: 'X-Trace', value: '{{trace}}', enabled: true }, { key: 'X-Mixed', value: 'literal-{{trace}}', enabled: true }]);
+    const req = requestFromHistory({ requestSnapshot: { method: 'GET', url: 'http://x.test', headers: { Authorization: 'Bearer S3CRET', 'X-Trace': 'T1', 'X-Plain': 'p' }, ...typed } });
+    expect(req.auth).toEqual(token);
+    expect(req.headers.map((h: any) => [h.key, h.value])).toEqual([['X-Trace', '{{trace}}'], ['X-Plain', 'p']]);
+    expect(JSON.stringify(req)).not.toContain('S3CRET');
+  });
+  it('never stores a credential typed as text a second time', () => {
+    expect(typedCredentials({ type: 'bearer', bearer: { token: 'literal' } }, [{ key: 'Cookie', value: 'sid=abc; t={{t}}', enabled: true }])).toEqual({});
+    expect(typedCredentials({ type: 'basic', basic: { username: 'dana', password: '{{pw}}' } }, []).rawAuth).toEqual({ type: 'basic', basic: { username: 'dana', password: '{{pw}}' } });
+  });
+  it('puts {{name}} back in an older entry that holds the value of a secret variable', () => {
+    useEnvironmentStore.setState({ activeEnvironmentId: 'e1', environments: [{ _id: 'e1', name: 'E', variables: [{ key: 'token', initialValue: 'S3CRET-LONG', currentValue: '', isSecret: true, enabled: true }] }] as any });
+    const req = requestFromHistory({ requestSnapshot: { method: 'GET', url: 'http://x.test', headers: { Authorization: 'Bearer S3CRET-LONG' } } });
+    expect(req.headers[0].value).toBe('Bearer {{token}}');
+    useEnvironmentStore.setState({ activeEnvironmentId: null, environments: [] });
+  });
+  it('[UX-1230-32] typing in the empty last row adds a variable in place', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const tab = { tabId: 'pv2', tabType: 'environment', environmentId: 'profile-variables', name: 'Personal', isDirty: false, params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' } } as any;
+    useRequestStore.setState({ activeRequest: tab, activeTabId: 'pv2', tabs: [tab] });
+    useEnvironmentStore.setState({ userProfileVariables: [] });
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    act(() => root.render(<ProfileVariablesEditor />));
+    expect(useRequestStore.getState().activeRequest!.isDirty).toBe(false);
+    const value = box.querySelector<HTMLInputElement>('[data-testid="env-var-new-value"]')!;
+    act(() => {
+      value.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(value, 'x');
+      value.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(box.querySelector('input[aria-label="Value"]')).toBe(value);
+    expect(document.activeElement).toBe(value);
+    expect(box.querySelector<HTMLInputElement>('[data-testid="env-var-new-value"]')!.value).toBe('');
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+// UX-1230-4: for a viewer the server blanks a secret; an environment with the blank one was offered as the fix, and Send then got a 401.
+it('[UX-1230-4] an environment whose secret is hidden from this person is not offered as the value', () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const hidden = { key: 'token', type: 'secret', isSecret: true, initialValue: '', currentValue: '', enabled: true };
+  useEnvironmentStore.setState({ activeEnvironmentId: null, environments: [{ _id: 'e1', name: 'Local', variables: [hidden] }] as any });
+  const box = document.createElement('div'); document.body.appendChild(box);
+  const root = createRoot(box);
+  act(() => root.render(<MissingVariablesModal missing={[{ name: 'token', usedIn: ['Request'] }] as any} collectionId="c1" onCreated={() => {}} onRunAnyway={() => {}} onCancel={() => {}} />));
+  expect(document.body.querySelector('[data-testid="missing-var-best"]')).toBeNull();
+  expect(document.body.querySelector('[data-testid="missing-var-secret-note"]')!.textContent).toContain('its value is hidden from you');
+  act(() => root.unmount()); box.remove();
+  useEnvironmentStore.setState({ environments: [] });
+});
+
+describe('[UX-1230-SEND] the response of a Send', () => {
+  let box: HTMLDivElement;
+  let root: Root;
+  const $ = (id: string) => document.body.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+  const click = async (el: HTMLElement) => { await act(async () => { el.click(); }); };
+  const render = async (node: any) => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    box = document.createElement('div');
+    document.body.appendChild(box);
+    root = createRoot(box);
+    await act(async () => { root.render(<ContextMenuProvider>{node}</ContextMenuProvider>); });
+  };
+  const response = (r: any) => ({ status: 200, statusText: 'OK', headers: {}, body: '', responseTime: 1, size: 0, ...r });
+  const show = (r: any) => render(<ResponseViewer snapshot={{ id: 's', response: response(r) }} />);
+  afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; useScriptHostStore.setState({ blocked: {} }); });
+
+  it('[21] every CORS block has a button that opens the install dialog, also after it was dismissed', async () => {
+    sessionStorage.clear();
+    useExtensionStore.getState().offerDownload();
+    useExtensionStore.getState().setShowDownloadModal(false);
+    const body = describeNetworkError('http://api.test/x', true);
+    expect(body).toContain('The browser blocked the response, not the server.');
+    await show({ status: 0, statusText: 'Could not send', body });
+    await click($('network-error-get-extension')!);
+    expect(useExtensionStore.getState().showDownloadModal).toBe(true);
+    useExtensionStore.getState().setShowDownloadModal(false);
+  });
+
+  it('[22] a canceled request is neutral and has no "0"', async () => {
+    await show({ status: 0, statusText: 'Canceled', body: 'You canceled the request.' });
+    expect($('response-status')!.textContent).toBe('Canceled');
+    expect($('response-status')!.className).not.toContain('danger');
+  });
+
+  it('[31] a failed test is counted in words on the tab and in the panel', async () => {
+    await show({ body: 'x', size: 1, testResults: [{ name: 't', passed: false, error: 'no' }] });
+    expect($('response-tab-test_results')!.textContent).toBe('Test results (Failed 1 of 1)');
+    await click($('response-tab-test_results')!);
+    expect($('test-results-summary')!.textContent).toBe('Failed 1 of 1');
+  });
+
+  it('[31] a blocked script call does not also say there are no test results', async () => {
+    useRequestStore.setState({ activeTabId: 'b', activeRequest: { tabId: 'b', url: 'http://x.test', method: 'GET' } as any, activeResponse: response({ body: 'x' }) as any, sendingTabs: {} });
+    useScriptHostStore.setState({ blocked: { b: [{ host: 'h.test', phase: 'test' }] } as any });
+    await render(<ResponseViewer />);
+    await click($('response-tab-test_results')!);
+    expect(box.textContent).not.toContain('No test results available');
+    expect(box.textContent).toContain('A script call was blocked');
+    useRequestStore.setState({ activeTabId: null, activeRequest: null, activeResponse: null });
+  });
+
+  it('[41] an empty body says "No body"', async () => {
+    await show({ status: 204, statusText: 'No Content' });
+    expect($('response-no-body')!.textContent).toBe('No body');
+  });
+
+  describe('URL bar', () => {
+    const open = async (url: string, extra: any = {}) => {
+      const req = { tabId: 'u', name: 'R', method: 'GET', url, params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' }, tabType: 'request', isDirty: false, ...extra } as any;
+      useRequestStore.setState({ tabs: [req], activeTabId: 'u', activeRequest: req, activeResponse: null, responsesByTab: {}, sendingTabs: {} });
+      await render(<MemoryRouter><UrlBar /></MemoryRouter>);
+    };
+    afterEach(() => { useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null }); useCollectionStore.setState({ collections: [] }); mocks.put.mockReset(); mocks.addToast.mockReset(); });
+
+    it('[22] an empty URL says so by the field and shows no response', async () => {
+      await open('');
+      await click($('request-send-btn')!);
+      await vi.waitFor(() => expect($('url-warning')?.textContent).toContain('Enter a request URL.'), { timeout: 5000 });
+      expect(useRequestStore.getState().responsesByTab.u).toBeUndefined();
+    });
+
+    it('[23] a save that cannot reach the server says so and keeps the edits', async () => {
+      useAuthStore.setState({ activeWorkspace: { _id: 'w', name: 'w', myRole: 'owner' } as any, user: { id: 'me' } as any });
+      useCollectionStore.setState({ collections: [{ _id: 'c', name: 'C', myRole: 'owner' }] as any });
+      const { db } = await import('../../db');
+      vi.spyOn(db.requests, 'update').mockResolvedValue(1 as any); // no IndexedDB in jsdom
+      mocks.put.mockRejectedValue({ isAxiosError: true, message: 'Request failed with status code 502', response: { status: 502, data: '' } });
+      await open('http://x.test/edited', { _id: 'r1', collectionId: 'c', isDirty: true });
+      await click($('request-save-btn')!);
+      await vi.waitFor(() => expect(mocks.addToast).toHaveBeenCalledWith('error', "Not saved: can't reach the server. Your edits are kept."), { timeout: 5000 });
+      expect(useRequestStore.getState().activeRequest).toMatchObject({ isDirty: true, url: 'http://x.test/edited' });
+    });
+  });
+});
+
+describe('[UX-1230-35] the History list', () => {
+  const entry = (_id: string, url: string) => ({ _id, createdAt: new Date().toISOString(), requestSnapshot: { method: 'GET', url }, responseSnapshot: { status: 200 } });
+  const rows = [entry('h3', 'http://a.test/x'), entry('h2', 'http://a.test/x'), entry('h1', 'http://b.test/y')];
+
+  it('groups repeated sends under a count, and a click on an open entry goes to its tab', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    mocks.get.mockImplementation(async (url: string) => ({ data: url.startsWith('/history/') ? rows.find((r) => url.endsWith(r._id)) : { items: rows, total: rows.length } }));
+    useAuthStore.setState({ activeWorkspace: { _id: 'w1', name: 'W' } as any });
+    useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null });
+    const box = document.createElement('div'); document.body.appendChild(box);
+    const root = createRoot(box);
+    await act(async () => root.render(<HistorySidebar />));
+    const items = () => box.querySelectorAll<HTMLElement>('[data-testid="history-item"]');
+    expect(items()).toHaveLength(2);
+    expect(items()[0].querySelector('[title="http://a.test/x"]')).not.toBeNull();
+    const toggle = box.querySelector<HTMLElement>('[data-testid="history-group-toggle"]')!;
+    expect(toggle.textContent).toBe('×2');
+    await act(async () => toggle.click());
+    expect(items()).toHaveLength(3);
+    expect(useRequestStore.getState().tabs).toHaveLength(0); // expanding opens nothing
+
+    await act(async () => items()[0].click());
+    const first = useRequestStore.getState().activeTabId;
+    await act(async () => items()[2].click());
+    await act(async () => items()[0].click());
+    expect(useRequestStore.getState().tabs).toHaveLength(2);
+    expect(useRequestStore.getState().activeTabId).toBe(first);
+    // Edited, it is no longer that entry: the click opens the entry again and keeps the edit.
+    await act(async () => useRequestStore.getState().updateActiveRequest({ url: 'http://a.test/edited' }));
+    await act(async () => items()[0].click());
+    expect(useRequestStore.getState().tabs.map((t) => t.url)).toEqual(['http://a.test/edited', 'http://b.test/y', 'http://a.test/x']);
+
+    act(() => root.unmount()); box.remove();
+    mocks.get.mockReset();
+    useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null });
+    useAuthStore.setState({ activeWorkspace: null });
+  });
+});
+
+describe('[UX-1230-30] collection and folder menus', () => {
+  it('have one "Find and replace…" item; the dialog it opens has both modes', async () => {
+    const items = findReplaceItems('c1', null);
+    expect(items.map((i) => i.label)).toEqual(['Find and replace…']);
+    useCollectionStore.setState({ collections: [{ _id: 'c1', name: 'Orders' }] as any });
+    const div = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(div);
+    await act(async () => root.render(<MemoryRouter><FindReplaceHost /></MemoryRouter>));
+    await act(async () => items[0].onClick());
+    await act(async () => { (document.querySelector('[data-testid="fr-tab-bulk"]') as HTMLElement).click(); });
+    expect(document.querySelector('[data-testid="bulk-pick-headers"]')).not.toBeNull();
+    act(() => { useFindReplace.getState().close(); }); act(() => root.unmount()); div.remove();
+  });
+});
+
+describe('[TEST-FROM-RESPONSE] adding a test from the response', () => {
+  let box: HTMLDivElement;
+  let root: Root;
+  const $ = (id: string) => document.body.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
+  const click = async (id: string) => { await act(async () => { $(id)!.click(); }); };
+  const script = () => useRequestStore.getState().activeRequest!.testScript ?? '';
+  const show = async (body: string, testScript = '', more: any = {}) => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const tab: any = { tabId: 't', tabType: 'request', url: 'http://x.test', method: 'GET', testScript, ...more };
+    const response = { status: 200, statusText: 'OK', headers: {}, body, responseTime: 1, size: body.length };
+    useRequestStore.setState({ tabs: [tab], activeTabId: 't', activeRequest: tab, activeResponse: response as any, sendingTabs: {} });
+    mocks.addToast.mockClear();
+    box = document.body.appendChild(document.createElement('div'));
+    root = createRoot(box);
+    await act(async () => { root.render(<ContextMenuProvider><ResponseViewer /></ContextMenuProvider>); });
+  };
+  afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null, activeResponse: null }); });
+
+  it('empty Test results: one click adds the status and structure tests, after the script, and says so', async () => {
+    await show('{"id":1}', '// mine');
+    await click('response-tab-test_results');
+    expect($('tests-empty')!.textContent).toContain('No results yet');
+    expect($('tests-empty')!.textContent).toContain('Send the request to run your tests.');
+    await click('empty-add-schema');
+    expect(script()).toMatch(/^\/\/ mine\n\npm\.test\("Status code is 200"[\s\S]*\n\npm\.test\("Response structure"[\s\S]*\n$/);
+    expect(mocks.addToast.mock.calls[0].slice(0, 4)).toMatchObject(['success', 'Status code is 200 and Response structure. They run on the next Send. Save keeps them.', { label: 'Show in Tests' }, '2 tests added']);
+    // Already there: both greyed out.
+    expect([$('empty-add-schema')!.disabled, $('empty-add-status')!.disabled]).toEqual([true, true]);
+  });
+
+  it('not JSON: the status only, and a viewer is told the test is not saved', async () => {
+    useAuthStore.setState({ user: { _id: 'u' } as any, activeWorkspace: { _id: 'w', role: 'viewer', members: [] } as any });
+    await show('OK', '', { _id: 'r', collectionId: 'c' });
+    await click('response-tab-test_results');
+    expect($('tests-empty')!.textContent).toContain('No tests yet');
+    expect($('empty-add-schema')).toBeNull();
+    await click('empty-add-status');
+    expect(script()).toContain('pm.response.to.have.status(200);');
+    const call = mocks.addToast.mock.calls[0];
+    useAuthStore.setState({ user: null, activeWorkspace: null });
+    expect([call[0], call[3]]).toEqual(['info', 'Test added in this tab only']);
+  });
+
+  it('the status is a button with the status tests and the structure, which Replace and Undo take turns on', async () => {
+    const old = 'pm.test("Response structure", function () {\n    const schema = { "type": "array" };\n    pm.response.to.have.jsonSchema(schema);\n});\n';
+    await show('{"id":1}', old);
+    expect($('response-status')!.tagName).toBe('BUTTON');
+    await click('response-status');
+    const items = [...document.body.querySelectorAll('[data-testid^="add-test-"]')].map((e) => e.getAttribute('data-testid')).filter((id) => id !== 'add-test-btn');
+    expect(items).toEqual(['add-test-status', 'add-test-success', 'add-test-schema']);
+    expect($('add-test-schema')!.textContent).toContain('Replace the structure test');
+    expect($('add-test-schema')!.title).toBe('The test in Tests is replaced, with any change you made in it. Undo is offered.');
+    expect($('value-menu-head')!.textContent).toBe('Click a value in the body to test that value.');
+    await click('add-test-schema');
+    expect(script()).toContain('"required": ["id"]');
+    const [, , action, title] = mocks.addToast.mock.calls[0];
+    expect([title, action.label]).toEqual(['Structure test replaced', 'Undo']);
+    await act(async () => { action.run(); });
+    expect(script()).toBe(old);
   });
 });

@@ -4,6 +4,7 @@ import { useEnvironmentStore } from '../../store/environmentStore';
 import { useRequestStore } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
 import { Button } from '../ui/Button';
+import { Menu } from '../common/Menu';
 import { Lock, Eye, EyeOff, Trash2, Download, Save, Plus, ArrowLeftToLine, AlertTriangle, Braces, ChevronDown, File as FileIcon, Info } from 'lucide-react';
 import { useToastStore } from '../../store/toastStore';
 import { useSaveShortcut } from '../../hooks/useSaveShortcut';
@@ -13,11 +14,15 @@ import { unsavedRowNames } from '../../utils/unsavedRows';
 import api from '../../api/axios';
 import { VariableNameInput } from '../common/VariableNameInput';
 import { suggestVariableNames } from '../../utils/variables';
-import type { EnvironmentVariable } from '../../store/environmentStore';
+import type { Environment, EnvironmentVariable } from '../../store/environmentStore';
+import { EnvironmentColorRow } from './EnvironmentColorRow';
+import { pickEnvSettings } from '../../utils/envSettings';
 import { customConfirm, conflictChoice, confirmDiscardEdits } from '../../utils/dialog';
 import { useConflictBanner, savedByLabel } from '../../store/conflictStore';
 import { patchScopeVariable, refusal, sizeLabel } from '../../utils/saveVariable';
 import { usedBy } from '../../utils/usedBy';
+import { mergeRows } from '../../utils/mergeEdits';
+import { varsForServer } from '../../utils/scriptVarWrites';
 import { addMenuWanted } from '../../utils/useInRequest';
 import { openFileDialog, keepTemp } from '../request/FileDialog';
 import { removeTemp } from '../../store/fileStore';
@@ -39,7 +44,9 @@ function withStoreFiles(local: EnvironmentVariable[], stored: EnvironmentVariabl
 }
 
 // ENV-DRAFT: unsaved rows per tab, so switching tabs does not drop them. Memory only: a reload starts clean.
-const drafts = new Map<string, { vars: EnvironmentVariable[]; name: string; base?: number }>();
+const drafts = new Map<string, { vars: EnvironmentVariable[]; name: string; base?: number; from: { vars: EnvironmentVariable[]; name: string } }>();
+
+const BLANK: EnvironmentVariable = { key: '', initialValue: '', currentValue: '', isSecret: false, enabled: true };
 
 export function EnvironmentTabEditor() {
   const { activeRequest, updateActiveRequest, markSaved } = useRequestStore();
@@ -77,6 +84,8 @@ export function EnvironmentTabEditor() {
 
   // CONFLICT-SESSION: the server version the buffer is based on, sent with Save.
   const baseVersion = useRef<number | undefined>(draft ? draft.base : env?.version);
+  // Its content, so a save over a newer version can tell whose change is whose (UX-1230-1).
+  const baseFrom = useRef(draft?.from ?? { vars: env?.variables ?? [], name: env?.name ?? '' });
   // The env the buffer was filled from (none yet while the store is still loading, e.g. right after a reload).
   const shownEnvId = useRef(env || draft ? envId : undefined);
   // CONFLICT-RELOAD: with no draft there are no unsaved edits, so a dirty or conflict flag persisted with the tab
@@ -92,7 +101,7 @@ export function EnvironmentTabEditor() {
   dirty.current = !!activeRequest?.isDirty;
   useEffect(() => {
     if (!tabId) return;
-    if (dirty.current) drafts.set(tabId, { vars: localVars, name, base: baseVersion.current });
+    if (dirty.current) drafts.set(tabId, { vars: localVars, name, base: baseVersion.current, from: baseFrom.current });
     else drafts.delete(tabId);
   });
   useEffect(() => {
@@ -104,6 +113,7 @@ export function EnvironmentTabEditor() {
       const same = shownEnvId.current === envId;
       shownEnvId.current = envId;
       baseVersion.current = env.version;
+      baseFrom.current = { vars: env.variables, name: env.name ?? '' };
       setLocalVars((cur) => (same ? [...env.variables, ...cur.filter(isPlaceholder)] : env.variables));
       // Globals have no name, and an undefined value would make the input uncontrolled.
       setName(env.name ?? '');
@@ -122,6 +132,7 @@ export function EnvironmentTabEditor() {
     if (same && activeRequest?.isConflicted) {
       // CONFLICT-UX: the buffer equals the server's newer version: based on it now, nothing to resolve.
       baseVersion.current = env?.version;
+      baseFrom.current = { vars: env?.variables ?? [], name: env?.name ?? '' };
       if (tabId) useConflictBanner.getState().drop(tabId);
       updateActiveRequest({ isDirty: false, isConflicted: false });
       return;
@@ -132,6 +143,7 @@ export function EnvironmentTabEditor() {
   // CONFLICT-UX: replace the buffer with the server version (the caller has confirmed that edits are discarded).
   const loadServerVersion = (srv: { variables?: EnvironmentVariable[]; name?: string; version?: number }) => {
     baseVersion.current = srv.version;
+    baseFrom.current = { vars: srv.variables ?? [], name: srv.name ?? '' };
     setLocalVars(srv.variables || []);
     setName(srv.name ?? '');
     setRevealedIndices(new Set());
@@ -142,14 +154,15 @@ export function EnvironmentTabEditor() {
 
   const handleAddVar = () => {
     focusNewVar.current = true;
-    const newVars = [...localVars, { key: '', initialValue: '', currentValue: '', isSecret: false, enabled: true }];
+    const newVars = [...localVars, { ...BLANK }];
     setLocalVars(newVars);
     markDirty(newVars, name);
   };
 
   const handleUpdateVar = (index: number, field: keyof EnvironmentVariable, value: any) => {
     const newVars = [...localVars];
-    newVars[index] = { ...newVars[index], [field]: value };
+    // Past the end: the always-empty last row, which becomes a variable on the first thing typed in it.
+    newVars[index] = { ...(newVars[index] ?? BLANK), [field]: value };
     setLocalVars(newVars);
     markDirty(newVars, name);
   };
@@ -164,9 +177,9 @@ export function EnvironmentTabEditor() {
   const [fileUi, setFileUi] = useState<Record<string, FileRowUi>>({});
   const [pasteFor, setPasteFor] = useState<FileVar | null>(null);
   const [addMenu, setAddMenu] = useState(false);
+  const addBtnRef = useRef<HTMLButtonElement>(null);
   const limits = useFileStore((st) => st.limits);
   useEffect(() => { useFileStore.getState().loadLimits().catch(() => {}); }, [activeWorkspace?._id]);
-  const addMenuRef = useRef<HTMLSpanElement>(null);
   // "Open Globals" of an empty file list opens this menu.
   useEffect(() => {
     if (!isGlobal) return;
@@ -175,13 +188,6 @@ export function EnvironmentTabEditor() {
     window.addEventListener('reqspace:add-variable-menu', want);
     return () => window.removeEventListener('reqspace:add-variable-menu', want);
   }, [isGlobal]);
-  useEffect(() => {
-    if (!addMenu) return;
-    const close = (e: Event) => { if (!addMenuRef.current?.contains(e.target as Node) || (e as KeyboardEvent).key === 'Escape') setAddMenu(false); };
-    document.addEventListener('mousedown', close);
-    document.addEventListener('keydown', close);
-    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close); };
-  }, [addMenu]);
   const setUi = (v: FileVar, ui: FileRowUi) => setFileUi((m) => ({ ...m, [rowId(v)]: ui }));
   const scopeKey = isGlobal ? 'global' : env?._id ?? '';
   const scopeName = isGlobal ? 'Global' : env?.name ?? '';
@@ -371,12 +377,15 @@ export function EnvironmentTabEditor() {
     if (long >= 0) { toast('error', `This value is too long for a variable (${sizeLabel(tooLong(localVars[long], long))}). Save it as a file variable.`, undefined, 'Not saved'); return false; }
     if (isGlobal && !activeWorkspace) return false;
     setSaving(true);
+    let keptNote = '';
     // The global env is a separate table/endpoint keyed by workspace, not a row in the regular environments table —
     // PUT /environments/:id would 404 since that id never exists there.
     const variables = localVars.filter((v) => !isPlaceholder(v)); // an empty File row is not saved
-    const put = (base?: number) => isGlobal
-      ? api.put(`/workspaces/${activeWorkspace!._id}/global-environment`, { variables, baseVersion: base })
-      : api.put(`/environments/${env._id}`, { name, variables, baseVersion: base });
+    const put = (base?: number, rows = variables, nm = name) => isGlobal
+      ? api.put(`/workspaces/${activeWorkspace!._id}/global-environment`, { variables: rows, baseVersion: base })
+      : api.put(`/environments/${env._id}`, { name: nm, variables: rows, baseVersion: base });
+    let merged: ReturnType<typeof mergeRows<EnvironmentVariable>> = null;
+    let savedName = name;
     try {
       let res;
       try {
@@ -387,20 +396,32 @@ export function EnvironmentTabEditor() {
         if (!cur) throw e;
         const who = savedByLabel(cur, useAuthStore.getState().user?.id);
         const when = cur.updatedAt ? ` (last saved ${new Date(cur.updatedAt).toLocaleString()})` : '';
-        const choice = await conflictChoice(`A newer version of this environment exists on the server, updated by ${who}${when}. Do you want to overwrite it?`,
-          envConflictDiff(cur, { name, variables: localVars }, isGlobal));
+        // UX-1230-1: what only the other side changed is kept; only what both changed is a question. File rows are
+        // saved on their own, so theirs are the current ones.
+        const text = (rows: EnvironmentVariable[]) => (varsForServer(rows) as EnvironmentVariable[]).filter((v) => !isFileRow(v) && (v.key || v.initialValue || v.currentValue));
+        const from = baseFrom.current;
+        merged = mergeRows(text(from.vars), text(localVars), text(cur.variables ?? []));
+        if (merged) merged.rows = withStoreFiles(merged.rows, cur.variables ?? []);
+        const theirName = cur.name ?? '';
+        const nameClash = !isGlobal && name !== from.name && theirName !== from.name && name !== theirName;
+        if (merged && !isGlobal && name === from.name) savedName = theirName;
+        const choice = merged && !merged.clash.length && !nameClash ? 'merge' : await conflictChoice(`A newer version of this environment exists on the server, updated by ${who}${when}. Do you want to overwrite it?${merged?.theirs.length ? ` Overwrite replaces only what is shown here; their other changes (${merged.theirs.join(', ')}) are kept.` : ''}`,
+          envConflictDiff(cur, { name, variables: localVars }, isGlobal || (!!merged && !nameClash), merged?.clash));
         if (choice === 'load') {
           if (await confirmDiscardEdits()) { loadServerVersion(cur); return false; }
         }
-        if (choice !== 'overwrite') {
+        if (choice !== 'overwrite' && choice !== 'merge') {
           // Cancel: the tab stays marked; its banner offers the server version later.
           updateActiveRequest({ isConflicted: true });
           if (tabId) useConflictBanner.getState().put(tabId, { by: who, server: cur });
           return false;
         }
-        res = await put(cur.version);
+        res = await put(cur.version, merged?.rows, savedName);
+        if (choice === 'merge' && (merged!.theirs.length || savedName !== name)) keptNote = `Saved together with a newer version by ${who}${merged!.theirs.length ? ` (${merged!.theirs.join(', ')})` : ''}.`;
       }
       baseVersion.current = res.data.version;
+      baseFrom.current = { vars: res.data.variables ?? variables, name: res.data.name ?? name };
+      if (merged) { setLocalVars((now) => (now === localVars ? res.data.variables ?? merged!.rows : now)); if (!isGlobal) setName((now) => (now === name ? savedName : now)); }
       if (isGlobal) {
         const saved = { ...res.data, isGlobal: true };
         setGlobalEnvironment(saved);
@@ -411,9 +432,9 @@ export function EnvironmentTabEditor() {
       }
       if (tabId) useConflictBanner.getState().drop(tabId);
       // Update tab name first — updateActiveRequest marks the tab dirty by default
-      updateActiveRequest(isGlobal ? { isConflicted: false } : { name, isDirty: false, isConflicted: false });
+      updateActiveRequest(isGlobal ? { isConflicted: false } : { name: savedName, isDirty: false, isConflicted: false });
       markSaved();
-      useToastStore.getState().addToast('success', 'Environment saved');
+      useToastStore.getState().addToast('success', keptNote || 'Environment saved', undefined, keptNote ? 'Environment saved' : undefined);
       return true;
     } catch (e) {
       console.error(e);
@@ -425,7 +446,7 @@ export function EnvironmentTabEditor() {
   };
 
   const handleExport = () => {
-    if (env) startEnvironmentExport(env.name, isGlobal, (localVars || []).filter((v) => !isPlaceholder(v)));
+    if (env) startEnvironmentExport(env.name, isGlobal, (localVars || []).filter((v) => !isPlaceholder(v)), undefined, env as Environment);
   };
 
   const handleCopyToWorkspace = async () => {
@@ -435,6 +456,7 @@ export function EnvironmentTabEditor() {
         name: `${env.name} (Copy)`,
         // The other workspace does not store this one's files: a file variable is copied by name, not set.
         variables: localVars.filter((v) => !isPlaceholder(v)).map((v) => (v.file ? { ...v, file: { name: v.file.name, contentType: v.file.contentType, mode: v.file.mode } } : v)),
+        ...pickEnvSettings(env as Environment),
       });
       const { useToastStore } = await import('../../store/toastStore');
       useToastStore.getState().addToast('success', `Copied ${env.name} to ${workspaces.find((w) => w._id === targetWorkspaceId)?.name ?? 'the workspace'}`);
@@ -468,7 +490,7 @@ export function EnvironmentTabEditor() {
     <div className="flex-1 flex flex-col p-4 bg-background min-h-0">
       {conflict && !conflict.hidden && activeRequest?.isConflicted && (
         <div data-testid="conflict-banner" role="status" className="-mx-4 -mt-4 mb-3 px-4 py-1.5 text-xs bg-warning-subtle text-text border-b border-warning/30 flex flex-wrap items-center gap-2">
-          <span className="mr-auto">A newer version was saved by {conflict.by}. Your unsaved edits are still here; saving asks before overwriting it.</span>
+          <span className="mr-auto">A newer version was saved by {conflict.by}. Your unsaved edits are still here. Saving keeps both, and asks if you both changed the same variable.</span>
           <button type="button" data-testid="conflict-banner-load" onClick={conflictLoad} className="h-7 px-2.5 rounded bg-primary-strong text-white">Load server version</button>
           <button type="button" data-testid="conflict-banner-keep" onClick={() => tabId && useConflictBanner.getState().hide(tabId)} className="h-7 px-2.5 rounded border border-border hover:bg-hover">Keep my edits</button>
         </div>
@@ -540,6 +562,8 @@ export function EnvironmentTabEditor() {
         </div>
       </div>
 
+      {!isGlobal && <EnvironmentColorRow envId={env._id} canWrite={canWrite} />}
+
       {!canWrite ? (
         <div data-testid="env-viewer-note" className="flex items-center gap-1.5 -mt-1.5 mb-3 text-[13px] text-text-muted"><Info size={14} aria-hidden="true" className="shrink-0" />You can view variables and download files. Only editors can change them.</div>
       ) : activeRequest?.isDirty ? (
@@ -566,7 +590,8 @@ export function EnvironmentTabEditor() {
             </tr>
           </thead>
           <tbody className="max-lg:block">
-            {localVars.map((v, i) => {
+            {[...localVars, ...(canWrite ? [BLANK] : [])].map((v, i) => {
+              const isNew = i === localVars.length;
               const isRevealed = revealedIndices.has(i);
               if (isFileRow(v)) {
                 const fv = v as FileVar;
@@ -589,13 +614,13 @@ export function EnvironmentTabEditor() {
                 <Fragment key={i}>
                 <tr className="border-b border-border hover:bg-surface group max-lg:grid max-lg:grid-cols-[2rem_minmax(0,1fr)_auto_auto] max-lg:py-1">
                   <td className="p-2 text-center max-lg:row-span-3">
-                    <input type="checkbox" className="accent-primary" disabled={!canWrite} aria-label={`Enable ${v.key || 'variable'}`} checked={v.enabled} onChange={e => handleUpdateVar(i, 'enabled', e.target.checked)} />
+                    {!isNew && <input type="checkbox" className="accent-primary" disabled={!canWrite} aria-label={`Enable ${v.key || 'variable'}`} checked={v.enabled} onChange={e => handleUpdateVar(i, 'enabled', e.target.checked)} />}
                   </td>
                   <td className="p-0 border-l border-border relative max-lg:border-l-0 max-lg:col-start-2 max-lg:row-start-1">
-                    <VariableNameInput data-testid={`env-var-key-${i}`} readOnly={!canWrite} value={v.key} onChange={val => handleUpdateVar(i, 'key', val)} getSuggestions={q => suggestVariableNames(q, localVars.filter((_, j) => j !== i).map(x => x.key), 'This environment', envId)} className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus" placeholder="New key" aria-label="Variable name" />
+                    <VariableNameInput data-testid={isNew ? 'env-var-new-key' : `env-var-key-${i}`} readOnly={!canWrite} value={v.key} onChange={val => handleUpdateVar(i, 'key', val)} getSuggestions={q => suggestVariableNames(q, localVars.filter((_, j) => j !== i).map(x => x.key), 'This environment', envId)} className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus" placeholder={isNew ? 'Add variable' : 'New key'} aria-label={isNew ? 'New variable name' : 'Variable name'} />
                   </td>
                   <td className="p-1 border-l border-border text-center max-lg:border-l-0 max-lg:col-start-3 max-lg:row-start-1 max-lg:self-center">
-                    <button
+                    {!isNew && <button
                       type="button" role="switch" aria-checked={v.isSecret} disabled={!canWrite}
                       aria-label={`Mask value of ${v.key || 'variable'}`}
                       onClick={() => {
@@ -607,32 +632,32 @@ export function EnvironmentTabEditor() {
                     >
                       {v.isSecret && <Lock className="w-3 h-3" aria-hidden="true" />}
                       <span>{v.isSecret ? 'Yes' : 'No'}</span>
-                    </button>
+                    </button>}
                   </td>
                   <td className="p-0 border-l border-border relative max-lg:border-l-0 max-lg:col-start-2 max-lg:col-span-3 max-lg:row-start-2 max-lg:flex max-lg:items-center">
                     <span className="lg:hidden shrink-0 w-14 pl-2 text-xs text-text-muted" aria-hidden="true">Initial</span>
                     <input
-                      data-testid={`env-var-initial-${i}`} dir="auto"
+                      data-testid={isNew ? 'env-var-new-initial' : `env-var-initial-${i}`} dir="auto"
                       type={v.isSecret && !isRevealed ? 'password' : 'text'}
                       value={v.initialValue}
                       onChange={e => handleUpdateVar(i, 'initialValue', e.target.value)}
                       readOnly={!canWrite}
                       className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus"
-                      placeholder="Initial value"
-                      aria-label="Initial value"
+                      placeholder={isNew ? '' : v.isSecret && !canWrite ? 'Hidden from viewers' : 'Initial value'}
+                      aria-label={isNew ? 'New initial' : 'Initial value'}
                     />
                   </td>
                   <td className="p-0 border-l border-border relative max-lg:border-l-0 max-lg:col-start-2 max-lg:col-span-3 max-lg:row-start-3 max-lg:flex max-lg:items-center">
                     <span className="lg:hidden shrink-0 w-14 pl-2 text-xs text-text-muted" aria-hidden="true">Current</span>
                     <input
-                      data-testid={`env-var-current-${i}`} dir="auto"
+                      data-testid={isNew ? 'env-var-new-current' : `env-var-current-${i}`} dir="auto"
                       type={v.isSecret && !isRevealed ? 'password' : 'text'}
                       value={v.currentValue}
                       onChange={e => handleUpdateVar(i, 'currentValue', e.target.value)}
                       readOnly={!canWrite}
                       className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus"
-                      placeholder="(uses initial)"
-                      aria-label="Current value"
+                      placeholder={isNew ? '' : '(uses initial)'}
+                      aria-label={isNew ? 'New current' : 'Current value'}
                     />
                   </td>
                   <td className="p-2 text-center flex items-center justify-center gap-1 max-lg:col-start-4 max-lg:row-start-1">
@@ -647,7 +672,7 @@ export function EnvironmentTabEditor() {
                         {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                       </button>
                     )}
-                    {canWrite && <button onClick={() => handleRemoveVar(i)} aria-label="Remove variable" title="Remove variable" className="hit text-text-muted hover:text-danger opacity-0 max-lg:opacity-100 pointer-coarse:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity">
+                    {canWrite && !isNew && <button onClick={() => handleRemoveVar(i)} aria-label="Remove variable" title="Remove variable" className="hit text-text-muted hover:text-danger opacity-0 max-lg:opacity-100 pointer-coarse:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity">
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>}
                   </td>
@@ -681,18 +706,16 @@ export function EnvironmentTabEditor() {
             {canWrite && <tr className="max-lg:block">
               <td className="p-2 max-lg:hidden"></td>
               <td className="p-1 border-l border-border text-text-muted max-lg:block max-lg:border-l-0" colSpan={5}>
-                <span ref={addMenuRef} className="relative inline-block">
-                  <button type="button" data-testid="add-env-var-btn" aria-haspopup="menu" aria-expanded={addMenu} onClick={() => setAddMenu((m) => !m)}
-                    className="inline-flex items-center gap-1.5 h-8 px-1.5 rounded text-text-muted hover:text-text hover:bg-surface focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11">
-                    <Plus className="w-4 h-4" aria-hidden="true" />Add variable<ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                  {addMenu && (
-                    <div role="menu" data-testid="add-var-menu" className="absolute left-0 top-full z-20 min-w-44 rounded border border-border bg-surface-raised shadow-(--shadow-raised) py-1 text-sm text-text">
-                      <button type="button" role="menuitem" data-testid="add-var-text" className="w-full flex items-center gap-2 text-left px-3 min-h-9 hover:bg-hover pointer-coarse:min-h-11" onClick={() => { setAddMenu(false); handleAddVar(); }}><Braces size={14} aria-hidden="true" />Text variable</button>
-                      <button type="button" role="menuitem" data-testid="add-var-file" className="w-full flex items-center gap-2 text-left px-3 min-h-9 hover:bg-hover pointer-coarse:min-h-11" onClick={() => { setAddMenu(false); newFileRow.current = addFileVar(); }}><FileIcon size={14} aria-hidden="true" />File variable</button>
-                    </div>
-                  )}
-                </span>
+                <button ref={addBtnRef} type="button" data-testid="add-env-var-btn" aria-haspopup="menu" aria-expanded={addMenu} onClick={() => setAddMenu((m) => !m)}
+                  className="inline-flex items-center gap-1.5 h-8 px-1.5 rounded text-text-muted hover:text-text hover:bg-surface focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11">
+                  <Plus className="w-4 h-4" aria-hidden="true" />Add variable<ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+                {addMenu && addBtnRef.current && (
+                  <Menu at={addBtnRef.current} testId="add-var-menu" label="Add variable" onClose={() => setAddMenu(false)} items={[
+                    { label: 'Text variable', testId: 'add-var-text', icon: <Braces size={14} aria-hidden="true" />, onClick: handleAddVar },
+                    { label: 'File variable', testId: 'add-var-file', icon: <FileIcon size={14} aria-hidden="true" />, onClick: () => { newFileRow.current = addFileVar(); } },
+                  ]} />
+                )}
               </td>
             </tr>}
           </tbody>
@@ -783,16 +806,16 @@ function EnvironmentAttachedTo({ envId, envName, canWrite }: { envId: string; en
 }
 
 /** CONFLICT-UX P3: the variables (and name) that differ between the server version and this buffer. */
-function envConflictDiff(server: { name?: string; variables?: EnvironmentVariable[] }, mine: { name: string; variables: EnvironmentVariable[] }, isGlobal: boolean) {
+function envConflictDiff(server: { name?: string; variables?: EnvironmentVariable[] }, mine: { name: string; variables: EnvironmentVariable[] }, noName: boolean, only?: string[]) {
   const show = (v?: EnvironmentVariable) => (!v ? '(not set)'
     : `${v.isSecret ? '(secret value)' : v.initialValue || v.value || '(empty)'}${v.enabled === false ? ' (disabled)' : ''}`);
   const byKey = (vs?: EnvironmentVariable[]) => new Map((vs || []).filter(v => v.key).map(v => [v.key, v] as const));
   const a = byKey(server.variables), b = byKey(mine.variables);
   const rows: [string, string, string][] = [];
-  if (!isGlobal && (server.name ?? '') !== mine.name) rows.push(['Name', server.name || '(empty)', mine.name || '(empty)']);
-  for (const k of new Set([...a.keys(), ...b.keys()])) {
+  if (!noName && (server.name ?? '') !== mine.name) rows.push(['Name', server.name || '(empty)', mine.name || '(empty)']);
+  for (const k of only ?? new Set([...a.keys(), ...b.keys()])) {
     const x = a.get(k), y = b.get(k);
-    if (show(x) !== show(y) || (x?.isSecret && y?.isSecret && x.initialValue !== y.initialValue)) rows.push([k, show(x), show(y)]);
+    if (only || show(x) !== show(y) || (x?.isSecret && y?.isSecret && x.initialValue !== y.initialValue)) rows.push([k, show(x), show(y)]);
   }
   if (!rows.length) return null;
   const cell = 'font-mono text-xs whitespace-pre-wrap break-all max-h-24 overflow-auto rounded border border-border bg-surface p-2';

@@ -8,6 +8,9 @@ import { useSettingsStore, getMaxOpenTabs } from '../../store/settingsStore';
 import { DEFAULT_SHORTCUTS, formatShortcut, matchesShortcut } from '../../utils/shortcuts';
 import { Plus, X, Settings, Plug, AlertTriangle, Loader2, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
 import { canEditCollection, isUnsavedTab } from '../../utils/collectionAccess';
+import { useEnvironmentStore } from '../../store/environmentStore';
+import { AskShield, EnvDot } from '../environment/EnvMark';
+import { asks, colorOf } from '../../utils/envSettings';
 
 const getMethodColor = (method?: string) => {
   switch (method?.toUpperCase()) {
@@ -57,11 +60,18 @@ export const RequestTabBar: React.FC = () => {
     }))
   );
   const sendingTabs = useRequestStore((s) => s.sendingTabs);
+  // An environment tab with a color or a question shows its dot (and shield) instead of the gear.
+  const environments = useEnvironmentStore((s) => s.environments);
+  const markedEnv = (id?: string) => environments.find((e) => e._id === id && (colorOf(e) || asks(e)));
   const shortcuts = useSettingsStore((s) => s.settings.shortcuts);
   useSettingsStore((s) => s.settings.maxOpenTabs); // re-render when the limit changes
   const limit = getMaxOpenTabs();
   const keyLeft = shortcuts?.moveTabLeft || DEFAULT_SHORTCUTS.moveTabLeft;
   const keyRight = shortcuts?.moveTabRight || DEFAULT_SHORTCUTS.moveTabRight;
+  const keyNew = shortcuts?.newTab || DEFAULT_SHORTCUTS.newTab;
+  const keyClose = shortcuts?.closeTab || DEFAULT_SHORTCUTS.closeTab;
+  const keyNext = shortcuts?.nextTab || DEFAULT_SHORTCUTS.nextTab;
+  const keyPrev = shortcuts?.prevTab || DEFAULT_SHORTCUTS.prevTab;
 
   const [contextMenu, setContextMenu] = useState<{ x: number, y: number, tabId: string } | null>(null);
   const [draggedTabId, setDraggedTabId] = useState<string | null>(null);
@@ -278,6 +288,27 @@ export const RequestTabBar: React.FC = () => {
     void closeOne(tab);
   };
 
+  // New / close / next / previous tab (window, capture phase). Not under an open dialog.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const next = matchesShortcut(e, keyNext);
+      const prev = matchesShortcut(e, keyPrev);
+      const close = matchesShortcut(e, keyClose);
+      const open = matchesShortcut(e, keyNew);
+      if (!next && !prev && !close && !open) return;
+      e.preventDefault();
+      if (e.repeat || document.querySelector('[data-modal-overlay]')) return;
+      const st = useRequestStore.getState();
+      if (open) return st.newTab();
+      const i = st.tabs.findIndex((t) => t.tabId === st.activeTabId);
+      if (i === -1) return;
+      if (close) return void closeOne(st.tabs[i]);
+      st.selectTab(st.tabs[(i + (next ? 1 : -1) + st.tabs.length) % st.tabs.length].tabId!);
+    };
+    window.addEventListener('keydown', onKey, { capture: true });
+    return () => window.removeEventListener('keydown', onKey, { capture: true });
+  }); // no deps: closeOne reads this render's state
+
   // ── Keyboard on a focused tab (roving tabindex) ──────────────────────────
   const focusTabAt = (k: number) => {
     const els = Array.from(stripRef.current?.querySelectorAll<HTMLElement>('[role="tab"]') ?? []);
@@ -321,10 +352,11 @@ export const RequestTabBar: React.FC = () => {
     { label: 'Move right', testId: 'tab-menu-move-right', kbd: formatShortcut(keyRight), disabled: menuIndex === lastIndex, onClick: () => doMove(id, menuIndex + 1) },
     { label: 'Move to start', testId: 'tab-menu-move-start', disabled: menuIndex === 0, onClick: () => doMove(id, 0) },
     { label: 'Move to end', testId: 'tab-menu-move-end', disabled: menuIndex === lastIndex, onClick: () => doMove(id, lastIndex) },
-    { label: 'Close tab', testId: 'tab-menu-close', separator: true, onClick: () => { void runCloseAction([id], () => closeTab(id)); } },
+    { label: 'Close tab', testId: 'tab-menu-close', kbd: formatShortcut(keyClose), separator: true, onClick: () => { void runCloseAction([id], () => closeTab(id)); } },
     { label: 'Close other tabs', testId: 'tab-menu-close-others', disabled: tabs.length < 2, onClick: () => { void runCloseAction(tabIdsWhere((i, p) => i !== p, id), () => closeOtherTabs(id)); } },
     { label: 'Close all to the right', testId: 'tab-menu-close-right', disabled: menuIndex === lastIndex, onClick: () => { void runCloseAction(tabIdsWhere((i, p) => i > p, id), () => closeAllToRight(id)); } },
     { label: 'Close all to the left', testId: 'tab-menu-close-left', disabled: menuIndex === 0, onClick: () => { void runCloseAction(tabIdsWhere((i, p) => i < p, id), () => closeAllToLeft(id)); } },
+    { label: 'Close all tabs', testId: 'tab-menu-close-all', onClick: () => { void runCloseAction(tabs.map((t) => t.tabId!), () => { closeOtherTabs(id); closeTab(id); }); } },
   ];
   const scrollBy = (dir: 1 | -1) => { const el = stripRef.current; if (el) el.scrollBy({ left: dir * el.clientWidth * 0.8, behavior: 'smooth' }); };
   const arrowCls = 'shrink-0 w-6 h-7 inline-flex items-center justify-center rounded text-text-muted hover:not-disabled:bg-border hover:not-disabled:text-text disabled:opacity-40 max-sm:hidden';
@@ -399,6 +431,7 @@ export const RequestTabBar: React.FC = () => {
                   className="flex items-center gap-2 min-w-0 flex-1 outline-none"
                 >
                   {tab.tabType === 'environment' ? (
+                    markedEnv(tab.environmentId) ? <><EnvDot env={markedEnv(tab.environmentId)} testId={`tab-env-dot-${tab.environmentId}`} /><AskShield env={markedEnv(tab.environmentId)} testId="tab-env-asks" /></> :
                     <Settings className="w-3 h-3 text-primary-strong dark:text-primary shrink-0" aria-hidden="true" />
                   ) : (
                     <span className={`text-2xs font-bold ${tabKindColor(tab)} shrink-0`}>

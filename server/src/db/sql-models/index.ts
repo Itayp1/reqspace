@@ -19,6 +19,7 @@ export class SqlUser extends Model {
   declare clientCertificates: string; // JSON
   declare historyUsedBytes: number;
   declare mustChangePassword: boolean;
+  declare tempPasswordExpiresAt: Date | null;
   declare lastLoginAt: Date | null;
   declare tokenVersion: number;
   declare selfRegistered: boolean;
@@ -126,6 +127,8 @@ export class SqlEnvironment extends Model {
   declare workspaceId: string;
   declare name: string;
   declare variables: string; // JSON
+  declare color: string | null;
+  declare askBeforeSend: string | null;
   declare createdBy: string;
   declare updatedBy: string | null;
   declare updatedBySession: string | null;
@@ -430,6 +433,8 @@ export function initSqlModels() {
     clientCertificates: { type: DataTypes.TEXT('long'), defaultValue: () => '[]' },
     historyUsedBytes: { type: DataTypes.INTEGER, defaultValue: 0 },
     mustChangePassword: { type: DataTypes.BOOLEAN, defaultValue: false },
+    // Set by an admin's password reset; counts only while mustChangePassword is true. Null = no expiry.
+    tempPasswordExpiresAt: { type: DataTypes.DATE, allowNull: true },
     lastLoginAt: { type: DataTypes.DATE, allowNull: true },
     tokenVersion: { type: DataTypes.INTEGER, defaultValue: 0, allowNull: false },
     selfRegistered: { type: DataTypes.BOOLEAN, defaultValue: false, allowNull: false },
@@ -571,6 +576,8 @@ export function initSqlModels() {
     workspaceId: { type: DataTypes.STRING(36), allowNull: false },
     name: { type: DataTypes.STRING(255), allowNull: false },
     variables: { type: DataTypes.TEXT('long'), defaultValue: () => '[]', ...secretJsonAttribute('variables', 'variables') },
+    color: { type: DataTypes.STRING(16), allowNull: true },
+    askBeforeSend: { type: DataTypes.STRING(16), allowNull: true },
     createdBy: { type: DataTypes.STRING(36), allowNull: false },
     updatedBy: { type: DataTypes.STRING(36), allowNull: true },
     updatedBySession: { type: DataTypes.STRING(64), allowNull: true },

@@ -616,6 +616,30 @@ test.describe('Tab close and context menu', () => {
     await page.getByTestId('confirm-cancel-btn').click();
     await expect(tabs(page)).toHaveCount(2);
   });
+
+  test('[UX-1230-27] keys open, switch and close tabs; Close all tabs asks about unsaved ones', async ({ page }) => {
+    await openTabs(page, ['https://a.example.test', 'https://b.example.test']);
+    const url = page.getByTestId('request-url-input');
+    await page.keyboard.press('Alt+PageDown');
+    await expect(url).toHaveValue('https://a.example.test');
+    await page.keyboard.press('Alt+PageUp');
+    await expect(url).toHaveValue('https://b.example.test');
+    // [UX-1230-26] A new request is ready to type its URL.
+    await page.keyboard.press('Alt+Shift+N');
+    await expect(tabs(page)).toHaveCount(3);
+    await expect(url).toBeFocused();
+    await page.keyboard.press('Alt+Shift+W');
+    await expect(tabs(page)).toHaveCount(2);
+
+    await tabs(page).first().click({ button: 'right' });
+    await page.getByTestId('tab-menu-close-all').click();
+    await page.getByTestId('confirm-cancel-btn').click();
+    await expect(tabs(page)).toHaveCount(2);
+    await tabs(page).first().click({ button: 'right' });
+    await page.getByTestId('tab-menu-close-all').click();
+    await page.getByTestId('confirm-btn').click();
+    await expect(tabs(page)).toHaveCount(0);
+  });
 });
 
 /**
@@ -1161,9 +1185,9 @@ test.describe('Tabs, history and theme', () => {
     await page.getByTestId('tab-history').click();
     const items = page.getByTestId('history-item');
     await expect(items).toHaveCount(2);
-    // [UI-F08] path first, status chip, relative time, day group header
+    // [UI-F08] path, status chip, relative time, day group header; [UX-1230-35] the full URL is in the title
     const row = items.filter({ hasText: '/first' });
-    expect((await row.innerText()).indexOf('/first')).toBeLessThan((await row.innerText()).indexOf('hist.example.test'));
+    await expect(row.getByTitle('https://hist.example.test/first')).toBeVisible();
     await expect(row.getByTestId('history-status')).toHaveText('200');
     await expect(row).toContainText('just now');
     await expect(page.getByTestId('history-day')).toHaveText('Today');
@@ -1230,6 +1254,8 @@ test.describe('Tabs, history and theme', () => {
     const startsDark = await html.evaluate(el => el.classList.contains('dark'));
     await page.getByRole('button', { name: 'Switch between light and dark mode' }).click();
     await expect.poll(() => html.evaluate(el => el.classList.contains('dark'))).toBe(!startsDark);
+    // UX-1230-39: the button names the mode it switches to.
+    await expect(page.getByTestId('theme-toggle')).toHaveText(startsDark ? 'Dark mode' : 'Light mode');
     await page.reload();
     await expect(page.getByTestId('workspace-select')).toBeVisible();
     await expect.poll(() => html.evaluate(el => el.classList.contains('dark'))).toBe(!startsDark);
@@ -1317,13 +1343,13 @@ test('[FILE-VARS] the top bar says which environment requests are sent with, and
   await scene(page, {}, [{ key: 'host', value: 'h', initialValue: 'h', currentValue: 'h', enabled: true }]);
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(page.locator('label[for="env-select"]')).toHaveText('Using');
-  await expect(page.getByTestId('env-using-dot')).toHaveClass(/bg-success/); // an environment is chosen
+  await expect(page.getByTestId('env-using-dot')).toHaveAttribute('data-color', 'none'); // an environment is chosen, no color
   await expect(page.getByTestId('tab-environments')).toHaveText('Environments');
   await page.getByTestId('env-select').click();
   await expect(page.getByTestId('env-select-header')).toHaveText('Send requests with');
   await expect(page.getByTestId('env-manage')).toHaveText('Edit environments…');
   await page.getByTestId('env-select-list').getByTestId('env-select-option-none').click();
-  await expect(page.getByTestId('env-using-dot')).not.toHaveClass(/bg-success/);
+  await expect(page.getByTestId('env-using-dot')).toHaveAttribute('data-color', 'no-environment');
 });
 
 test('[UX-D8] the sidebar is resized with the arrows, and a confirm dialog fits a short window', async ({ page }) => {

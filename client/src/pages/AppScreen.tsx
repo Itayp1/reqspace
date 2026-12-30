@@ -44,6 +44,12 @@ export default function AppScreen() {
     return () => mq.removeEventListener('change', f);
   }, []);
   useEffect(() => { setMobileView('request'); }, [activeTabId]);
+  // Phone: "Show in Tests" on a toast of the Response view goes to the request.
+  useEffect(() => {
+    const show = () => setMobileView('request');
+    window.addEventListener('reveal-test', show);
+    return () => window.removeEventListener('reveal-test', show);
+  }, []);
   // Phone: Send shows the Response view at once (its Cancel and waiting counter are there).
   const sendingNow = useRequestStore(st => !!st.sendingTabs[st.activeTabId ?? '']);
   useEffect(() => { if (sendingNow && lastTab.current === activeTabId) setMobileView('response'); }, [sendingNow]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -62,7 +68,18 @@ export default function AppScreen() {
   const emptyPane = !isMobile && !!activeRequest && !snapshotId && !activeResponse && !sending && !hasSample && savedOpenFor !== activeTabId;
 
   useEffect(() => {
+    // Undo is the request's. While the user works in the sidebar (just dragged a row, types in its search) the key
+    // must not change the open request behind their back.
+    let inSidebar = false;
+    const track = (e: Event) => { inSidebar = e.target instanceof Element && !!e.target.closest('#sidebar-nav'); };
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (inSidebar) {
+        // A field of the sidebar undoes its own text. Otherwise the browser would undo the last typing anywhere,
+        // the URL field included.
+        const inField = e.target instanceof Element && !!e.target.closest('#sidebar-nav')?.contains(e.target.closest('input, textarea, [contenteditable="true"]'));
+        if (!inField && ['ctrl+z', 'ctrl+shift+z', 'ctrl+y'].some((k) => matchesShortcut(e, k))) e.preventDefault();
+        return;
+      }
       // Ignore if user is typing in a native input and holding Ctrl+Z (it handles text-level undo).
       // Wait, actually, standard inputs handle their own undo. But if we want Request-level undo,
       // maybe we should intercept it? Yes, we can just intercept if it bubbles.
@@ -80,7 +97,13 @@ export default function AppScreen() {
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('pointerdown', track, true);
+    window.addEventListener('focusin', track, true);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('pointerdown', track, true);
+      window.removeEventListener('focusin', track, true);
+    };
   }, [undo, redo]);
 
   // Drag the splitter: the response pane grows upwards; the request pane keeps its 220px minimum, the response its 120px.

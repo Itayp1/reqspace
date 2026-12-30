@@ -7,6 +7,7 @@ import { startEnvironmentExport } from '../environment/EnvTransfer';
 import { useCanEditCollection } from '../../utils/collectionAccess';
 import { useAuthStore } from '../../store/authStore';
 import { environmentFileName } from '../../utils/collectionEnvironments';
+import { asks } from '../../utils/envSettings';
 import { ciVariable, collectionExportName, newmanCommand, newmanGaps, newmanUntested, reqSpaceOnlyScript, runnerCommand } from '../../utils/runReport';
 
 const DOCS_URL = 'https://reqspace-docs.aidigitalservices.org/command-line-runner';
@@ -67,13 +68,14 @@ export const RunnerCliPanel: React.FC<{ id: string; collectionId: string; collec
         <button type="button" data-testid="runner-cli-export-env" className={button} disabled={!environment} title={environment ? undefined : 'Select an environment first'}
           onClick={() => {
             if (!environment) return;
-            startEnvironmentExport(environment.name, false, environment.variables, envFile);
+            startEnvironmentExport(environment.name, false, environment.variables, envFile, environment);
             if (!seesSecrets && environment.variables.some((v) => v.isSecret)) useToastStore.getState().addToast('info', 'Secret values are left empty: you can\'t see them.');
           }}>Export environment</button>
         {hasGlobals && <button type="button" data-testid="collection-runner-cli-export-globals" className={button}
           onClick={() => startEnvironmentExport(globals!.name || 'Global', true, globals!.variables)}>Export Global</button>}
       </div>
       <h4 className="font-semibold text-text">With Newman (Node.js), Postman's command-line runner</h4>
+      {asks(environment) && <p data-testid="runner-cli-asks" className="text-text-muted">The command line never asks. It sends to <bdi>{environment!.name}</bdi> right away.</p>}
       <Command name="Newman command" testId="collection-runner-cli-newman" command={NEWMAN} />
       {ciNames.length > 0 && (
         <p data-testid="collection-runner-cli-secrets" className="text-text-muted">

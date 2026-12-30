@@ -66,6 +66,8 @@ function isKnownDevice(req: Request, key: string): boolean {
 const failKey = (key: string) => `login-fail:${key}`;
 const loginBlocked = async (key: string) => (await counters.get(failKey(key))) >= FAILED_LOGIN_MAX;
 const noteLoginFailure = (key: string) => counters.incr(failKey(key), FAILED_LOGIN_WINDOW_MS);
+/** Both failed sign-in counters of this address (strangers' devices and known ones): after an admin's password reset. */
+export const clearLoginFailures = (email: string) => counters.del(failKey(loginKey(email)), failKey('device:' + loginKey(email)));
 
 // ── Email-first registration ────────────────────────────────────────────────
 // 1. POST /register/request   the visitor enters an email; a link is mailed (always answers 202).
@@ -211,7 +213,7 @@ router.post('/password/reset', validate(schemas.resetPasswordSchema), resetLimit
   if (!user) return res.status(400).json({ message: 'This link is invalid or has expired' });
   const id = String(user._id);
   const passwordHash = await bcrypt.hash(req.body.password, BCRYPT_ROUNDS);
-  await UserRepository.update(id, { passwordHash, mustChangePassword: false, tokenVersion: (user.tokenVersion ?? 0) + 1 } as any);
+  await UserRepository.update(id, { passwordHash, mustChangePassword: false, tempPasswordExpiresAt: null, tokenVersion: (user.tokenVersion ?? 0) + 1 } as any);
   await AccessTokenRepository.revokeAllForUser(id, 'password_reset');
   // The mailbox is proven and the old password gone: a stranger's failed tries no longer keep the owner out.
   await counters.del(failKey(loginKey(user.email)));
@@ -259,6 +261,12 @@ router.post('/login', validate(schemas.loginSchema), loginLimiter, async (req: R
   if (user.status !== 'active') {
     await logAudit(user._id as any, 'auth.login_failed', { ip: req.ip, details: { reason: 'suspended' } });
     return res.status(403).json({ message: 'Account suspended' });
+  }
+
+  // An admin's temporary password, not replaced in time. Only someone who knows it learns this.
+  if (user.mustChangePassword && user.tempPasswordExpiresAt && new Date(user.tempPasswordExpiresAt).getTime() <= Date.now()) {
+    await logAudit(user._id as any, 'auth.login_failed', { ip: req.ip, details: { reason: 'temp_password_expired' } });
+    return res.status(403).json({ message: 'This temporary password has expired. Ask your administrator for a new one.', code: 'TEMP_PASSWORD_EXPIRED' });
   }
 
   if (user.isSuperAdmin && adminLoginDisabled(config)) {
@@ -404,6 +412,7 @@ router.post('/change-password', validate(schemas.changePasswordSchema), authenti
   await UserRepository.update(user._id as any, {
     passwordHash,
     mustChangePassword: false,
+    tempPasswordExpiresAt: null,
     // Bump tokenVersion to invalidate all sessions issued before this change
     // (A5.8 — password change revokes other active sessions).
     tokenVersion: newTokenVersion,

@@ -354,6 +354,39 @@ test.describe('Auth tokens (mock server)', () => {
       expect(seen.at(-1)!.headers['authorization']).toBe('Token tk');
     });
 
+    test('[UX-1230-14] a {{variable}} token is readable, offers variables, and switching keeps the caret; [UX-1230-34] dot', async ({ page }) => {
+      await scene(page, { request: { auth: { type: 'inherit' } }, env: [v('tok', 'abc123')] });
+      // Nothing above sets auth: no dot.
+      await expect(page.getByTestId('req-tab-authorization').getByRole('img')).toHaveCount(0);
+      await page.getByTestId('req-tab-authorization').click();
+      await page.getByTestId('auth-type-select').selectOption('bearer');
+      await expect(page.getByTestId('req-tab-authorization').getByRole('img')).toHaveCount(1);
+      const token = page.getByTestId('auth-bearer-token');
+      await expect(token).toHaveAttribute('type', 'password');
+      await token.pressSequentially('a{{to');
+      await expect(token).toHaveAttribute('type', 'text');
+      await expect(page.getByRole('option', { name: '{{tok}}' })).toBeVisible();
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('z');
+      await expect(token).toHaveValue('a{{tok}}z');
+    });
+
+    test('[UX-1230-12] a {{variable}} token of an unsaved tab is still there in another window', async ({ page }) => {
+      test.skip(process.env.REQSPACE_TARGET === 'electron', 'Playwright cannot open a second page in the desktop app');
+      await scene(page, { request: {} });
+      await page.getByTestId('new-tab-btn').click();
+      await page.getByTestId('req-tab-authorization').click();
+      await page.getByTestId('auth-type-select').selectOption('bearer');
+      await page.getByTestId('auth-bearer-token').fill('{{token}}');
+      const other = await page.context().newPage();
+      // The first window writes its tabs after a short pause.
+      await page.waitForTimeout(1500);
+      await other.goto('/');
+      await other.getByTestId('req-tab-authorization').click();
+      await expect(other.getByTestId('auth-bearer-token')).toHaveValue('{{token}}');
+      await other.close();
+    });
+
     test('NTLM is not offered as an auth type (it is not implemented)', async ({ page }) => {
       await scene(page, { request: { auth: { type: 'none' } } });
       await page.getByTestId('req-tab-authorization').click();
@@ -366,6 +399,33 @@ test.describe('Auth tokens (mock server)', () => {
       await page.getByTestId('req-tab-authorization').click();
       await expect(page.getByTestId('auth-ntlm-unsupported')).toContainText('NTLM authentication is not supported. Choose another auth type.');
       await expect(page.getByTestId('auth-type-select')).toHaveValue('ntlm');
+    });
+
+    test('[WS-SECURITY] the header is added to the SOAP message on send, the body stays, and the sent message can be seen', async ({ page }) => {
+      const fault = '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault><faultcode>wsse:FailedAuthentication</faultcode></s:Fault></s:Body></s:Envelope>';
+      const seen = await mockServer(page, () => ({ status: 500, contentType: 'text/xml', body: fault }));
+      const raw = '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><a/></s:Body></s:Envelope>';
+      await scene(page, { request: { method: 'POST', auth: { type: 'none' }, body: { mode: 'raw', rawLanguage: 'xml', raw } } });
+      await page.getByTestId('req-tab-authorization').click();
+      await page.getByTestId('auth-type-select').selectOption('wsse');
+      await expect(page.getByTestId('wsse-cannot')).toContainText('no username is set');
+      await page.getByTestId('auth-wsse-username').fill('acme');
+      await page.getByTestId('auth-wsse-password').fill('topsecret');
+      await expect(page.getByTestId('wsse-preview')).toContainText('Example of what will be added');
+      await expect(page.getByTestId('wsse-preview-xml')).not.toContainText('topsecret');
+      await send(page);
+      await expect(status(page)).toContainText('500');
+      expect(seen.at(-1)!.body).toContain('<wsse:Username>acme</wsse:Username>');
+      expect(seen.at(-1)!.body).toContain('topsecret</wsse:Password>');
+      expect(seen.at(-1)!.body).toContain('<s:Body><a/></s:Body>');
+      await expect(page.getByTestId('wsse-fault-hint')).toContainText('did not accept the WS-Security sign-in');
+      await expect(page.getByTestId('wsse-preview')).toContainText('Sent at');
+      await page.getByTestId('response-sent-message').click();
+      await expect(page.getByTestId('wsse-full-message')).toContainText('wsse:UsernameToken');
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('wsse-message-dialog')).toHaveCount(0);
+      await page.getByTestId('req-tab-body').click();
+      await expect(page.getByTestId('body-wsse-note')).toContainText('A WS-Security header is added to this message when you send.');
     });
 
     test('the browser never fills or offers to save logins in auth fields; the sign-in page still lets it', async ({ page }) => {

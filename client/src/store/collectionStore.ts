@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { remapWait } from '../../../server/src/utils/waitConnection';
 import { create } from 'zustand';
 import api from '../api/axios';
 import { useToastStore } from './toastStore';
@@ -87,6 +88,9 @@ interface CollectionStore {
   // Open/close tree nodes
   toggleCollectionOpen: (id: string) => void;
   openCollection: (id: string) => void;
+  /** Where "New request / New folder" puts things: a collection or folder id last chosen, per workspace, for this session. */
+  chosenPlaces: Record<string, string>;
+  choosePlace: (workspaceId: string, id: string) => void;
   /** Opens or closes a collection or folder (openCollectionIds holds both). */
   setOpen: (id: string, open: boolean) => void;
 
@@ -229,17 +233,28 @@ function dropCopyInside(containerId: string) {
   if (inside) useCollectionStore.setState({ copiedRequest: null });
 }
 
-async function copyRequestInto(source: ApiRequest, collectionId: string, folderId: string | null, name: string): Promise<ApiRequest> {
+/** A duplicate's waits for a Kafka message point at the duplicated connections, once everything is copied. */
+async function linkCopiedWaits(copies: Map<string, ApiRequest>) {
+  const ids = new Map([...copies].map(([from, r]) => [from, r._id]));
+  for (const r of copies.values()) {
+    const before = (r as any).settings;
+    const settings = remapWait(before, ids);
+    if (settings !== before) await api.put(`/requests/${r._id}`, { settings });
+  }
+}
+
+async function copyRequestInto(source: ApiRequest, collectionId: string, folderId: string | null, name: string, copies?: Map<string, ApiRequest>): Promise<ApiRequest> {
   // The saved responses (snapshots) come along.
   const res = await api.post(`/collections/${collectionId}/requests`, { ...requestCopyPayload(source, name, folderId), copySnapshotsFrom: source._id });
   useCollectionStore.setState((state) => {
     const parentId = res.data.folderId || res.data.collectionId;
     return { requestsByFolder: { ...state.requestsByFolder, [parentId]: appendUnique(state.requestsByFolder[parentId] as ApiRequest[], res.data) } };
   });
+  copies?.set(source._id, res.data);
   return res.data;
 }
 
-async function copyFolderTree(sourceId: string, collectionId: string, parentFolderId: string | null, name: string): Promise<void> {
+async function copyFolderTree(sourceId: string, collectionId: string, parentFolderId: string | null, name: string, copies: Map<string, ApiRequest>): Promise<void> {
   const source: any = findFolder(sourceId);
   if (!source) return;
   await useCollectionStore.getState().loadFolderChildren(source.collectionId, sourceId);
@@ -267,9 +282,9 @@ async function copyFolderTree(sourceId: string, collectionId: string, parentFold
 
   const { foldersByCollection, requestsByFolder } = useCollectionStore.getState();
   const requests = Array.isArray(requestsByFolder[sourceId]) ? requestsByFolder[sourceId] as ApiRequest[] : [];
-  for (const req of requests) await copyRequestInto(req, collectionId, newFolder._id, req.name);
+  for (const req of requests) await copyRequestInto(req, collectionId, newFolder._id, req.name, copies);
   const children = Array.isArray(foldersByCollection[sourceId]) ? foldersByCollection[sourceId] as Folder[] : [];
-  for (const child of children) await copyFolderTree(child._id, collectionId, newFolder._id, child.name);
+  for (const child of children) await copyFolderTree(child._id, collectionId, newFolder._id, child.name, copies);
 }
 
 // Open tabs keep their own copy of collectionId/folderId; after a move they must follow,
@@ -461,6 +476,8 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
   foldersByCollection: {},
   requestsByFolder: {},
   openCollectionIds: new Set<string>(),
+  chosenPlaces: {},
+  choosePlace: (workspaceId, id) => set((state) => ({ chosenPlaces: { ...state.chosenPlaces, [workspaceId]: id } })),
   copiedRequest: null,
 
   setCollections: (collections) => set({ collections }),
@@ -839,6 +856,8 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
     const { db } = await import('../db');
     await db.collections.put({ ...res.data, workspaceId });
     set((state) => ({ collections: appendUnique(state.collections, res.data), foldersByCollection: { ...state.foldersByCollection, [res.data._id]: [] }, requestsByFolder: { ...state.requestsByFolder, [res.data._id]: [] } }));
+    get().openCollection(res.data._id);
+    get().choosePlace(workspaceId, res.data._id);
     return res.data;
   },
 
@@ -908,8 +927,10 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
     const rootRequests = Array.isArray(requestsByFolder[id]) ? requestsByFolder[id] as ApiRequest[] : [];
     const rootFolders = Array.isArray(foldersByCollection[id]) ? foldersByCollection[id] as Folder[] : [];
     try {
-      for (const req of rootRequests) await copyRequestInto(req, newCol._id, null, req.name);
-      for (const folder of rootFolders) await copyFolderTree(folder._id, newCol._id, null, folder.name);
+      const copies = new Map<string, ApiRequest>();
+      for (const req of rootRequests) await copyRequestInto(req, newCol._id, null, req.name, copies);
+      for (const folder of rootFolders) await copyFolderTree(folder._id, newCol._id, null, folder.name, copies);
+      await linkCopiedWaits(copies);
     } catch (err) {
       // All-or-nothing: a failure part-way must not leave a half-filled copy.
       await api.delete(`/collections/${newCol._id}`).catch(() => {});
@@ -980,7 +1001,9 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
     if (!source) return;
     const siblings = get().foldersByCollection[parentFolderId || collectionId];
     const taken = Array.isArray(siblings) ? (siblings as Folder[]).map(f => f.name) : [];
-    await copyFolderTree(id, collectionId, parentFolderId, uniqueName(`Copy of ${source.name}`, taken));
+    const copies = new Map<string, ApiRequest>();
+    await copyFolderTree(id, collectionId, parentFolderId, uniqueName(`Copy of ${source.name}`, taken), copies);
+    await linkCopiedWaits(copies);
   },
 
   // ── Request ─────────────────────────────────────────────────────────────────
@@ -997,7 +1020,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
     });
     get().openCollection(collectionId);
     // Open the new request in a tab so the editor does not keep showing the previous draft.
-    const { useRequestStore } = await import('./requestStore');
+    const { useRequestStore, focusUrlField } = await import('./requestStore');
     useRequestStore.getState().setActiveRequest({
       ...res.data,
       tabType: 'request',
@@ -1005,7 +1028,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
       headers: res.data.headers || [],
       auth: res.data.auth || { type: 'none' },
       body: res.data.body || { mode: 'none' },
-    }, { createdNote: `Request created in ${get().collections.find(c => c._id === collectionId)?.name ?? 'the collection'} - not opened (tab limit)` });
+    }, { createdNote: `Request created in ${get().collections.find(c => c._id === collectionId)?.name ?? 'the collection'} - not opened (tab limit)`, onOpen: focusUrlField });
     return res.data;
   },
 

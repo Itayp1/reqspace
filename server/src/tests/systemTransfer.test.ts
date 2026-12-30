@@ -152,6 +152,20 @@ describe('system transfer', () => {
     expect(res.overwritten.requests).toBe(1);
   });
 
+  it('[PASSWORD-RESET] the backup carries a temporary password expiry, and overwriting a password brings it along', async () => {
+    const expiry = new Date(Date.now() + 86_400_000);
+    await SqlUser.update({ passwordHash: 'hash-temp', mustChangePassword: true, tempPasswordExpiresAt: expiry }, { where: { id: ids.bob } });
+    const dump = await buildDump({ includeHistory: false });
+    await SqlUser.update({ passwordHash: 'hash-own', mustChangePassword: false, tempPasswordExpiresAt: null }, { where: { id: ids.bob } });
+    await applyImport(dump, { mode: 'merge', applyConfig: false, onConflict: 'overwrite' });
+    const bob = (await SqlUser.findByPk(ids.bob))!;
+    expect(bob.passwordHash).toBe('hash-temp');
+    expect(bob.mustChangePassword).toBe(true); // the temporary password must not come back as a permanent one
+    expect(new Date(bob.tempPasswordExpiresAt!).getTime()).toBe(expiry.getTime());
+    await applyImport(dump, { mode: 'replace', applyConfig: false });
+    expect(new Date((await SqlUser.findByPk(ids.bob))!.tempPasswordExpiresAt!).getTime()).toBe(expiry.getTime());
+  });
+
   it('merge keep leaves the members of an existing workspace alone; overwrite takes the backup members', async () => {
     const dump = await buildDump({ includeHistory: false });
     const w = dump.tables.workspaces.find((x: any) => x.id === ids.ws);
@@ -382,6 +396,21 @@ describe('[BACKUP-LIMIT] workspace import takes what the export writes', () => {
     const { globals: _g, ...old } = parsed;
     expect((await send(target, JSON.stringify(old)).query({ mode: 'append' })).body).toEqual({ message: 'Import successful' });
     expect(((await EnvironmentRepository.findGlobal(target))!.variables as any[]).map((v) => v.key)).toEqual(['shared', 'logo']);
+  });
+
+  it('[ENV-COLOR] a workspace export and import keep the environment color and "ask before sending"; unknown values are dropped', async () => {
+    const source = await newWorkspace();
+    await EnvironmentRepository.create({ workspaceId: source, name: 'production', createdBy: ids.admin, color: 'red', askBeforeSend: 'changes' });
+    const dump = (await request(app).get(`/api/admin/export/${source}`).buffer(true).parse((res, done) => { let s = ''; res.on('data', (c) => { s += c; }); res.on('end', () => done(null, s)); })).body as string;
+    const target = await newWorkspace();
+    expect((await send(target, dump)).body).toEqual({ message: 'Import successful' });
+    expect((await EnvironmentRepository.findByWorkspace(target))[0]).toMatchObject({ color: 'red', askBeforeSend: 'changes' });
+
+    const parsed = JSON.parse(dump);
+    Object.assign(parsed.environments[0], { color: 'url(evil)', askBeforeSend: 'sometimes' });
+    const other = await newWorkspace();
+    expect((await send(other, JSON.stringify(parsed))).body).toEqual({ message: 'Import successful' });
+    expect((await EnvironmentRepository.findByWorkspace(other))[0]).toMatchObject({ color: null, askBeforeSend: null });
   });
 
   it('[FILE-VARS] the size limit of an imported file is by its use: 3 MB in a file variable is stored, 3 MB on a request is not', async () => {

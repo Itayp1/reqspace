@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useId } from 'react';
 import type { KeyValueItem } from '../../store/requestStore';
 import { Trash2 } from 'lucide-react';
 import { VariableInput } from '../common/VariableInput';
@@ -7,7 +7,18 @@ import { attachFile } from '../../store/fileStore';
 import { parseBulkRows } from '../../utils/requestPayload';
 import type { RequestBody } from '../../store/requestStore';
 
+// Offered while a header name is typed; any other name can be typed too.
+const HEADER_NAMES = [
+  'Accept', 'Accept-Charset', 'Accept-Encoding', 'Accept-Language', 'Access-Control-Request-Headers', 'Access-Control-Request-Method',
+  'Authorization', 'Cache-Control', 'Connection', 'Content-Disposition', 'Content-Encoding', 'Content-Language', 'Content-Length',
+  'Content-Type', 'Cookie', 'Date', 'Expect', 'Forwarded', 'Host', 'If-Match', 'If-Modified-Since', 'If-None-Match',
+  'If-Unmodified-Since', 'Origin', 'Pragma', 'Prefer', 'Range', 'Referer', 'SOAPAction', 'Upgrade', 'User-Agent', 'X-API-Key',
+  'X-Correlation-ID', 'X-CSRF-Token', 'X-Forwarded-For', 'X-Forwarded-Host', 'X-Forwarded-Proto', 'X-Request-ID', 'X-Requested-With',
+];
+
 interface KeyValueEditorProps {
+  /** The rows are HTTP headers: the key field suggests common names. */
+  headerNames?: boolean;
   items: KeyValueItem[];
   onChange: (items: KeyValueItem[]) => void;
   allowFiles?: boolean;
@@ -15,7 +26,8 @@ interface KeyValueEditorProps {
   body?: RequestBody;
 }
 
-export function KeyValueEditor({ items = [], onChange, allowFiles = false, body }: KeyValueEditorProps) {
+export function KeyValueEditor({ items = [], onChange, allowFiles = false, body, headerNames = false }: KeyValueEditorProps) {
+  const namesId = useId();
   const canEditFiles = useCanEditFiles();
   // Hashing a picked file takes a moment: write it into the rows as they are by then.
   const latest = useRef(items);
@@ -133,6 +145,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false, body 
             <div className="p-2"></div>
           </div>
 
+          {headerNames && <datalist id={namesId}>{HEADER_NAMES.map((n) => <option key={n} value={n} />)}</datalist>}
           <div className="bg-background overflow-y-auto">
             {displayItems.map((item, i) => {
               const isLast = i === displayItems.length - 1;
@@ -159,6 +172,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false, body 
                       placeholder="Key"
                       autoComplete="off"
                       spellCheck={false}
+                      list={headerNames ? namesId : undefined}
                       value={item.key}
                       onChange={(e) => updateItem(i, 'key', e.target.value)}
                       className={`${field} min-w-0 font-sans text-sm`}

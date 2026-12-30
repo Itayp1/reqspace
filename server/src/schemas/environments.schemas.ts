@@ -1,14 +1,20 @@
 import { z } from 'zod';
+import { ENV_COLORS, ASK_MODES } from '../utils/envSettings';
+
+/** Null clears them (No color / Never). */
+const settings = { color: z.enum(ENV_COLORS).nullable().optional(), askBeforeSend: z.enum(ASK_MODES).nullable().optional() };
 
 export const createEnvironmentSchema = z.object({
   name: z.string().min(1),
-  variables: z.any().optional()
+  variables: z.any().optional(),
+  ...settings,
 }).strict();
 
 export const updateEnvironmentSchema = z.object({
   name: z.string().min(1).optional(),
   variables: z.any().optional(),
-  baseVersion: z.number().int().min(0).optional()
+  baseVersion: z.number().int().min(0).optional(),
+  ...settings,
 }).strict();
 
 export const duplicateEnvironmentSchema = z.object({

@@ -2623,8 +2623,9 @@ test('bulk edit "Reset all" headers keeps the SOAP headers of WSDL requests', as
 
   await page.reload();
   await page.getByTestId('node-ResetSvc').click({ button: 'right' });
-  await page.getByTestId('context-menu-bulk-edit').click();
+  await page.getByTestId('context-menu-find-replace').click();
   const dialog = page.getByTestId('find-replace-dialog');
+  await dialog.getByTestId('fr-tab-bulk').click();
   await dialog.getByTestId('bulk-pick-headers').click();
   await dialog.getByRole('button', { name: 'Reset all' }).click();
   await expect(dialog.getByLabel('Also remove SOAP headers (Content-Type, SOAPAction)')).not.toBeChecked();

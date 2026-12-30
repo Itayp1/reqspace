@@ -24,6 +24,7 @@ import { FileDialogHost } from './components/request/FileDialog';
 import { SaveTempsHost } from './components/request/SaveTempsDialog';
 import { WindowFileDrop } from './components/request/WindowFileDrop';
 import { EnvTransferHost } from './components/environment/EnvTransfer';
+import { AskBeforeSendHost } from './components/environment/AskBeforeSend';
 import { ExtensionDownloadModal } from './components/common/ExtensionDownloadModal';
 import { WsdlRefreshHost } from './components/collection/WsdlRefreshDialog';
 import { FindReplaceHost } from './components/collection/FindReplaceDialog';
@@ -191,6 +192,7 @@ function App() {
       <SaveTempsHost />
       <WindowFileDrop />
       <EnvTransferHost />
+      <AskBeforeSendHost />
       <ForcePasswordChangeModal />
       <ExtensionDownloadModal />
       <SocketSync />

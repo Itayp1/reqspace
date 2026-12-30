@@ -10,7 +10,7 @@ import { xmlWellFormedProblem } from '../../validation/soap';
 import { useSampleStore } from '../../store/sampleStore';
 import { saveShortcutClaimed } from '../../hooks/useSaveShortcut';
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { useRequestStore } from '../../store/requestStore';
+import { useRequestStore, savedContent, contentOf } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
 import { useRefreshBanner } from '../collection/WsdlRefreshDialog';
 import { useConflictBanner, savedByLabel, serverFields, savesInFlight } from '../../store/conflictStore';
@@ -27,6 +27,7 @@ import { openRequestDescription, DESCRIPTION_TOO_LONG } from '../common/Descript
 import { VariableInput } from '../common/VariableInput';
 import { AddressWarning, addressBorder, badInField, sentAddressProblem, type AddressProblem } from './AddressWarning';
 import api from '../../api/axios';
+import { saveErrorText } from '../../utils/apiError';
 import { IconButton } from '../ui/Button';
 import { useSaveAndClose, closeIfSaved } from '../../hooks/useSaveAndClose';
 import { SaveRequestModal } from './SaveRequestModal';
@@ -41,13 +42,21 @@ import { notSent } from '../../utils/notSent';
 import { usedVariableNames, hostPort } from '../../utils/missingVariables';
 import { useFileStore } from '../../store/fileStore';
 import { openSaveTemps } from './SaveTempsDialog';
-import { bodyWithoutFiles, typedBody } from '../../utils/historySnapshot';
+import { bodyWithoutFiles, typedBody, typedCredentials } from '../../utils/historySnapshot';
+import isEqual from 'lodash/isEqual';
+import { mergeEdits } from '../../utils/mergeEdits';
+import { maskRequest } from '../../../../server/src/utils/secretMasks';
 import { waitForUploads } from '../../store/fileStore';
 import { buildUrlWithParams, parseUrlParams, paramsForUrl } from '../../utils/urlParams';
 import { prepareRequest, scriptChain, scriptRequest } from '../../utils/prepareRequest';
+import { wsseFaultHint } from '../../utils/wsse';
+import { wsseKey } from './Wsse';
+import { beginSendWait, endWait, stopForSettings, useKafkaWaitStore, type SendWait } from '../../store/kafkaWaitStore';
+import { NOT_FILLED, hasProblems, waitProblems } from '../../utils/kafkaWait';
+import { activeWait, waitSupport } from '../../utils/kafkaWaitRun';
 import { appRequestContext } from '../../utils/appRequestContext';
 import { variableLookup, resolveAllVariables } from '../../utils/variables';
-import { folderChainClosestFirst } from '../../utils/requestAuth';
+import { folderChainClosestFirst, resolveInheritedAuth } from '../../utils/requestAuth';
 import { runPreRequestScript, runTestScript, diffRequestMods, hostFromScript, beforeScriptWrites } from '../../utils/scripts';
 import { scriptHostChangeBlocked } from '../../utils/scriptHost';
 import { askScriptHost, takeBlockedCalls, useScriptHostStore } from '../../store/scriptHostStore';
@@ -55,9 +64,10 @@ import { toRequestPayload } from '../../utils/requestPayload';
 import { useToastStore } from '../../store/toastStore';
 import { notifyHistoryUpdated } from '../../utils/historySync';
 import { useEnvironmentStore } from '../../store/environmentStore';
+import { askFirst, sendQuestion, useAskStore } from '../../store/askStore';
 import { findMissingVariables, type MissingVariable } from '../../utils/missingVariables';
 import { MissingVariablesModal } from '../collection/MissingVariablesModal';
-import { isExtensionInstalled, getExtensionTransportWarnings } from '../../transport/extension';
+import { isExtensionInstalled, isExtensionBlocked, getExtensionTransportWarnings } from '../../transport/extension';
 import { useExtensionStore } from '../../store/extensionStore';
 import { canEditCollection, useCanEditCollection, saveDeniedText, isUnsavedTab } from '../../utils/collectionAccess';
 
@@ -101,25 +111,30 @@ function withAutoHeaders(headers: Record<string, string>, body: unknown): Record
 
 // A browser reports CORS, mixed-content, certificate and DNS failures all as the same
 // opaque TypeError, so the message lists the likely causes and names the ones we can detect.
-function conflictDiff(remote: any, local: any): React.ReactNode {
-  const fmt = (r: any) => {
-    const p: any = toRequestPayload(r);
-    const hdrs = (p.headers || []).map((h: any) => `${h.key}: ${h.value}`).join('\n');
-    const b = p.body;
-    const body = !b || b.mode === 'none' ? '' : b.raw ?? JSON.stringify(b, null, 2);
-    return { Method: p.method || '', URL: p.url || '', Headers: hdrs, Body: body };
+const CONFLICT_FIELDS: Record<string, string> = {
+  name: 'Name', method: 'Method', url: 'URL', params: 'Params', auth: 'Authorization', headers: 'Headers', body: 'Body',
+  preRequestScript: 'Pre-request script', testScript: 'Tests', description: 'Description', settings: 'Settings',
+};
+/** The fields that differ, side by side; `only` narrows it to what both sides changed. */
+function conflictDiff(remote: Record<string, any>, local: Record<string, any>, only?: string[]): React.ReactNode {
+  const text = (k: string, v: any): string => {
+    if (v == null || v === '') return '';
+    if (Array.isArray(v)) return v.map((h: any) => `${h.key}: ${h.value}${h.enabled === false ? ' (disabled)' : ''}`).join('\n');
+    if (k === 'auth') return v.type === 'none' ? '' : JSON.stringify(maskRequest({ auth: v }).auth, null, 2);
+    if (k === 'body') return v.mode === 'none' ? '' : v.raw ?? JSON.stringify(v, null, 2);
+    return typeof v === 'string' ? v : JSON.stringify(v, null, 2);
   };
-  const a = fmt(remote), b = fmt(local);
-  const rows = (Object.keys(a) as (keyof typeof a)[]).filter(k => a[k] !== b[k]);
+  const rows = Object.keys(CONFLICT_FIELDS).filter((k) => (!only || only.includes(k)) && !isEqual(remote[k] ?? '', local[k] ?? ''))
+    .map((k) => { const a = text(k, remote[k]), b = text(k, local[k]); return [k, a, a && a === b ? `${b}\n(a different value that is not shown)` : b]; });
   if (!rows.length) return null;
   const cell = 'font-mono text-xs whitespace-pre-wrap break-all max-h-24 overflow-auto rounded border border-border bg-surface p-2';
   return (
     <div data-testid="conflict-diff" className="mb-6 -mt-2 flex flex-col gap-3">
       <div className="grid grid-cols-2 gap-3 text-xs font-semibold text-text-muted"><span>On server</span><span>Your version</span></div>
-      {rows.map(k => (
+      {rows.map(([k, a, b]) => (
         <div key={k}>
-          <div className="text-xs text-text-muted mb-1">{k}</div>
-          <div className="grid grid-cols-2 gap-3"><pre className={cell}>{a[k] || '(empty)'}</pre><pre className={cell}>{b[k] || '(empty)'}</pre></div>
+          <div className="text-xs text-text-muted mb-1">{CONFLICT_FIELDS[k]}</div>
+          <div className="grid grid-cols-2 gap-3"><pre className={cell}>{a || '(empty)'}</pre><pre className={cell}>{b || '(empty)'}</pre></div>
         </div>
       ))}
     </div>
@@ -150,8 +165,10 @@ export function describeNetworkError(url: string, corsBlocked = false): string {
   if (corsBlocked) {
     const extension = (window as any).electron || isExtensionInstalled()
       ? 'The request was sent through the desktop app / extension, so check the extension is allowed for this site.'
-      : 'Extension not installed.\nInstall the reqSpace extension or the desktop app (Get app button) to send requests to servers that block CORS.';
-    return [`Blocked by CORS: ${url}`, '', `The server is reachable, but it does not allow requests from this web page (${window.location.origin}), so the browser blocked the response.`, '', extension, 'Alternatively, make the server send an Access-Control-Allow-Origin header for this origin.'].join('\n');
+      : isExtensionBlocked()
+        ? 'The reqSpace extension is installed, but this site is not in its allowed list.\nAllow this site in the extension, then send again.'
+        : 'Extension not installed.\nInstall the reqSpace extension or the desktop app (Get app button) to send requests to servers that block CORS.';
+    return [`Blocked by CORS: ${url}`, '', `The browser blocked the response, not the server. The server is reachable, but it does not allow requests from this web page (${window.location.origin}).`, '', extension, 'Alternatively, make the server send an Access-Control-Allow-Origin header for this origin.'].join('\n');
   }
   const target = hostPort(url);
   // The browser cannot tell a refused connection from a DNS or SSL failure, so the lead names the address only.
@@ -263,9 +280,20 @@ export function UrlBar() {
   const [sentProblems, setSentProblems] = useState<Record<string, { url: string; problem: AddressProblem | null }>>({});
   const sentCheck = sentProblems[activeRequest?.tabId ?? ''];
   const address = { problem: sentCheck && sentCheck.url === activeRequest?.url ? sentCheck.problem : null };
-  const handleSend = () => {
+  // "Send without waiting", after Kafka could not be reached: this one Send skips the wait.
+  const noWait = useRef(false);
+  const handleSend = (skipWait?: unknown) => {
     // One Send per tab at a time (the shortcut reaches here while Cancel is showing).
-    if (!activeRequest || useRequestStore.getState().sendingTabs[activeRequest.tabId!]) return;
+    // Nor while the question before sending is open: a second Enter or Ctrl+Enter never confirms it.
+    if (!activeRequest || useRequestStore.getState().sendingTabs[activeRequest.tabId!] || useAskStore.getState().question) return;
+    noWait.current = skipWait === true;
+    useKafkaWaitStore.setState((s) => ({ showErrors: { ...s.showErrors, [activeRequest.tabId!]: false } }));
+    const wait = noWait.current ? null : activeWait(activeRequest);
+    if (wait && waitSupport() === 'ok' && hasProblems(waitProblems(wait))) {
+      stopForSettings(activeRequest.tabId!);
+      notSent(activeRequest.tabId, NOT_FILLED, useRequestStore.getState().responsesByTab[activeRequest.tabId!]);
+      return;
+    }
     // A file row with nothing to send stops the Send; sending without the file would look like success.
     const fileWhy = fileProblem(activeRequest.body);
     const last = useRequestStore.getState().responsesByTab[activeRequest.tabId!];
@@ -291,7 +319,19 @@ export function UrlBar() {
     const sources = [...scripts, { label: r.name || 'Request', fields: { url: r.url, params: r.params, headers: r.headers, auth: r.auth, body: r.body, preRequestScript: r.preRequestScript, testScript: r.testScript } }];
     const found = findMissingVariables(sources, keys, variableLookup(activeRequest.collectionId)).filter(m => !IGNORED_MISSING.has(m.name));
     usedNames.current = findMissingVariables(sources, [], variableLookup(activeRequest.collectionId)).map(m => m.name);
-    if (found.length) setMissing(found); else doSend();
+    if (found.length) setMissing(found); else sendAfterAsking();
+  };
+
+  // After the checks and before any script: an environment that asks before sending (environment-color-spec).
+  const sendAfterAsking = () => {
+    if (!activeRequest) return;
+    const question = sendQuestion(activeRequest);
+    if (!question) { void doSend(); return; }
+    const { tabId } = activeRequest;
+    void askFirst(question).then((ok) => {
+      const now = useRequestStore.getState();
+      if (ok && now.activeRequest?.tabId === tabId && !now.sendingTabs[tabId!]) void doSend();
+    });
   };
 
   const doSend = async () => {
@@ -304,6 +344,8 @@ export function UrlBar() {
     // Set once the request is fully built, so a failed send can still be logged.
     let sentSnapshot: Record<string, unknown> | null = null;
     let historyRecorded = false;
+    let waiting: SendWait | null = null;
+    endWait(tabId);
     const abortController = new AbortController();
     // The URL after variable resolution, for error messages.
     let sentUrl = activeRequest.url;
@@ -350,7 +392,7 @@ export function UrlBar() {
       // 2. Variables, params, auth, body and settings, the same way the runner and load tester do it.
       // pm.request changes made by the pre-request script (F1.2)
       const mods = diffRequestMods(origRequest, preResult?.requestMods);
-      const { payload, baseUrl, wire } = await prepareRequest(activeRequest, appRequestContext(colId, { collection, folders: allFolders, mods, scriptHeaders: preResult }, { localVariables }));
+      const { payload, baseUrl, wire, wsse } = await prepareRequest(activeRequest, appRequestContext(colId, { collection, folders: allFolders, mods, scriptHeaders: preResult }, { localVariables }));
       sentUrl = baseUrl;
       const hostBlocked = scripts.preRequest || fromScript ? await scriptHostChangeBlocked(ownUrl, payload.url, askScriptHost, fromScript) : null;
       if (hostBlocked) undoScript();
@@ -361,7 +403,9 @@ export function UrlBar() {
       const { method: reqMethod, url: finalUrl, headers: reqHeaders, body: requestBody } = payload as typeof payload & { headers: Record<string, string> };
 
       // name/rawUrl: restoring or saving from History must give back the {{variable}} form, not the resolved URL.
-      sentSnapshot = { method: reqMethod, url: finalUrl, rawUrl: activeRequest.url, name: activeRequest.name, requestId: activeRequest._id, headers: reqHeaders, body: requestBody, rawBody: mods?.body === undefined ? typedBody(activeRequest.body) : undefined };
+      const sentAuth = resolveInheritedAuth(activeRequest.auth, folderChainClosestFirst(activeRequest.folderId, allFolders), collection);
+      sentSnapshot = { ...(activeRequest.settings?.waitForMessage ? { settings: { waitForMessage: activeRequest.settings.waitForMessage } } : {}), method: reqMethod, url: finalUrl, rawUrl: activeRequest.url, name: activeRequest.name, requestId: activeRequest._id, headers: reqHeaders, body: requestBody, rawBody: mods?.body === undefined ? typedBody(activeRequest.body) : undefined,
+        ...typedCredentials(sentAuth, activeRequest.headers?.filter((h) => !(h?.key in (mods?.headers ?? {})))) };
       const { sendRequest, getTransport, BrowserTransport, ExtensionTransport, getBrowserTransportWarnings } = await import('../../transport');
       const reqPayload = { ...payload, signal: abortController.signal };
       
@@ -389,7 +433,22 @@ export function UrlBar() {
       const sendWarning = xmlProblem ? `The body is not well-formed XML: ${xmlProblem}. Sent anyway.` : undefined;
 
       // File variables are filled in only here, for the transport: history, the Console and the scripts keep `payload`.
-      const res = await sendRequest({ ...(await wire()), signal: abortController.signal });
+      const wired = await wire();
+      // "Wait for a Kafka message": listening before the request goes out.
+      waiting = noWait.current ? null : await beginSendWait(tabId, activeRequest, { collectionId: colId, localVariables }, abortController.signal);
+      if (abortController.signal.aborted) throw Object.assign(new Error('canceled'), { name: 'CanceledError' });
+      if (waiting?.notSent) {
+        const last = useRequestStore.getState().responsesByTab[tabId];
+        if (waiting.notSent.kind === 'invalid') { stopForSettings(tabId); notSent(tabId, waiting.notSent.why, last); return; }
+        setResponseForTab(tabId, { status: 0, statusText: 'Not sent', headers: {}, body: waiting.notSent.why, responseTime: 0, size: 0 });
+        waiting.attach();
+        useConsoleStore.getState().addLog({ type: 'warn', message: waiting.notSent.why });
+        return;
+      }
+      waiting?.sent();
+      const res = await sendRequest({ ...wired, signal: abortController.signal });
+      // The Console and the response show the message that left, with its WS-Security header.
+      const sentBody = wsse.sent?.xml ?? requestBody;
       // Capture Set-Cookie into the jar when the transport exposes it
       // (extension/desktop; a plain browser fetch() hides this header).
       useCookieStore.getState().storeSetCookies(finalUrl, (res.headers as any)?.['set-cookie'] ?? (res.headers as any)?.['Set-Cookie']);
@@ -399,6 +458,7 @@ export function UrlBar() {
         ? res.body
         : JSON.stringify(res.body || res, null, 2);
       const isBase64 = !!res.isBase64;
+      waiting?.answered(isBase64 ? '' : responseBody, res.status);
 
       // Manually save history if enabled
       recordHistory({
@@ -441,10 +501,14 @@ export function UrlBar() {
         oversized: res.oversized,
         blob: res.blob,
         viaProxy: !!payload.localProxy && !(transport instanceof BrowserTransport),
-        sendWarning,
+        sendWarning: wsse.note ?? sendWarning,
+        sendWarningQuiet: wsse.quiet,
+        wsse: wsse.sent && { xml: wsse.sent.xml, start: wsse.sent.start, end: wsse.sent.end, at: wsse.sent.at.toLocaleTimeString('en-GB'), key: wsseKey(sentAuth, activeRequest.body) },
+        wsseHint: wsse.sent ? wsseFaultHint(responseBody) : '',
         testResults,
         visualizerData,
       } as any);
+      waiting?.attach();
       // The transport could not send it at all (the extension's disk is full): the response area says why, and a toast.
       if (res.status === 0 && res.statusText === 'Not sent') useToastStore.getState().addToast('error', String(responseBody).split('\n')[0], undefined, 'Not sent');
       // A real response replaces a sample shown in this tab; its old check no longer applies.
@@ -468,7 +532,7 @@ export function UrlBar() {
         // form-data mode makes requestBody a {_isFormData, items} object.
         // The drawer renders this straight into a <pre>, and React throws on
         // an object child — so it has to be a string by the time it lands.
-        requestBody: typeof requestBody === 'string' ? requestBody : JSON.stringify(bodyWithoutFiles(requestBody), null, 2),
+        requestBody: typeof sentBody === 'string' ? sentBody : JSON.stringify(bodyWithoutFiles(sentBody), null, 2),
         responseHeaders: res.headers || {},
         responseBody,
       });
@@ -487,13 +551,19 @@ export function UrlBar() {
           responseTime: Date.now() - startTime,
           size: 0,
         });
+        waiting?.failed();
+        return;
+      }
+      // Nothing to send: say so by the URL field, not as a response.
+      if (err?.code === 'EMPTY_URL') {
+        setSentProblems((p) => ({ ...p, [tabId]: { url: activeRequest.url, problem: { level: 'error', code: 'empty', message: 'Enter a request URL.', resolved: '' } } }));
         return;
       }
       const isNetworkError = !err.response && err instanceof TypeError
         && /failed to fetch|networkerror|load failed/i.test(err.message);
       // Input the user must fix (e.g. empty URL) is not a server failure.
       // An address the browser cannot parse (EXPLORE-R2-BADURL) is the user's input too.
-      const isClientError = err?.code === 'EMPTY_URL' || err?.code === 'PRE_SCRIPT' || err?.code === 'INVALID_URL' || (!err.response && /failed to parse url|invalid url/i.test(String(err?.message ?? '')));
+      const isClientError = err?.code === 'PRE_SCRIPT' || err?.code === 'INVALID_URL' || (!err.response && /failed to parse url|invalid url/i.test(String(err?.message ?? '')));
       const corsBlocked = isNetworkError && !/\{\{/.test(sentUrl) && await isCorsBlocked(sentUrl);
       // Without the extension a CORS block can only be fixed by installing it (or allowing this site): show how.
       if (corsBlocked && !(window as any).electron && !isExtensionInstalled()) {
@@ -513,6 +583,8 @@ export function UrlBar() {
         responseTime: 0,
         size: 0,
       });
+      waiting?.failed();
+      waiting?.attach();
 
       // A request that never got a response is still part of the history,
       // recorded with status 0 so it reads as a network failure.
@@ -574,7 +646,7 @@ export function UrlBar() {
         onCancel: () => setConfirmConfig((c: any) => ({ ...c, isOpen: false })),
       });
     } else {
-      useToastStore.getState().addToast('error', err?.response?.data?.message || err?.message ? `Not saved: ${err?.response?.data?.message || err.message}` : 'Not saved. Try again.');
+      useToastStore.getState().addToast('error', saveErrorText(err));
     }
   };
 
@@ -608,12 +680,13 @@ export function UrlBar() {
         // Instant UI update; the last-saved reference moves only once the server has the save.
         markSaved(true);
         const savedSnapshot = activeRequest;
-        const confirmSaved = (r: any) => {
-          if (savingTabId) useRequestStore.getState().confirmSaved(savingTabId, savedSnapshot, {
+        const confirmSaved = (r: any, saved = savedSnapshot, fields: Record<string, any> = {}) => {
+          if (savingTabId) useRequestStore.getState().confirmSaved(savingTabId, saved, {
+            ...fields,
             updatedAt: r.updatedAt, version: r.version, updatedBy: r.updatedBy ?? null, updatedBySession: r.updatedBySession ?? null, isConflicted: false,
           });
           import('../../db').then(({ db }) => {
-            if (activeRequest._id) db.requests.update(activeRequest._id, { updatedAt: r.updatedAt, version: r.version });
+            if (activeRequest._id) db.requests.update(activeRequest._id, { ...fields, updatedAt: r.updatedAt, version: r.version });
           });
         };
 
@@ -649,11 +722,38 @@ export function UrlBar() {
             if (savingTabId) useConflictBanner.getState().put(savingTabId, { by: who, server: bulk ? { ...remoteReq, _bulkReplace: bulk } : remoteReq });
           };
 
+          // UX-1230-1: what only the other side changed is kept; only what both changed is a question. With no known
+          // starting point (the page was reloaded since) the whole request is.
+          const base = savedContent(savingTabId);
+          const mine = contentOf(savedSnapshot), theirs = contentOf(remoteReq);
+          const merge = base ? mergeEdits(base, mine, theirs, [['url', 'params']]) : null;
+          const saveOver = async () => {
+            if (!merge) { confirmSaved((await put(remoteReq.version)).data); }
+            else {
+              const { data } = await api.put(`/requests/${activeRequest._id}`, { ...merge.merged, folderId: remoteReq.folderId ?? null, baseVersion: remoteReq.version });
+              const kept: any = Object.fromEntries(merge.theirs.map((k) => [k, (serverFields(remoteReq) as any)[k]]));
+              // What was typed into one of those fields while saving stays, as an unsaved edit.
+              const now = savingTabId ? useRequestStore.getState().tabs.find((t) => t.tabId === savingTabId) : null;
+              const cur = now ? contentOf(now) : mine;
+              const shown = Object.fromEntries(Object.entries(kept).filter(([k]) => isEqual(cur[k] ?? '', mine[k] ?? '')));
+              confirmSaved(data, { ...savedSnapshot, ...kept }, shown);
+            }
+            // Undo must not step back past the version this was saved over.
+            if (savingTabId) { useRequestStore.getState().clearHistory(savingTabId); useConflictBanner.getState().drop(savingTabId); }
+          };
+          if (merge && !merge.clash.length) {
+            await saveOver();
+            const parts = merge.theirs.map((k) => CONFLICT_FIELDS[k] ?? k).join(', ');
+            useToastStore.getState().addToast('success', parts ? `Your changes were saved together with a newer version by ${who} (${parts}).` : savedNote ?? 'Request saved', undefined, parts ? 'Request saved' : savedNote ? 'Saved' : undefined);
+            return true;
+          }
+          const alsoKept = merge?.theirs.length ? ` Overwrite replaces only what is shown here; their other changes (${merge.theirs.map((k) => CONFLICT_FIELDS[k] ?? k).join(', ')}) are kept.` : '';
+
           setConfirmConfig({
             isOpen: true,
             title: 'Conflict detected',
-            details: conflictDiff(remoteReq, updatePayload),
-            message: `A newer version of this request exists on the server, updated by ${who} (last saved ${new Date(remoteReq.updatedAt).toLocaleString()}). Do you want to overwrite it?`,
+            details: conflictDiff(theirs, mine, merge?.clash),
+            message: `A newer version of this request exists on the server, updated by ${who} (last saved ${new Date(remoteReq.updatedAt).toLocaleString()}). Do you want to overwrite it?${alsoKept}`,
             confirmLabel: 'Overwrite',
             // CONFLICT-UX: or take the server version, after a confirm that the unsaved edits are discarded.
             extraAction: { label: 'Load server version', onClick: async () => {
@@ -665,9 +765,7 @@ export function UrlBar() {
             onConfirm: async () => {
               setConfirmConfig((c: any) => ({ ...c, isOpen: false }));
               try {
-                confirmSaved((await put(remoteReq.version)).data);
-                // Undo must not step back past the version this overwrote.
-                if (savingTabId) useRequestStore.getState().clearHistory(savingTabId);
+                await saveOver();
               } catch (e) {
                 reportSaveFailure(e, savingTabId);
               }
@@ -702,6 +800,12 @@ export function UrlBar() {
     if (!activeRequest?._id || !activeRequest.collectionId) closeAfterDialog.current = activeRequest?.tabId ?? null;
     return handleSaveClick();
   });
+
+  useEffect(() => {
+    const plain = () => handleSend(true);
+    window.addEventListener('reqspace:send-without-wait', plain);
+    return () => window.removeEventListener('reqspace:send-without-wait', plain);
+  }, [activeRequest, handleSend]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -995,12 +1099,12 @@ export function UrlBar() {
           used={usedNames.current}
           collectionId={activeRequest.collectionId || ''}
           requestName={activeRequest.name}
-          onCreated={() => { setMissing(null); doSend(); }}
+          onCreated={() => { setMissing(null); sendAfterAsking(); }}
           onRunAnyway={() => {
             missing.forEach(m => IGNORED_MISSING.add(m.name));
             useToastStore.getState().addToast('info', `reqSpace will not ask about ${missing.map(m => m.name).join(', ')} again until you reload.`);
             setMissing(null);
-            doSend();
+            sendAfterAsking();
           }}
           onCancel={() => setMissing(null)}
         />

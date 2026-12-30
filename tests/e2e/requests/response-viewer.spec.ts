@@ -834,6 +834,7 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     await open(page, () => ({ status: 200, body: FAULT }));
     await send(page);
     await page.getByTestId('response-status').click();
+    await page.keyboard.press('Escape'); // the chip opens its "Add a test" menu
     await page.keyboard.press('Alt+Shift+KeyR');
     await expect(chip(page)).toHaveText('Fault · 1 warning', { timeout: 30000 });
     await expect(panel(page)).toContainText('HTTP 200');
@@ -1114,4 +1115,70 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     expect(over.status()).toBe(409);
     expect((await over.json()).code).toBe('SNAPSHOT_LIMIT');
   });
+});
+
+test('[TEST-FROM-RESPONSE] tests are added from a value, the status and the whole response, and run on the next Send @electron', async ({ page }) => {
+  await registerUser(page, 'testfrom');
+  let status: unknown = 'NEW';
+  await page.route('https://mock.com/order', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { status, items: [{ qty: 2 }] } }) }));
+  await page.getByTestId('create-request-btn').click();
+  await page.getByTestId('request-url-input').fill('https://mock.com/order');
+  const send = async () => { await page.getByTestId('request-send-btn').click(); await expect(page.getByTestId('response-status')).toContainText('200'); };
+  await send();
+  const lines = page.getByTestId('response-body-viewer').locator('.view-lines');
+  const menu = page.getByTestId('value-menu');
+  await expect(lines).toContainText('NEW');
+
+  // Right-click on a value: its path is the heading, "exists" is first, and we stay on the response.
+  await lines.getByText('"NEW"').click({ button: 'right' });
+  await expect(page.getByTestId('value-menu-head')).toContainText('data.status');
+  await expect(page.locator('.monaco-menu')).toHaveCount(0);
+  await expect(menu.getByTestId('add-test-exists')).toBeFocused();
+  await menu.getByTestId('add-test-equals').click();
+  await expectToast(page, 'success', 'data.status equals "NEW". Runs on the next Send. Save keeps it.');
+  await expect(lines).toBeVisible();
+
+  // The keyboard: focus is back on the body, the arrows move and Shift+F10 opens the menu of that line.
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Shift+F10');
+  await expect(page.getByTestId('value-menu-head')).toContainText('data.items');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Alt+Shift+KeyE');
+  await expect(page.getByTestId('value-menu-head')).toContainText('data.items');
+  await page.keyboard.press('Escape');
+
+  // The button is about the value that was clicked.
+  await lines.getByText('2', { exact: true }).click();
+  await page.getByTestId('add-test-btn').click();
+  await expect(page.getByTestId('value-menu-head')).toContainText('data.items[0].qty');
+  await page.keyboard.press('Escape');
+
+  // The status chip: the status and the structure of the whole response, then Show in Tests.
+  await page.getByTestId('response-status').click();
+  await menu.getByTestId('add-test-schema').click();
+  await expectToast(page, 'success', 'Status code is 200 and Response structure');
+  await page.getByTestId('toast-show-test').click();
+  // The first lines of what was added: the editor renders only what fits, and the desktop window is lower.
+  await expect(page.getByTestId('monaco-editor-container').locator('.view-lines')).toContainText('Response structure');
+  await page.getByTestId('response-status').click();
+  await expect(menu.getByTestId('add-test-schema')).toBeDisabled();
+  await page.keyboard.press('Escape');
+
+  await send();
+  await page.getByTestId('response-tab-test_results').click();
+  await expect(page.getByTestId('test-results-summary')).toHaveText('Passed (3/3)');
+
+  status = 7;
+  await send();
+  await expect(page.getByTestId('test-results-summary')).toHaveText('Failed 2 of 3');
+  await expect(page.getByTestId('test-result-item').filter({ hasText: 'Response structure' })).toContainText('data.status must be string');
+
+  // Ctrl+F and the find widget's own context menu are as before.
+  await page.getByTestId('response-tab-body').click();
+  await lines.getByText('7', { exact: true }).click();
+  await page.keyboard.press('ControlOrMeta+KeyF');
+  const find = page.getByTestId('response-body-viewer').locator('.find-widget');
+  await expect(find).toBeVisible();
+  await find.locator('textarea, input').first().click({ button: 'right' });
+  await expect(menu).toHaveCount(0);
 });

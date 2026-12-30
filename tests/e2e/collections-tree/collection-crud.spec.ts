@@ -780,6 +780,30 @@ test.describe('Favorites', () => {
     await expect(page.getByTestId('drop-line')).toHaveCount(0);
   });
 
+  // UX-1230-8: Ctrl+Z after a drag undid an edit of the open request instead, and a move had no way back.
+  test('[UX-1230-8] Ctrl+Z in the tree leaves the open request alone; the move has its own Undo', async ({ page }) => {
+    await seedOrders(page, 'ux12308');
+    await page.getByTestId('node-Orders API').click();
+    await page.getByTestId('node-Payments').click();
+    await page.getByTestId('node-Create order').click();
+    const url = page.getByTestId('request-url-input');
+    await expect(url).toHaveValue('https://example.test/x');
+    await page.waitForTimeout(600); // past the undo-coalescing window that opening the tab starts
+    await url.fill('https://example.test/edited');
+    await dragOver(page, 'Get payment', 'Refunds', 'middle');
+    await page.mouse.up();
+    await expect(page.getByText('Moved “Get payment” to Orders API › Refunds.')).toBeVisible();
+    await page.keyboard.press('Control+z');
+    await expect(url).toHaveValue('https://example.test/edited');
+    await toasts(page).filter({ hasText: 'Moved “Get payment”' }).getByRole('button', { name: 'Undo' }).click();
+    await expect(childrenOf(page, 'Payments').getByTestId('node-Get payment')).toBeVisible();
+    await expect.poll(() => yOrder(page, ['Charge card', 'Get payment', 'List orders'])).toEqual(['Charge card', 'Get payment', 'List orders']);
+    // In the editor the key still undoes the request.
+    await url.click();
+    await page.keyboard.press('Control+z');
+    await expect(url).toHaveValue('https://example.test/x');
+  });
+
   test('[COPY-PASTE-REQ-R2] R2-12, R2-13 a dropped folder comes back open, flashes and says where it went; Move to… says it too', async ({ page }) => {
     await seedOrders(page, 'cpr212');
     await page.getByTestId('node-Orders API').click();

@@ -49,6 +49,8 @@ import { v4 as uuidv4 } from 'uuid';
 import { Op } from 'sequelize';
 import { noteRouteError, recordHandledError } from '../utils/errorReporter';
 import { FileRepository } from '../repositories/FileRepository';
+import { pickEnvSettings } from '../utils/envSettings';
+import { remapWait } from '../utils/waitConnection';
 
 const router = Router();
 router.use(authenticate);
@@ -91,6 +93,15 @@ function hashFolder(f: any): string {
     testScript: f.testScript ?? '',
   });
   return createHash('md5').update(data).digest('hex');
+}
+
+/** A fork's wait for a Kafka message points at the fork's copy of the connection. `copied`: source request -> fork's.
+ *  Settings are not otherwise copied or synced, so only the wait is written. */
+async function copyWaits(added: Array<{ id: string; settings: any }>, copied: Map<string, string>): Promise<void> {
+  for (const r of added) {
+    const wait = r.settings?.waitForMessage;
+    if (wait) await RequestRepository.update(r.id, { settings: { waitForMessage: remapWait(r.settings, copied).waitForMessage } as any }, { origin: null });
+  }
 }
 
 /** Orders folders so every parent appears before its children, at any depth
@@ -250,6 +261,8 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
 
     // 3. Copy requests
     const sourceRequests = await RequestRepository.findByCollection(sourceId);
+    const requestCopy = new Map<string, string>();
+    const waiting: Array<{ id: string; settings: any }> = [];
     for (const source of sourceRequests) {
       // Hashed as written, so the sync below compares like with like.
       const sr = viewOfRequest(source, sourceRole);
@@ -270,6 +283,8 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
         order: sr.order || 0,
         createdBy: userId,
       });
+      requestCopy.set(sr._id, forkedReq._id);
+      waiting.push({ id: forkedReq._id, settings: sr.settings });
 
       hashEntries.push({
         id: uuidv4(),
@@ -282,6 +297,8 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
       // Saved responses come along; a viewer of the source gets their secrets masked (as with environments below).
       await SnapshotRepository.copyToRequest(sr._id, { requestId: forkedReq._id, collectionId: forkedCol._id, workspaceId: targetWorkspaceId }, { mask: sourceRole === 'viewer' && !req.user!.isSuperAdmin });
     }
+
+    await copyWaits(waiting, requestCopy);
 
     // 4. Save fork record
     await SqlCollectionFork.create({
@@ -313,6 +330,7 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
           name: `${sourceEnv.name} (copy)`,
           // Same masking as GET /environments: a viewer or a limited member of the source workspace gets secret values blanked.
           variables: maskSecretVariables(sourceEnv.variables, wsRole),
+          ...pickEnvSettings(sourceEnv),
           createdBy: userId,
         }, { from: sourceCol.workspaceId });
         await emitEnvironment(targetWorkspaceId, made._id, 'environment:created', { ...made, variables: maskSecretVariables(made.variables, 'viewer') });
@@ -584,6 +602,8 @@ async function doSyncForksOfCollection(sourceCollectionId: string): Promise<void
       }
 
       // Sync requests
+      const requestCopy = new Map<string, string>([...forkedRequestBySourceId].map(([sourceId, r]) => [sourceId, r._id]));
+      const added: Array<{ id: string; settings: any }> = [];
       for (const source of sourceRequests) {
         const sr = viewOfRequest(source, ownerRole);
         seenSourceRequests.add(sr._id);
@@ -610,6 +630,8 @@ async function doSyncForksOfCollection(sourceCollectionId: string): Promise<void
             order: sr.order || 0,
             createdBy: forkRow.forkedByUserId,
           });
+          requestCopy.set(sr._id, newReq._id);
+          added.push({ id: newReq._id, settings: sr.settings });
           await SqlForkItemHash.create({
             id: uuidv4(),
             forkId,
@@ -639,6 +661,8 @@ async function doSyncForksOfCollection(sourceCollectionId: string): Promise<void
           // else: fork owner modified → skip
         }
       }
+
+      await copyWaits(added, requestCopy);
 
       // Handle deletions: items removed from source
       for (const hashEntry of hashes) {

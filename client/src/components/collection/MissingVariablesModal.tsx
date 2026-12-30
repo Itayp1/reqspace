@@ -110,7 +110,8 @@ function WorkspaceMissingVariables({ missing, used = [], collectionId, requestNa
   const names = missing.map(m => m.name);
   const single = names.length === 1;
   // A secret whose value this person can't see (viewers, limited members): the server sends it blank.
-  const hiddenSecrets = missing.map(m => ({ name: m.name, env: environments.find(e => e.variables?.some((v: any) => v.key === m.name && v.type === 'secret' && v.enabled !== false && !v.initialValue && !v.currentValue && !v.value)) }))
+  const isHidden = (v: any) => (v.type === 'secret' || v.isSecret) && !v.initialValue && !v.currentValue && !v.value;
+  const hiddenSecrets = missing.map(m => ({ name: m.name, env: environments.find(e => e.variables?.some((v: any) => v.key === m.name && v.enabled !== false && isHidden(v))) }))
     .filter((x): x is { name: string; env: NonNullable<typeof x.env> } => !!x.env);
   const activeEnvName = environments.find(e => e._id === activeEnvironmentId)?.name;
   const hasEnvironment = !!activeEnvironmentId && !!activeEnvName;
@@ -122,7 +123,7 @@ function WorkspaceMissingVariables({ missing, used = [], collectionId, requestNa
   // Other (inactive) environments ranked by how many of the missing variables they define (ties keep sidebar order).
   const ranked = environments
     .filter(e => e._id !== activeEnvironmentId)
-    .map(e => ({ env: e, names: names.filter(n => e.variables?.some((v: any) => v.key === n && v.enabled !== false)) }))
+    .map(e => ({ env: e, names: names.filter(n => e.variables?.some((v: any) => v.key === n && v.enabled !== false && !isHidden(v))) })) // a hidden secret would be sent empty
     .filter(x => x.names.length > 0)
     // Environments attached to the collection come first among those that cover as many (collection-environment-spec).
     .sort((x, y) => y.names.length - x.names.length || Number(attachedIds.includes(y.env._id)) - Number(attachedIds.includes(x.env._id)));

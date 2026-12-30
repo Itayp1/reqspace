@@ -26,6 +26,8 @@ function normalizeUrlText(raw: string): string {
     return url;
   }
   if (url.startsWith('//')) return `http:${url}`;
+  // "htp:/foo" is a mistyped scheme, not a host called "htp" (a port has digits, user:pass@ has no "/").
+  if (/^[a-z][a-z0-9+.-]*:\//i.test(url)) throw Object.assign(new Error(`“${url}” is not a valid address`), { code: 'INVALID_URL' });
   return `http://${url}`;
 }
 

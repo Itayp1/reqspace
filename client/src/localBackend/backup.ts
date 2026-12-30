@@ -1,4 +1,6 @@
 import { HISTORY_LIMIT, type LocalStore, type LocalTable } from './handlers';
+import { remapWait } from '../../../server/src/utils/waitConnection';
+import { pickEnvSettings } from '../../../server/src/utils/envSettings';
 
 /**
  * "Export everything" / "Import a backup": one file with all the guest's local data, as the stored rows.
@@ -46,7 +48,7 @@ export async function buildImportPayload(store: LocalStore, migrationId: string)
       request: pick(s.request, ['method', 'url', 'resolvedUrl', 'params', 'headers', 'auth', 'body']),
       response: { ...pick(s.response, ['status', 'statusText', 'headers', 'responseTime', 'size', 'bodyTruncated']), body: s.response?.body ?? '', ...(s.response?.binary ? { isBase64: true } : {}) },
     })),
-    environments: (await all('environments')).map((e) => ({ id: e._id, name: e.name, variables: vars(e.variables) })),
+    environments: (await all('environments')).map((e) => ({ id: e._id, name: e.name, variables: vars(e.variables), ...pickEnvSettings(e) })),
     globalVariables: vars((await store.get('kv', 'globalEnvironment'))?.variables),
     profileVariables: vars((await store.get('kv', 'profileVariables'))?.variables),
     history: history.map((h) => ({ id: h._id, ...pick(h, ['method', 'url', 'createdAt', 'statusCode', 'duration', 'requestSnapshot']), responseSnapshot: { ...h.responseSnapshot, body: h.responseSnapshot?.body ?? '' } })),
@@ -86,6 +88,11 @@ export async function restoreBackup(store: LocalStore, backup: any, newId: () =>
       const _id = fresh(r._id);
       await store.put('requests', { ...r, _id, id: _id, collectionId: ids.get(r.collectionId), folderId: r.folderId ? ids.get(r.folderId) ?? null : null });
       added.requests++;
+    }
+    // A wait for a Kafka message points at the restored copy of its connection (ids are all known only now).
+    for (const r of list('requests')) {
+      const row = ids.has(r._id) && r.settings?.waitForMessage ? await store.get('requests', ids.get(r._id)!) : null;
+      if (row) await store.put('requests', { ...row, settings: remapWait(row.settings, ids) });
     }
     for (const s of list('snapshots')) {
       if (!ids.has(s.requestId) || !ids.has(s.collectionId)) continue;

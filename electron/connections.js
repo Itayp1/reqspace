@@ -6,6 +6,7 @@ const Batch = require('kafkajs/src/consumer/batch');
 const WebSocket = require('ws');
 
 const sessions = new Map(); // id -> { close(), send(payload), commit?(m) }
+const opening = new Map(); // id -> the Kafka open still on its way; close() forgets it, and it then closes itself
 
 const lines = (s) => String(s || '').split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
 
@@ -143,18 +144,28 @@ async function kafkaRead(kafka, cfg, emit) {
 // Nobody should find out days later that a forgotten tab is still reading a topic.
 const KAFKA_MAX_MINUTES = 5;
 
-async function kafkaOpen(id, cfg, emit) {
+// How long "send and wait for a message" waits for the broker before it gives up (the request is then not sent).
+const KAFKA_WAIT_CONNECT_MS = 15_000;
+
+// `waitOnly`: the reader behind "send and wait for a message": no producer, no group, newest messages only.
+async function kafkaOpen(id, cfg, emit, waitOnly, stillWanted) {
   if (!lines(cfg.brokers).length) throw new Error('Brokers are required (host:port)');
   if (!cfg.topic) throw new Error('Topic is required');
   const kafka = kafkaClient(cfg);
-  const producer = kafka.producer();
+  const producer = waitOnly ? null : kafka.producer();
+  const quit = async () => { if (producer) await producer.disconnect().catch(() => {}); };
   let stopReading;
   try {
-    await producer.connect();
-    stopReading = await kafkaRead(kafka, cfg, (ev) => emit(id, ev));
+    if (producer) await producer.connect();
+    stopReading = await kafkaRead(kafka, waitOnly ? { ...cfg, groupId: undefined, fromBeginning: false } : cfg, (ev) => emit(id, ev));
   } catch (err) {
-    await producer.disconnect().catch(() => {});
+    await quit();
     throw err;
+  }
+  // Cancel (or a closed window) while it was connecting.
+  if (!stillWanted()) {
+    await Promise.all([stopReading(), quit()]);
+    throw new Error('Canceled');
   }
   const timer = setTimeout(() => {
     if (sessions.get(id) !== session) return;
@@ -162,8 +173,9 @@ async function kafkaOpen(id, cfg, emit) {
     emit(id, { type: 'closed', reason: `Disconnected after ${KAFKA_MAX_MINUTES} minutes, so a forgotten tab does not keep reading. Connect again to go on.` });
   }, KAFKA_MAX_MINUTES * 60_000);
   const session = {
-    async close() { clearTimeout(timer); await Promise.all([stopReading(), producer.disconnect().catch(() => {})]); },
+    async close() { clearTimeout(timer); await Promise.all([stopReading(), quit()]); },
     async send({ key, value, headers }) {
+      if (!producer) throw new Error('reqSpace only reads while it waits for a message');
       await producer.send({ topic: cfg.topic, messages: [{ key: key || null, value: String(value ?? ''), headers: headers || {} }] });
     },
     // Moving a group's position makes its service skip messages. An older page may still ask for it.
@@ -210,12 +222,31 @@ function wsOpen(id, cfg, emit) {
 
 async function open(id, kind, cfg, emit) {
   await close(id);
-  if (kind === 'kafka') { await kafkaOpen(id, cfg, emit); return ''; }
   if (kind === 'ws') return wsOpen(id, cfg, emit);
-  throw new Error(`Unknown connection kind: ${kind}`);
+  if (kind !== 'kafka' && kind !== 'kafka-wait') throw new Error(`Unknown connection kind: ${kind}`);
+  const attempt = {};
+  opening.set(id, attempt);
+  const work = kafkaOpen(id, cfg, emit, kind === 'kafka-wait', () => opening.get(id) === attempt);
+  let timer;
+  try {
+    if (kind === 'kafka') await work;
+    else {
+      await Promise.race([work, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('The broker did not answer within 15 seconds')), KAFKA_WAIT_CONNECT_MS);
+      })]);
+    }
+  } catch (err) {
+    work.catch(() => {});
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    if (opening.get(id) === attempt) opening.delete(id);
+  }
+  return '';
 }
 
 async function close(id) {
+  opening.delete(id);
   const s = sessions.get(id);
   sessions.delete(id);
   if (s) await s.close();
@@ -223,6 +254,7 @@ async function close(id) {
 
 /** Closes every live session (the page that owned them reloaded or went away). */
 async function closeAll() {
+  opening.clear();
   await Promise.all([...sessions.keys()].map((id) => close(id).catch(() => {})));
 }
 

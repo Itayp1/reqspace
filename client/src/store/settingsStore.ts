@@ -30,9 +30,14 @@ export interface GlobalSettings {
     validate: string;
     validateResponse?: string;
     saveSnapshot?: string;
+    addTest?: string;
     objectToJson?: string;
     moveTabLeft?: string;
     moveTabRight?: string;
+    newTab?: string;
+    closeTab?: string;
+    nextTab?: string;
+    prevTab?: string;
   };
   /** Most request tabs open at once (5-50); opening one more asks which to close. */
   maxOpenTabs?: number;
@@ -127,6 +132,10 @@ export const useSettingsStore = create<SettingsStore>()(
           objectToJson: 'alt+shift+j',
           moveTabLeft: 'alt+shift+pageup',
           moveTabRight: 'alt+shift+pagedown',
+          newTab: 'alt+shift+n',
+          closeTab: 'alt+shift+w',
+          nextTab: 'alt+pagedown',
+          prevTab: 'alt+pageup',
         },
         maxOpenTabs: DEFAULT_MAX_OPEN_TABS,
       },

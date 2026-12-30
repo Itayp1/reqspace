@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
 import http from 'node:http';
 import { BrowserTransport, getBrowserTransportWarnings } from './browser';
+import { normalizeRequestUrl } from './url';
 // @ts-expect-error CommonJS module shared with the Electron main process
 import httpRequest from '../../../electron/httpRequest.js';
 // @ts-expect-error plain CommonJS module of the desktop app
@@ -722,6 +723,47 @@ describe('desktop Kafka connection (electron/connections.js)', () => {
     await expect(conns.send('t', { value: 'x' })).rejects.toThrow('Not connected');
   });
 
+  it('KAFKA-WAIT: a wait reads from the newest message without a producer, and never sends', async () => {
+    const k = fakeKafka({ committed: { 0: '1', 1: '1' } });
+    k.log[0] = ['0', '1']; k.state.latest = '2';
+    const events: any[] = [];
+    await conns.open('w', 'kafka-wait', { ...cfg, groupId: 'billing' }, (_id: string, e: any) => events.push(e));
+    k.log[1] = ['2'];
+    await vi.waitFor(() => expect(shown(events)).toEqual(['1:2'])); // nothing from before the wait, whatever the saved connection says
+    expect(k.producer.connect).not.toHaveBeenCalled();
+    expect(k.consumer).not.toHaveBeenCalled();
+    expect(k.fetchOffsets).not.toHaveBeenCalled();
+    await expect(conns.send('w', { value: 'x' })).rejects.toThrow('only reads');
+    await conns.close('w');
+    expect(k.disconnect).toHaveBeenCalled();
+  });
+
+  it('KAFKA-WAIT: closed while still connecting leaves nothing open', async () => {
+    const k = fakeKafka();
+    let connected!: () => void;
+    k.addTargetTopic.mockImplementation(() => new Promise<void>((r) => { connected = r; }));
+    const opening = conns.open('w', 'kafka-wait', cfg, () => {});
+    await vi.waitFor(() => expect(connected).toBeTypeOf('function'));
+    await conns.close('w'); // Cancel
+    connected();
+    await expect(opening).rejects.toThrow('Canceled');
+    expect(k.disconnect).toHaveBeenCalled();
+    await expect(conns.send('w', { value: 'x' })).rejects.toThrow('Not connected');
+  });
+
+  it('KAFKA-WAIT: gives up connecting after 15 seconds and closes what connects later', async () => {
+    const k = fakeKafka();
+    let connected!: () => void;
+    k.addTargetTopic.mockImplementation(() => new Promise<void>((r) => { connected = r; }));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const opening = expect(conns.open('w', 'kafka-wait', cfg, () => {})).rejects.toThrow('15 seconds');
+    await vi.advanceTimersByTimeAsync(15_100);
+    await opening;
+    connected();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(k.disconnect).toHaveBeenCalled();
+  });
+
   it('one chosen partition: the others are not read, and one that does not exist is refused', async () => {
     const k = fakeKafka();
     k.log[0] = ['0']; k.log[1] = ['0'];
@@ -758,5 +800,201 @@ describe('desktop Kafka connection (electron/connections.js)', () => {
     k.log[0] = ['0', '1']; k.state.latest = '2';
     await open({ groupId: 'billing' });
     await vi.waitFor(() => expect(k.fetched.find((f) => f.partition === 0)?.fetchOffset).toBe('2'));
+  });
+
+  // "Send a request and wait for a Kafka message": the page's runner over the desktop reader and the fake broker.
+  describe('KAFKA-WAIT listen, send, match', () => {
+    let run: typeof import('../utils/kafkaWaitRun');
+    let core: typeof import('../utils/kafkaWait');
+    const listeners = new Set<(id: string, e: any) => void>();
+    const closed: string[] = [];
+    const electron = {
+      kafkaWait: true,
+      connOpen: async (id: string, kind: string, c: any) => {
+        try { await conns.open(id, kind, c, (from: string, e: any) => listeners.forEach((l) => l(from, e))); return { ok: true }; }
+        catch (err: any) { return { ok: false, error: err.message }; }
+      },
+      connClose: async (id: string) => { closed.push(id); await conns.close(id); return { ok: true }; },
+      onConnEvent: (l: (id: string, e: any) => void) => { listeners.add(l); return () => { listeners.delete(l); }; },
+    };
+    beforeAll(async () => {
+      vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} });
+      vi.stubGlobal('document', { addEventListener: () => {}, visibilityState: 'visible' });
+      vi.stubGlobal('window', { electron, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: 'http://localhost' } });
+      run = await import('../utils/kafkaWaitRun');
+      core = await import('../utils/kafkaWait');
+    });
+    afterAll(() => vi.unstubAllGlobals());
+    afterEach(() => { closed.length = 0; });
+
+    const orderId = { in: 'json' as const, name: '$.orderId', from: 'response' as const, value: '$.id' };
+    const plan = (over: Record<string, unknown> = {}) => ({ cfg: { ...cfg, fromBeginning: false } as any, topic: 'orders', conditions: [orderId], any: false, seconds: 1, ...over });
+    // Puts a JSON message on a partition of the fake broker.
+    const broker = () => {
+      const k = fakeKafka();
+      const values = new Map<string, string>();
+      vi.spyOn(Cluster.prototype, 'findBroker').mockResolvedValue({
+        fetch: async ({ topics }: any) => {
+          await new Promise((r) => setTimeout(r, 2));
+          if (k.state.down) throw new Error('Connection error: ');
+          return { responses: [{ topicName: 'orders', partitions: topics[0].partitions.map(({ partition, fetchOffset }: any) => ({
+            partition, highWatermark: '100', abortedTransactions: [],
+            messages: k.log[partition].filter((o) => Number(o) >= Number(fetchOffset)).map((offset) => ({ offset, key: null, value: Buffer.from(values.get(`${partition}:${offset}`)!), headers: {}, timestamp: '0' })),
+          })) }] };
+        },
+      });
+      const publish = (partition: number, value: unknown) => {
+        const offset = String(k.log[partition].length);
+        values.set(`${partition}:${offset}`, typeof value === 'string' ? value : JSON.stringify(value));
+        k.log[partition].push(offset);
+      };
+      return { ...k, publish };
+    };
+    const tick = () => new Promise((r) => setTimeout(r, 30));
+
+    it('a message that arrives before the response is kept and checked when the response arrives', async () => {
+      const k = broker();
+      const s = run.startWait(plan());
+      expect(await s.opened).toBeNull();
+      expect(k.producer.connect).not.toHaveBeenCalled();
+      s.sent();
+      k.publish(1, { orderId: 'A-1' }); // published while the service is still working on the request
+      await tick();
+      expect(s.view().phase).toBe('sending');
+      s.response('{"id":"A-1"}');
+      expect(await s.done).toMatchObject({ phase: 'received', hit: { partition: 1, offset: '0' }, matched: [{ want: ['A-1'] }] });
+      expect(closed).toHaveLength(1);
+      expect(k.disconnect).toHaveBeenCalled();
+    });
+
+    it('a message after the response, on any partition; others are counted', async () => {
+      const k = broker();
+      const s = run.startWait(plan());
+      await s.opened;
+      s.sent();
+      s.response('{"id":"A-2"}');
+      expect(s.view().phase).toBe('waiting');
+      k.publish(1, { orderId: 'other' });
+      k.publish(0, 'not json');
+      await tick();
+      expect(s.view().others).toBe(2);
+      k.publish(0, { orderId: 'A-2' });
+      const v = await s.done;
+      expect(v).toMatchObject({ phase: 'received', hit: { partition: 0, offset: '1' }, others: 2 });
+      expect(v.last.map((o) => !!o.why.notJson).sort()).toEqual([false, true]);
+    });
+
+    it('no matching message in time: fails, says how many others arrived, and releases the connection', async () => {
+      const k = broker();
+      const s = run.startWait(plan({ seconds: 0.2 }));
+      await s.opened;
+      s.sent();
+      k.publish(0, { orderId: 'A-1043' });
+      await tick();
+      s.response('{"id":"A-1042"}');
+      const v = await s.done;
+      expect(v.phase).toBe('timeout');
+      expect(v.last[0].why).toMatchObject({ label: '$.orderId', have: 'A-1043', want: 'A-1042' });
+      expect(core.waitTest(v)).toMatchObject({ passed: false, wait: true, error: 'No matching message on orders within 0.2 s of the response. 1 other message arrived.' });
+      expect(closed).toHaveLength(1);
+    });
+
+    it('a response without the value, a failed request and "Stop waiting" end the wait at once', async () => {
+      broker();
+      const ends = async (finish: (s: import('../utils/kafkaWaitRun').WaitSession) => void) => {
+        const s = run.startWait(plan({ seconds: 60 }));
+        await s.opened;
+        s.sent();
+        finish(s);
+        return core.waitTest(await s.done);
+      };
+      expect(await ends((s) => s.response('{"other":1}'))).toMatchObject({ passed: false, error: 'Could not look for the message: the response has no value at $.id.' });
+      expect(await ends((s) => s.noResponse())).toMatchObject({ skipped: true });
+      expect(await ends((s) => { s.response('{"id":1}'); s.stop(); })).toMatchObject({ skipped: true, error: 'You stopped waiting. The Kafka message was not checked.' });
+      expect(closed).toHaveLength(3);
+      expect(listeners.size).toBe(0);
+    });
+
+    it('Cancel while connecting releases everything; Kafka that cannot be reached is said, not thrown', async () => {
+      const k = broker();
+      const s = run.startWait(plan());
+      s.dispose();
+      expect(await s.opened).toBe('Canceled');
+      await s.done;
+      expect(closed).toHaveLength(1);
+      expect(listeners.size).toBe(0);
+      k.state.down = true;
+      const bad = run.startWait(plan());
+      expect(await bad.opened).toContain('Connection error');
+      expect((await bad.done).phase).toBe('connfail');
+    });
+
+    it('the broker lost when the time runs out is not reported as "no message"', async () => {
+      const k = broker();
+      const s = run.startWait(plan({ seconds: 1.5 }));
+      await s.opened;
+      s.sent();
+      s.response('{"id":1}');
+      k.state.down = true;
+      await vi.waitFor(() => expect(s.view().reconnecting).toBe(true), { timeout: 1400 });
+      expect((await s.done).phase).toBe('lost');
+    });
+
+    it('keeps the newest 1,000 messages or 10 MB until the response, and says how many it did not check', () => {
+      const m = (i: number, value = JSON.stringify({ orderId: i })) => ({ partition: 0, offset: String(i), key: null, value, headers: {} });
+      const many = core.createMatcher([orderId], false);
+      for (let i = 0; i < 1002; i++) many.add(m(i));
+      expect(many.state.dropped).toBe(2);
+      expect(many.respond('{"id":1}')).toEqual({ hit: null }); // one of the two that were dropped
+      const big = core.createMatcher([orderId], false);
+      for (let i = 0; i < 3; i++) big.add(m(i, JSON.stringify({ orderId: i, pad: 'x'.repeat(4 * 1024 * 1024) })));
+      expect(big.state.dropped).toBe(1);
+      expect(big.respond('{"id":2}')).toMatchObject({ hit: { offset: '2' } });
+      // A message already failing a Text condition is not kept at all.
+      const text = core.createMatcher([{ in: 'key', name: '', from: 'text', value: 'k1' }, orderId], false);
+      for (let i = 0; i < 1500; i++) text.add(m(i));
+      expect(text.state).toMatchObject({ others: 1500, dropped: 0 });
+      expect(core.waitText({ ...core.newView('timeout', 'orders', 10), dropped: 2 })).toContain('2 messages were not checked');
+    });
+
+    it('compares as text, keeps long numbers as written, matches any result of a path, never a missing value', () => {
+      const msg = (value: string, headers: Record<string, string> = {}, key: string | null = null) => ({ partition: 0, offset: '0', key, value, headers });
+      const match = (conditions: any[], body: string, message: ReturnType<typeof msg>) => {
+        const m = core.createMatcher(conditions, false);
+        const r = m.respond(body);
+        return 'missing' in r ? r : !!m.add(message);
+      };
+      expect(match([orderId], '{"id":42}', msg('{"orderId":"42"}'))).toBe(true);
+      expect(match([orderId], '{"id":12345678901234567890}', msg('{"orderId":12345678901234567891}'))).toBe(false);
+      expect(match([orderId], '{"id":12345678901234567890}', msg('{"orderId":"12345678901234567890"}'))).toBe(true);
+      expect(match([{ ...orderId, name: '$.items[*].id' }], '{"id":2}', msg('{"items":[{"id":1},{"id":2}]}'))).toBe(true);
+      expect(match([orderId], '{"id":null}', msg('{"orderId":null}'))).toEqual({ missing: '$.id' });
+      expect(match([orderId], '{"id":"x"}', msg('{}'))).toBe(false);
+      expect(match([{ in: 'header', name: 'trace', from: 'text', value: 't1' }, { in: 'key', name: '', from: 'response', value: '$.id' }], '{"id":"k"}', msg('plain', { trace: 't1' }, 'k'))).toBe(true);
+      const any = core.createMatcher([orderId], true);
+      any.add(msg('anything'));
+      expect(any.respond('not json')).toMatchObject({ hit: { value: 'anything' } });
+    });
+
+    it('planning: only brokers, sign-in and partition of the saved connection; a deleted one and unfilled fields are said', async () => {
+      const { default: api } = await import('../api/axios');
+      const { useCollectionStore } = await import('../store/collectionStore');
+      useCollectionStore.setState({ collections: [{ _id: 'c1', name: 'C' }] as any });
+      const wait = { on: true, connectionId: 'k1', topic: 'orders', any: true, conditions: [], seconds: '10' };
+      const get = vi.spyOn(api, 'get').mockResolvedValue({ data: { _id: 'k1', collectionId: 'c1', method: 'KAFKA', url: 'broker1:9092', settings: { connection: { kafkaGroupId: 'billing', kafkaFromBeginning: true, kafkaPartition: '1' } } } });
+      const planned = await run.planWait(wait, {});
+      expect(planned).toMatchObject({ plan: { seconds: 10, cfg: { brokers: 'broker1:9092', topic: 'orders', groupId: undefined, fromBeginning: false } } });
+      get.mockRejectedValue({ response: { status: 404 } });
+      expect(await run.planWait(wait, {})).toEqual({ invalid: core.CONNECTION_GONE });
+      expect(await run.planWait({ ...wait, seconds: '121' }, {})).toEqual({ invalid: core.NOT_FILLED });
+    });
+  });
+});
+
+describe('[UX-1230-22] a mistyped scheme is an invalid address, not a host', () => {
+  it('rejects htp:/foo and keeps host:port and user:pass@host', () => {
+    expect(() => normalizeRequestUrl('htp:/foo bar')).toThrow('“htp:/foo bar” is not a valid address');
+    expect(normalizeRequestUrl('localhost:3000/a')).toBe('http://localhost:3000/a');
+    expect(normalizeRequestUrl('user:pw@host.test')).toBe('http://user:pw@host.test');
   });
 });

@@ -336,6 +336,15 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
       expect(new Date(row.refreshedAt).getTime()).toBeGreaterThanOrEqual(before - 1000);
     });
 
+    // UX-1230-28: it was saved with no order, so the tree showed it second instead of last, unlike other imports.
+    it('a WSDL import lands at the end of the tree, like other imports', async () => {
+      await makeWsdlCollection();
+      const { collectionId } = await makeWsdlCollection();
+      const all = (await as(request(server).get(`/api/workspaces/${workspace.id}/collections`))).body as { _id: string; order: number }[];
+      const last = all.find((c) => c._id === collectionId)!;
+      expect(all.filter((c) => c._id !== collectionId).every((c) => c.order < last.order)).toBe(true);
+    });
+
     it('round trip: the document is in the file once, the imported requests link to a new copy and validation works', async () => {
       const { collectionId, schemaId } = await makeWsdlCollection();
       const file = (await as(request(server).get(`/api/collections/${collectionId}/export?includeSecrets=true`))).body;
@@ -625,6 +634,8 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
       expect((await auditFor('folder.rename', fid))[0].details).toMatchObject({ folderId: fid, from: 'F1', to: 'F1b' });
       expect((await auditFor('request.delete', rid))[0].details).toMatchObject({ requestId: rid });
       expect((await auditFor('folder.delete', fid))[0].details).toMatchObject({ folderId: fid });
+      await api('delete', `/api/collections/${col.id}`).expect(200);
+      expect((await auditFor('collection.delete', col.id))[0].details).toMatchObject({ collectionId: col.id, name: 'Audited reqs' }); // UX-1230-37
     });
   });
 });
@@ -677,6 +688,20 @@ describe('POST /api/workspaces/:id/import-local (a guest\'s browser data moves i
     p.requests[0].body = { mode: 'binary', binary: { sha256: 'a'.repeat(64) } };
     expect((await post(editorToken, p)).status).toBe(400);
     expect(await SqlCollection.count({ where: { workspaceId: workspace.id } })).toBe(0);
+  });
+
+  it('[ENV-COLOR] a guest\'s environment color and "ask before sending" move along', async () => {
+    const name = `moved-${uuid()}`;
+    const p = payload({ environments: [{ id: uuid(), name, variables: [], color: 'purple', askBeforeSend: 'all' }] });
+    expect((await post(editorToken, p)).status).toBe(201);
+    const { EnvironmentRepository } = await import('../repositories/EnvironmentRepository');
+    expect((await EnvironmentRepository.findByWorkspace(workspace.id)).find((e) => e.name === name)).toMatchObject({ color: 'purple', askBeforeSend: 'all' });
+    expect((await post(editorToken, payload({ environments: [{ id: uuid(), name: 'x', variables: [], color: 'mauve' }] }))).status).toBe(400);
+    // Leave the workspace as the next tests expect it.
+    const { SqlEnvironment, SqlCollection: C } = await import('../db/sql-models');
+    await SqlEnvironment.destroy({ where: { workspaceId: workspace.id } });
+    await C.destroy({ where: { workspaceId: workspace.id } });
+    await SqlUser.update({ settings: JSON.stringify({ timeout: 30 }) }, { where: { id: editor.id } });
   });
 
   it('keeps the guest\'s ids, the tree, the favorites; the account\'s settings and existing global variables win', async () => {
@@ -1072,6 +1097,14 @@ describe('COLLECTION-ACCESS per-collection access', () => {
         expect((await as(who).get(`/api/workspaces/${ws.id}/activity`).expect(200)).body.some((a: any) => a.details?.collectionId === shut.id)).toBe(true);
         expect((await as(who).get(`/api/workspaces/${ws.id}/trash`).expect(200)).body.some((e: any) => e.itemId === binned.id)).toBe(true);
       }
+    });
+    it('[ENV-COLOR] a viewer and a limited member see the color and the question setting but cannot change them', async () => {
+      const { SqlEnvironment } = await import('../db/sql-models');
+      const env = await SqlEnvironment.create({ workspaceId: ws.id, name: 'env-color', createdBy: U.owner.id, variables: '[]', color: 'red', askBeforeSend: 'changes' } as any);
+      const seen = (await as('viewer').get(`/api/workspaces/${ws.id}/environments`).expect(200)).body.find((e: any) => e._id === env.id);
+      expect(seen).toMatchObject({ color: 'red', askBeforeSend: 'changes' });
+      for (const who of ['viewer', 'limited']) expect((await as(who).put(`/api/environments/${env.id}`, { color: null, askBeforeSend: null })).status).toBe(403);
+      await env.destroy();
     });
     it('a limited member reads environments and Globals like a viewer: secret values blank, no changes', async () => {
       const { SqlEnvironment } = await import('../db/sql-models');

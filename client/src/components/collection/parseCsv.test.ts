@@ -505,3 +505,47 @@ describe('R6 runner and export fixes', () => {
     expect(line).toContain(new Date(report.exportedAt).toLocaleString());
   });
 });
+
+describe('KAFKA-WAIT: a wait in the run report, the pass rule and the command line', () => {
+  const wait = (over = {}) => ({ name: 'Kafka message on orders', passed: true, wait: true, ...over });
+  const failed = wait({ passed: false, error: 'No message arrived on orders within 10 s of the response.' });
+  const unchecked = wait({ passed: false, skipped: true, error: 'The Kafka message was not checked. This works only in the desktop app.' });
+
+  it('a wait alone does not make a failing status pass; a message that was not checked fails nothing', () => {
+    expect(requestPassed(500, [wait()])).toBe(false);
+    expect(requestPassed(200, [wait()])).toBe(true);
+    expect(requestPassed(200, [failed])).toBe(false);
+    expect(requestPassed(200, [unchecked])).toBe(true);
+    expect(requestPassed(500, [unchecked])).toBe(false);
+    // Script tests still decide about the status; the wait has to pass as well.
+    expect(requestPassed(404, [{ name: 't', passed: true }, wait()])).toBe(true);
+    expect(requestPassed(404, [{ name: 't', passed: true }, failed])).toBe(false);
+  });
+
+  it('a message not checked is <skipped> in JUnit and "Not checked" in HTML', () => {
+    const report: RunReport = { collection: 'C', iterations: 1, startedAt: new Date().toISOString(), results: [
+      { iteration: 0, requestName: 'Create', method: 'POST', status: 201, time: 5, passed: true, tests: [unchecked] } as any,
+    ] } as any;
+    expect(toJUnit(report)).toContain('<skipped');
+    expect(toJUnit(report)).not.toContain('<failure');
+    expect(toHtml(report)).toContain('Not checked');
+  });
+
+  it('the command line warns and reports it as skipped, without failing the run', async () => {
+    const lines: string[] = [];
+    const settings = { waitForMessage: { on: true, connectionId: '', topic: 'orders', any: true, conditions: [], seconds: '10' } };
+    const request = { kind: 'request' as const, name: 'Create', method: 'GET', url: 'http://x.test', params: [], headers: [], auth: { type: 'none' } as any, body: { mode: 'none' }, preRequestScript: '', testScript: '', description: '', settings, examples: [] };
+    const results = await runCollection({
+      collection: { name: 'C', description: '', variables: [], auth: { type: 'none' } as any, preRequestScript: '', testScript: '', items: [request] },
+      global: [], environment: [], profile: [], data: [], iterations: 1, delayMs: 0, bail: false,
+      settings: { followRedirects: true, verifySsl: true, timeout: 0 },
+    }, {
+      send: async () => ({ status: 200, statusText: 'OK', headers: {}, body: '{}', size: 2, time: 0 } as any),
+      createWorker: () => { throw new Error('no scripts'); },
+      log: (_level: string, text: string) => { lines.push(text); },
+      onResult: () => {},
+    });
+    expect(results[0]).toMatchObject({ passed: true, tests: [{ name: 'Kafka message on orders', skipped: true }] });
+    expect(lines.join()).toContain('The Kafka message was not checked.');
+  });
+});

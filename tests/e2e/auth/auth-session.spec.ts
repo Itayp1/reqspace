@@ -591,7 +591,7 @@ test.describe('login screen and password reset', () => {
     await mockConfig(page, { passwordReset: false });
     await page.goto('/login');
     await page.getByTestId('login-forgot').click();
-    await expect(page.getByTestId('login-forgot-hint')).toHaveText("This server can't send email. Ask your workspace admin to reset your password.");
+    await expect(page.getByTestId('login-forgot-hint')).toHaveText("This server can't send email. Ask your server administrator to reset your password.");
     await expect(page).toHaveURL(/\/login/);
   });
 

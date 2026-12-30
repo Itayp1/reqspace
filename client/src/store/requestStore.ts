@@ -7,6 +7,7 @@ import { useAuthStore } from './authStore';
 import type { OversizedResponse } from '../transport/types';
 import { getMaxOpenTabs } from './settingsStore';
 import { useToastStore } from './toastStore';
+import type { WaitForMessage } from '../utils/kafkaWait';
 import { isViewerEdit, loadedRole } from '../utils/collectionAccess';
 import { useCollectionStore } from './collectionStore';
 export interface KeyValueItem {
@@ -38,12 +39,14 @@ export interface RequestBody {
 }
 
 export interface RequestAuth {
-  type: 'none' | 'bearer' | 'basic' | 'apikey' | 'oauth2' | 'ntlm' | 'inherit';
+  type: 'none' | 'bearer' | 'basic' | 'apikey' | 'oauth2' | 'ntlm' | 'wsse' | 'inherit';
   bearer?: { token: string; prefix?: string };
   basic?: { username: string; password: string };
   apikey?: { key: string; value: string; in: 'header' | 'query' };
   oauth2?: { token: string; clientId?: string; clientSecret?: string; authUrl?: string; accessTokenUrl?: string; scope?: string };
   ntlm?: { username?: string; password?: string; domain?: string; workstation?: string };
+  /** WS-Security UsernameToken (utils/wsse.ts). `ttl` is what was typed: seconds the timestamp lasts. */
+  wsse?: { username: string; password: string; passwordType?: 'text' | 'digest'; nonce?: boolean; timestamp?: boolean; ttl?: string };
 }
 
 export interface ActiveRequest {
@@ -100,6 +103,8 @@ export interface RequestSettings {
   validateResponse?: boolean;
   /** Values for the `:name` segments of the URL path; an empty one falls back to the variable of that name. */
   pathVariables?: { key: string; value: string }[];
+  /** After Send, check that a message arrives on a Kafka topic (utils/kafkaWait.ts). */
+  waitForMessage?: WaitForMessage;
 }
 
 export interface ConnectionSettings {
@@ -155,16 +160,24 @@ export interface ResponseData {
   blob?: Blob;
   /** Sent, but something about the request is worth saying (a SOAP body that is not well-formed XML). */
   sendWarning?: string;
+  /** `sendWarning` is only information (a request with no body went without its WS-Security header). */
+  sendWarningQuiet?: boolean;
+  /** The message sent with a WS-Security header; `key` tells whether Authorization and Body still match it. */
+  wsse?: { xml: string; start: number; end: number; at: string; key: string };
+  /** What a sign-in fault in the answer means. */
+  wsseHint?: string;
 }
 
 /** TABS-LIMIT: what a full tab bar holds back until the limit dialog closes tabs (or is cancelled). */
 export type TabLimitPending =
-  | { kind: 'open'; req: ActiveRequest; createdNote?: string; onOpen?: () => void }
+  | { kind: 'open'; req: ActiveRequest; createdNote?: string; unsaved?: boolean; onOpen?: () => void }
   | { kind: 'duplicate'; sourceTabId: string };
 
 export interface OpenTabOptions {
   /** The item already exists on the server: Cancel in the limit dialog shows this toast. */
   createdNote?: string;
+  /** Nothing is stored yet (an imported cURL): the tab is unsaved from the start, so closing it asks. */
+  unsaved?: boolean;
   /** Runs once the tab is open: right away, or after the limit dialog's Confirm. */
   onOpen?: () => void;
 }
@@ -236,6 +249,11 @@ const fingerprint = (r: ActiveRequest) => {
   return JSON.stringify(p);
 };
 
+/** A request's content in the form the dirty check compares. */
+export const contentOf = (r: any): Record<string, any> => JSON.parse(fingerprint(r));
+/** The content a tab's edits started from; undefined when not known (after a page reload, or never saved). */
+export const savedContent = (tabId?: string | null): Record<string, any> | undefined => (tabId && savedMap[tabId] ? JSON.parse(savedMap[tabId]) : undefined);
+
 /** Server sync metadata: not a user edit (no dirty dot, no undo step). */
 const META_KEYS = new Set(['isConflicted', 'updatedAt', 'version', 'updatedBy', 'updatedBySession', 'isDirty', 'comments']);
 
@@ -252,7 +270,7 @@ export const tabLastUsedAt = (tabId?: string): number => (tabId && usedAt[tabId]
 export const liveConnectionTabs = new Set<string>();
 // The limit dialog's Confirm opens the pending item past the gate.
 let bypassGate = false;
-const newTabId = () => Math.random().toString(36).substring(2, 9);
+export const newTabId = () => Math.random().toString(36).substring(2, 9);
 
 /** The tabs the limit dialog pre-ticks: `need` clean, non-active, not connected tabs, least recently used first. */
 export function suggestTabsToClose(tabs: Array<ActiveRequest & { lastUsedAt?: number }>, need: number, activeId: string | null, connected: Set<string> = liveConnectionTabs): string[] {
@@ -326,15 +344,35 @@ export const freshFields = (r: any) => ({
 // token, basic password, apikey value, oauth2 secrets) and
 // sensitive header values are stripped before every persist — only the auth
 // TYPE survives, so the tab reopens on the right auth tab with fields empty.
+// A {{variable}} reference is a name, not a credential: it is kept (UX-1230-12),
+// so another window can still send the request.
+const hasVar = (v: unknown) => typeof v === 'string' && /\{\{[^{}]+\}\}/.test(v);
+const SECRET_FIELDS = new Set(['token', 'password', 'value', 'clientSecret']);
+
+function stripAuth(auth: RequestAuth): RequestAuth {
+  const part: Record<string, unknown> | undefined = auth.type === 'none' || auth.type === 'inherit' ? undefined : auth[auth.type];
+  // WS-Security's choices are not credentials: without them a reopened Digest tab would send plain text.
+  if (auth.type === 'wsse' && part && !Object.values(part).some(hasVar)) {
+    const { username: _u, password: _p, ...choices } = part;
+    return { type: auth.type, wsse: { username: '', password: '', ...choices } };
+  }
+  if (!part || !Object.values(part).some(hasVar)) return { type: auth.type };
+  const kept = Object.fromEntries(Object.entries(part).map(([k, v]) => [k, SECRET_FIELDS.has(k) && !hasVar(v) ? '' : v]));
+  return { type: auth.type, [auth.type]: kept } as RequestAuth;
+}
 const SENSITIVE_HEADER_KEYS = /^(authorization|proxy-authorization|cookie|x-api-key|api-key|x-auth-token)$/i;
 
 function stripSecrets(tab: ActiveRequest): ActiveRequest {
   return {
     ...tab,
-    auth: tab.auth ? { type: tab.auth.type } : tab.auth,
-    connection: tab.connection ? { ...tab.connection, sioAuth: undefined, secrets: undefined } : tab.connection,
+    auth: tab.auth ? stripAuth(tab.auth) : tab.auth,
+    connection: tab.connection ? {
+      ...tab.connection,
+      sioAuth: hasVar(tab.connection.sioAuth) ? tab.connection.sioAuth : undefined,
+      secrets: tab.connection.secrets && Object.fromEntries(Object.entries(tab.connection.secrets).filter(([, v]) => hasVar(v))),
+    } : tab.connection,
     headers: (tab.headers ?? []).map(h =>
-      SENSITIVE_HEADER_KEYS.test(h.key) ? { ...h, value: '' } : h
+      SENSITIVE_HEADER_KEYS.test(h.key) && !hasVar(h.value) ? { ...h, value: '' } : h
     ),
   };
 }
@@ -471,7 +509,7 @@ export const useRequestStore = create<RequestStore>()(
         let name = '';
         try {
           if (pending.kind === 'open') {
-            get().setActiveRequest(pending.req, { onOpen: pending.onOpen });
+            get().setActiveRequest(pending.req, { unsaved: pending.unsaved, onOpen: pending.onOpen });
             name = pending.req.name;
           } else if (source) {
             const copy = copyOf(source);
@@ -532,7 +570,7 @@ export const useRequestStore = create<RequestStore>()(
         }
 
         const tabId = activeRequest.tabId || activeRequest._id || newTabId();
-        const reqWithTabId = { ...activeRequest, tabId, isDirty: false };
+        const reqWithTabId = { ...activeRequest, tabId, isDirty: !!opts?.unsaved };
         // A saved connection comes back from the server as a plain request that
         // carries its connection settings; reopen it as a connection tab.
         if (reqWithTabId.tabType !== 'connection' && reqWithTabId.settings?.connection) {
@@ -544,7 +582,7 @@ export const useRequestStore = create<RequestStore>()(
         const existingIndex = tabs.findIndex(t => (t._id && t._id === reqWithTabId._id) || t.tabId === tabId);
         // TABS-LIMIT: the one gate for every path that adds a tab (re-selecting an open one never counts).
         if (existingIndex < 0 && !bypassGate && tabs.length >= getMaxOpenTabs()) {
-          set({ tabLimit: { pending: { kind: 'open', req: activeRequest, createdNote: opts?.createdNote, onOpen: opts?.onOpen } } });
+          set({ tabLimit: { pending: { kind: 'open', req: activeRequest, createdNote: opts?.createdNote, unsaved: opts?.unsaved, onOpen: opts?.onOpen } } });
           return autoCloseForLimit();
         }
 
@@ -650,7 +688,7 @@ export const useRequestStore = create<RequestStore>()(
         const cur = state.tabs.find(t => t.tabId === tabId);
         if (typeof updates.version === 'number' && typeof cur?.version === 'number' && cur.version > updates.version) return state;
         savedMap[tabId] = fingerprint(saved);
-        const fix = (t: ActiveRequest): ActiveRequest => ({ ...t, ...updates, isDirty: fingerprint(t) !== savedMap[tabId] });
+        const fix = (t: ActiveRequest): ActiveRequest => ({ ...t, ...updates, isDirty: fingerprint({ ...t, ...updates }) !== savedMap[tabId] });
         return {
           tabs: state.tabs.map(t => (t.tabId === tabId ? fix(t) : t)),
           activeRequest: state.activeRequest?.tabId === tabId ? fix(state.activeRequest) : state.activeRequest,
@@ -727,7 +765,7 @@ export const useRequestStore = create<RequestStore>()(
           body: { mode: 'none' },
           isDirty: false,
         };
-        get().setActiveRequest(newReq);
+        get().setActiveRequest(newReq, { onOpen: focusUrlField });
       },
 
       duplicateTab: (tabId) => {
@@ -854,6 +892,9 @@ export const useRequestStore = create<RequestStore>()(
     }
   )
 );
+
+/** UX-1230-26: after "New request" the URL is what gets typed next. Waits for the editor to render. */
+export const focusUrlField = () => { setTimeout(() => document.querySelector<HTMLElement>('[data-testid="request-url-input"]')?.focus(), 0); };
 
 /** Sets the viewer mark when a tab goes from clean to dirty under a known viewer; clears it when the tab is clean
  *  again or the person may edit. An unknown role changes nothing, so the work is kept. */

@@ -299,6 +299,8 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
         <Tabs ariaLabel="Settings sections" value={tab} onChange={(id) => setTab(id as SettingsTab)} className="px-4"
           items={tabs.map(t => ({ id: t, domId: `settings-tab-${t}`, controls: `settings-panel-${t}`, testId: `settings-tab-${t}`, label: TAB_LABEL[t], disabled: tokenShown && tab !== t }))} />
 
+        {!canUseTokens && <p data-testid="tokens-superadmin-note" className="px-4 pt-2 text-xs text-text-muted">Super admin accounts cannot use access tokens. Sign in with a regular account to use them.</p>}
+
         {tab === 'local' && (
           <div role="tabpanel" id="settings-panel-local" aria-labelledby="settings-tab-local" className="flex-1 overflow-y-auto p-6">
             <LocalDataPanel />
@@ -497,10 +499,15 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
               <ShortcutField name="send" />
               <ShortcutField name="validate" />
               <ShortcutField name="validateResponse" />
+              <ShortcutField name="addTest" />
               <ShortcutField name="saveSnapshot" />
               <ShortcutField name="objectToJson" />
               <ShortcutField name="moveTabLeft" />
               <ShortcutField name="moveTabRight" />
+              <ShortcutField name="newTab" />
+              <ShortcutField name="closeTab" />
+              <ShortcutField name="nextTab" />
+              <ShortcutField name="prevTab" />
               <div className="flex items-center justify-between pt-1">
                 <p className="text-xs text-text-muted">Click a shortcut, then press the new keys. Esc cancels, Backspace removes the shortcut.</p>
                 <button

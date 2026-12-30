@@ -57,6 +57,8 @@ if (!process.argv.includes('--e2e-web-transport')) {
     connCommit: (id, m) => ipcRenderer.invoke('reqspace:conn-commit', id, m), // refused; kept for older pages
     // This desktop build never joins a consumer group (older ones did, see ConnectionEditor's kafkaCfg).
     kafkaReadOnly: true,
+    // connOpen('kafka-wait'): "send and wait for a message" (read only, no producer). The page starts a wait only with this.
+    kafkaWait: true,
     kafkaList: (cfg) => ipcRenderer.invoke('reqspace:kafka-list', cfg),
     onConnEvent: (cb) => {
       const h = (_e, id, ev) => cb(id, ev);

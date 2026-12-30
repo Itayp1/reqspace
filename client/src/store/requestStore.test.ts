@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { useRequestStore, suggestTabsToClose, leastRecentlyUsedToClose, type ActiveRequest } from './requestStore';
+import { useRequestStore, savedContent, suggestTabsToClose, leastRecentlyUsedToClose, type ActiveRequest } from './requestStore';
 import { useSettingsStore } from './settingsStore';
 import { useToastStore } from './toastStore';
 import { switchUserScope, flushDeferredWrites } from './userScope';
 import { getClientSession, isOwnVersion } from '../utils/clientSession';
+import { mergeEdits, mergeRows } from '../utils/mergeEdits';
 
 switchUserScope('u-test');
 
@@ -33,6 +34,44 @@ describe('requestStore', () => {
       expect(tab.auth.bearer).toBeUndefined();
       expect(tab.headers.find((h: any) => h.key === 'Authorization')?.value).toBe('');
     }
+  });
+
+  it('[UX-1230-12] keeps {{variable}} credentials in every auth type and auth header, still strips literal ones', () => {
+    useRequestStore.getState().newTab();
+    const stored = (updates: Partial<ActiveRequest>) => {
+      useRequestStore.getState().updateActiveRequest(updates);
+      flushDeferredWrites();
+      return JSON.parse(localStorage.getItem('request-storage:u-test')!).state.tabs[0];
+    };
+    const auths: any[] = [
+      { type: 'bearer', bearer: { token: '{{token}}', prefix: 'Token' } },
+      { type: 'basic', basic: { username: 'admin', password: '{{pw}}' } },
+      { type: 'apikey', apikey: { key: 'X-Key', value: '{{key}}', in: 'query' } },
+      { type: 'oauth2', oauth2: { token: 'Bearer-{{token}}' } },
+      { type: 'ntlm', ntlm: { username: 'alice', password: '{{pw}}' } },
+    ];
+    for (const auth of auths) expect(stored({ auth }).auth).toEqual(auth);
+    expect(stored({ auth: { type: 'basic', basic: { username: '{{user}}', password: 'hunter2' } } }).auth.basic).toEqual({ username: '{{user}}', password: '' });
+    expect(stored({ auth: { type: 'oauth2', oauth2: { token: '{{t}}', clientSecret: 'literal' } } }).auth.oauth2).toEqual({ token: '{{t}}', clientSecret: '' });
+    const headers = [
+      { key: 'Authorization', value: 'Bearer {{token}}', enabled: true },
+      { key: 'X-Api-Key', value: 'literal', enabled: true },
+    ];
+    expect(stored({ headers }).headers.map((h: any) => h.value)).toEqual(['Bearer {{token}}', '']);
+  });
+
+  it('[UX-1230-26] a new tab puts the focus in the URL field; opening an existing request does not', async () => {
+    await new Promise((r) => setTimeout(r, 10)); // earlier new tabs have had their focus
+    const url = document.createElement('textarea');
+    url.dataset.testid = 'request-url-input';
+    document.body.appendChild(url);
+    useRequestStore.getState().setActiveRequest({ _id: 'r1', name: 'R', method: 'GET', url: '', params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' } });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(document.activeElement).not.toBe(url);
+    useRequestStore.getState().newTab();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(document.activeElement).toBe(url);
+    url.remove();
   });
 
   it('writes the tabs once per pause, and pagehide writes the last edit', () => {
@@ -356,4 +395,62 @@ describe('client session ownership', () => {
     expect(isOwnVersion({ updatedBy: me, updatedBySession: null }, me)).toBe(false);
     expect(isOwnVersion({ updatedBy: null, updatedBySession: null }, null)).toBe(false);
   });
+});
+
+// UX-1230-1: a save over a teammate's newer version put back every field, also the ones only they had changed.
+describe('merging my unsaved edits with a newer server version', () => {
+  const base = { name: 'Create pet', url: 'http://x', params: [], body: { mode: 'raw', raw: 'old' }, testScript: '' };
+  it('keeps both when each side changed something else', () => {
+    const r = mergeEdits(base, { ...base, testScript: 'mine' }, { ...base, body: { raw: 'theirs', mode: 'raw' } });
+    expect(r).toEqual({ merged: { ...base, testScript: 'mine', body: { mode: 'raw', raw: 'theirs' } }, clash: [], theirs: ['body'] });
+  });
+  it('names what both changed, and mine wins there only', () => {
+    const r = mergeEdits(base, { ...base, body: { mode: 'raw', raw: 'mine' } }, { ...base, body: { mode: 'raw', raw: 'theirs' }, name: 'New name' });
+    expect(r.clash).toEqual(['body']);
+    expect(r.theirs).toEqual(['name']);
+    expect(r.merged).toMatchObject({ name: 'New name', body: { raw: 'mine' } });
+  });
+  it('the same change on both sides is no clash; the address and its params go together', () => {
+    expect(mergeEdits(base, { ...base, url: 'http://y' }, { ...base, url: 'http://y' }).clash).toEqual([]);
+    const r = mergeEdits(base, { ...base, url: 'http://x?a=1', params: [{ key: 'a' }] }, { ...base, url: 'http://z' }, [['url', 'params']]);
+    expect(r.clash).toEqual(['url', 'params']);
+    expect(r.merged).toMatchObject({ url: 'http://x?a=1', params: [{ key: 'a' }] });
+  });
+  it('environment rows merge by name; a repeated or unnamed row cannot be told apart', () => {
+    const v = (key: string, initialValue: string) => ({ key, initialValue });
+    const b = [v('a', '1'), v('b', '1'), v('gone', '1')];
+    const r = mergeRows(b, [v('a', 'mine'), v('b', '1'), v('gone', '1')], [v('a', '1'), v('b', 'theirs'), v('new', '1')])!;
+    expect(r.rows).toEqual([v('a', 'mine'), v('b', 'theirs'), v('new', '1')]);
+    expect(r).toMatchObject({ clash: [], theirs: ['b', 'gone', 'new'] });
+    expect(mergeRows(b, [v('a', 'mine')], [v('a', 'theirs'), v('b', '1'), v('gone', '1')])!.clash).toEqual(['a']);
+    expect(mergeRows(b, [v('a', '1'), v('a', '2')], b)).toBeNull();
+    expect(mergeRows(b, [...b, v('', 'x')], b)).toBeNull();
+  });
+  it('a merged save that brings their fields into the tab leaves it saved', () => {
+    useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null });
+    const st = () => useRequestStore.getState();
+    st().setActiveRequest({ _id: 'r8', tabId: 't8', collectionId: 'c', name: 'R', method: 'GET', url: 'http://x', params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' }, version: 1 } as any);
+    st().updateActiveRequest({ url: 'http://mine' });
+    st().confirmSaved('t8', { ...st().activeRequest!, testScript: '// theirs' }, { testScript: '// theirs', version: 3 });
+    expect([st().activeRequest!.testScript, st().activeRequest!.isDirty, st().tabs[0].isDirty]).toEqual(['// theirs', false, false]);
+  });
+  it('a tab knows the version its edits started from', () => {
+    useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null });
+    useRequestStore.getState().setActiveRequest({ _id: 'r9', tabId: 't9', collectionId: 'c', name: 'R', method: 'GET', url: 'http://x', params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' } } as any);
+    useRequestStore.getState().updateActiveRequest({ url: 'http://mine' });
+    useRequestStore.getState().markSaved(true); // a save on its way
+    expect(savedContent('t9')).toMatchObject({ url: 'http://x' });
+  });
+});
+
+// UX-1230-10: an imported cURL is marked Unsaved but closed without asking.
+it('a request opened as unsaved stays unsaved, also after an edit is taken back', () => {
+  useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null });
+  useRequestStore.getState().setActiveRequest({ name: 'GET x', method: 'GET', url: 'http://x', params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' } } as any, { unsaved: true });
+  const st = () => useRequestStore.getState();
+  expect(st().activeRequest!.isDirty).toBe(true);
+  expect(st().tabs[0].isDirty).toBe(true);
+  st().updateActiveRequest({ url: 'http://y' });
+  st().updateActiveRequest({ url: 'http://x' });
+  expect(st().tabs[0].isDirty).toBe(true);
 });

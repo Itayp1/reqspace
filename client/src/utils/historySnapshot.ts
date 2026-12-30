@@ -1,3 +1,23 @@
+import { AUTH_SECRET_FIELDS, SECRET_HEADER, isVar } from '../../../server/src/utils/secretMasks';
+
+/**
+ * The auth and the headers as typed, for History to give back when the entry is reopened: only what holds a
+ * {{variable}}, and never a credential written out (the sent copy, which the server seals, already has it).
+ */
+export function typedCredentials(auth: any, headers: any[] | undefined): { rawAuth?: any; rawHeaders?: { key: string; value: string }[] } {
+  const out: { rawAuth?: any; rawHeaders?: { key: string; value: string }[] } = {};
+  const block = auth?.[auth?.type];
+  const secrets = AUTH_SECRET_FIELDS[auth?.type] ?? [];
+  // WS-Security is not a header: History keeps its settings, so a resend builds a new one.
+  if (auth?.type === 'wsse' && block) out.rawAuth = { type: auth.type, wsse: block };
+  else if (block && secrets.some((f) => block[f] && isVar(block[f])) && secrets.every((f) => !block[f] || isVar(block[f])) && !String(block.key ?? '').includes('{{')) {
+    out.rawAuth = { type: auth.type, [auth.type]: block };
+  }
+  const rows = (headers ?? []).filter((h) => h?.key && h.enabled !== false && String(h.value ?? '').includes('{{') && (isVar(h.value) || !SECRET_HEADER.test(h.key)));
+  if (rows.length) out.rawHeaders = rows.map((h) => ({ key: h.key, value: h.value }));
+  return out;
+}
+
 /** History (and the Console) keep a file's name and size, never its bytes. */
 export function withoutFileContent(snapshot: Record<string, unknown>): Record<string, unknown> {
   const body = bodyWithoutFiles(snapshot.body);

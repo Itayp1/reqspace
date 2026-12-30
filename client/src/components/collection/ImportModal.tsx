@@ -1,4 +1,4 @@
-import { hasFileRows, startEnvironmentImport } from '../environment/EnvTransfer';
+import { hasFileRows, startEnvironmentImport, fileSettings } from '../environment/EnvTransfer';
 import { useExtensionStore } from '../../store/extensionStore';
 import { renameAttached } from '../../utils/collectionEnvironments';
 import { revealCollection } from './CollectionExplorer';
@@ -186,6 +186,8 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
   const [progress, setProgress] = useState<{ i: number; n: number } | null>(null);
   const [openApiStopped, setOpenApiStopped] = useState(false);
   const [wsdlFileName, setWsdlFileName] = useState('');
+  // A WSDL picked in the File tab: offered to the WSDL tab.
+  const [wsdlPicked, setWsdlPicked] = useState<{ name: string; text: string } | null>(null);
   // Files the user added for imports an uploaded / pasted WSDL could not resolve (matched by file name).
   const [wsdlExtras, setWsdlExtras] = useState<{ name: string; content: string }[]>([]);
   // Imports a URL import could not fetch; the user can add each as a file (matched by file name).
@@ -219,6 +221,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
     if (files.length === 0) return;
     const queue: { name: string; title: string; parsed: any; format: ImportFormat }[] = [];
     const failed: string[] = [];
+    let wsdl: { name: string; text: string } | null = null;
     for (const file of files) {
       try {
         const text = await file.text();
@@ -232,20 +235,27 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
         const format: ImportFormat = (parsed.openapi || parsed.swagger) ? 'openapi' : isEnvironmentFile(parsed) ? 'environment' : 'reqSpace';
         queue.push({ name: file.name, title: defaultTitle(parsed, format), parsed, format });
       } catch {
-        failed.push(file.name);
+        const xml = decodeXmlBytes(await file.arrayBuffer());
+        if (/^\s*<[\s\S]*?<([\w.-]+:)?definitions[\s/>]/.test(xml)) wsdl = { name: file.name, text: xml };
+        else failed.push(file.name);
       }
     }
     setFileQueue(queue);
-    if (failed.length === 0) setError('');
+    setWsdlPicked(wsdl);
+    if (wsdl) setError(`“${wsdl.name}” is a WSDL file. Import it in the WSDL (SOAP) tab.${failed.length ? ` Could not parse: ${failed.join(', ')}` : ''}`);
+    else if (failed.length === 0) setError('');
     else if (files.length === 1) setError('Invalid file format. Please upload a valid JSON or YAML file.');
     else setError(`Could not parse: ${failed.join(', ')}`);
   };
 
   const handleWsdlFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    setWsdlText(decodeXmlBytes(await file.arrayBuffer()));
-    setWsdlFileName(file.name);
+    if (file) loadWsdlDocument(file.name, decodeXmlBytes(await file.arrayBuffer()));
+  };
+
+  const loadWsdlDocument = (name: string, text: string) => {
+    setWsdlText(text);
+    setWsdlFileName(name);
     setWsdlUrl('');
     setWsdlFailed([]);
     setWsdlExtras([]);
@@ -350,7 +360,8 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
       
       const res = await api.post(`/workspaces/${activeWorkspace._id}/environments`, {
         name: json.name || 'Imported environment',
-        variables
+        variables,
+        ...fileSettings(json),
       });
       setEnvironments([...environments, res.data]);
       const asked = json.name || 'Imported environment';
@@ -552,13 +563,13 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
         useRequestStore.getState().setActiveRequest({
           ...res.data,
           _id: res.data._id || Date.now().toString(),
-        }, { createdNote: 'Imported cURL - not opened (tab limit). Close a tab and import it again.' });
+        }, { unsaved: true, createdNote: 'Imported cURL - not opened (tab limit). Close a tab and import it again.' });
       } else if (activeTab === 'raw') {
         const res = await api.post(`/requests/import/raw-http`, { workspaceId: activeWorkspace._id, raw: rawText });
         useRequestStore.getState().setActiveRequest({
           ...res.data,
           _id: res.data._id || Date.now().toString(),
-        }, { createdNote: 'Imported request - not opened (tab limit). Close a tab and import it again.' });
+        }, { unsaved: true, createdNote: 'Imported request - not opened (tab limit). Close a tab and import it again.' });
       } else if (activeTab === 'wsdl') {
         if (!wsdlUrl.trim() && !wsdlText.trim()) { setError('Please enter a WSDL URL or provide a WSDL document.'); setLoading(false); return; }
         // Everything is fetched from the user's own machine (not the server) so internal hosts work and the server is not a request relay.
@@ -597,6 +608,8 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
         const { loadWorkspace } = useCollectionStore.getState();
         await loadWorkspace(activeWorkspace._id);
         const d = res.data ?? {};
+        // Like every other import: the new collection opens in the tree, is scrolled to and takes new items.
+        if (d.collectionId) revealCollection(d.collectionId);
         const unusable = await wsdlSchemaProblem(d.schemaId);
         const dup = sameNameNote(d.name, before);
         const warnings = [...(dup ? [{ code: 'same-name', message: dup }] : []), ...(d.warnings ?? []), ...(unusable ? [{ code: 'schema-unusable', message: unusable }] : [])];
@@ -651,7 +664,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
         </div>
 
         {/* Tab Navigation */}
-        <Tabs ariaLabel="Import source" value={activeTab} onChange={(id) => { if (locked) return; setActiveTab(id as typeof activeTab); setError(''); setWsdlUnreachable(false); setOpenApiStopped(false); }} className="px-3 sm:px-5"
+        <Tabs ariaLabel="Import source" value={activeTab} onChange={(id) => { if (locked) return; setActiveTab(id as typeof activeTab); setError(''); setWsdlPicked(null); setWsdlUnreachable(false); setOpenApiStopped(false); }} className="px-3 sm:px-5"
           items={tabs.map(({ id, label, Icon }) => ({ id, label, icon: <Icon size={14} aria-hidden="true" />, testId: `import-tab-${id}` }))} />
 
         {/* Tab Content */}
@@ -659,6 +672,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
           {error && (
             <div data-testid="import-error" role="alert" className="bg-danger-subtle border border-danger/40 text-danger p-2.5 rounded text-xs mb-3">
               {error}
+              {wsdlPicked && activeTab === 'file' && <div className="mt-2"><Button data-testid="import-open-wsdl" variant="secondary" size="sm" onClick={() => { loadWsdlDocument(wsdlPicked.name, wsdlPicked.text); setWsdlPicked(null); setActiveTab('wsdl'); }}>Open in WSDL (SOAP) tab</Button></div>}
               {wsdlUnreachable && <div className="mt-2"><Button data-testid="import-get-app" variant="secondary" size="sm" onClick={() => useExtensionStore.getState().setShowDownloadModal(true)}>Get app</Button></div>}
             </div>
           )}

@@ -38,6 +38,12 @@ describe('shortcuts', () => {
     expect(validateShortcut('alt+shift+s', 'saveSnapshot', {})).toBeNull();
     expect(validateShortcut('alt+shift+r', 'saveSnapshot', {})).toMatch(/already used/);
   });
+  it('TEST-FROM-RESPONSE: Alt+Shift+E is free, rebindable and matches the macOS dead key', () => {
+    expect(DEFAULT_SHORTCUTS.addTest).toBe('alt+shift+e');
+    expect(validateShortcut('alt+shift+e', 'addTest', {})).toBeNull();
+    expect(Object.values(DEFAULT_SHORTCUTS).filter((v) => v === 'alt+shift+e')).toHaveLength(1);
+    expect(matchesShortcut(ev({ altKey: true, shiftKey: true, key: '´', code: 'KeyE' }), 'alt+shift+e')).toBe(true);
+  });
   it('OBJ-TO-JSON: Alt+Shift+J is the free, rebindable default and matches the composed macOS key', () => {
     expect(DEFAULT_SHORTCUTS.objectToJson).toBe('alt+shift+j');
     expect(validateShortcut('alt+shift+j', 'objectToJson', {})).toBeNull();
@@ -81,5 +87,13 @@ describe('shortcuts', () => {
     setShortcutRecording(true);
     expect(matchesShortcut(ev({ ctrlKey: true, key: 'k' }), 'ctrl+k')).toBe(false);
     setShortcutRecording(false);
+  });
+});
+
+describe('[UX-1230-27] tab shortcuts', () => {
+  it('has browser-safe, distinct defaults for new, close, next and previous tab', () => {
+    const d = DEFAULT_SHORTCUTS as Record<string, string>;
+    expect([d.newTab, d.closeTab, d.nextTab, d.prevTab]).toEqual(['alt+shift+n', 'alt+shift+w', 'alt+pagedown', 'alt+pageup']);
+    for (const name of ['newTab', 'closeTab', 'nextTab', 'prevTab'] as const) expect(validateShortcut(d[name], name as any, {})).toBeNull();
   });
 });

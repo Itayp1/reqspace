@@ -1,4 +1,5 @@
 import express from 'express';
+import { remapWait } from '../utils/waitConnection';
 import { validate, hasNul } from '../middleware/validate';
 import { importLocal, importLocalSchema, findLocalImport, ImportLocalError, MAX_LOCAL_IMPORT_BYTES } from '../utils/importLocal';
 import * as schemas from '../schemas/workspaces.schemas';
@@ -26,6 +27,7 @@ import { invalidateCache, emitToWorkspace, emitToUser, revokeWorkspaceAccess, dr
 
 import { FileRepository, bodyHashes, withoutHashes } from '../repositories/FileRepository';
 import { TrashRepository } from '../repositories/TrashRepository';
+import { pickEnvSettings } from '../utils/envSettings';
 
 const router = Router();
 router.use(authenticate);
@@ -297,11 +299,12 @@ router.post('/:id/duplicate', validate(schemas.duplicateWorkspaceSchema), requir
     // Rows are built first (ids are ours) and written in one transaction: all or nothing.
     const globals = includeEnvironments ? await EnvironmentRepository.findGlobal(req.params.id) : null;
     const envRows = includeEnvironments
-      ? (await EnvironmentRepository.findByWorkspace(req.params.id)).map((e) => ({ id: uuidv4(), from: String(e._id), workspaceId: copyId, name: e.name, variables: scrub(e.variables), createdBy: userId }))
+      ? (await EnvironmentRepository.findByWorkspace(req.params.id)).map((e) => ({ id: uuidv4(), from: String(e._id), workspaceId: copyId, name: e.name, variables: scrub(e.variables), ...pickEnvSettings(e), createdBy: userId }))
       : [];
     // The copies of the environments stay attached to the copies of the collections.
     const envCopy = new Map(envRows.map((e) => [e.from, e.id]));
     const colRows: any[] = [], folderRows: any[] = [], reqRows: any[] = [];
+    const requestCopy = new Map<string, string>(); // source request -> its copy
     if (includeCollections) {
       for (const c of await CollectionRepository.findByWorkspace(req.params.id)) {
         const colId = uuidv4();
@@ -329,8 +332,10 @@ router.post('/:id/duplicate', validate(schemas.duplicateWorkspaceSchema), requir
           pending = pending.filter((f) => !ready.includes(f));
         }
         for (const r of await RequestRepository.findByCollection(c._id)) {
+          const id = uuidv4();
+          requestCopy.set(String(r._id), id);
           reqRows.push({
-            id: uuidv4(), collectionId: colId, folderId: r.folderId ? (folderIds.get(r.folderId) ?? null) : null,
+            id, collectionId: colId, folderId: r.folderId ? (folderIds.get(r.folderId) ?? null) : null,
             name: r.name, method: r.method, url: r.url, params: JSON.stringify(r.params || []), headers: JSON.stringify(r.headers || []),
             auth: JSON.stringify(r.auth || { type: 'none' }), body: JSON.stringify(r.body || { mode: 'none' }), settings: JSON.stringify(r.settings || {}),
             comments: '[]', preRequestScript: r.preRequestScript || '', testScript: r.testScript || '', description: r.description || '',
@@ -339,6 +344,9 @@ router.post('/:id/duplicate', validate(schemas.duplicateWorkspaceSchema), requir
         }
       }
     }
+
+    // A wait for a Kafka message points at the copy of its connection.
+    for (const r of reqRows) r.settings = JSON.stringify(remapWait(JSON.parse(r.settings), requestCopy));
 
     await SqlWorkspace.sequelize!.transaction(async (t) => {
       await SqlWorkspace.create({

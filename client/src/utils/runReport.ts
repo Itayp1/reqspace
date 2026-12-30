@@ -3,7 +3,11 @@
  * collection runner and the command-line runner. Reports carry the saved URL (with {{variables}}), never
  * resolved headers, bodies or auth: a row's `details` stay in the window.
  */
-export interface RunTest { name: string; passed: boolean; error?: string }
+export interface RunTest {
+  name: string; passed: boolean; error?: string;
+  /** The wait for a Kafka message. `skipped`: it was not checked, so it neither passes nor fails. */
+  wait?: boolean; skipped?: boolean;
+}
 
 export interface RunResult {
   requestId: string;
@@ -18,8 +22,13 @@ export interface RunResult {
   /** Network or preparation error: no response. */
   error?: string;
   tests?: RunTest[];
+  /** The request went without its WS-Security header; `noteQuiet` when that is only information. */
+  note?: string;
+  noteQuiet?: boolean;
   /** Hosts a script of this request tried to call and the workspace's Script hosts list blocked. */
   blockedHosts?: string[];
+  /** A received Kafka message: how long after the request was sent. */
+  waitMs?: number;
   /** What was sent and received (runner row details). Kept in the window only: reports leave it out. */
   details?: RunDetails;
 }
@@ -83,7 +92,10 @@ export const SCRIPT_ERROR_TEST = 'Script execution';
  */
 export function requestPassed(status: number, tests: RunTest[], preRequestTests: RunTest[] = []): boolean {
   if (!preRequestTests.every((t) => t.passed)) return false;
-  return tests.length ? tests.every((t) => t.passed) : status >= 200 && status < 400;
+  // A wait for a message is not a script test: it never switches the status check off.
+  if (!tests.every((t) => !t.wait || t.skipped || t.passed)) return false;
+  const scripted = tests.filter((t) => !t.wait);
+  return scripted.length ? scripted.every((t) => t.passed) : status >= 200 && status < 400;
 }
 
 /** Why a request got no answer: the browser's bare "Failed to fetch" becomes "Could not connect to <host>". */
@@ -240,9 +252,9 @@ export function toJUnit(report: RunReport): string {
     };
     if (notRun(r)) add('Not run', 'skipped');
     else {
-      for (const t of r.tests || []) add(t.name, t.passed ? undefined : t.name === SCRIPT_ERROR_TEST ? 'error' : 'failure', t.error || 'Test failed');
+      for (const t of r.tests || []) add(t.name, t.skipped ? 'skipped' : t.passed ? undefined : t.name === SCRIPT_ERROR_TEST ? 'error' : 'failure', t.error || 'Test failed');
       if (r.error !== undefined) add('Request', 'error', r.error);
-      else if (!r.tests?.length) add('HTTP status is 2xx or 3xx', r.passed ? undefined : 'failure', `HTTP status ${r.status}`);
+      else if (!r.tests?.some((t) => !t.wait)) add('HTTP status is 2xx or 3xx', (r.status ?? 0) >= 200 && (r.status ?? 0) < 400 ? undefined : 'failure', `HTTP status ${r.status}`);
     }
     for (const k of Object.keys(total) as (keyof typeof total)[]) total[k] += count[k];
     const counts = `tests="${count.tests}" failures="${count.failures}" errors="${count.errors}" skipped="${count.skipped}"`;
@@ -265,7 +277,7 @@ export function toHtml(report: RunReport): string {
   const total = report.results.reduce((sum, r) => sum + (r.time || 0), 0);
   const rows = [...report.results].sort((a, b) => rank[outcome(a)] - rank[outcome(b)]).map((r) => {
     const details = [
-      ...(r.tests || []).map((t) => `<li class="${t.passed ? 'ok' : 'bad'}">${t.passed ? 'Passed' : 'Failed'}: <bdi>${esc(t.name)}</bdi>${t.error ? ` <span class="msg">${esc(t.error)}</span>` : ''}</li>`),
+      ...(r.tests || []).map((t) => `<li class="${t.skipped ? '' : t.passed ? 'ok' : 'bad'}">${t.skipped ? 'Not checked' : t.passed ? 'Passed' : 'Failed'}: <bdi>${esc(t.name)}</bdi>${t.error ? ` <span class="msg">${esc(t.error)}</span>` : ''}</li>`),
       ...(r.error !== undefined ? [`<li class="bad">Error: <span class="msg">${esc(r.error)}</span></li>`] : []),
     ].join('');
     return `<tr><td><b>${esc(r.method)}</b> <bdi>${esc(r.name)}</bdi><div class="url" dir="ltr">${esc(r.url)}</div>${details ? `<ul>${details}</ul>` : ''}</td>`

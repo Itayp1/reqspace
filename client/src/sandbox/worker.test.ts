@@ -1,5 +1,9 @@
 // @vitest-environment node
 import { describe, it, expect, beforeAll } from 'vitest';
+// @ts-ignore -- jsdom ships no types; only its DOMParser is used here
+import { JSDOM } from 'jsdom';
+import { parseXmlDocument } from '../utils/xmlPath';
+import { addToScript, jsonTests, statusTests, structureTest, wholeChoice, xmlSpotAt, xmlTests, xmlValueOf } from '../utils/testFromResponse';
 
 const posted: any[] = [];
 
@@ -344,5 +348,216 @@ describe('[UX-F-w] every way a script gets a variable value is reported with its
     expect(await readsOf('req.headers.get("Authorization")', { request })).toEqual(['g', 'token']);
     expect(await readsOf('use((r, s, n) => n())', { request })).toEqual(['g', 'token']);
     expect(await readsOf('1', { request })).toEqual([]);
+  });
+});
+
+// "Create a test from the response": every block the menu generates, run by the app's own sandbox.
+describe('[TEST-FROM-RESPONSE] generated tests in the sandbox', () => {
+  const answer = (body: string, code = 200, type = 'application/json') => ({ response: { code, status: 'X', responseTime: 1, headers: { 'Content-Type': type }, body } });
+  const results = async (script: string, body: string, code?: number, type?: string) => (await run(script, answer(body, code, type))).testResults as { name: string; passed: boolean; error?: string }[];
+  const problems = (error = '') => error.replace(/^expected data to satisfy schema but found following errors:\n/, '').split('\n');
+
+  /** The structure test of `body`: passes on it, and on `changed` fails with exactly `lines`. */
+  const structure = async (body: unknown, changed: unknown, lines: string[]) => {
+    const made = structureTest(body);
+    expect(await results(made.code, JSON.stringify(body))).toEqual([{ name: made.name, passed: true }]);
+    const [failed] = await results(made.code, JSON.stringify(changed));
+    expect(problems(failed.error)).toEqual(lines);
+    return made;
+  };
+
+  const customers = [{ id: 1, zip: '3303', 'e-mail': null, tags: [] }, { id: 2, zip: 90210, 'e-mail': null, tags: ['vip'], nick: 'N' }];
+
+  it('the schema of the spec: merged list items, mixed types, null only, optional fields, never the values', async () => {
+    const made = structureTest(customers);
+    expect(made.schema).toEqual({ type: 'array', items: { type: 'object', required: ['id', 'zip', 'e-mail', 'tags'], properties: { id: { type: 'number' }, zip: { type: ['string', 'number'] }, 'e-mail': {}, tags: { type: 'array', items: { type: 'string' } }, nick: { type: 'string' } } } });
+    expect(made.code).toContain('"zip": { "type": ["string", "number"] },');
+    expect(made.code).not.toContain('3303');
+    // Other values, more fields and an empty list are still the same structure.
+    expect(await results(made.code, JSON.stringify([{ id: 9.5, zip: 1, 'e-mail': 'x@y', tags: ['a', 'b'], extra: {} }]))).toEqual([{ name: 'Response structure', passed: true }]);
+    expect(await results(made.code, '[]')).toEqual([{ name: 'Response structure', passed: true }]);
+    await structure(customers, [{ id: '1', zip: true, tags: [1], nick: null }], [
+      "[0] must have required property 'e-mail'", '[0].id must be number', '[0].zip must be string or number', '[0].tags[0] must be string', '[0].nick must be string',
+    ]);
+    await structure(customers, { id: 1 }, ['the whole response must be array']);
+  });
+
+  it('object stays object, list stays list, number stays number, at every level', async () => {
+    const order = { data: { status: 'NEW', total: 129.9, paid: false, coupon: null, items: [{ sku: 'A', qty: 2 }, { sku: 'B', qty: 1 }], 'ship-to': { city: 'x', note: '' } } };
+    await structure(order, { data: { total: '1', paid: 0, coupon: 'c', items: [{ sku: 'A', qty: 2 }, { sku: 'B', qty: '1' }], 'ship-to': [] } }, [
+      "data must have required property 'status'", 'data.total must be number', 'data.paid must be boolean', 'data.items[1].qty must be number', 'data["ship-to"] must be object',
+    ]);
+    await structure(order, { data: null }, ['data must be object']);
+    await structure(order, {}, ["the whole response must have required property 'data'"]);
+    await structure({ a: { b: [] } }, { a: { b: {} } }, ['a.b must be array']);
+    await structure([[1], [2, 3]], [[1], ['x']], ['[1][0] must be number']);
+    await structure([1, null], ['1'], ['[0] must be number or null']);
+    await structure([{ a: 1 }, null], [{ a: 'x' }], ['[0].a must be number']);
+    await structure({ n: null }, {}, ["the whole response must have required property 'n'"]);
+    await structure('text', 1, ['the whole response must be string']);
+    await structure(5, '5', ['the whole response must be number']);
+    await structure(true, 'true', ['the whole response must be boolean']);
+  });
+
+  it('a root that is null or empty checks what is known', async () => {
+    for (const [body, schema] of [[null, {}], [[], { type: 'array' }], [{}, { type: 'object' }]] as const) {
+      const made = structureTest(body);
+      expect(made.schema).toEqual(schema);
+      expect((await results(made.code, JSON.stringify(body)))[0].passed).toBe(true);
+    }
+  });
+
+  it('keys with dashes, dots, quotes, slashes, Hebrew and schema words', async () => {
+    const body = { 'a.b': 1, 'say "hi"': 'x', 'x/y~z': [1], 'שם': 'דנה', 'with space': { $ref: 'r', $id: 'i', required: [1], properties: 2, type: 'x', enum: null, $schema: 's' } };
+    const changed = { 'a.b': '1', 'say "hi"': 2, 'x/y~z': ['1'], 'שם': 3, 'with space': { $ref: 1, $id: 'i', required: {}, properties: 2, type: 'x', enum: null, $schema: 's' } };
+    await structure(body, changed, ['["a.b"] must be number', '["say \\"hi\\""] must be string', '["x/y~z"][0] must be number', '["שם"] must be string', '["with space"].$ref must be string', '["with space"].required must be array']);
+  });
+
+  it('__proto__ is left out, and names every object has are kept only when every item has them', () => {
+    const made = structureTest(JSON.parse('[{"__proto__":1,"constructor":"c","toString":"t"},{"constructor":"d"}]'));
+    expect(made.schema.items).toEqual({ type: 'object', properties: { constructor: { type: 'string' } }, required: ['constructor'] });
+  });
+
+  it('the first 10 problems, then how many more', async () => {
+    const [failed] = await results(structureTest([1]).code, JSON.stringify(Array.from({ length: 500 }, () => 'x')));
+    expect(problems(failed.error)).toEqual([...Array.from({ length: 10 }, (_, i) => `[${i}] must be number`), 'and 490 more']);
+  });
+
+  it('a long or deep response is cut a level at a time, and the name says so', async () => {
+    const ids = Object.fromEntries(Array.from({ length: 3000 }, (_, i) => [`id${i}`, { n: i }]));
+    const made = structureTest({ byId: ids });
+    expect(made.name).toBe('Response structure (first 2 levels)');
+    expect(made.schema).toEqual({ type: 'object', required: ['byId'], properties: { byId: { type: 'object' } } });
+    expect(made.code.length).toBeLessThan(50_000);
+    expect((await results(made.code, JSON.stringify({ byId: {} })))[0].passed).toBe(true);
+    let deep: any = 1;
+    for (let i = 0; i < 40; i++) deep = [deep];
+    const cutDown = structureTest(deep);
+    expect(cutDown.name).toBe('Response structure (first 20 levels)');
+    expect((await results(cutDown.code, JSON.stringify(deep)))[0].passed).toBe(true);
+  });
+
+  it('a list of 20000 items is one schema', () => {
+    expect(structureTest(Array.from({ length: 20000 }, (_, id) => ({ id }))).code.length).toBeLessThan(400);
+  });
+
+  it('every row of the choices table passes on its value and fails on a changed one', async () => {
+    const body = { data: { s: 'NEW', empty: '', n: 129.9, b: false, z: null, list: [1, 2], none: [], obj: {}, 'ship-to': { 'שם "x"': 'y' } } };
+    const changed = { data: { s: 1, empty: null, n: '129.9', b: 'false', z: 0, list: [], none: {}, obj: null, 'ship-to': {} } };
+    const rows: [(string | number)[], string[], Record<string, boolean>][] = [
+      // The path, the ids offered, and which of them still pass on the changed response.
+      [['data', 's'], ['exists', 'equals', 'type'], { exists: true }],
+      [['data', 'empty'], ['exists', 'equals', 'type'], {}],
+      [['data', 'n'], ['exists', 'equals', 'type'], { exists: true }],
+      [['data', 'b'], ['exists', 'equals', 'type'], { exists: true }],
+      [['data', 'z'], ['null'], {}],
+      [['data', 'list'], ['exists', 'length', 'notempty'], { exists: true }],
+      [['data', 'none'], ['exists', 'length'], { exists: true }],
+      [['data', 'obj'], ['exists'], {}],
+      [['data', 'ship-to', 'שם "x"'], ['exists', 'equals', 'type'], {}],
+    ];
+    for (const [path, ids, stillPass] of rows) {
+      const tests = jsonTests(path, path.reduce<any>((v, k) => v[k], body));
+      expect(tests.map((t) => t.id), path.join('.')).toEqual(ids);
+      for (const t of tests) {
+        expect(await results(t.code, JSON.stringify(body)), t.name).toEqual([{ name: t.name, passed: true }]);
+        const [again] = await results(t.code, JSON.stringify(changed));
+        expect([again.name, again.passed]).toEqual([t.name, !!stillPass[t.id]]);
+        // A missing parent is a failed assertion, not a script error.
+        expect((await results(t.code, '{}'))[0]).toMatchObject({ name: t.name, passed: false });
+      }
+    }
+    expect(jsonTests(['data', 'items', 0, 'sku'], 'A-100')[1].code).toBe('pm.test("data.items[0].sku equals \\"A-100\\"", function () {\n    pm.expect(pm.response.json()?.data?.items?.[0]?.sku).to.eql("A-100");\n});');
+    expect(jsonTests([], [1])[0].name).toBe('response exists');
+    expect(jsonTests(['t'], 'x'.repeat(201)).map((t) => t.id)).toEqual(['exists', 'type']);
+    expect(jsonTests(['t'], 'x'.repeat(100))[1].code).toContain('x'.repeat(100));
+    expect(jsonTests(['t'], 'x'.repeat(100))[1].label).toContain('…');
+  });
+
+  it('the status tests', async () => {
+    const [ok, any2xx] = statusTests(200);
+    expect(await results(`${ok.code}\n${any2xx.code}`, '{}', 200)).toEqual([{ name: 'Status code is 200', passed: true }, { name: 'Status code is 2xx', passed: true }]);
+    expect((await results(`${ok.code}\n${any2xx.code}`, '{}', 404)).map((r) => r.passed)).toEqual([false, false]);
+    expect(statusTests(404).map((t) => t.id)).toEqual(['status']);
+  });
+
+  it('the XML tests, with a default namespace, repeated elements and attributes', async () => {
+    (globalThis as any).DOMParser ??= new JSDOM('').window.DOMParser;
+    const soap = (status: string, total: string) => `<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><GetOrderResponse xmlns="http://acme.test/orders"><Order id="7"><Status>${status}</Status><Total>${total}</Total><Item><Sku>A</Sku></Item><Item><Sku>B</Sku></Item></Order></GetOrderResponse></soap:Body></soap:Envelope>`;
+    const good = soap('NEW', '129.90');
+    const parsed = parseXmlDocument(good)!;
+    const offered = (needle: string, attr?: string) => xmlTests(xmlValueOf(parsed.doc, parsed.namespaces, xmlSpotAt(good, good.indexOf(needle) + 1)!.index, attr)!);
+    const status = offered('<Status');
+    expect(status.map((t) => t.name)).toEqual(['GetOrderResponse/Order/Status exists', 'GetOrderResponse/Order/Status equals "NEW"']);
+    expect(status[1].code).toContain('pm.expect(xpath(pm.response.text(), "/soap:Envelope/soap:Body/ns:GetOrderResponse/ns:Order/ns:Status")[0]).to.eql("NEW");');
+    const second = offered('<Sku>B');
+    expect(second[1].code).toContain('ns:Item[2]/ns:Sku');
+    const all = [...status, ...offered('<Total'), ...second, ...offered('<Order', 'id'), ...offered('<Order'), ...offered('<soap:Body')];
+    const script = all.map((t) => t.code).join('\n\n');
+    expect((await results(script, good, 200, 'text/xml')).filter((r) => !r.passed)).toEqual([]);
+    const failed = (await results(script, soap('OLD', 'n/a').replace('id="7"', 'id="8"').replace('<Sku>B', '<Sku>C'), 200, 'text/xml')).filter((r) => !r.passed).map((r) => r.name);
+    expect(failed).toEqual(['GetOrderResponse/Order/Status equals "NEW"', 'GetOrderResponse/Order/Total equals "129.90"', 'GetOrderResponse/Order/Total is a number', 'GetOrderResponse/Order/Item[2]/Sku equals "B"', 'GetOrderResponse/Order/@id equals "7"']);
+  });
+
+  it('jsonSchema with a script\'s own schema, options, negation or plain value works as before', async () => {
+    const r = await run(`
+      pm.test('own', () => pm.response.to.have.jsonSchema({ type: 'object', properties: { a: { type: 'number' } } }));
+      pm.test('negated passes', () => pm.response.to.not.have.jsonSchema({ type: 'array' }));
+      pm.test('negated on a match', () => pm.response.to.not.have.jsonSchema({ type: 'object' }));
+      pm.test('one error', () => pm.response.to.have.jsonSchema({ type: 'object', required: ['x', 'y'] }, { allErrors: false }));
+      pm.test('no messages', () => pm.response.to.have.jsonSchema({ type: 'object', required: ['x'] }, { messages: false }));
+      pm.test('draft-04', () => pm.response.to.have.jsonSchema({ $schema: 'http://json-schema.org/draft-04/schema#', properties: { a: { type: 'number', maximum: 1, exclusiveMaximum: true } } }));
+      pm.test('a value', () => pm.expect({ items: [{ q: 'x' }] }).to.have.jsonSchema({ properties: { items: { items: { properties: { q: { type: 'number' } } } } } }));
+      pm.test('a value at the root', () => pm.expect('x').to.have.jsonSchema({ type: 'number' }));
+    `, answer('{"a":1}'));
+    expect(r.testResults.map((t: any) => [t.name, t.passed])).toEqual([['own', true], ['negated passes', true], ['negated on a match', false], ['one error', false], ['no messages', false], ['draft-04', false], ['a value', false], ['a value at the root', false]]);
+    expect(r.testResults[2].error).toContain('expected data to not satisfy schema');
+    expect(problems(r.testResults[3].error)).toEqual(["the whole response must have required property 'x'"]);
+    expect(problems(r.testResults[4].error)).toEqual(['the whole response fails "required"']);
+    expect(problems(r.testResults[5].error)).toEqual(['a must be < 1']);
+    expect(problems(r.testResults[6].error)).toEqual(['items[0].q must be number']);
+    expect(problems(r.testResults[7].error)).toEqual(['data must be number']);
+  });
+
+  const script0 = '// mine\npm.test("customer", function () {\n    pm.expect(1).to.eql(1);\n});';
+
+  it('the whole response: two tests, then "already there", replace with its status test, and a hand-edited block', async () => {
+    const first = wholeChoice(script0, { a: 1 }, 200, 'OK');
+    expect([first.label, first.name, first.two]).toEqual(['Test the status and structure', 'Status code is 200 and Response structure', true]);
+    const added = addToScript(script0, first.code);
+    expect(added).toBe(`${script0}\n\n${first.code}\n`);
+    expect((await results(added, '{"a":2}')).map((r) => [r.name, r.passed])).toEqual([['customer', true], ['Status code is 200', true], ['Response structure', true]]);
+    // Same structure (another order of keys would do too): greyed out. Windows line endings as well.
+    for (const s of [added, added.replace(/\n/g, '\r\n')]) expect(wholeChoice(s, { a: 5 }, 200, 'OK')).toMatchObject({ have: true, sub: 'The structure is already in Tests.' });
+
+    const after = `${added}\n// after\n`;
+    const other = wholeChoice(after, { error: 'no' }, 404, 'Not Found');
+    expect(other).toMatchObject({ label: 'Replace the structure test', two: true, sub: 'The structure of this response (404 Not Found) is different from the one in Tests.' });
+    const replaced = addToScript(after, other.code, other.old);
+    expect(replaced).toBe(`${script0}\n\n${other.code}\n\n// after\n`);
+    expect(replaced).toContain('Status code is 404');
+
+    // No status test right above it: only the structure changes places.
+    const apart = `${first.code.split('\n\n')[0]}\n\n// x\n\n${first.code.split('\n\n')[1]}`;
+    const only = wholeChoice(apart, { b: 1 }, 200, 'OK');
+    expect(only.two).toBeFalsy();
+    expect(addToScript(apart, only.code, only.old)).toContain('// x\n\npm.test("Response structure"');
+    // The status test is already there: only the structure is added.
+    expect(wholeChoice(statusTests(200)[0].code, { b: 1 }, 200, 'OK').code.startsWith('pm.test("Response structure"')).toBe(true);
+    // Changed by hand into code: not touched, a new one is added.
+    const edited = added.replace('"type": "object"', 'type: kind');
+    const next = wholeChoice(edited, { b: 1 }, 200, 'OK');
+    expect([next.label, next.old]).toEqual(['Test the status and structure', undefined]);
+  });
+
+  it('adding never changes what is in the script', () => {
+    const t = 'pm.test("t", f);';
+    expect(addToScript('', t)).toBe(`${t}\n`);
+    expect(addToScript('a();', t)).toBe(`a();\n\n${t}\n`);
+    expect(addToScript('a();\n', t)).toBe(`a();\n\n${t}\n`);
+    expect(addToScript('a();\n\n', t)).toBe(`a();\n\n${t}\n`);
+    expect(addToScript('a();  ', t)).toBe(`a();  \n\n${t}\n`);
+    expect(addToScript('a();\r\nb();', 'x {\n}')).toBe('a();\r\nb();\r\n\r\nx {\r\n}\r\n');
+    expect(addToScript('OLD $& tail', 'new $&', 'OLD')).toBe('new $& $& tail');
   });
 });

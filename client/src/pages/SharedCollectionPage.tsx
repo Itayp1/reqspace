@@ -82,7 +82,7 @@ function usedIn(req: any): { name: string; fields: string[] }[] {
   for (const [field, v] of parts) {
     // Rows switched off are not sent, so a name only they use is not needed.
     const text = JSON.stringify(v ?? '', (_k, val) => (val && typeof val === 'object' && (val as any).enabled === false && 'key' in val ? undefined : val));
-    for (const m of text.matchAll(/\{\{([^{}]+)\}\}/g)) {
+    for (const m of text.matchAll(/\{\{([^{}"]+)\}\}/g)) {
       const name = m[1].trim();
       if (name.startsWith('$')) continue;
       const f = found.get(name) ?? [];
@@ -175,6 +175,7 @@ function ResponseView({ result }: { result: any }) {
           {Object.entries(result.headers || {}).map(([k, v]) => <div key={k}><dt className="inline font-semibold">{k}: </dt><dd className="inline">{String(v)}</dd></div>)}
         </dl>
       </details>
+      {result.wsseNote && <p role="note" data-testid="shared-wsse-note" className="text-warning">{result.wsseNote}</p>}
       <pre className="font-mono text-text overflow-x-auto whitespace-pre-wrap break-words max-h-96">{body}</pre>
     </div>
   );
@@ -486,8 +487,9 @@ export default function SharedCollectionPage() {
     }
     setExecuting(index);
     try {
-      const response = await sendRequest(buildShareSend(req, look));
-      setResults(prev => ({ ...prev, [index]: response }));
+      const { wsseNote, ...outgoing } = buildShareSend(req, look);
+      const response = await sendRequest(outgoing);
+      setResults(prev => ({ ...prev, [index]: wsseNote ? { ...response, wsseNote } : response }));
     } catch (err: any) {
       if ((err as any).code === EXTENSION_NOT_INSTALLED_ERROR) {
         setShowDownloadModal(true);

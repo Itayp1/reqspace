@@ -21,6 +21,12 @@ import { secretsStatus, resealAllSecrets } from '../utils/sealAtRest';
 import { getCertKey } from '../utils/secrets';
 import { assertExportable, exportRecords, encryptRecords, openBackup, previewImport, applyImport, encryptStream, TransferError } from '../utils/systemTransfer';
 import crypto from 'crypto';
+import bcrypt from 'bcryptjs';
+import { BCRYPT_ROUNDS } from '../utils/bcryptRounds';
+import { getSequelize } from '../db/sequelize';
+import { AccessTokenRepository } from '../repositories/AccessTokenRepository';
+import { clearLoginFailures } from './auth';
+import { recordHandledError } from '../utils/errorReporter';
 import os from 'os';
 import { join } from 'path';
 import { createWriteStream } from 'fs';
@@ -41,12 +47,20 @@ import { buildServerEnvironment } from '../utils/serverEnvironment';
 const router = Router();
 router.use(authenticate, requireSuperAdmin);
 
+type PasswordReset = 'ok' | 'sso' | 'admin_login_off';
+/** Whether an admin may give this account a temporary password: one rule for the list and the reset itself. */
+function passwordResetState(u: { passwordHash?: string | null; isSuperAdmin?: boolean }, config: { auth?: { disableAdminLogin?: boolean } } | null): PasswordReset {
+  if (!u.passwordHash) return 'sso'; // a password would open a second way in, around SSO
+  return u.isSuperAdmin && config?.auth?.disableAdminLogin ? 'admin_login_off' : 'ok';
+}
+
 router.get('/users', async (req: AuthRequest, res: Response) => {
   const { cursor, limit, search } = req.query as Record<string, string>;
   const term = typeof search === 'string' ? search.trim().slice(0, MAX_SEARCH_LENGTH) : '';
   const filter = term ? likeAnyColumn(['email', 'name'], term) : {};
   const result = await UserRepository.list(filter, { limit: Math.min(Number(limit) || 50, 200), cursor });
-  return res.json({ users: result.items.map(publicUser), nextCursor: result.nextCursor });
+  const config = await SystemConfigRepository.getConfig();
+  return res.json({ users: result.items.map((u) => ({ ...publicUser(u), passwordReset: passwordResetState(u, config) })), nextCursor: result.nextCursor });
 });
 
 /**
@@ -164,6 +178,46 @@ router.post('/users/:id/suspend', validate(schemas.suspendUserSchema), async (re
   if (suspended) disconnectUserSockets(target.id);
   await logAudit(req.user!.id, suspended ? 'admin.user.suspend' : 'admin.user.unsuspend', { targetType: 'User', targetId: target.id, ip: req.ip, details: { email: target.email } });
   return res.json(publicUser(updated));
+});
+
+// 16 characters without look-alikes (0 O 1 l I), in groups of 4 so it can be read out loud.
+const TEMP_PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+const TEMP_PASSWORD_DAYS = 3;
+const temporaryPassword = () => Array.from({ length: 4 }, () =>
+  Array.from({ length: 4 }, () => TEMP_PASSWORD_ALPHABET[crypto.randomInt(TEMP_PASSWORD_ALPHABET.length)]).join('')).join('-');
+
+router.post('/users/:id/reset-password', validate(schemas.emptyBodySchema), async (req: AuthRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const target = await loadTargetUser(req, res);
+  if (!target) return;
+  if (target.id === req.user!.id) return res.status(400).json({ message: 'You cannot reset your own password here' });
+  const state = passwordResetState(target, await SystemConfigRepository.getConfig());
+  if (state === 'sso') return res.status(400).json({ message: 'This user signs in with SSO and has no password' });
+  if (state === 'admin_login_off') return res.status(400).json({ message: 'Password sign-in is off for super admins' });
+
+  const password = temporaryPassword();
+  const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+  const expiresAt = new Date(Date.now() + TEMP_PASSWORD_DAYS * 24 * 60 * 60 * 1000);
+  let accessTokensRevoked = 0;
+  try {
+    await getSequelize().transaction(async (transaction) => {
+      const where = { id: target.id };
+      await SqlUser.update({ passwordHash, mustChangePassword: true, tempPasswordExpiresAt: expiresAt }, { where, transaction });
+      await SqlUser.increment('tokenVersion', { where, transaction }); // ends every session issued before
+      accessTokensRevoked = await AccessTokenRepository.revokeAllForUser(target.id, 'admin_reset', transaction);
+    });
+  } catch (e) {
+    // A database error carries the statement's values, the hash among them: record its name only.
+    recordHandledError('password-reset', new Error(`Password reset failed (${(e as Error).name})`));
+    return res.status(500).json({ message: 'Could not reset the password. Try again.' });
+  }
+  await clearLoginFailures(target.email);
+  disconnectUserSockets(target.id);
+  await logAudit(req.user!.id, 'admin.user.reset_password', {
+    targetType: 'User', targetId: target.id, ip: req.ip,
+    details: { email: target.email, accessTokensRevoked, expiresAt: expiresAt.toISOString() },
+  });
+  return res.json({ temporaryPassword: password, expiresAt: expiresAt.toISOString() });
 });
 
 /** The refusals shared by the delete and its preview. Answers the request itself and returns null. */

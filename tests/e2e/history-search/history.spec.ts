@@ -215,6 +215,36 @@ test('[SEC-L12] history shows a mask for a credential written in the URL, and re
   await expect(page.getByTestId('request-url-input')).toHaveValue('http://mask.example.test/a?access_token=••••••&q=1');
 });
 
+// UX-1230-6: the entry reopened with the secret filled in, in plain text, one Save away from a shared collection.
+test('[UX-1230-6] a request reopened from History has its {{variables}} back, not the secret', async ({ page }) => {
+  await registerUser(page, 'hist_secret');
+  let sent: Record<string, string> = {};
+  await page.route('http://qa-secret.example.test/**', (route) => { sent = route.request().headers(); return route.fulfill({ status: 200, body: 'ok', headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' } }); });
+  const ws = (await (await page.request.get('/api/workspaces')).json()).find((w: any) => w.isPersonal)._id;
+  await page.request.put(`/api/workspaces/${ws}/global-environment`, { data: { variables: [{ key: 'token', initialValue: 'S3CRET-VALUE', currentValue: '', isSecret: true, type: 'secret', enabled: true }] } });
+  const col = await (await page.request.post(`/api/workspaces/${ws}/collections`, { data: { name: 'SecCol' } })).json();
+  expect((await page.request.post(`/api/collections/${col._id}/requests`, { data: {
+    name: 'SecReq', method: 'GET', url: 'http://qa-secret.example.test/a', auth: { type: 'bearer', bearer: { token: '{{token}}' } }, headers: [{ key: 'X-Copy', value: '{{token}}', enabled: true }],
+  } })).ok()).toBeTruthy();
+  await page.reload();
+  await page.getByTestId('node-SecCol').click();
+  await page.getByTestId('node-SecReq').click();
+  await expect(page.getByTestId('request-url-input')).toHaveValue('http://qa-secret.example.test/a');
+  const saved = page.waitForResponse((r) => /\/history$/.test(r.url()) && r.request().method() === 'POST');
+  await page.getByTestId('request-send-btn').click();
+  await saved;
+  expect(sent.authorization).toBe('Bearer S3CRET-VALUE');
+
+  await page.getByTestId('tab-history').click();
+  await page.getByTestId('history-item').first().click();
+  await expect(page.getByTestId('request-breadcrumb')).toHaveCount(0); // a tab of its own, in no collection
+  await page.getByTestId('req-tab-authorization').click();
+  await expect(page.getByTestId('auth-bearer-token')).toHaveValue('{{token}}');
+  await page.getByTestId('req-tab-headers').click();
+  await expect(page.getByTestId('kv-key-0')).toHaveValue('X-Copy');
+  await expect(page.locator('input[value*="S3CRET-VALUE"]')).toHaveCount(0);
+});
+
 test('[FILE-VARS] history keeps {{name}} of a file variable as written, never the file content or its base64', async ({ page }) => {
   await registerUser(page, 'hist_file');
   let sent = '';
@@ -371,14 +401,14 @@ test.describe('History recording and storage', () => {
   });
 
   // UI-HISTORY-NAME: rows showed only the path, so requests to the same path could not be told apart.
-  test('[UI-HISTORY-NAME] a named request shows its name above the path and is found by name', async ({ page }) => {
+  test('[UI-HISTORY-NAME] a named request shows its name instead of the path and is found by name', async ({ page }) => {
     const u = await newUser('uihn');
     for (const [name, path] of [['בדיקת לקוח', 'named'], ['New request', 'unnamed']]) {
       await u.ctx.post(`/api/workspaces/${u.wsId}/history`, { data: hist(200, { requestSnapshot: { method: 'GET', url: `http://h.test/${path}`, name, headers: [], body: { mode: 'none' } } }) });
     }
     await loginUi(page, u.email);
     await page.getByTestId('tab-history').click();
-    const named = page.getByTestId('history-item').filter({ hasText: '/named' });
+    const named = page.getByTestId('history-item').filter({ has: page.getByTitle('http://h.test/named') });
     await expect(named.getByTestId('history-name')).toHaveText('בדיקת לקוח');
     await expect(named.getByTestId('history-name')).toHaveAttribute('dir', 'auto');
     await expect(page.getByTestId('history-item').filter({ hasText: '/unnamed' }).getByTestId('history-name')).toHaveCount(0);

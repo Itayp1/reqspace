@@ -1,9 +1,10 @@
 import { copyText } from '../../utils/clipboard';
 import { CopyButton } from './CopyButton';
 import React, { useId, useState, useRef, useLayoutEffect, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useAuthStore } from '../../store/authStore';
-import { VariablePopover } from './VariablePopover';
+import { VariablePopover, useFloating } from './VariablePopover';
 import { VariableTooltip } from './VariableTooltip';
 import { DYNAMIC_VARS, fileVariables, resolveWithSource } from '../../utils/variables';
 import { useRequestStore } from '../../store/requestStore';
@@ -292,6 +293,18 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
   const listId = useId();
   const listOpen = showSuggestions && filteredVars.length > 0;
   const activeOption = Math.min(selectedIdx, filteredVars.length - 1);
+  // Portalled like the hover tooltip: inside the field, the URL bar's or a table cell's overflow cut the list off.
+  const [listAnchor, setListAnchor] = useState<DOMRect | null>(null);
+  const list = useFloating(listAnchor, [filteredVars.length]);
+  useLayoutEffect(() => {
+    if (!listOpen) { setListAnchor(null); return; }
+    const place = (e?: Event) => { if (!(e?.target instanceof Node && list.ref.current?.contains(e.target))) setListAnchor(inputRef.current?.getBoundingClientRect() ?? null); };
+    place();
+    window.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
+    return () => { window.removeEventListener('scroll', place, true); window.removeEventListener('resize', place); };
+  }, [listOpen, wrapped]);
+  useEffect(() => { if (listOpen) document.getElementById(`${listId}-${activeOption}`)?.scrollIntoView?.({ block: 'nearest' }); }, [listOpen, listId, activeOption]);
   // type="password": the dots are the input's own; the highlighted copy of the text must not be drawn over them.
   const masked = props.type === 'password';
   const Field: any = multilineOnFocus ? 'textarea' : 'input';
@@ -331,6 +344,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
           // Only a field that changes height waits; one that was focused again meanwhile stays open.
           if (multilineOnFocus) afterPress(() => { if (document.activeElement !== inputRef.current) { setFocused(false); syncScrollSoon(); } });
           else setFocused(false);
+          setShowSuggestions(false);
           syncScrollSoon(); onBlur?.(e);
         }}
         className={`relative z-10 bg-transparent ${masked ? 'text-text' : 'text-transparent'} caret-text outline-none w-full px-4 py-2 text-sm ${mono ? 'font-mono' : 'font-sans'} placeholder-text-muted focus:placeholder-transparent ${multilineOnFocus ? 'resize-none leading-5 block' : ''} ${wrapped ? 'break-all' : ''}`}
@@ -365,8 +379,8 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
         />
       )}
 
-      {listOpen && (
-        <div id={listId} role="listbox" aria-label="Variable suggestions" className="absolute left-0 top-full mt-1 z-50 bg-background border border-border rounded-lg shadow-2xl w-64 max-h-52 overflow-y-auto py-1 text-xs select-none font-sans">
+      {listOpen && createPortal(
+        <div ref={list.ref} id={listId} role="listbox" aria-label="Variable suggestions" style={list.style} onMouseDown={(e) => e.preventDefault()} className="z-[9999] bg-background border border-border rounded-lg shadow-2xl w-64 max-h-52 overflow-y-auto py-1 text-xs select-none font-sans">
           <div role="presentation" className="px-2.5 py-1 text-2xs uppercase font-semibold text-text-muted bg-surface">
             Variables
           </div>
@@ -382,7 +396,8 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
               <span>{`{{${v}}}`}</span>
             </div>
           ))}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

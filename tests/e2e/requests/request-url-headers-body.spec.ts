@@ -214,9 +214,8 @@ test.describe('URL, headers and body of a sent request', () => {
     await newRequestPage(page);
     await setUrl(page, '');
     await page.getByTestId('request-send-btn').click();
-    await expect(page.getByTestId('response-status')).toBeVisible();
-    await expect(page.getByTestId('response-body-viewer')).toContainText('Enter a request URL');
-    await expect(page.getByTestId('response-status')).not.toContainText('500');
+    await expect(page.getByTestId('url-warning')).toContainText('Enter a request URL');
+    await expect(page.getByTestId('response-status')).toHaveCount(0);
   });
 
   test('[D1.10] user:pass@host in the URL is sent as a Basic authorization header', async ({ page }) => {
@@ -1179,6 +1178,23 @@ test.describe('[FILE-VARS] file variables in file fields', () => {
     await menu.getByTestId('choose-open-globals').click();
     await expect(page.getByTestId('add-var-menu')).toBeVisible();
   });
+});
+
+test('[UX-1230-25] a focused body editor says how Tab gets out of it, and that key does', async ({ page }) => {
+  await registerUser(page, 'tabhint');
+  await page.getByTestId('create-request-btn').click();
+  await page.getByTestId('req-tab-body').click();
+  await page.getByTestId('body-mode-raw').click();
+  const box = page.getByTestId('monaco-editor-container');
+  const hint = page.getByTestId('body-tab-hint');
+  await expect(hint).toBeHidden();
+  await box.locator('.view-lines').click();
+  const mac = await page.evaluate(() => /^Mac/.test(navigator.platform));
+  await expect(hint).toHaveText(`Tab indents here. ${mac ? '⌃⇧M' : 'Ctrl+M'} switches it to move to the next field.`);
+  await page.keyboard.press(mac ? 'Control+Shift+M' : 'Control+M');
+  await page.keyboard.press('Tab');
+  await expect.poll(() => box.evaluate((el) => el.contains(document.activeElement))).toBe(false);
+  await expect(hint).toBeHidden();
 });
 
 test.describe('[URL-CHECK] address warning on Send, after the pre-request scripts', () => {

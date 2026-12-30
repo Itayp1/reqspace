@@ -19,8 +19,10 @@ import { EnvMismatchHint } from '../environment/CollectionEnvironmentHint';
 import { KeyValueEditor } from './KeyValueEditor';
 import { BodyEditor } from './BodyEditor';
 import { ScriptEditor } from './ScriptEditor';
+import { KafkaWaitCard } from './KafkaWaitCard';
 import { ScriptHostsHint } from '../script/ScriptHostNotes';
 import { AuthEditor } from './AuthEditor';
+import { folderChainClosestFirst, resolveInheritedAuth } from '../../utils/requestAuth';
 import { CommentsEditor } from './CommentsEditor';
 import { LockPanel } from '../common/GuestLock';
 import { useIsGuest } from '../../utils/guestMode';
@@ -188,6 +190,12 @@ export function RequestEditor() {
       rs.takeServerVersion(dropTab, freshFields(res.data));
     }).catch(() => {}); // offline: the tab keeps what it has
   }, [dropId, dropTab]);
+  const sentAuthType = useCollectionStore((st) => {
+    if (!activeRequest) return undefined;
+    const folders = st.foldersByCollection[activeRequest.collectionId ?? ''];
+    return resolveInheritedAuth(activeRequest.auth, folderChainClosestFirst(activeRequest.folderId, Array.isArray(folders) ? folders : []),
+      st.collections.find(c => c._id === activeRequest.collectionId))?.type;
+  });
   // The tree's "Validate against WSDL" and the phone menu open the Body tab first.
   useEffect(() => {
     const h = (e: Event) => { const t = (e as CustomEvent).detail; if ((TABS as readonly string[]).includes(t)) setActiveTab(t); };
@@ -209,7 +217,8 @@ export function RequestEditor() {
   // Badge helpers
   const activeParamCount = (activeRequest.params || []).filter(p => p.enabled && p.key).length;
   const activeHeaderCount = (activeRequest.headers || []).filter(h => h.enabled && h.key).length;
-  const hasAuth = activeRequest.auth?.type && activeRequest.auth.type !== 'none';
+  // The dot means auth that is really sent: an inherited one counts only when a folder or the collection sets it.
+  const hasAuth = !!sentAuthType && sentAuthType !== 'none' && sentAuthType !== 'inherit';
   const hasBody = activeRequest.body?.mode && activeRequest.body.mode !== 'none';
   const hasPreScript = !!activeRequest.preRequestScript?.trim();
   const hasTests = !!activeRequest.testScript?.trim();
@@ -230,7 +239,7 @@ export function RequestEditor() {
     if (tab === 'Authorization' && hasAuth) return contentDot(activeRequest.auth?.type === 'inherit' ? 'Inherited from parent' : 'Has content');
     if (tab === 'Body' && hasBody) return contentDot();
     if (tab === 'Pre-request Script' && hasPreScript) return contentDot();
-    if (tab === 'Tests' && hasTests) return contentDot();
+    if (tab === 'Tests' && (hasTests || activeRequest.settings?.waitForMessage?.on)) return contentDot();
     if (tab === 'Description' && hasDescription) return contentDot();
     return null;
   };
@@ -314,6 +323,7 @@ export function RequestEditor() {
               </div>
             )}
             <KeyValueEditor
+              headerNames
               items={activeRequest.headers || []}
               onChange={(items) => updateActiveRequest({ headers: items })}
             />
@@ -346,7 +356,8 @@ export function RequestEditor() {
 
         {activeTab === 'Tests' && (
           <div className="h-full min-h-[270px] max-sm:min-h-[330px] flex flex-col gap-2">
-            <p className="text-sm text-text-muted">Write JavaScript code to test the response.</p>
+            <KafkaWaitCard />
+            <p className="text-sm text-text-muted">Write JavaScript code to test the response, or right-click a value in the response.</p>
             <ScriptEditor
               value={activeRequest.testScript || ''}
               onChange={(val) => updateActiveRequest({ testScript: val })}
@@ -416,7 +427,7 @@ function ConflictBanner({ tabId }: { tabId?: string }) {
   };
   return (
     <div data-testid="conflict-banner" role="status" className="px-4 py-1.5 text-xs bg-warning-subtle text-text border-b border-warning/30 flex flex-wrap items-center gap-2">
-      <span className="mr-auto">A newer version was saved by {hit.by}. Your unsaved edits are still here; saving asks before overwriting it.</span>
+      <span className="mr-auto">A newer version was saved by {hit.by}. Your unsaved edits are still here. Saving keeps both, and asks if you both changed the same part.</span>
       <button type="button" data-testid="conflict-banner-load" onClick={load} className="h-7 px-2.5 rounded bg-primary-strong text-white">Load server version</button>
       <button type="button" data-testid="conflict-banner-keep" onClick={() => useConflictBanner.getState().hide(tabId)} className="h-7 px-2.5 rounded border border-border hover:bg-hover">Keep my edits</button>
     </div>

@@ -9,6 +9,7 @@ import { diffRequestMods, executeScript, scriptHostChangeBlocked, scriptSetHost,
 import { resolveText, scopeValues, varMap, type FileValue, type ScopeLists } from '../utils/varScopes';
 import { hostAllowed, hostOfUrl } from '../utils/scriptHosts';
 import { undoPersonal, undoScriptWrites } from '../utils/scriptVarWrites';
+import { newView, waitTest } from '../utils/kafkaWait';
 import { jumpIndex, requestPassed, type RunResult, type RunTest } from '../utils/runReport';
 
 export interface RunInput {
@@ -134,7 +135,7 @@ export async function runCollection(input: RunInput, io: RunIo): Promise<RunResu
           if (!path) throw new Error(`The file of {{${name}}} is not available: run with --server, or export the environment with Include files.`);
           return { value, path };
         };
-        const { payload, wire } = await prepareRequest(req, {
+        const { payload, wire, wsse } = await prepareRequest(req, {
           collection, folders,
           mods: diffRequestMods(original, pre?.requestMods),
           scriptHeaders: pre,
@@ -177,7 +178,14 @@ export async function runCollection(input: RunInput, io: RunIo): Promise<RunResu
           if (post.nextRequest !== undefined) next = post.nextRequest;
           tests = post.testResults;
         }
-        Object.assign(row, { status: res.status, statusText: res.statusText || 'OK', time, passed: requestPassed(res.status, tests, preTests), tests: [...preTests, ...tests] });
+        // "Wait for a Kafka message" needs the desktop app: warned, reported as skipped, never a failure by itself.
+        const wait = (req as any).settings?.waitForMessage;
+        if (wait?.on) {
+          const test = waitTest(newView('browser', resolveText(wait.topic ?? '', vars(), {}), Number(wait.seconds)));
+          io.log('warn', `${req.name}: ${test.error}`);
+          tests = [...tests, test];
+        }
+        Object.assign(row, { status: res.status, statusText: res.statusText || 'OK', time, passed: requestPassed(res.status, tests, preTests), tests: [...preTests, ...tests], note: wsse.note, noteQuiet: wsse.quiet });
       } catch (err: any) {
         Object.assign(row, { status: 500, statusText: 'Error', time: 0, passed: false, error: err.message || String(err), tests: preTests });
       }

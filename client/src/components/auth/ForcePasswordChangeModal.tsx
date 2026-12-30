@@ -69,9 +69,9 @@ export default function ForcePasswordChangeModal() {
         <div className="flex justify-center mb-6 text-primary-strong dark:text-primary">
           <Shield className="w-12 h-12" aria-hidden="true" />
         </div>
-        <h2 id="force-pw-title" className="text-2xl font-bold text-center mb-2">Change your password</h2>
+        <h2 id="force-pw-title" className="text-2xl font-bold text-center mb-2">Choose your own password</h2>
         <p className="text-text-muted text-center text-sm mb-6">
-          For security reasons, choose a new password before you continue. It must be at least 8 characters.
+          You signed in with a temporary password. Choose a new one that only you know. It must be at least 8 characters.
         </p>
 
         <form onSubmit={handleSubmit} noValidate className="space-y-4">

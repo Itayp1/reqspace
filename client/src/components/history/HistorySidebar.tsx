@@ -1,8 +1,8 @@
 import { toastError } from '../../utils/apiError';
-import { useState, useEffect, Fragment } from 'react';
+import { useState, useEffect, Fragment, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useAuthStore } from '../../store/authStore';
-import { useRequestStore } from '../../store/requestStore';
+import { useRequestStore, newTabId } from '../../store/requestStore';
 import { Trash2, Save, Search, Clock } from 'lucide-react';
 import api from '../../api/axios';
 import { ConfirmModal } from '../common/ConfirmModal';
@@ -13,6 +13,7 @@ import { useSettingsStore } from '../../store/settingsStore';
 import { useToastStore } from '../../store/toastStore';
 import { subscribeHistoryUpdated } from '../../utils/historySync';
 import { parseUrlParams } from '../../utils/urlParams';
+import { scopeLists } from '../../utils/variables';
 import { useIsGuest } from '../../utils/guestMode';
 import { HISTORY_LIMIT } from '../../localBackend/handlers';
 import { pendingDeletes, sentDeletes } from '../../utils/pendingHistoryDeletes';
@@ -42,16 +43,38 @@ const bodyFromSnapshot = (body: any) => {
   return { mode: 'raw' as const, raw: typeof body === 'string' ? body : JSON.stringify(body, null, 2) };
 };
 
+/** Older entries hold only what was sent: the value of a secret variable goes back to its {{name}}. */
+const hideSecretValues = (text: string): string => {
+  const secrets = Object.values(scopeLists()).flatMap((l) => l ?? [])
+    .filter((v: any) => v?.key && (v.isSecret || v.type === 'secret') && v.enabled !== false)
+    .flatMap((v: any) => [v.currentValue, v.initialValue, v.value].map((x) => [String(x ?? ''), v.key] as const))
+    .filter(([x]) => x.length >= 6) // a short value would match ordinary text
+    .sort((a, b) => b[0].length - a[0].length);
+  return secrets.reduce((t, [value, key]) => t.split(value).join(`{{${key}}}`), text);
+};
+
+/** The headers and the auth with their {{variables}}: History keeps what was sent, with the secrets filled in. */
+const credentialsFromSnapshot = (snap: any) => {
+  const typed = new Map<string, string>((snap.rawHeaders ?? []).map((h: any) => [String(h.key).toLowerCase(), h.value]));
+  const auth = snap.rawAuth ?? { type: 'none' as const };
+  // The header the auth tab writes itself.
+  const own = auth.type === 'apikey' ? (auth.apikey?.in === 'query' ? '' : String(auth.apikey?.key ?? '').toLowerCase()) : auth.type === 'none' || auth.type === 'ntlm' || auth.type === 'wsse' ? '' : 'authorization';
+  return {
+    auth,
+    headers: Object.entries(snap.headers || {}).filter(([k]) => !own || k.toLowerCase() !== own).map(([k, v]) => ({
+      key: k, value: typed.get(k.toLowerCase()) ?? hideSecretValues(String(v ?? '')), enabled: true, description: '',
+    })),
+  };
+};
+
 export const requestFromHistory = (item: any) => ({
   name: item.requestSnapshot.name || `${item.requestSnapshot.method} ${item.requestSnapshot.rawUrl ?? item.requestSnapshot.url}`,
   method: item.requestSnapshot.method,
   url: item.requestSnapshot.rawUrl ?? item.requestSnapshot.url,
-  headers: Object.entries(item.requestSnapshot.headers || {}).map(([k, v]) => ({
-    key: k, value: String(v ?? ''), enabled: true, description: '',
-  })),
   params: item.requestSnapshot.params?.length ? item.requestSnapshot.params : parseUrlParams(item.requestSnapshot.rawUrl ?? item.requestSnapshot.url ?? ''),
-  auth: { type: 'none' as const },
-  body: bodyFromSnapshot(item.requestSnapshot.body),
+  ...credentialsFromSnapshot(item.requestSnapshot),
+  body: bodyFromSnapshot(typeof item.requestSnapshot.body === 'string' ? hideSecretValues(item.requestSnapshot.body) : item.requestSnapshot.body),
+  ...(item.requestSnapshot.settings?.waitForMessage ? { settings: { waitForMessage: item.requestSnapshot.settings.waitForMessage } } : {}),
 });
 
 
@@ -65,16 +88,43 @@ const loadHistoryEntry = async (row: any): Promise<any> => {
   }
 };
 
-/** Opens a history entry in the active tab, with its saved response shown (sending again replaces it). */
-export const replayHistoryItem = async (row: any) => {
+/**
+ * Opens a history entry in a tab of its own; when it is already open (and unchanged, and not saved since) that tab is
+ * selected instead. `onOpen` runs once the tab is in front.
+ */
+const openHistoryEntry = async (row: any, onOpen?: (item: any) => void) => {
+  const prefix = `hist-${row._id}_`;
+  const open = useRequestStore.getState().tabs.find((t) => t.tabId?.startsWith(prefix) && !t.isDirty && !t._id);
+  if (open) {
+    useRequestStore.getState().selectTab(open.tabId!);
+    onOpen?.(null);
+    return;
+  }
   const item = await loadHistoryEntry(row);
   if (!item) return;
-  // At the tab limit the response is shown once the limit dialog opened the tab.
-  useRequestStore.getState().setActiveRequest(requestFromHistory(item), { onOpen: () => {
-    const s = useRequestStore.getState();
-    if (item.responseSnapshot?.status !== undefined) s.setResponseForTab(s.activeTabId!, { ...item.responseSnapshot, fromHistory: true });
-  } });
+  // At the tab limit this runs once the limit dialog opened the tab.
+  useRequestStore.getState().setActiveRequest({ ...requestFromHistory(item), tabId: prefix + newTabId() }, { onOpen: () => onOpen?.(item) });
 };
+
+/** Opens a history entry with its saved response shown (sending again replaces it). */
+export const replayHistoryItem = (row: any) => openHistoryEntry(row, (item) => {
+  const s = useRequestStore.getState();
+  if (item?.responseSnapshot?.status !== undefined) s.setResponseForTab(s.activeTabId!, { ...item.responseSnapshot, fromHistory: true });
+});
+
+/** Sends of the same request, method and URL that follow each other on the same day become one group (newest first). */
+export function groupHistory(items: any[]): any[][] {
+  const key = (i: any) => JSON.stringify([dayLabel(i.createdAt), i.requestSnapshot.requestId, i.requestSnapshot.name, i.requestSnapshot.method, i.requestSnapshot.url]);
+  const groups: any[][] = [];
+  let last = '';
+  for (const item of items) {
+    const k = key(item);
+    if (k === last) groups[groups.length - 1].push(item);
+    else groups.push([item]);
+    last = k;
+  }
+  return groups;
+}
 
 export function splitUrl(url: unknown): { path: string; host: string } {
   const raw = String(url ?? '');
@@ -107,7 +157,8 @@ export default function HistorySidebar() {
   const isGuest = useIsGuest();
   const { settings, updateSettings } = useSettingsStore();
   const { activeWorkspace } = useAuthStore();
-  const setActiveRequest = useRequestStore(s => s.setActiveRequest);
+  // Ids of the entries whose group is shown open.
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [history, setHistory] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
@@ -179,8 +230,7 @@ export default function HistorySidebar() {
 
   const handleSaveFromHistory = async (row: any, e: React.MouseEvent) => {
     e.stopPropagation();
-    const item = await loadHistoryEntry(row);
-    if (item) setActiveRequest(requestFromHistory(item), { onOpen: () => setShowSaveModal(true) });
+    await openHistoryEntry(row, () => setShowSaveModal(true));
   };
 
   const commitDelete = async (id: string) => {
@@ -217,6 +267,58 @@ export default function HistorySidebar() {
       case 'PATCH': return 'text-patch';
       default: return 'text-text-muted';
     }
+  };
+
+  const renderEntry = (item: any, indented: boolean, toggle: ReactNode) => {
+    const url = item.requestSnapshot.url;
+    const { path, host } = splitUrl(url);
+    const status = item.responseSnapshot?.status;
+    // 'New Request' is the store's default for a tab that was never named.
+    const name = !/^new request$/i.test(item.requestSnapshot.name ?? '') ? item.requestSnapshot.name : '';
+    return (
+      <div
+        key={item._id}
+        data-testid="history-item"
+        className={`relative flex items-center gap-2 py-1.5 pr-3 border-b border-border hover:bg-background cursor-pointer group ${indented ? 'pl-7' : 'pl-3'}`}
+        onClick={() => handleReplay(item)}
+      >
+        {/* The click reaches the row's handler; the button is what the keyboard can press. */}
+        <button type="button" title={url} className="flex-1 min-w-0 text-left rounded cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-focus">
+          <span className="flex items-center gap-2 min-w-0">
+            <span className={`text-2xs font-bold font-mono shrink-0 ${getMethodColor(item.requestSnapshot.method)}`}>
+              {item.requestSnapshot.method}
+            </span>
+            {name
+              ? <span data-testid="history-name" dir="auto" className="min-w-0 truncate text-left text-xs text-text">{name}</span>
+              : <span className="font-mono text-xs text-text truncate">{path === '/' ? host : path}</span>}
+          </span>
+          {item.noAccess && <span data-testid={`hist-note-${item._id}`} className="block text-2xs text-text-muted truncate">No access to <bdi>{item.noAccess.collectionName}</bdi></span>}
+        </button>
+        {toggle}
+        <span data-testid="history-status" className={`shrink-0 px-1.5 rounded text-2xs font-medium ${!status || status >= 500 ? 'bg-danger-subtle text-danger' : status >= 400 ? 'bg-warning-subtle text-warning' : 'bg-background text-get'}`}>{status ? status : 'ERR'}</span>
+        <span className="whitespace-nowrap shrink-0 text-2xs text-text-muted" title={new Date(item.createdAt).toLocaleString()}>{relTime(item.createdAt)}</span>
+        {/* Visible on hover or keyboard focus, over the status and time; opacity (not display) keeps them tabbable.
+            Absolutely placed, so they take no width from the name. */}
+        <div className="absolute right-2 top-1/2 -translate-y-1/2 pointer-coarse:static pointer-coarse:translate-y-0 flex items-center gap-1 rounded group-hover:bg-background group-focus-within:bg-background">
+          <button
+            className="opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 hit text-text-muted hover:text-info hover:bg-info-subtle rounded transition-colors"
+            onClick={(e) => handleSaveFromHistory(item, e)}
+            title="Save to collection"
+            aria-label="Save to collection"
+          >
+            <Save className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+          <button
+            className="opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 hit text-text-muted hover:text-danger hover:bg-danger-subtle rounded transition-colors"
+            onClick={(e) => handleDelete(item._id, e)}
+            title="Delete"
+            aria-label="Delete"
+          >
+            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    );
   };
 
   // Matches URL, method, request name or response status code (e.g. "404").
@@ -313,61 +415,32 @@ export default function HistorySidebar() {
             </div>
           ) : (
             <>
-            {filteredHistory.map((item, idx) => {
-              const day = dayLabel(item.createdAt);
-              const newDay = idx === 0 || dayLabel(filteredHistory[idx - 1].createdAt) !== day;
-              const { path, host } = splitUrl(item.requestSnapshot.url);
-              const status = item.responseSnapshot?.status;
-              // 'New Request' is the store's default for a tab that was never named.
-              const name = !/^new request$/i.test(item.requestSnapshot.name ?? '') ? item.requestSnapshot.name : '';
+            {groupHistory(filteredHistory).map((group, idx, groups) => {
+              const day = dayLabel(group[0].createdAt);
+              const newDay = idx === 0 || dayLabel(groups[idx - 1][0].createdAt) !== day;
+              const isOpen = group.some(i => expanded.has(i._id));
+              const toggle = () => setExpanded(prev => {
+                const next = new Set(prev);
+                group.forEach(i => next.delete(i._id));
+                if (!isOpen) next.add(group[0]._id);
+                return next;
+              });
               return (
-              <Fragment key={item._id}>
+              <Fragment key={group[0]._id}>
               {newDay && <div data-testid="history-day" className="px-3 py-1 text-2xs font-semibold uppercase tracking-wide text-text-muted bg-background border-b border-border sticky top-0">{day}</div>}
-              <div
-                data-testid="history-item"
-                className="relative px-3 py-2 border-b border-border hover:bg-background cursor-pointer group"
-                onClick={() => handleReplay(item)}
-              >
-                {/* The click reaches the row's handler; the button is what the keyboard can press. */}
-                <button type="button" className="block w-full text-left rounded cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-focus">
-                {/* Method and name (or path); the path of a named request; then status chip, host and relative time. */}
-                <div className="flex items-center gap-2 min-w-0" title={item.requestSnapshot.url}>
-                  <span className={`text-2xs font-bold font-mono shrink-0 ${getMethodColor(item.requestSnapshot.method)}`}>
-                    {item.requestSnapshot.method}
-                  </span>
-                  {name
-                    ? <span data-testid="history-name" dir="auto" className="min-w-0 truncate text-left text-xs text-text">{name}</span>
-                    : <span className="font-mono text-xs text-text truncate">{path}</span>}
-                </div>
-                {name && <div className="mt-0.5 font-mono text-2xs text-text-muted truncate">{path}</div>}
-                {item.noAccess && <div data-testid={`hist-note-${item._id}`} className="mt-0.5 text-2xs text-text-muted truncate">No access to <bdi>{item.noAccess.collectionName}</bdi></div>}
-                <div className="mt-0.5 flex items-center gap-2 min-w-0 text-2xs text-text-muted">
-                  <span data-testid="history-status" className={`shrink-0 px-1.5 rounded font-medium ${!status || status >= 500 ? 'bg-danger-subtle text-danger' : status >= 400 ? 'bg-warning-subtle text-warning' : 'bg-background text-get'}`}>{status ? status : 'ERR'}</span>
-                  <span className="truncate font-mono">{host}</span>
-                  <span className="ml-auto whitespace-nowrap shrink-0" title={new Date(item.createdAt).toLocaleString()}>{relTime(item.createdAt)}</span>
-                </div>
+              {(isOpen ? group : group.slice(0, 1)).map((item, n) => renderEntry(item, n > 0, n === 0 && group.length > 1 && (
+                <button
+                  type="button"
+                  data-testid="history-group-toggle"
+                  aria-expanded={isOpen}
+                  aria-label={`${group.length} sends of this request`}
+                  title={isOpen ? 'Collapse' : 'Show all'}
+                  onClick={(e) => { e.stopPropagation(); toggle(); }}
+                  className="hit shrink-0 px-1.5 rounded border border-border text-2xs text-text-muted hover:text-text hover:bg-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                >
+                  ×{group.length}
                 </button>
-                {/* Visible on hover or keyboard focus, over the time; opacity (not display) keeps them tabbable.
-                    Absolutely placed, so they no longer take width from the URL. */}
-                <div className="absolute right-2 top-1 pointer-coarse:static pointer-coarse:mt-1 pointer-coarse:justify-end flex items-center gap-1 rounded group-hover:bg-background group-focus-within:bg-background">
-                  <button
-                    className="opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 hit text-text-muted hover:text-info hover:bg-info-subtle rounded transition-colors"
-                    onClick={(e) => handleSaveFromHistory(item, e)}
-                    title="Save to collection"
-                    aria-label="Save to collection"
-                  >
-                    <Save className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                  <button
-                    className="opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 hit text-text-muted hover:text-danger hover:bg-danger-subtle rounded transition-colors"
-                    onClick={(e) => handleDelete(item._id, e)}
-                    title="Delete"
-                    aria-label="Delete"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
+              )))}
               </Fragment>
               );
             })}

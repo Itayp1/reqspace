@@ -1,5 +1,6 @@
 import type { KeyValueItem, RequestAuth, RequestBody } from '../store/requestStore';
 import { savedHash } from '../store/fileStore';
+import { cleanWait } from './kafkaWait';
 
 /**
  * Builds the body the request create/update endpoints accept. Tabs carry
@@ -10,7 +11,7 @@ import { savedHash } from '../store/fileStore';
 
 const RAW_LANGUAGES = new Set(['json', 'text', 'xml', 'html', 'javascript']);
 const BODY_MODES = new Set(['none', 'raw', 'urlencoded', 'form-data', 'binary', 'graphql']);
-const AUTH_TYPES = new Set(['none', 'basic', 'bearer', 'oauth2', 'apikey', 'ntlm', 'inherit']);
+const AUTH_TYPES = new Set(['none', 'basic', 'bearer', 'oauth2', 'apikey', 'ntlm', 'wsse', 'inherit']);
 
 export interface CleanItem { key: string; value: string; enabled?: boolean; type?: string; description?: string; sha256?: string; size?: number; contentType?: string; var?: string }
 
@@ -97,6 +98,16 @@ export function cleanAuth(auth: Partial<RequestAuth> | undefined | null): Record
     }
     out.ntlm = n;
   }
+  if (auth.wsse) {
+    const w = auth.wsse;
+    out.wsse = {
+      username: String(w.username ?? ''), password: String(w.password ?? ''),
+      ...(w.passwordType ? { passwordType: w.passwordType === 'digest' ? 'digest' : 'text' } : {}),
+      ...(w.nonce !== undefined ? { nonce: !!w.nonce } : {}),
+      ...(w.timestamp !== undefined ? { timestamp: !!w.timestamp } : {}),
+      ...(w.ttl !== undefined ? { ttl: String(w.ttl).slice(0, 20) } : {}),
+    };
+  }
   return out;
 }
 
@@ -124,6 +135,7 @@ export function cleanSettings(req: RequestLike): Record<string, unknown> {
   if (s.schema && typeof s.schema.id === 'string' && typeof s.schema.operation === 'string') out.schema = { id: s.schema.id, operation: s.schema.operation };
   if (typeof s.validateResponse === 'boolean') out.validateResponse = s.validateResponse;
   if (Array.isArray(s.pathVariables) && s.pathVariables.length) out.pathVariables = s.pathVariables.map((v: any) => ({ key: String(v.key), value: String(v.value ?? '') }));
+  if (s.waitForMessage) out.waitForMessage = cleanWait(s.waitForMessage);
   if (req.tabType === 'connection' || s.connection) {
     // Passwords / tokens are saved with the request, like request auth; only localStorage drops them.
     const conn = req.connection ?? s.connection ?? {};

@@ -10,6 +10,9 @@ export interface ListboxOption {
   description?: string;
   /** A CSS colour for a leading dot. */
   dot?: string;
+  /** A mark before the label, and one after it. */
+  lead?: ReactNode;
+  trail?: ReactNode;
   /** A heading shown over the first option of each run of options with the same group. */
   group?: string;
   groupTestId?: string;
@@ -32,6 +35,8 @@ interface ListboxProps {
   variant?: 'bordered' | 'inline' | 'bare';
   /** Class for the trigger button. */
   className?: string;
+  /** Tooltip of the trigger (e.g. the full name when it is cut). */
+  title?: string;
   /** Show a filter box at the top of the popup. */
   searchable?: boolean;
   /** A row pinned under the list (e.g. "Manage environments"). */
@@ -64,7 +69,7 @@ const MOBILE_QUERY = '(max-width: 767px)';
  */
 type ListboxFooter = { label: ReactNode; onSelect: () => void; testId?: string };
 
-export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'data-testid': testId, id, disabled, variant = 'bordered', className = '', searchable, footer, header, sheetOnMobile, buttonRef, 'aria-labelledby': labelledBy }: ListboxProps) {
+export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'data-testid': testId, id, disabled, variant = 'bordered', className = '', searchable, footer, header, sheetOnMobile, buttonRef, title, 'aria-labelledby': labelledBy }: ListboxProps) {
   const uid = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -265,8 +270,9 @@ export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'da
             className={`flex items-start gap-2 px-3 py-2 pointer-coarse:py-3 cursor-pointer text-sm text-text ${i === active ? 'bg-hover' : ''}`}
           >
             {o.dot !== undefined && <span aria-hidden="true" className="mt-1.5 w-2 h-2 rounded-full shrink-0" style={{ background: o.dot || 'var(--color-border)' }} />}
+            {o.lead && <span className="mt-1 shrink-0 inline-flex">{o.lead}</span>}
             <span className="flex-1 min-w-0">
-              <span className="flex items-center gap-1.5 min-w-0"><span className="truncate">{o.label}</span>{o.tag && <span className="shrink-0 text-2xs px-1.5 rounded bg-surface border border-border text-text-muted">{o.tag}</span>}</span>
+              <span className="flex items-center gap-1.5 min-w-0"><span className="truncate">{o.label}</span>{o.trail}{o.tag && <span className="shrink-0 text-2xs px-1.5 rounded bg-surface border border-border text-text-muted">{o.tag}</span>}</span>
               {o.description && <span className="block text-xs text-text-muted">{o.description}</span>}
             </span>
             {o.value === value && <Check className="w-4 h-4 mt-0.5 text-primary-strong dark:text-primary shrink-0" aria-hidden="true" />}
@@ -312,6 +318,7 @@ export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'da
         aria-labelledby={labelledBy}
         data-testid={testId}
         data-value={value}
+        title={title}
         disabled={disabled}
         onClick={() => (open ? close() : openList())}
         onKeyDown={onKeyDown}

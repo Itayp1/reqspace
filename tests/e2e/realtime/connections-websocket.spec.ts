@@ -1,5 +1,5 @@
-import { test, expect, type Page } from '../fixtures';
-import { registerUser, treeNode } from '../helpers';
+import { test, expect, API_URL, type Page } from '../fixtures';
+import { registerUser, treeNode, expandNode } from '../helpers';
 import path from 'path';
 import { createServer, type Server, type IncomingMessage } from 'http';
 
@@ -837,4 +837,50 @@ test('[UX-G12] SSE explains its disabled Send and its header rows fit a phone', 
   await page.getByTestId('connection-sse-add-header').click();
   const remove = page.getByRole('button', { name: 'Remove header' });
   await expect(remove).toBeInViewport({ ratio: 1 });
+});
+
+// "Send a request and wait for a Kafka message" (KAFKA-WAIT). No broker here: what runs is the browser state, and on
+// the desktop app a broker that cannot be reached. A real match needs a real broker (see the unit tests).
+test.describe('KAFKA-WAIT', () => {
+  const electron = process.env.REQSPACE_TARGET === 'electron';
+  // The wait needs the preload bridge (window.electron); the default Electron transport hides it.
+  test.use({ desktopTransport: 'real' } as any);
+
+  async function seed(page: Page) {
+    await registerUser(page, 'kwait', 'Wait User');
+    const wsId = (await (await page.request.get('/api/workspaces')).json()).find((w: any) => w.isPersonal)._id;
+    const col = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Shop' } })).json();
+    const conn = await (await page.request.post(`/api/collections/${col._id}/requests`, { data: { name: 'Orders Kafka', method: 'KAFKA', url: '127.0.0.1:1' } })).json();
+    const waitForMessage = { on: true, connectionId: conn._id, topic: 'orders', any: true, conditions: [], seconds: '2' };
+    const post = await (await page.request.post(`/api/collections/${col._id}/requests`, { data: { name: 'Create order', method: 'GET', url: `${API_URL}/api/health` } })).json();
+    expect((await page.request.put(`/api/requests/${post._id}`, { data: { settings: { waitForMessage } } })).ok()).toBeTruthy();
+    await page.reload();
+    await expandNode(page, 'Shop');
+    await treeNode(page, 'Create order').click();
+  }
+
+  test('in the browser the request is sent and the message is shown as not checked', async ({ page }) => {
+    test.skip(electron, 'the browser state');
+    await seed(page);
+    await page.getByTestId('req-tab-tests').click();
+    await expect(page.getByTestId('kafka-wait-on')).toBeChecked();
+    await expect(page.getByTestId('kafka-wait-browser-note')).toContainText('the message is not checked');
+    await expect(page.getByTestId('kafka-wait-connection')).toContainText('Orders Kafka · Shop');
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toContainText('200');
+    await expect(page.getByTestId('kafka-wait-status')).toContainText('The Kafka message was not checked. This works only in the desktop app.');
+    await page.getByTestId('response-tab-test_results').click();
+    await expect(page.getByTestId('test-result-status')).toHaveText('NOT CHECKED');
+  });
+
+  test('@electron Kafka cannot be reached: the request is not sent, and can be sent without waiting', async ({ page }) => {
+    test.skip(!electron, 'desktop only');
+    await seed(page);
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('kafka-wait-connfail')).toContainText('Could not connect to Kafka, so the request was not sent', { timeout: 20_000 });
+    await expect(page.getByTestId('response-status')).toHaveText('Not sent');
+    await page.getByTestId('kafka-wait-plain').click();
+    await expect(page.getByTestId('response-status')).toContainText('200');
+    await expect(page.getByTestId('kafka-wait-status')).toHaveCount(0);
+  });
 });

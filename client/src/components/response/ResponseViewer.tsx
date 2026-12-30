@@ -16,8 +16,11 @@ import { useToastStore } from '../../store/toastStore';
 import { useScriptHostStore } from '../../store/scriptHostStore';
 import type { CookieItem } from '../../store/cookieStore';
 import Editor from '../common/LazyEditor';
-import { Download, Loader2, Search, Cookie, Copy, Check, WrapText, ChevronDown, Info, FileCheck2, Bookmark, X, FlaskConical, TriangleAlert } from 'lucide-react';
+import { Download, Loader2, Search, Cookie, Copy, Check, WrapText, ChevronDown, Info, FileCheck2, Bookmark, X, FlaskConical, TriangleAlert, ListPlus } from 'lucide-react';
+import { useAddTest, EmptyTests } from './AddTest';
 import { CookieManagerModal } from '../common/CookieManagerModal';
+import { useExtensionStore } from '../../store/extensionStore';
+import { isExtensionInstalled } from '../../transport/extension';
 import { formatXml, soapFaultSummary } from '../../validation/soap';
 import { useValidationStore, responseChipOf } from '../../validation/store';
 import { responseEditor } from '../../validation/editorBridge';
@@ -25,6 +28,7 @@ import { runResponseValidation } from '../../validation/run';
 import { responseExtension } from '../../utils/requestPayload';
 import { ValidationPanel, ValidateResponsesSelect } from '../request/ValidationPanel';
 import { useSampleStore, sampleAsResponse } from '../../store/sampleStore';
+import { WsseFaultHint, WsseSentButton } from '../request/Wsse';
 import { SnapshotDialog } from './SnapshotDialog';
 import { SavedResponsesPanel } from './SnapshotView';
 import { useSnapshotStore } from '../../store/snapshotStore';
@@ -34,13 +38,14 @@ import { DEFAULT_SHORTCUTS, matchesShortcut } from '../../utils/shortcuts';
 import type { ResponseData } from '../../store/requestStore';
 import type { ValidationIssue } from '../../validation/soap';
 import { visualizerDoc } from '../../utils/visualizerDoc';
+import { KafkaMessageTab, KafkaNotSent, KafkaWaitStrip, hasKafkaTab, useTabWait, useWaitTests } from './KafkaWait';
 
 const CHIP_TONE: Record<string, string> = {
   success: 'bg-success-subtle text-success', danger: 'bg-danger-subtle text-danger', warning: 'bg-warning-subtle text-warning',
   info: 'bg-info-subtle text-info', neutral: 'bg-hover text-text-muted',
 };
 
-type TabType = 'body' | 'saved' | 'cookies' | 'headers' | 'test_results' | 'visualizer';
+type TabType = 'body' | 'saved' | 'cookies' | 'headers' | 'test_results' | 'visualizer' | 'kafka';
 // No 'visualize' mode: it only ever printed "not implemented". The real
 // visualizer (pm.visualizer.set) has its own response tab.
 type BodyMode = 'pretty' | 'raw' | 'preview';
@@ -74,6 +79,11 @@ function NetworkErrorPanel({ body, canRetry }: { body: string; canRetry: boolean
           <h3 className="text-lg font-semibold">Blocked by CORS</h3>
           <div dir="ltr" className="font-mono text-xs bg-surface border border-border rounded px-2 py-1.5 [overflow-wrap:anywhere]">{url}</div>
           {paragraphs.map((p, i) => <p key={i} className={`whitespace-pre-line [overflow-wrap:anywhere] ${i === 0 ? 'font-semibold' : 'text-text-muted'}`}>{p}</p>)}
+          {/* Every blocked Send, also after the dialog and the banner were dismissed. */}
+          {!(window as any).electron && !isExtensionInstalled() && (
+            <button type="button" data-testid="network-error-get-extension" onClick={() => useExtensionStore.getState().setShowDownloadModal(true)}
+              className="self-start px-4 py-1.5 rounded-md border border-border hover:bg-hover font-medium pointer-coarse:min-h-11">Get the extension</button>
+          )}
           {buttons}
         </div>
       </div>
@@ -110,8 +120,10 @@ function SendingPane({ tabId }: { tabId: string }) {
   const awaiting = useScriptHostStore((st) => st.questions[0]);
   const awaitingApproval = !!awaiting;
   const shown = ms >= 1000;
+  const kafkaWait = useTabWait(tabId, null, true);
   return (
     <div data-testid="response-sending" className="flex-1 flex flex-col items-center justify-center gap-2 bg-background h-full text-text-muted p-4 text-center">
+      {kafkaWait && <KafkaWaitStrip wait={kafkaWait} />}
       <div role="status" className="flex flex-col items-center gap-2">
         <Loader2 className="w-6 h-6 animate-spin" aria-hidden="true" />
         {awaitingApproval
@@ -182,10 +194,17 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
     return cookies.filter(c => requestDomain === c.domain || requestDomain.endsWith('.' + c.domain));
   }, [cookies, requestDomain]);
 
-  const { status, statusText, headers, body, responseTime, size, testResults, oversized } = activeResponse || {};
+  const { status, statusText, headers, body, responseTime, size, oversized } = activeResponse || {};
+  const kafkaWait = useTabWait(snapshot || sample ? '' : tabId, activeResponse, isLoading);
+  const testResults = useWaitTests(activeResponse?.testResults, kafkaWait);
   // A blocked Send left this response on screen: it is not the answer to that Send.
   const staleOf = useNotSent((s) => s.stale[activeRequest?.tabId ?? '']);
   const stale = !snapshot && !sample && !!activeResponse && staleOf === activeResponse;
+  // A Kafka message that was not checked (or is still awaited) neither passes nor fails.
+  const checkedTests = testResults?.filter((t) => !t.skipped && !t.pending).length ?? 0;
+  const failedTests = testResults?.filter((t) => !t.passed && !t.skipped && !t.pending).length ?? 0;
+  // The calls of the last Send that were blocked; a saved response or a sample ran no script now.
+  const scriptBlocked = useScriptHostStore((s) => !snapshot && !sample && !!s.blocked[tabId]?.length);
   // oversized.state is mutated by the transport, so re-render when it changes.
   const [, refresh] = useReducer((n: number) => n + 1, 0);
 
@@ -238,6 +257,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
   }, [currentDomainCookies, headers, requestDomain]);
 
   const getStatusColor = (status: number) => {
+    if (statusText === 'Canceled') return 'bg-hover text-text-muted'; // the user's own choice, not an error
     if (status >= 200 && status < 300) return 'bg-success-subtle text-success';
     if (status >= 300 && status < 400) return 'bg-warning-subtle text-warning';
     if (status >= 500 || status === 0) return 'bg-danger-subtle text-danger';
@@ -264,6 +284,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
   const isPdf = contentType.includes('application/pdf');
   const previewable = !!(isHtml || isImage || isPdf);
   const bodyMode: BodyMode = chosenMode === 'preview' && !previewable ? 'pretty' : chosenMode;
+  // A 204 and any other empty body (a big one has no text but a blob).
+  const noBody = !body && !activeResponse?.blob && !oversized;
 
   const handleDownload = () => {
     if (!activeResponse) return;
@@ -364,6 +386,16 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
     return body;
   }, [body, bodyMode, isJson, isXml, jsonFilter, jsonResult, xmlResult, format, isLargeResponse]);
 
+  const testReadOnly = snapshot ? 'saved' : sample ? 'sample' : null;
+  const statusOnlyHint = !testReadOnly && !!status && <p className="text-sm mt-2 text-text-muted">You can still test the status: click {status} above.</p>;
+  const addTest = useAddTest({
+    response: activeResponse, readOnly: testReadOnly,
+    shown: !oversized && !isLargeResponse && !isNotSavedToHistory && !noBody && !isImage && !isPdf && !isHtml,
+    looks: { json: !!isJson, xml: !!isXml },
+    filter: bodyMode === 'raw' ? {} : { json: jsonResult?.matches ? jsonFilter.trim() : undefined, xpath: xmlResult?.kind === 'ok' },
+  });
+  const addTestKeys = formatShortcut(useSettingsStore.getState().settings.shortcuts?.addTest || DEFAULT_SHORTCUTS.addTest);
+
   const canValidate = !!link && !!activeResponse && !networkError && !oversized && !isLargeResponse;
   const validate = (source: 'button' | 'shortcut' | 'silent' = 'button') => {
     if (!canValidate || !activeResponse) return;
@@ -375,10 +407,11 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
   // The Saved responses tab: on a stored request (not a saved response shown read-only, not a WebSocket tab).
   const savedFor = !snapshot && activeRequest?._id && (activeRequest.tabType ?? 'request') === 'request' ? activeRequest._id : null;
   const savedCount = useSnapshotStore((s) => (savedFor ? Object.values(s.byId).reduce((n, x) => n + (x.requestId === savedFor ? 1 : 0), 0) : 0));
-  useEffect(() => { if (activeTab === 'saved' && !savedFor) setActiveTab('body'); }, [activeTab, savedFor]);
+  useEffect(() => { if ((activeTab === 'saved' && !savedFor) || (activeTab === 'kafka' && !hasKafkaTab(kafkaWait))) setActiveTab('body'); }, [activeTab, savedFor, kafkaWait]);
   // A new response (Send, another request tab) is shown on Body.
   const liveResponse = snapshot ? null : store.activeResponse;
-  useEffect(() => { if (liveResponse) setActiveTab((t) => (t === 'saved' ? 'body' : t)); }, [liveResponse]);
+  // A request that got no answer is explained on Body, so it is shown from any tab.
+  useEffect(() => { if (liveResponse) setActiveTab((t) => (t === 'saved' || liveResponse.statusText === 'Could not send' ? 'body' : t)); }, [liveResponse]);
   const savedTab = {
     id: 'saved', testId: 'response-tab-saved',
     label: (
@@ -429,6 +462,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
   const chip = responseChipOf(validation);
 
   if (isLoading) return <SendingPane tabId={store.activeTabId ?? ''} />;
+  if (kafkaWait?.view.phase === 'connfail') return <KafkaNotSent wait={kafkaWait} />;
 
   if (!activeResponse) {
     const sendKeys = formatShortcut(useSettingsStore.getState().settings.shortcuts?.send || 'ctrl+enter');
@@ -493,11 +527,11 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
     <div className="flex-1 min-w-0 flex flex-col h-full bg-background border-l border-border">
       <div className="flex flex-wrap items-center justify-between gap-x-4 border-b border-border text-sm px-2">
         <Tabs ariaLabel="Response sections" value={activeTab} onChange={(id) => setActiveTab(id as TabType)} className="min-w-0 max-w-full border-b-0"
-          items={(['body', 'saved', 'cookies', 'headers', 'test_results', 'visualizer'] as TabType[]).map((tab) => tab === 'saved' ? { ...savedTab, hidden: !savedFor } : ({
+          items={(['body', 'saved', 'cookies', 'headers', 'test_results', 'kafka', 'visualizer'] as TabType[]).map((tab) => tab === 'saved' ? { ...savedTab, hidden: !savedFor } : ({
             id: tab,
             testId: `response-tab-${tab}`,
-            hidden: tab === 'visualizer' && !activeResponse.visualizerData,
-            label: <span>{(tab[0].toUpperCase() + tab.slice(1)).replace('_', ' ')}{tab === 'headers' && headers && Object.keys(headers).length > 0 && ` (${Object.values(headers).reduce((n: number, v: any) => n + (Array.isArray(v) ? v.length : 1), 0)})`}{tab === 'test_results' && !!testResults?.length && ` (${testResults.length})`}</span>,
+            hidden: (tab === 'visualizer' && !activeResponse.visualizerData) || (tab === 'kafka' && !hasKafkaTab(kafkaWait)),
+            label: <span>{(tab[0].toUpperCase() + tab.slice(1)).replace('_', ' ')}{tab === 'headers' && headers && Object.keys(headers).length > 0 && ` (${Object.values(headers).reduce((n: number, v: any) => n + (Array.isArray(v) ? v.length : 1), 0)})`}{tab === 'test_results' && !!testResults?.length && (failedTests ? <span className="font-semibold text-danger"> (Failed {failedTests} of {checkedTests})</span> : ` (${checkedTests})`)}</span>,
           }))} />
 
         {/* The live response's status and actions belong to the other tabs, not to the saved ones. */}
@@ -507,9 +541,15 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
             <span data-testid="response-status" title="A sample built from the WSDL, not a real response" className="inline-flex items-center rounded-full px-2 h-6 font-semibold tabular-nums border border-dashed border-border text-text-muted">
               Sample · {status}
             </span>
+          ) : addTest.canTest ? (
+            <button type="button" ref={addTest.statusRef} data-testid="response-status" aria-haspopup="menu" title="Add a test for the status"
+              onClick={(e) => addTest.openStatus(e.currentTarget)} onContextMenu={(e) => { e.preventDefault(); addTest.openStatus(e.currentTarget); }}
+              className={`inline-flex items-center gap-1 rounded-md px-2 h-6 pointer-coarse:min-h-8 max-sm:min-h-8 font-semibold tabular-nums hover:underline ${stale ? 'text-text-muted bg-surface' : getStatusColor(status || 0)}`}>
+              {status} {statusText}<ChevronDown className="w-3 h-3" aria-hidden="true" />
+            </button>
           ) : (
             <span data-testid="response-status" className={`inline-flex items-center rounded-md px-2 h-6 font-semibold tabular-nums ${stale ? 'text-text-muted bg-surface' : getStatusColor(status || 0)}`}>
-              {networkError || (status === 0 && statusText === 'Not sent') ? statusText : <>{status} {statusText}</>}
+              {status ? <>{status} {statusText}</> : statusText}
             </span>
           )}
           {chip && (
@@ -541,9 +581,10 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
               Proxy
             </span>
           )}
-          {!networkError && <span data-testid="response-meta" className="text-text-muted tabular-nums">
+          {!networkError && !(status === 0 && !responseTime) && <span data-testid="response-meta" className="text-text-muted tabular-nums">
             {sample ? '—' : <>{responseTime}&nbsp;ms</>} · {oversized && !oversized.sizeKnown ? `over ${formatSize(MAX_RESPONSE_BYTES)}` : formatSize(size || 0)}
           </span>}
+          {activeResponse?.wsse && <WsseSentButton sent={activeResponse.wsse} />}
           {!oversized && !networkError && <button
             onClick={handleDownload}
             className="flex items-center justify-center text-text-muted hover:text-text ml-2 py-1 rounded pointer-coarse:min-w-8 pointer-coarse:min-h-8 max-sm:min-w-8 max-sm:min-h-8"
@@ -555,11 +596,15 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
         </div>}
       </div>
 
+      {kafkaWait && <KafkaWaitStrip wait={kafkaWait} viewing={activeTab === 'kafka'} onView={() => setActiveTab('kafka')} />}
+
       {activeResponse?.sendWarning && (
-        <div role="note" data-testid="response-send-warning" className="flex items-center gap-2 px-3 py-1.5 border-b border-border bg-warning-subtle text-warning text-xs">
-          <TriangleAlert size={14} className="shrink-0" aria-hidden="true" /><span className="min-w-0 break-words">{activeResponse.sendWarning}</span>
+        <div role="note" data-testid="response-send-warning" className={`flex items-center gap-2 px-3 py-1.5 border-b border-border text-xs ${activeResponse.sendWarningQuiet ? 'bg-surface text-text-muted' : 'bg-warning-subtle text-warning'}`}>
+          {activeResponse.sendWarningQuiet ? <Info size={14} className="shrink-0" aria-hidden="true" /> : <TriangleAlert size={14} className="shrink-0" aria-hidden="true" />}<span className="min-w-0 break-words">{activeResponse.sendWarning}</span>
         </div>
       )}
+
+      {activeResponse?.wsseHint && <WsseFaultHint hint={activeResponse.wsseHint} />}
 
       {sample && activeTab !== 'saved' && (
         <div role="note" data-testid="response-sample-banner" className="flex flex-wrap items-center gap-2 px-3 py-1.5 border-b border-border bg-surface text-xs">
@@ -581,7 +626,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
         </div>
       )}
 
-      {activeTab === 'body' && !isLargeResponse && !networkError && (
+      {activeTab === 'body' && !isLargeResponse && !networkError && !noBody && (
         <div className="@container flex flex-wrap items-center justify-between gap-1.5 border-b border-border p-1.5 text-xs">
           <div className="flex space-x-1">
             {(['pretty', 'raw', 'preview'] as BodyMode[]).map((mode) => (
@@ -601,6 +646,13 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
               </button>
             ))}
           </div>
+          {addTest.canTest && (
+            <button type="button" data-testid="add-test-btn" aria-haspopup="menu" onClick={(e) => addTest.openButton(e.currentTarget)}
+              title={`Test the value the cursor is on${addTestKeys === 'Not set' ? '' : ` (${addTestKeys})`}`}
+              className="mr-auto inline-flex items-center gap-1 px-2 py-1 pointer-coarse:py-2 max-sm:py-2 rounded border border-border whitespace-nowrap text-text hover:bg-hover">
+              <ListPlus className="w-4 h-4" aria-hidden="true" />Add test
+            </button>
+          )}
 
           <div className={`flex flex-wrap items-center gap-2 min-w-0 ${canFilterXml ? '@max-[560px]:w-full' : ''}`}>
             <div className="relative group flex items-center bg-surface rounded">
@@ -695,6 +747,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
 
       <div className="flex-1 overflow-auto bg-background relative">
         {activeTab === 'saved' && savedPanel}
+        {activeTab === 'kafka' && kafkaWait && <KafkaMessageTab wait={kafkaWait} />}
         {activeTab === 'body' && (
           <div className={`h-full ${stale ? 'opacity-50' : ''}`} data-testid="response-body-viewer">
             {oversized ? (
@@ -728,6 +781,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                           Discard
                         </button>
                       </div>
+                      {statusOnlyHint}
                     </>
                   ) : (
                     <p data-testid="oversized-result" className="text-sm">
@@ -743,11 +797,14 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                   <p className="text-sm">
                     The response is <strong>{formatSize(size || 0)}</strong>, over {formatSize(AUTO_DOWNLOAD_BYTES)}, so it was saved to your downloads instead of being shown.
                   </p>
+                  {statusOnlyHint}
                 </div>
               </div>
             ) : null}
             {oversized || isLargeResponse ? null : networkError ? (
               <NetworkErrorPanel body={body || ''} canRetry={!snapshot} />
+            ) : noBody ? (
+              <p data-testid="response-no-body" className="h-full flex items-center justify-center p-4 text-sm text-text-muted">No body</p>
             ) : isImage ? (
               <div className="w-full h-full flex items-center justify-center bg-surface p-4">
                 <img src={`data:${contentType};base64,${activeResponse?.body}`} alt="Response" className="max-w-full max-h-full object-contain shadow-lg" />
@@ -781,9 +838,11 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                 language={bodyMode === 'raw' ? 'text' : language}
                 value={displayBody}
                 theme={monacoTheme}
-                onMount={(ed: any, monaco: any) => { responseEditor.register(ed, monaco); responseEditor.setTab(vKey); setEditorMounted((n) => n + 1); }}
+                onMount={(ed: any, monaco: any) => { responseEditor.register(ed, monaco); responseEditor.setTab(vKey); addTest.onEditorMount(ed); setEditorMounted((n) => n + 1); }}
                 options={{
                   readOnly: true,
+                  // The "Add a test" menu (AddTest.tsx) takes its place, with Copy and Find in it.
+                  contextmenu: !addTest.available,
                   // Monaco hides markers in a read-only editor by default ('editable'): validation issues must show.
                   renderValidationDecorations: 'on',
                   stickyScroll: { enabled: false },
@@ -903,8 +962,14 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
           <div className="flex flex-col h-full p-3">
             {!testResults || testResults.length === 0 ? (
               <div className="flex flex-col items-center justify-center text-text-muted h-full py-6">
-                <p className="text-sm">No test results available</p>
-                <p className="text-xs text-text-muted mt-1">Add tests in the “Tests” tab using pm.test()</p>
+                {scriptBlocked ? (
+                  <p className="text-sm text-center">No tests ran. A script call was blocked: see the message above the response.</p>
+                ) : addTest.available ? (
+                  <EmptyTests api={addTest} readOnly={testReadOnly} response={activeResponse} />
+                ) : (<>
+                  <p className="text-sm">No test results available</p>
+                  <p className="text-xs text-text-muted mt-1">Add tests in the “Tests” tab using pm.test()</p>
+                </>)}
               </div>
             ) : (
               <div className="flex flex-col h-full">
@@ -912,8 +977,10 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                   <span className="font-medium text-text text-sm">
                     Test results
                   </span>
-                  <span className="text-sm font-medium text-text-muted">
-                    <span className="tabular-nums">Passed ({testResults.filter(t => t.passed).length}/{testResults.length})</span>
+                  <span data-testid="test-results-summary" className={`inline-flex items-center gap-1 text-sm font-medium tabular-nums ${failedTests ? 'text-danger' : 'text-text-muted'}`}>
+                    {failedTests
+                      ? <><TriangleAlert size={14} aria-hidden="true" />Failed {failedTests} of {checkedTests}</>
+                      : checkedTests ? `Passed (${checkedTests}/${checkedTests})` : 'Not checked'}
                   </span>
                 </div>
                 <div className="flex-1 overflow-auto">
@@ -921,13 +988,13 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                     {testResults.map((result, idx) => (
                       <li key={idx} data-testid="test-result-item" className="flex flex-col p-2.5 rounded bg-background border border-border">
                         <div className="flex items-start">
-                          <span className={`mt-0.5 px-1.5 py-0.5 text-2xs font-bold rounded text-white ${result.passed ? 'bg-get' : 'bg-delete'}`} data-testid="test-result-status">
-                            {result.passed ? 'PASS' : 'FAIL'}
+                          <span className={`mt-0.5 px-1.5 py-0.5 text-2xs font-bold rounded text-white whitespace-nowrap ${result.skipped || result.pending ? 'bg-gray-500' : result.passed ? 'bg-get' : 'bg-delete'}`} data-testid="test-result-status">
+                            {result.pending ? 'WAITING' : result.skipped ? 'NOT CHECKED' : result.passed ? 'PASS' : 'FAIL'}
                           </span>
                           <span className="ml-2.5 text-sm text-text font-medium" data-testid="test-result-name">{result.name}</span>
                         </div>
                         {!result.passed && result.error && (
-                          <div className="ml-10 mt-1.5 text-xs text-delete bg-delete/10 p-2 rounded font-mono break-all">
+                          <div className={`ml-10 mt-1.5 text-xs p-2 rounded font-mono break-all whitespace-pre-line ${result.skipped ? 'text-text-muted bg-surface' : 'text-delete bg-delete/10'}`}>
                             {result.error}
                           </div>
                         )}
