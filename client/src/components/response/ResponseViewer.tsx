@@ -16,7 +16,8 @@ import { useToastStore } from '../../store/toastStore';
 import { useScriptHostStore } from '../../store/scriptHostStore';
 import type { CookieItem } from '../../store/cookieStore';
 import Editor from '../common/LazyEditor';
-import { Download, Loader2, Search, Cookie, Copy, Check, WrapText, ChevronDown, Info, FileCheck2, Bookmark, X, FlaskConical, TriangleAlert } from 'lucide-react';
+import { Download, Loader2, Search, Cookie, Copy, Check, WrapText, ChevronDown, Info, FileCheck2, Bookmark, X, FlaskConical, TriangleAlert, ListPlus } from 'lucide-react';
+import { useAddTest, EmptyTests } from './AddTest';
 import { CookieManagerModal } from '../common/CookieManagerModal';
 import { useExtensionStore } from '../../store/extensionStore';
 import { isExtensionInstalled } from '../../transport/extension';
@@ -378,6 +379,16 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
     return body;
   }, [body, bodyMode, isJson, isXml, jsonFilter, jsonResult, xmlResult, format, isLargeResponse]);
 
+  const testReadOnly = snapshot ? 'saved' : sample ? 'sample' : null;
+  const statusOnlyHint = !testReadOnly && !!status && <p className="text-sm mt-2 text-text-muted">You can still test the status: click {status} above.</p>;
+  const addTest = useAddTest({
+    response: activeResponse, readOnly: testReadOnly,
+    shown: !oversized && !isLargeResponse && !isNotSavedToHistory && !noBody && !isImage && !isPdf && !isHtml,
+    looks: { json: !!isJson, xml: !!isXml },
+    filter: bodyMode === 'raw' ? {} : { json: jsonResult?.matches ? jsonFilter.trim() : undefined, xpath: xmlResult?.kind === 'ok' },
+  });
+  const addTestKeys = formatShortcut(useSettingsStore.getState().settings.shortcuts?.addTest || DEFAULT_SHORTCUTS.addTest);
+
   const canValidate = !!link && !!activeResponse && !networkError && !oversized && !isLargeResponse;
   const validate = (source: 'button' | 'shortcut' | 'silent' = 'button') => {
     if (!canValidate || !activeResponse) return;
@@ -522,6 +533,12 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
             <span data-testid="response-status" title="A sample built from the WSDL, not a real response" className="inline-flex items-center rounded-full px-2 h-6 font-semibold tabular-nums border border-dashed border-border text-text-muted">
               Sample · {status}
             </span>
+          ) : addTest.canTest ? (
+            <button type="button" ref={addTest.statusRef} data-testid="response-status" aria-haspopup="menu" title="Add a test for the status"
+              onClick={(e) => addTest.openStatus(e.currentTarget)} onContextMenu={(e) => { e.preventDefault(); addTest.openStatus(e.currentTarget); }}
+              className={`inline-flex items-center gap-1 rounded-md px-2 h-6 pointer-coarse:min-h-8 max-sm:min-h-8 font-semibold tabular-nums hover:underline ${stale ? 'text-text-muted bg-surface' : getStatusColor(status || 0)}`}>
+              {status} {statusText}<ChevronDown className="w-3 h-3" aria-hidden="true" />
+            </button>
           ) : (
             <span data-testid="response-status" className={`inline-flex items-center rounded-md px-2 h-6 font-semibold tabular-nums ${stale ? 'text-text-muted bg-surface' : getStatusColor(status || 0)}`}>
               {status ? <>{status} {statusText}</> : statusText}
@@ -619,6 +636,13 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
               </button>
             ))}
           </div>
+          {addTest.canTest && (
+            <button type="button" data-testid="add-test-btn" aria-haspopup="menu" onClick={(e) => addTest.openButton(e.currentTarget)}
+              title={`Test the value the cursor is on${addTestKeys === 'Not set' ? '' : ` (${addTestKeys})`}`}
+              className="mr-auto inline-flex items-center gap-1 px-2 py-1 pointer-coarse:py-2 max-sm:py-2 rounded border border-border whitespace-nowrap text-text hover:bg-hover">
+              <ListPlus className="w-4 h-4" aria-hidden="true" />Add test
+            </button>
+          )}
 
           <div className={`flex flex-wrap items-center gap-2 min-w-0 ${canFilterXml ? '@max-[560px]:w-full' : ''}`}>
             <div className="relative group flex items-center bg-surface rounded">
@@ -746,6 +770,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                           Discard
                         </button>
                       </div>
+                      {statusOnlyHint}
                     </>
                   ) : (
                     <p data-testid="oversized-result" className="text-sm">
@@ -761,6 +786,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                   <p className="text-sm">
                     The response is <strong>{formatSize(size || 0)}</strong>, over {formatSize(AUTO_DOWNLOAD_BYTES)}, so it was saved to your downloads instead of being shown.
                   </p>
+                  {statusOnlyHint}
                 </div>
               </div>
             ) : null}
@@ -801,9 +827,11 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                 language={bodyMode === 'raw' ? 'text' : language}
                 value={displayBody}
                 theme={monacoTheme}
-                onMount={(ed: any, monaco: any) => { responseEditor.register(ed, monaco); responseEditor.setTab(vKey); setEditorMounted((n) => n + 1); }}
+                onMount={(ed: any, monaco: any) => { responseEditor.register(ed, monaco); responseEditor.setTab(vKey); addTest.onEditorMount(ed); setEditorMounted((n) => n + 1); }}
                 options={{
                   readOnly: true,
+                  // The "Add a test" menu (AddTest.tsx) takes its place, with Copy and Find in it.
+                  contextmenu: !addTest.available,
                   // Monaco hides markers in a read-only editor by default ('editable'): validation issues must show.
                   renderValidationDecorations: 'on',
                   stickyScroll: { enabled: false },
@@ -925,6 +953,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
               <div className="flex flex-col items-center justify-center text-text-muted h-full py-6">
                 {scriptBlocked ? (
                   <p className="text-sm text-center">No tests ran. A script call was blocked: see the message above the response.</p>
+                ) : addTest.available ? (
+                  <EmptyTests api={addTest} readOnly={testReadOnly} response={activeResponse} />
                 ) : (<>
                   <p className="text-sm">No test results available</p>
                   <p className="text-xs text-text-muted mt-1">Add tests in the “Tests” tab using pm.test()</p>
@@ -953,7 +983,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                           <span className="ml-2.5 text-sm text-text font-medium" data-testid="test-result-name">{result.name}</span>
                         </div>
                         {!result.passed && result.error && (
-                          <div className="ml-10 mt-1.5 text-xs text-delete bg-delete/10 p-2 rounded font-mono break-all">
+                          <div className="ml-10 mt-1.5 text-xs text-delete bg-delete/10 p-2 rounded font-mono break-all whitespace-pre-line">
                             {result.error}
                           </div>
                         )}

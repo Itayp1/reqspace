@@ -3,6 +3,8 @@ import { describe, it, expect } from 'vitest';
 import { queryJsonPath, isMultiPath } from './jsonPath';
 import { filterXml, parseXmlDocument } from './xmlPath';
 import { prefixMap, xpath } from './xml';
+import { jsPath, singlePath } from './jsonPath';
+import { jsonSpotAt, xmlSpotAt, xmlValueOf } from './testFromResponse';
 
 const doc = { data: [{ id: 1, name: 'a' }, { id: 2, name: 'b', kids: [{ id: 3 }] }], a: { b: [10, 20] }, 'k.x y': 5, n: null, e: [] };
 
@@ -102,5 +104,60 @@ describe('XPath filter over a SOAP response', () => {
     ['"2.5" = //m:Price', true],
   ])('xpath() %s', (expression, expected) => {
     expect(xpath(SOAP, expression)).toEqual(expected);
+  });
+});
+
+describe('[TEST-FROM-RESPONSE] the value at a place in the shown text', () => {
+  const data = { data: { status: 'NEW', items: [{ sku: 'A-100', 'ship "to"': null }], empty: {}, 'a.b': [1, 2] } };
+  const text = JSON.stringify(data, null, 2);
+  const at = (needle: string, plus = 1, source = text) => jsPath(jsonSpotAt(source, source.indexOf(needle) + plus)!.path);
+
+  it('the key or value under the pointer', () => {
+    expect(at('"status"')).toBe('data.status');
+    expect(at('NEW')).toBe('data.status');
+    expect(at('A-100')).toBe('data.items[0].sku');
+    expect(at('null')).toBe('data.items[0]["ship \\"to\\""]');
+    expect(at('{}')).toBe('data.empty');
+  });
+  it('a bracket is its whole list or object, and the rest of a line is the value on it', () => {
+    expect(at('{', 0)).toBe('');
+    expect(at('[', 0)).toBe('data.items');
+    expect(at('"items"', -3)).toBe('data.items'); // the indentation
+    expect(at('"NEW",', 6)).toBe('data.status'); // past the comma
+    expect(at('],', 0)).toBe('data.items');
+    expect(at('    2', 4)).toBe('data["a.b"][1]');
+  });
+  it('a body on one line, as Raw shows it', () => {
+    const raw = JSON.stringify(data);
+    expect(at('"sku"', 2, raw)).toBe('data.items[0].sku');
+    expect(at('1,2', 1, raw)).toBe('data["a.b"][0]');
+    expect(at('1,2', 3, raw)).toBe('data["a.b"][1]');
+  });
+  it('a list and a text at the root', () => {
+    expect(jsPath(jsonSpotAt('[\n  {\n    "id": 1\n  }\n]', 14)!.path)).toBe('[0].id');
+    expect(jsonSpotAt('"x"', 1)!.path).toEqual([]);
+  });
+  it('a filter is one place or none', () => {
+    expect(singlePath('data.items[0]["a b"]')).toEqual(['data', 'items', 0, 'a b']);
+    for (const f of ['data.items[*]', '$..sku', 'data.items[-1]']) expect(singlePath(f)).toBeNull();
+  });
+
+  const xml = '<?xml version="1.0"?>\n<!-- <x> -->\n<a:root xmlns:a="urn:a" b="1">\n  <item a:id="5">x &gt; <![CDATA[<y>]]></item>\n  <item/>\n</a:root>';
+  const value = (needle: string, plus = 1) => {
+    const doc = parseXmlDocument(xml)!;
+    const spot = xmlSpotAt(xml, xml.indexOf(needle) + plus)!;
+    return xmlValueOf(doc.doc, doc.namespaces, spot.index, spot.attr)!;
+  };
+  it('XML: elements, attributes and repeated names, with XPaths the sandbox reads', () => {
+    expect(value('<a:root')).toMatchObject({ xpath: '/a:root', text: null });
+    expect(value('b="1"')).toMatchObject({ xpath: '/a:root/@b', name: 'root/@b', text: '1' });
+    expect(value('xmlns:a')).toMatchObject({ xpath: '/a:root' });
+    expect(value('<![CDATA', 10)).toMatchObject({ xpath: '/a:root/item[1]', text: 'x > <y>' });
+    expect(value('a:id="5"', 3)).toMatchObject({ xpath: '/a:root/item[1]/@a:id' });
+    expect(value('<item/>')).toMatchObject({ xpath: '/a:root/item[2]', text: '' });
+    for (const n of ['b="1"', '<![CDATA', 'a:id="5"']) {
+      const v = value(n);
+      expect(xpath(xml, v.xpath)).toEqual([v.text]);
+    }
   });
 });

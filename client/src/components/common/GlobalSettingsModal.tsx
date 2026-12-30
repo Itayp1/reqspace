@@ -499,6 +499,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
               <ShortcutField name="send" />
               <ShortcutField name="validate" />
               <ShortcutField name="validateResponse" />
+              <ShortcutField name="addTest" />
               <ShortcutField name="saveSnapshot" />
               <ShortcutField name="objectToJson" />
               <ShortcutField name="moveTabLeft" />

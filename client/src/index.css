@@ -377,3 +377,5 @@ html.dark .ec-purple { --ec: #bc8cff; }
 html.dark .ec-pink { --ec: #f778ba; }
 /* A 3px line on top of the top bar and of the dialogs that send with a colored environment. */
 .env-line { border-top: 3px solid var(--ec) !important; }
+/* The value the "Add a test" menu is about, marked in the response editor. */
+.add-test-target { background: color-mix(in srgb, var(--color-primary) 26%, transparent); border-radius: 2px; }
