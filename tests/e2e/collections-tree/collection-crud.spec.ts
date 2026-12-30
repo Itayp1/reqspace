@@ -788,6 +788,7 @@ test.describe('Favorites', () => {
     await page.getByTestId('node-Create order').click();
     const url = page.getByTestId('request-url-input');
     await expect(url).toHaveValue('https://example.test/x');
+    await page.waitForTimeout(600); // past the undo-coalescing window that opening the tab starts
     await url.fill('https://example.test/edited');
     await dragOver(page, 'Get payment', 'Refunds', 'middle');
     await page.mouse.up();
