@@ -4,6 +4,7 @@ import type { Sequelize } from 'sequelize';
 import { Umzug, SequelizeStorage } from 'umzug';
 import { DbConfig } from './dbConfig';
 import { initSequelize } from './sequelize';
+import { createLockTable, isMssql } from './dialect';
 import { initSqlModels, SqlWorkspaceMember, SqlFileBlobData } from './sql-models';
 import { dropWorkspaceMembersColumn } from './migrations/029-drop-workspace-members-json';
 
@@ -14,7 +15,7 @@ const LOCK_TIMEOUT_MS = 6 * 60 * 1000;
 /**
  * Serializes schema sync + migrations across processes (PM2 cluster, k8s
  * replicas) with a row in a tiny lock table — portable across SQLite,
- * Postgres and MySQL. A lock older than LOCK_STALE_MS (crashed holder) is
+ * Postgres, MySQL and SQL Server. A lock older than LOCK_STALE_MS (crashed holder) is
  * taken over.
  */
 async function withMigrationLock<T>(sq: Sequelize, fn: () => Promise<T>): Promise<T> {
@@ -23,7 +24,7 @@ async function withMigrationLock<T>(sq: Sequelize, fn: () => Promise<T>): Promis
   let lastErr: unknown;
   while (!acquired) {
     try {
-      await sq.query(`CREATE TABLE IF NOT EXISTS ${LOCK_TABLE} (id INTEGER PRIMARY KEY, locked_at BIGINT NOT NULL)`);
+      await createLockTable(sq, LOCK_TABLE);
     } catch {
       // concurrent CREATE of the same table; the insert below decides
     }
@@ -96,7 +97,8 @@ export async function connectDb(config: DbConfig): Promise<void> {
     // key once the table holds rows ("workspaceId must be unique"), i.e. on the second dev start. Models have no
     // foreign keys, so the order does not matter. A table with a pair-unique index (file_blobs, local_variables,
     // workspace_invites, fork_item_hashes) is never altered either: see pairUnique.
-    const alter = process.env.NODE_ENV !== 'production';
+    // SQL Server is never altered: a second default or a type change on an indexed column is an error there.
+    const alter = process.env.NODE_ENV !== 'production' && !isMssql(sq);
     const createOnly: unknown[] = [SqlWorkspaceMember, SqlFileBlobData];
     for (const m of Object.values(sq.models)) {
       await m.sync(alter && !createOnly.includes(m) && !pairUnique(m) ? { alter: true } : {});

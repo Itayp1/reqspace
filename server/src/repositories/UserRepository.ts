@@ -1,6 +1,7 @@
 import { decodeCursor, encodeCursor, getCursorWhere } from '../utils/pagination';
 import { SqlUser, SqlWorkspaceMember } from '../db/sql-models';
 import { getSequelize } from '../db/sequelize';
+import { isMssql, selectFirst } from '../db/dialect';
 import { QueryTypes, Op, Transaction } from 'sequelize';
 import bcrypt from 'bcryptjs';
 import { v4 as uuidv4 } from 'uuid';
@@ -187,9 +188,11 @@ export const UserRepository = {
     // A raw, parameterized query lets us say ESCAPE explicitly for all three.
     // LOWER() on both sides: Postgres LIKE is case-sensitive, and emails are stored lowercased at registration.
     // MySQL reads a backslash inside a string literal as an escape, so its ESCAPE literal needs two.
-    const escChar = getSequelize().getDialect() === 'mysql' ? '\\\\' : '\\';
-    const users = await getSequelize().query(
-      `SELECT id, name, email, avatar FROM users WHERE (LOWER(name) LIKE LOWER(:pattern) ESCAPE '${escChar}' OR LOWER(email) LIKE LOWER(:pattern) ESCAPE '${escChar}')${withinIds ? ' AND id IN (:withinIds)' : ''} LIMIT 10`,
+    // SQL Server needs none: there escapeLike puts the wildcards in brackets.
+    const sq = getSequelize();
+    const escape = isMssql(sq) ? '' : ` ESCAPE '${sq.getDialect() === 'mysql' ? '\\\\' : '\\'}'`;
+    const users = await sq.query(
+      selectFirst(sq, 10, `id, name, email, avatar FROM users WHERE (LOWER(name) LIKE LOWER(:pattern)${escape} OR LOWER(email) LIKE LOWER(:pattern)${escape})${withinIds ? ' AND id IN (:withinIds)' : ''}`),
       { replacements: withinIds ? { pattern, withinIds } : { pattern }, type: QueryTypes.SELECT }
     ) as Array<{ id: string; name: string; email: string; avatar: string | null }>;
     return users.map(u => ({

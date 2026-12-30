@@ -10,6 +10,7 @@ import { planFor, upgradedSchema, findOperation } from '../utils/wsdlSchemas';
 import { buildWsdlImport, sanitizeSourceUrl, WsdlImportError } from '../utils/wsdlImport';
 import { generatedMark, plannedAsRequest, plannedByKey, diffSchemas, reviewRequests, linkedAdded, keepValuesDetail, keepHeaders, cachePreview, takePreview, dropPreview, type RequestReview } from '../utils/wsdlRefresh';
 import { getSequelize } from '../db/sequelize';
+import { forUpdate } from '../db/dialect';
 import { SqlRequest, SqlRequestSnapshot, SqlCollectionFork, SqlUserProfileVariable } from '../db/sql-models';
 import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
 import { rateLimit } from '../middleware/rateLimit';
@@ -1214,7 +1215,7 @@ router.post('/requests/:id/snapshots', validate(schemas.createSnapshotSchema), c
     // Count and insert in one transaction with the request row locked (Postgres / MySQL; SQLite serialises writers),
     // so parallel saves cannot pass the cap.
     s = await getSequelize().transaction(async (t) => {
-      await SqlRequest.findByPk(request._id, { transaction: t, lock: t.LOCK.UPDATE });
+      await SqlRequest.findByPk(request._id, forUpdate(t));
       if (await SqlRequestSnapshot.count({ where: { requestId: request._id }, transaction: t }) >= MAX_SNAPSHOTS_PER_REQUEST) throw new SnapshotLimit();
       return SnapshotRepository.create({ requestId: request._id, collectionId: request.collectionId, workspaceId: wsId, createdBy: String(req.user!._id) }, req.body, { transaction: t });
     });

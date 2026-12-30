@@ -1,6 +1,7 @@
 import { Op } from 'sequelize';
 import { SqlAuditLog } from '../db/sql-models';
 import { getSequelize } from '../db/sequelize';
+import { createLockTable } from '../db/dialect';
 import { v4 as uuidv4 } from 'uuid';
 import { recordHandledError } from '../utils/errorReporter';
 
@@ -46,7 +47,7 @@ const LOCK_STALE_MS = 30 * 60 * 1000;
  */
 export async function withDbLock<T>(lockId: number, fn: () => Promise<T>): Promise<T | null> {
   const sq = getSequelize();
-  await sq.query(`CREATE TABLE IF NOT EXISTS ${LOCK_TABLE} (id INTEGER PRIMARY KEY, locked_at BIGINT NOT NULL)`).catch(() => {});
+  await createLockTable(sq, LOCK_TABLE).catch(() => {});
   try {
     await sq.query(`DELETE FROM ${LOCK_TABLE} WHERE id = ${lockId} AND locked_at < :stale`, { replacements: { stale: Date.now() - LOCK_STALE_MS } });
     await sq.query(`INSERT INTO ${LOCK_TABLE} (id, locked_at) VALUES (${lockId}, :now)`, { replacements: { now: Date.now() } });

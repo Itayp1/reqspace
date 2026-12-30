@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { Op, Transaction } from 'sequelize';
 import { SqlAccessToken, SqlUser } from '../db/sql-models';
+import { forUpdate } from '../db/dialect';
 
 export const ACCESS_TOKEN_PREFIX = 'rqs_';
 /** "Never" is stored as this far-future date (expiresAt stays NOT NULL on every database). */
@@ -13,7 +14,7 @@ const LAST_USED_INTERVAL_MS = 60_000;
 export const hashAccessToken = (t: string) => crypto.createHash('sha256').update(t).digest('hex');
 
 const sessionLive = async (userId: string, tokenVersion: number, transaction: Transaction) =>
-  !!(await SqlUser.findOne({ where: { id: userId, tokenVersion }, attributes: ['id'], transaction, lock: transaction.LOCK.UPDATE }));
+  !!(await SqlUser.findOne({ where: { id: userId, tokenVersion }, attributes: ['id'], ...forUpdate(transaction) }));
 
 export const AccessTokenRepository = {
   /** The token value is returned once; only its sha256 is stored. `days` null = never expires. */

@@ -5,7 +5,7 @@ import zlib from 'zlib';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import { promisify } from 'util';
-import { Model, ModelStatic, Op, Transaction, fn, col, literal } from 'sequelize';
+import { Model, ModelStatic, Op, Transaction, UniqueConstraintError, fn, col, literal } from 'sequelize';
 import {
   SqlUser, SqlWorkspace, SqlWorkspaceMember, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlGlobalEnvironment,
   SqlLocalVariable, SqlUserProfileVariable, SqlSharedLink, SqlCollectionFork, SqlForkItemHash, SqlHistory, SqlAccessToken,
@@ -13,6 +13,7 @@ import {
 } from '../db/sql-models';
 import { FileRepository, sha256Of } from '../repositories/FileRepository';
 import { getSequelize } from '../db/sequelize';
+import { isMssql } from '../db/dialect';
 import { readWorkspaceMembers, writeManyWorkspaceMembers } from '../db/workspaceMembersSync';
 import { SystemConfigRepository, sealSecret } from '../repositories/SystemConfigRepository';
 import { open } from './cryptoBox';
@@ -372,6 +373,30 @@ async function importBlob(blob: any, t: Transaction): Promise<void> {
   await FileRepository.restore(pick(SqlFileBlob, blob), data, t);
 }
 
+/**
+ * SQL Server has no ON CONFLICT: a row that is already here (same id or unique key) is updated when `update` names the
+ * columns, otherwise it stays as it is. A refused row does not end the transaction there. Returns how many were added.
+ */
+async function writeOneByOne(model: ModelStatic<Model>, rows: any[], transaction: Transaction, update?: string[]): Promise<number> {
+  let added = 0;
+  const m = model as any;
+  const unique: string[][] = [['id'], ...Object.values(m.uniqueKeys ?? {}).map((k: any) => k.fields), ...(m._indexes ?? []).filter((i: any) => i.unique).map((i: any) => i.fields)];
+  for (const row of rows) {
+    if (update?.length) {
+      const same = unique.filter(k => k.every(c => row[c] != null)).map(k => Object.fromEntries(k.map(c => [c, row[c]])));
+      const values = Object.fromEntries(update.filter(c => c in row).map(c => [c, row[c]]));
+      const [n] = await model.update(values, { where: { [Op.or]: same }, transaction, silent: true });
+      if (n) continue;
+    }
+    try {
+      await model.create(row, { transaction });
+      added++;
+    } catch (e) {
+      if (update || !(e instanceof UniqueConstraintError)) throw e;
+    }
+  }
+  return added;
+}
 
 export async function applyImport(source: TransferSource, opts: { mode: 'merge' | 'replace'; applyConfig: boolean; onConflict?: OnConflict }): Promise<ImportResult> {
   if (opts.mode === 'merge' && !opts.onConflict) {
@@ -480,11 +505,14 @@ export async function applyImport(source: TransferSource, opts: { mode: 'merge' 
           const have = await model.count({ where: { id: part.map(r => r.id) }, transaction: t });
           const picked = part.map(r => pick(model, r));
           const update = Object.keys(picked[0] ?? {}).filter(c => c !== 'id' && c !== 'createdAt');
-          await model.bulkCreate(picked as any, { transaction: t, updateOnDuplicate: update });
+          if (isMssql(sq)) await writeOneByOne(model, picked, t, update);
+          else await model.bulkCreate(picked as any, { transaction: t, updateOnDuplicate: update });
           overwritten[name] = (overwritten[name] ?? 0) + have;
           n += part.length - have;
         } else {
-          const res = await model.bulkCreate(part.map(r => pick(model, r)) as any, { transaction: t, ignoreDuplicates: opts.mode === 'merge' });
+          const picked = part.map(r => pick(model, r));
+          if (isMssql(sq) && opts.mode === 'merge') { n += await writeOneByOne(model, picked, t); continue; }
+          const res = await model.bulkCreate(picked as any, { transaction: t, ignoreDuplicates: opts.mode === 'merge' });
           n += res.length;
         }
       }

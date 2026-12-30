@@ -698,6 +698,37 @@ describe('columns holding user content are LONGTEXT on MySQL', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// DB-MSSQL: what SQL Server words differently (the whole server runs on a real one in the Test workflow)
+// ─────────────────────────────────────────────────────────────────────────────
+describe('SQL Server', () => {
+  const { createLockTable, selectFirst, textLength } = require('../db/dialect');
+  const { initSequelize } = jest.requireActual('../db/sequelize');
+  let ms: any;
+  beforeAll(() => { ms = initSequelize({ type: 'mssql', connectionString: 'mssql://sa:x@127.0.0.1:1/none' }); });
+
+  it('creates the lock table, limits and measures text without LIMIT, IF NOT EXISTS or LENGTH', async () => {
+    const queries: string[] = [];
+    await createLockTable({ getDialect: () => 'mssql', query: async (q: string) => { queries.push(q); } }, 'locks');
+    expect(queries[0]).toMatch(/^IF OBJECT_ID\(N'locks', N'U'\) IS NULL CREATE TABLE locks /);
+    expect(selectFirst(ms, 10, 'id FROM users')).toBe('SELECT TOP (10) id FROM users');
+    expect(selectFirst(sq, 10, 'id FROM users')).toBe('SELECT id FROM users LIMIT 10');
+    expect(textLength(ms, '[url]')).toBe('DATALENGTH([url]) / 2');
+  });
+
+  it('a migration that adds a column which is already there is a no-op', async () => {
+    const qi = ms.getQueryInterface();
+    const describeTable = jest.spyOn(qi, 'describeTable').mockResolvedValue({ roles: {} });
+    const query = jest.spyOn(ms, 'query').mockResolvedValue([]);
+    try {
+      await qi.addColumn('collections', 'roles', { type: 'TEXT' });
+      expect(query).not.toHaveBeenCalled();
+      await qi.addColumn('collections', 'other', { type: 'TEXT' });
+      expect(query).toHaveBeenCalledTimes(1);
+    } finally { describeTable.mockRestore(); query.mockRestore(); }
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // MIGRATION-039: requests has no workspaceId column on a DB synced from the model
 // ─────────────────────────────────────────────────────────────────────────────
 describe('migration 039 script hosts prefill', () => {
