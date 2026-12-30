@@ -892,11 +892,12 @@ test.describe('invite links UI', () => {
   test('[UI-S4] role, uses and valid-for controls share one look; at 390px active links are cards with no clipping', async ({ page }) => {
     await registerUser(page, 'ui_lnk_s4');
     await openSettingsTab(page, 'workspace-links-tab');
-    const boxes = [];
-    for (const id of ['invite-link-role', 'invite-link-use', 'invite-link-expiry']) {
-      const el = page.getByTestId(id);
-      boxes.push(await el.evaluate((e) => { const r = e.getBoundingClientRect(); const c = getComputedStyle(e); return { top: Math.round(r.top), h: Math.round(r.height), bg: c.backgroundColor, bc: c.borderTopColor }; }));
-    }
+    await expect(page.getByTestId('invite-link-expiry')).toBeVisible();
+    // Measured in one step: the dialog may still be moving into place.
+    const boxes = await page.evaluate(() => ['invite-link-role', 'invite-link-use', 'invite-link-expiry'].map((id) => {
+      const e = document.querySelector(`[data-testid="${id}"]`)!; const r = e.getBoundingClientRect(); const c = getComputedStyle(e);
+      return { top: Math.round(r.top), h: Math.round(r.height), bg: c.backgroundColor, bc: c.borderTopColor };
+    }));
     expect(new Set(boxes.map(b => b.top)).size).toBe(1);
     expect(new Set(boxes.map(b => b.h)).size).toBe(1);
     expect(new Set(boxes.map(b => b.bg)).size).toBe(1);
