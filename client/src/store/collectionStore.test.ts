@@ -9,6 +9,8 @@ const { apiGet, apiPost, apiPut, apiDelete, toArray, bulkPut } = vi.hoisted(() =
   bulkPut: vi.fn(),
 }));
 
+const socketHandlers = vi.hoisted(() => ({} as Record<string, (p: any) => unknown>));
+vi.mock('socket.io-client', () => ({ io: () => ({ on: (e: string, fn: (p: any) => unknown) => { socketHandlers[e] = fn; }, onAny: () => {}, emit: () => {}, connect: () => {}, disconnect: () => {} }) }));
 vi.mock('../api/axios', () => ({ default: { get: apiGet, post: apiPost, put: apiPut, delete: apiDelete } }));
 
 const table = (rows: () => unknown) => ({
@@ -39,6 +41,9 @@ import { useCollectionStore } from './collectionStore';
 import { useAuthStore } from './authStore';
 import { useToastStore } from './toastStore';
 import { useInviteStore, joinedHere } from './inviteStore';
+import { createElement, act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { SocketSync } from '../components/common/SocketSync';
 
 const tree = (collections: unknown[]) => ({ data: { collections, folders: [], requests: [] } });
 
@@ -516,5 +521,37 @@ describe('invite store', () => {
     expect(useAuthStore.getState().workspaces).toHaveLength(1);
     expect(useAuthStore.getState().activeWorkspace).toBe(before);
     expect(joinedHere.has('w9')).toBe(true);
+  });
+});
+
+describe('[UX-1230-24] the "You were removed" notice', () => {
+  const mine = { _id: 'me', name: 'Mine', isPersonal: true };
+  const bob = { _id: 'bob', name: "Bob's Workspace" };
+  const notices = () => useToastStore.getState().toasts.filter((t) => t.message.startsWith('You were removed'));
+
+  async function removed() {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    apiGet.mockResolvedValue({ data: [mine] });
+    useToastStore.setState({ toasts: [] });
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1' } as any, workspaces: [bob, mine] as any, activeWorkspace: bob as any });
+    const root = createRoot(document.createElement('div'));
+    await act(async () => root.render(createElement(SocketSync)));
+    await act(async () => { await socketHandlers['workspace:access_revoked']({ workspaceId: 'bob' }); });
+    expect(notices()).toHaveLength(1);
+    return root;
+  }
+
+  it('closes when the person has access again', async () => {
+    const root = await removed();
+    await act(async () => useAuthStore.getState().setWorkspaces([mine, bob] as any));
+    expect(notices()).toHaveLength(0);
+    act(() => root.unmount());
+  });
+
+  it('closes when the person switches workspace', async () => {
+    const root = await removed();
+    await act(async () => useAuthStore.getState().setActiveWorkspace({ _id: 'other', name: 'Other' } as any));
+    expect(notices()).toHaveLength(0);
+    act(() => root.unmount());
   });
 });
