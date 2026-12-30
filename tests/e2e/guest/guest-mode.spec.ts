@@ -154,9 +154,9 @@ test.describe('guest mode', () => {
     await page.getByTestId('get-app-btn').click();
     await expect(page.getByTestId('gx-skill-signin')).toBeVisible();
     await expect(page.getByTestId('gx-skill-register')).toHaveCount(0);
-    await expect(page.getByTestId('gx-skill')).toContainText('Need an account? Ask your workspace admin for an invite link.');
+    await expect(page.getByTestId('gx-skill')).toContainText('Need an account? Open your invite link, or ask a workspace owner for one.');
     await page.goto('/register');
-    await expect(page.getByTestId('register-closed')).toContainText('New accounts on this server are made by invite only.');
+    await expect(page.getByTestId('register-closed')).toContainText('New accounts on this server are made with an invite link.');
     await expect(page.getByTestId('auth-continue-guest')).toBeVisible();
   });
 
@@ -338,11 +338,13 @@ test.describe('guest mode', () => {
     expect((await answered).status()).toBe(404);
   });
 
-  test('an invite link treats a guest as signed out and sends them to the sign-in page', async ({ page, context }) => {
+  test('an invite link treats a guest as signed out: the server answers, and Sign in goes to the sign-in page', async ({ page, context }) => {
     await guestServer(context);
     await page.goto('/');
     await expect(page.getByTestId('guest-identity')).toBeVisible();
     await page.goto('/invite/sometoken');
+    await expect(page.getByTestId('invite-error')).toContainText('Invite not found');
+    await page.getByTestId('invite-signin-btn').click();
     await expect(page).toHaveURL(/\/login/);
   });
 

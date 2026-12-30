@@ -370,16 +370,16 @@ test.describe('signed-out forms', () => {
     await expect(page.getByTestId('register-error')).toHaveClass(/bg-danger-subtle/);
   });
 
-  test('without a mail server the register page says sign-up is by invite, and login has no Create account link', async ({ page }) => {
+  test('without a mail server the register page says sign-up is by invite link, and login has no Create account link', async ({ page }) => {
     await mockEmailRegistration(page, false);
     await page.goto('/register');
     // UX-B4: no email sign-up and no provider: invite only.
-    await expect(page.getByRole('heading', { name: 'You need an invite' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'You need an invite link' })).toBeVisible();
     await expect(page.getByTestId('register-email')).toHaveCount(0);
     await page.goto('/login');
     await expect(page.getByTestId('login-submit')).toBeVisible();
     await expect(page.getByTestId('login-register')).toHaveCount(0);
-    await expect(page.getByTestId('login-no-signup-hint')).toHaveText('Need an account? Ask your workspace admin for an invite link.');
+    await expect(page.getByTestId('login-no-signup-hint')).toHaveText('Need an account? Open your invite link, or ask a workspace owner for one.');
   });
 
   test('with a mail server the login page offers Create account', async ({ page }) => {

@@ -839,12 +839,14 @@ test.describe('invite links UI', () => {
     await expect(row).toContainText('One-time');
     await expect(row).toContainText('0 / 1');
 
-    // Second user, signed out: the invite URL goes to login and comes back.
+    // Second user, signed out: the invite page, then "I already have an account" goes to sign in and comes back.
     const joiner = await makeUser('ui_lnk_joiner');
     const ctx2 = await browser.newContext();
     const page2 = await ctx2.newPage();
     await page2.goto(url);
+    await page2.getByTestId('join-have-account').click();
     await expect(page2).toHaveURL(/\/login$/);
+    await expect(page2.getByTestId('login-create-join')).toHaveAttribute('href', new URL(url).pathname);
     // UX-B3: the sign-in page says why it is there, and doesn't tell an invited person to ask for a link.
     await expect(page2.getByTestId('login-invite-note')).toHaveText("Sign in to accept your invite. You'll go back to it right after.");
     await expect(page2.getByTestId('login-no-signup-hint')).toHaveCount(0);
@@ -941,6 +943,55 @@ test.describe('invite links UI', () => {
     await expect(page).toHaveURL(/\/$/);
   });
 
+  test('[INVITE-SIGNUP] a new person opens a one-time link, creates an account and lands in the workspace; the owner sees the email is not verified', async ({ page, browser }) => {
+    const owner = await makeUser('signup_owner');
+    const wsName = `Signup ${Date.now()}`;
+    const ws = await makeWorkspace(owner.ctx, wsName);
+    const { token } = await createLink(owner.ctx, ws, { role: 'editor', singleUse: true });
+    const email = `noa_${Date.now()}@example.com`;
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, storageState: { cookies: [], origins: [] } });
+    const joiner = await context.newPage();
+    await joiner.goto('/invite/' + token);
+    await expect(joiner.getByTestId('invite-title')).toContainText(`invited you to join ${wsName} as Editor`);
+    // Phone width: nothing is cut off sideways.
+    expect(await joiner.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+    await joiner.getByTestId('join-name').fill('Noa Cohen');
+    await joiner.setViewportSize({ width: 1280, height: 800 });
+    await joiner.getByTestId('join-email').fill(owner.email);
+    await joiner.getByTestId('join-password').fill('short');
+    await joiner.getByTestId('join-create-btn').click();
+    await expect(joiner.getByTestId('join-error')).toHaveText('Password must be at least 8 characters long.');
+    await joiner.getByTestId('join-password').fill(PASSWORD);
+    await joiner.getByTestId('join-create-btn').click();
+    await expect(joiner.getByTestId('join-email-taken')).toContainText('You may already have an account');
+    await expect(joiner.getByTestId('join-signin-instead')).toBeVisible();
+
+    await joiner.getByTestId('join-email').fill(email);
+    await joiner.getByTestId('join-create-btn').click();
+    await expect(joiner.getByTestId('toast-success').filter({ hasText: `You joined ${wsName}` })).toContainText('Your account is ready. You are an Editor.');
+    await expect(joiner).toHaveURL(/\/$/);
+    expect(await activeWorkspaceId(joiner)).toBe(ws);
+
+    // The used link says so, and offers sign in to whoever is signed out.
+    const other = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+    const late = await other.newPage();
+    await late.goto('/invite/' + token);
+    await expect(late.getByTestId('invite-error')).toContainText('If you used it to create your account, sign in.');
+    await late.getByTestId('invite-signin-btn').click();
+    await expect(late).toHaveURL(/\/login$/);
+
+    await loginUi(page, owner.email);
+    await selectWorkspace(page, ws);
+    await openSettingsTab(page, 'workspace-members-tab');
+    await expect(page.getByTestId('member-row').filter({ hasText: email }).getByTestId('member-unverified')).toHaveText('Email not verified');
+    await expect(page.getByTestId('member-unverified')).toHaveCount(1);
+    await page.getByTestId('workspace-links-tab').click();
+    await expect(page.getByTestId('invite-link-who-note')).toContainText('Anyone who has this link can create an account and join as Viewer.');
+    await context.close();
+    await other.close();
+  });
+
   test.describe('temporary password', () => {
     // The server refuses data calls with 403 until the password is changed; those refusals are expected here.
     test.use({ allowFpErrors: [/server-auth|status code 403/] });
@@ -955,6 +1006,7 @@ test.describe('invite links UI', () => {
       expect((await admin.post('/api/admin/users', { data: { name: 'Forced Invitee', email, password: PASSWORD } })).ok()).toBeTruthy();
 
       await page.goto('/invite/' + token);
+      await page.getByTestId('join-have-account').click();
       await openEmailForm(page);
       await page.getByTestId('login-email').fill(email);
       await page.getByTestId('login-password').fill(PASSWORD);
