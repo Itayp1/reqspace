@@ -96,7 +96,7 @@ function JoinInvite({ token }: { token: string }) {
         {state === 'other' && invite && (
           <div data-testid="invite-other-account" className="flex flex-col gap-3 text-center">
             <h1 className="text-xl font-bold text-text">This invite is for another email</h1>
-            <p className="text-sm text-text-muted">It was sent to <b className="break-all"><bdi>{invite.sentTo}</bdi></b>. You are signed in as <b className="break-all"><bdi>{me}</bdi></b>.</p>
+            <p className="text-sm text-text-muted">It was sent to <b className="[overflow-wrap:anywhere]"><bdi>{invite.sentTo}</bdi></b>. You are signed in as <b className="[overflow-wrap:anywhere]"><bdi>{me}</bdi></b>.</p>
             <button data-testid="invite-switch-account" onClick={() => void switchAccount()} className={btnPrimary}>Sign out and continue</button>
             <button data-testid="invite-home-btn" onClick={() => navigate('/')} className={btnSecondary}>Go to reqSpace</button>
           </div>
