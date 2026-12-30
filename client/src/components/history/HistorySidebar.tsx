@@ -2,7 +2,7 @@ import { toastError } from '../../utils/apiError';
 import { useState, useEffect, Fragment, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useAuthStore } from '../../store/authStore';
-import { useRequestStore } from '../../store/requestStore';
+import { useRequestStore, newTabId } from '../../store/requestStore';
 import { Trash2, Save, Search, Clock } from 'lucide-react';
 import api from '../../api/axios';
 import { ConfirmModal } from '../common/ConfirmModal';
@@ -102,7 +102,7 @@ const openHistoryEntry = async (row: any, onOpen?: (item: any) => void) => {
   const item = await loadHistoryEntry(row);
   if (!item) return;
   // At the tab limit this runs once the limit dialog opened the tab.
-  useRequestStore.getState().setActiveRequest({ ...requestFromHistory(item), tabId: prefix + Date.now() }, { onOpen: () => onOpen?.(item) });
+  useRequestStore.getState().setActiveRequest({ ...requestFromHistory(item), tabId: prefix + newTabId() }, { onOpen: () => onOpen?.(item) });
 };
 
 /** Opens a history entry with its saved response shown (sending again replaces it). */

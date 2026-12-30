@@ -276,7 +276,9 @@ router.post('/import/wsdl', validate(schemas.importWsdlSchema), requireWorkspace
     return res.status(400).json({ message, ...(error?.missingImports ? { missingImports: error.missingImports } : {}) });
   }
 
-  const collection = await CollectionRepository.create({ name: plan.name, workspaceId, createdBy: req.user!._id });
+  // At the end of the tree, like every other import.
+  const order = await CollectionRepository.countByWorkspace(workspaceId);
+  const collection = await CollectionRepository.create({ name: plan.name, workspaceId, createdBy: req.user!._id, order });
   const schema = await ApiSchemaRepository.create({
     collectionId: collection._id,
     kind: 'wsdl',

@@ -120,7 +120,7 @@ const InlineRename = InlineNameInput;
 // server would answer 403 "Requires editor role").
 const EDITOR_ONLY_ACTIONS = new Set([
   'New request', 'New folder', 'Rename', 'Duplicate', 'Copy', 'Move to…', 'Delete',
-  'New SOAP request…', 'Restore request', 'Find and replace…', 'Find and replace: set, add or remove…', 'Duplicate as request', 'Detach from source', 'Refresh WSDL…',
+  'New SOAP request…', 'Restore request', 'Find and replace…', 'Duplicate as request', 'Detach from source', 'Refresh WSDL…',
 ]);
 
 // Mounting thousands of rows in one commit froze the UI for 1-2 s (opening a big collection, clearing the filter).
@@ -156,9 +156,8 @@ const openSoapPicker = (collectionId: string, folderId: string | null) =>
   window.dispatchEvent(new CustomEvent('open-soap-picker', { detail: { collectionId, folderId } }));
 
 
-const findReplaceItems = (collectionId: string, folderId: string | null) => [
+export const findReplaceItems = (collectionId: string, folderId: string | null) => [
   { label: 'Find and replace…', testId: 'context-menu-find-replace', onClick: () => useFindReplace.getState().open({ collectionId, folderId, mode: 'text' }) },
-  { label: 'Find and replace: set, add or remove…', testId: 'context-menu-bulk-edit', onClick: () => useFindReplace.getState().open({ collectionId, folderId, mode: 'bulk' }) },
 ];
 
 export const forRole = <T extends { label: string }>(canEdit: boolean, options: T[]) =>
@@ -1191,9 +1190,11 @@ const TreeFilterInput = ({ onChange }: { onChange: (debounced: string) => void }
 
 const FAV_OPEN_KEY = 'reqspace-favorites-open';
 
-/** Opens the collection in the tree and scrolls to it. */
+/** Opens the collection in the tree, scrolls to it and makes it where new items go (used after an import). */
 export const revealCollection = (id: string) => {
   revealState.open = new Set();
+  const ws = useAuthStore.getState().activeWorkspace?._id;
+  if (ws) useCollectionStore.getState().choosePlace(ws, id);
   useCollectionStore.getState().openCollection(id);
   window.dispatchEvent(new Event('reveal-in-tree'));
   let tries = 0;
@@ -1703,7 +1704,7 @@ export const CollectionExplorer: React.FC = () => {
             <InlineCreateRow
               icon={<FolderIcon size={13} aria-hidden="true" />}
               label="Collection name"
-              onCreate={(name) => createCollection(activeWorkspace._id, name)}
+              onCreate={(name) => createCollection(activeWorkspace._id, name).then((c) => showNewItem(c._id, { collectionId: c._id, folderId: null }))}
               onDone={() => setCreatingCollection(false)}
             />
           )}

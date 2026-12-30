@@ -336,6 +336,15 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
       expect(new Date(row.refreshedAt).getTime()).toBeGreaterThanOrEqual(before - 1000);
     });
 
+    // UX-1230-28: it was saved with no order, so the tree showed it second instead of last, unlike other imports.
+    it('a WSDL import lands at the end of the tree, like other imports', async () => {
+      await makeWsdlCollection();
+      const { collectionId } = await makeWsdlCollection();
+      const all = (await as(request(server).get(`/api/workspaces/${workspace.id}/collections`))).body as { _id: string; order: number }[];
+      const last = all.find((c) => c._id === collectionId)!;
+      expect(all.filter((c) => c._id !== collectionId).every((c) => c.order < last.order)).toBe(true);
+    });
+
     it('round trip: the document is in the file once, the imported requests link to a new copy and validation works', async () => {
       const { collectionId, schemaId } = await makeWsdlCollection();
       const file = (await as(request(server).get(`/api/collections/${collectionId}/export?includeSecrets=true`))).body;

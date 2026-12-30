@@ -259,7 +259,7 @@ export const tabLastUsedAt = (tabId?: string): number => (tabId && usedAt[tabId]
 export const liveConnectionTabs = new Set<string>();
 // The limit dialog's Confirm opens the pending item past the gate.
 let bypassGate = false;
-const newTabId = () => Math.random().toString(36).substring(2, 9);
+export const newTabId = () => Math.random().toString(36).substring(2, 9);
 
 /** The tabs the limit dialog pre-ticks: `need` clean, non-active, not connected tabs, least recently used first. */
 export function suggestTabsToClose(tabs: Array<ActiveRequest & { lastUsedAt?: number }>, need: number, activeId: string | null, connected: Set<string> = liveConnectionTabs): string[] {

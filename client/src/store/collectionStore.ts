@@ -87,6 +87,9 @@ interface CollectionStore {
   // Open/close tree nodes
   toggleCollectionOpen: (id: string) => void;
   openCollection: (id: string) => void;
+  /** Where "New request / New folder" puts things: a collection or folder id last chosen, per workspace, for this session. */
+  chosenPlaces: Record<string, string>;
+  choosePlace: (workspaceId: string, id: string) => void;
   /** Opens or closes a collection or folder (openCollectionIds holds both). */
   setOpen: (id: string, open: boolean) => void;
 
@@ -461,6 +464,8 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
   foldersByCollection: {},
   requestsByFolder: {},
   openCollectionIds: new Set<string>(),
+  chosenPlaces: {},
+  choosePlace: (workspaceId, id) => set((state) => ({ chosenPlaces: { ...state.chosenPlaces, [workspaceId]: id } })),
   copiedRequest: null,
 
   setCollections: (collections) => set({ collections }),
@@ -839,6 +844,8 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
     const { db } = await import('../db');
     await db.collections.put({ ...res.data, workspaceId });
     set((state) => ({ collections: appendUnique(state.collections, res.data), foldersByCollection: { ...state.foldersByCollection, [res.data._id]: [] }, requestsByFolder: { ...state.requestsByFolder, [res.data._id]: [] } }));
+    get().openCollection(res.data._id);
+    get().choosePlace(workspaceId, res.data._id);
     return res.data;
   },
 

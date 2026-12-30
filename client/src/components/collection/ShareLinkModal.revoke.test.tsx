@@ -25,7 +25,7 @@ vi.mock('../../store/toastStore', () => ({
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
-import { TreeNew } from './TreeNew';
+import { TreeNew, noteChosenPlace } from './TreeNew';
 import { FindReplaceHost, useFindReplace } from './FindReplaceDialog';
 import { ErrorBoundary } from '../common/ErrorBoundary';
 import { AuthShell } from '../common/AuthShell';
@@ -67,7 +67,7 @@ import { Listbox } from '../ui/Listbox';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useCollectionStore } from '../../store/collectionStore';
-import { forRole } from './CollectionExplorer';
+import { forRole, findReplaceItems } from './CollectionExplorer';
 import { CommentsEditor } from '../request/CommentsEditor';
 import docsPageJs from '../../utils/docsHtml/page.js?raw';
 import { ResponseViewer } from '../response/ResponseViewer';
@@ -1478,6 +1478,20 @@ describe('tree: New request / New folder (UX-E3)', () => {
     expect((await show('editor', [])).text).toContain('a new collection “My requests”');
     expect((await show('viewer', [{ _id: 'c1', name: 'Orders', myRole: 'viewer' }])).text).toBe('');
   });
+  it('[UX-1230-11] opening an empty tab does not change the target', async () => {
+    useAuthStore.setState({ activeWorkspace: { _id: 'w-tab', name: 'W', myRole: 'owner' } as any, user: { id: 'u' } as any });
+    const collections = [{ _id: 'c1', name: 'My requests' }, { _id: 'c2', name: 'Orders' }] as any;
+    useCollectionStore.setState({ collections, foldersByCollection: {} });
+    useRequestStore.setState({ activeRequest: { tabId: 'a', collectionId: 'c2' } as any });
+    const div = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(div);
+    await act(async () => root.render(<TreeNew collections={collections} onCreated={() => {}} />));
+    const caption = () => div.querySelector('[data-testid="tree-new-caption"]')?.textContent;
+    expect(caption()).toBe('Orders');
+    await act(async () => useRequestStore.setState({ activeRequest: { tabId: 'b' } as any }));
+    expect(caption()).toBe('Orders');
+    act(() => root.unmount()); div.remove();
+  });
 });
 
 describe('Collection Runner', () => {
@@ -1563,6 +1577,43 @@ describe('Import', () => {
   afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; mocks.post.mockReset(); });
   const file = (name: string, doc: unknown) => new File([JSON.stringify(doc)], name);
 
+  // [UX-1230-11] The target ("Goes into") the tree shows for new items.
+  const target = async (activeRequest: unknown = null) => {
+    useRequestStore.setState({ activeRequest: activeRequest as any });
+    const at = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(at);
+    await act(async () => r.render(<TreeNew collections={useCollectionStore.getState().collections} onCreated={() => {}} />));
+    const text = at.querySelector('[data-testid="tree-new-caption"]')?.textContent;
+    act(() => r.unmount()); at.remove();
+    return text;
+  };
+  const twoCollections = () => {
+    useCollectionStore.setState({ collections: [{ _id: 'mine', name: 'My requests' }, { _id: 'new', name: 'Payments' }] as any, foldersByCollection: {}, openCollectionIds: new Set() });
+    const row = document.createElement('div');
+    row.setAttribute('data-node-id', 'mine');
+    noteChosenPlace(row); // the user last chose "My requests"
+  };
+
+  it.each([
+    ['a collection file', { initialFiles: [new File([JSON.stringify({ info: { name: 'Payments' }, item: [] })], 'c.json')] }],
+    ['an OpenAPI file', { initialFiles: [new File([JSON.stringify({ openapi: '3.0.0', info: { title: 'Payments' }, paths: {} })], 'o.json')] }],
+    ['a WSDL', { initialTab: 'wsdl' }],
+  ])('[UX-1230-11] [UX-1230-28] importing %s opens the new collection and makes it the target; a new tab keeps it', async (_kind, props) => {
+    mocks.post.mockResolvedValue({ data: { collectionId: 'new', name: 'Payments', requests: 0, folders: 0 } });
+    await open(props);
+    twoCollections();
+    if ('initialTab' in props) await act(async () => {
+      const box = q('import-wsdl-text') as HTMLTextAreaElement;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, '<definitions/>');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('import-submit');
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(useCollectionStore.getState().openCollectionIds.has('new')).toBe(true);
+    expect(await target()).toBe('Payments');
+    expect(await target({ tabId: 't', name: 'New request' })).toBe('Payments');
+  });
+
   it('[UX-J4] a failed file does not stop the others, and only the failed one is sent again', async () => {
     mocks.post.mockImplementation(async (_u: string, b: any) => {
       if (b.collection.name === 'Bad') throw { response: { data: { message: 'Not a collection.' } } };
@@ -1627,6 +1678,16 @@ describe('Import', () => {
     });
     await click('import-tab-raw');
     expect((q('import-raw-input') as HTMLTextAreaElement).value).toBe('');
+  });
+
+  it('[UX-1230-29] a WSDL picked in the File tab is named as one, and goes to the WSDL tab with the file', async () => {
+    const wsdl = '<?xml version="1.0"?>\n<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" name="S"/>';
+    await open({ initialFiles: [new File([wsdl], 'svc.wsdl')] });
+    expect(q('import-error')?.textContent).toContain('“svc.wsdl” is a WSDL file.');
+    await click('import-open-wsdl');
+    expect(q('import-error')).toBeNull();
+    expect(q('import-wsdl-file-name')?.textContent).toContain('svc.wsdl');
+    expect((q('import-submit') as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('[UX-J10] a failed import is said once, in the dialog', async () => {
@@ -1973,5 +2034,20 @@ describe('[UX-1230-35] the History list', () => {
     mocks.get.mockReset();
     useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null });
     useAuthStore.setState({ activeWorkspace: null });
+  });
+});
+
+describe('[UX-1230-30] collection and folder menus', () => {
+  it('have one "Find and replace…" item; the dialog it opens has both modes', async () => {
+    const items = findReplaceItems('c1', null);
+    expect(items.map((i) => i.label)).toEqual(['Find and replace…']);
+    useCollectionStore.setState({ collections: [{ _id: 'c1', name: 'Orders' }] as any });
+    const div = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(div);
+    await act(async () => root.render(<MemoryRouter><FindReplaceHost /></MemoryRouter>));
+    await act(async () => items[0].onClick());
+    await act(async () => { (document.querySelector('[data-testid="fr-tab-bulk"]') as HTMLElement).click(); });
+    expect(document.querySelector('[data-testid="bulk-pick-headers"]')).not.toBeNull();
+    act(() => { useFindReplace.getState().close(); }); act(() => root.unmount()); div.remove();
   });
 });

@@ -30,6 +30,7 @@ vi.mock('../db', () => ({
         equals: (workspaceId: string) => ({ toArray: () => toArray(workspaceId), delete: async () => 0 }),
       }),
       bulkPut,
+      put: async () => {},
     },
     folders: table(() => []),
     requests: table(() => []),
@@ -553,5 +554,15 @@ describe('[UX-1230-24] the "You were removed" notice', () => {
     await act(async () => useAuthStore.getState().setActiveWorkspace({ _id: 'other', name: 'Other' } as any));
     expect(notices()).toHaveLength(0);
     act(() => root.unmount());
+  });
+});
+
+describe('[UX-1230-11] a new collection', () => {
+  it('is open and is where "New request" puts things', async () => {
+    useCollectionStore.setState({ collections: [], openCollectionIds: new Set(), chosenPlaces: { 'ws-new': 'old' } });
+    apiPost.mockResolvedValueOnce({ data: { _id: 'fresh', name: 'Payments' } });
+    await useCollectionStore.getState().createCollection('ws-new', 'Payments');
+    expect(useCollectionStore.getState().openCollectionIds.has('fresh')).toBe(true);
+    expect(useCollectionStore.getState().chosenPlaces['ws-new']).toBe('fresh');
   });
 });
