@@ -1,5 +1,5 @@
 import { decodeCursor, encodeCursor, getCursorWhere } from '../utils/pagination';
-import { Op, fn, col, where as sqlWhere } from 'sequelize';
+import { Op, fn, col, where as sqlWhere, Transaction } from 'sequelize';
 import crypto from 'crypto';
 import { SqlUser, SqlWorkspace, SqlWorkspaceInvite, SqlWorkspaceInviteLink, SqlWorkspaceMember } from '../db/sql-models';
 import { writeWorkspaceMembers, syncWorkspaceMembers, readWorkspaceMembers } from '../db/workspaceMembersSync';
@@ -87,10 +87,11 @@ export const WorkspaceRepository = {
     return toRecords(await SqlWorkspace.findAll({ where: { isPublic: true } }));
   },
 
-  async create(data: { name: string; description?: string; ownerId: string; isPublic?: boolean; isPersonal?: boolean }): Promise<IWorkspaceRecord> {
+  /** `outer`: the caller's transaction (sign-up through an invite link). */
+  async create(data: { name: string; description?: string; ownerId: string; isPublic?: boolean; isPersonal?: boolean }, outer?: Transaction): Promise<IWorkspaceRecord> {
     const id = uuidv4();
     const members: IWorkspaceMemberRecord[] = [{ userId: data.ownerId, role: 'owner', joinedAt: new Date() }];
-    const w = await SqlWorkspace.sequelize!.transaction(async (transaction) => {
+    const insert = async (transaction: Transaction) => {
       const row = await SqlWorkspace.create({
         id,
         name: data.name,
@@ -101,7 +102,10 @@ export const WorkspaceRepository = {
       }, { transaction });
       await writeWorkspaceMembers(id, members, transaction);
       return row;
-    });
+    };
+    // Inside a caller's transaction the member rows are not committed yet, so they are not read back.
+    if (outer) return sqlToRecord(await insert(outer), members);
+    const w = await SqlWorkspace.sequelize!.transaction(insert);
     return (await toRecords([w]))[0];
   },
 
@@ -142,9 +146,13 @@ export const WorkspaceRepository = {
   },
 
   /** An invite only grants access while its creator is still an owner of the workspace (or a superadmin). */
-  async inviterCanGrant(ws: IWorkspaceRecord, inviterId: string): Promise<boolean> {
-    if (ws.members.some(m => String(m.userId) === String(inviterId) && m.role === 'owner')) return true;
-    const inviter = await UserRepository.findById(String(inviterId));
+  async inviterCanGrant(ws: IWorkspaceRecord, inviterId: string, transaction?: Transaction): Promise<boolean> {
+    // With a transaction the role is read again inside it, not taken from `ws`.
+    const owner = transaction
+      ? !!(await SqlWorkspaceMember.findOne({ where: { workspaceId: ws.id, userId: String(inviterId), role: 'owner' }, attributes: ['userId'], transaction }))
+      : ws.members.some(m => String(m.userId) === String(inviterId) && m.role === 'owner');
+    if (owner) return true;
+    const inviter = await UserRepository.findById(String(inviterId), transaction);
     return !!inviter?.isSuperAdmin;
   },
 
@@ -228,20 +236,20 @@ export const WorkspaceRepository = {
   },
 
   /** Takes one use. A single conditional UPDATE, so two parallel accepts of a single-use link cannot both win. */
-  async consumeInviteLink(id: string): Promise<boolean> {
+  async consumeInviteLink(id: string, transaction?: Transaction): Promise<boolean> {
     const sq = SqlWorkspaceInviteLink.sequelize!;
     const col = sq.getQueryInterface().quoteIdentifier('useCount');
     const [n] = await SqlWorkspaceInviteLink.update(
       { useCount: sq.literal(`${col} + 1`) as any },
-      { where: { id, revokedAt: null, expiresAt: { [Op.gt]: new Date() }, [Op.or]: [{ singleUse: false }, { useCount: 0 }] } },
+      { where: { id, revokedAt: null, expiresAt: { [Op.gt]: new Date() }, [Op.or]: [{ singleUse: false }, { useCount: 0 }] }, transaction },
     );
     return n > 0;
   },
 
-  async addMember(workspaceId: string, userId: string, role: string, invitedBy: string): Promise<void> {
-    if (!(await SqlWorkspace.findByPk(workspaceId, { attributes: ['id'], raw: true }))) return;
+  async addMember(workspaceId: string, userId: string, role: string, invitedBy: string, transaction?: Transaction): Promise<void> {
+    if (!(await SqlWorkspace.findByPk(workspaceId, { attributes: ['id'], raw: true, transaction }))) return;
     // One row; an existing member keeps their role (the primary key makes the second of two parallel adds a no-op).
-    await SqlWorkspaceMember.bulkCreate([{ workspaceId, userId, role, joinedAt: new Date(), invitedBy: invitedBy || null }] as any[], { ignoreDuplicates: true });
+    await SqlWorkspaceMember.bulkCreate([{ workspaceId, userId, role, joinedAt: new Date(), invitedBy: invitedBy || null }] as any[], { ignoreDuplicates: true, transaction });
   },
 
   /** Changes one member's role (one row). */

@@ -37,6 +37,7 @@ export const updateConfigSchema = z.object({
   auth: z.object({
     disableAdminLogin: z.boolean().optional(),
     guestMode: z.boolean().optional(),
+    inviteSignUp: z.boolean().optional(),
     publicUrl: z.string().max(300).refine((v) => {
       if (v === '') return true;
       if (!/^https?:\/\//i.test(v) || !URL.canParse(v)) return false;

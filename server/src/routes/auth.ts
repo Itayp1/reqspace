@@ -6,6 +6,7 @@ import bcrypt from 'bcryptjs';
 import { BCRYPT_ROUNDS } from '../utils/bcryptRounds';
 import crypto from 'crypto';
 import { UserRepository } from '../repositories/UserRepository';
+import { SqlUser } from '../db/sql-models';
 import { SystemConfigRepository, getServerSettings, GUEST_MODE_DEFAULT, publicUrlOf } from '../repositories/SystemConfigRepository';
 import { authenticate, AuthRequest, signToken, setCookieToken, clearAuthCookie, createPersonalWorkspace, isOfflineMode, cookieSecure, reauthenticate } from '../middleware/auth';
 import { AccessTokenRepository, MAX_ACTIVE_TOKENS_PER_USER, neverExpires } from '../repositories/AccessTokenRepository';
@@ -37,7 +38,7 @@ function adminLoginDisabled(config: { auth?: { disableAdminLogin?: boolean } } |
 // Login/password-guessing and account-creation throttles — this whole file
 // was previously reachable with unlimited attempts per IP.
 const loginLimiter = rateLimit({ name: 'login', windowMs: 15 * 60 * 1000, max: () => getServerSettings().rateLimit.loginMax, message: 'Too many login attempts — please try again later.' });
-const registerLimiter = rateLimit({ name: 'register', windowMs: 60 * 60 * 1000, max: () => getServerSettings().rateLimit.registerMax, message: 'Too many accounts created from this address — please try again later.' });
+export const registerLimiter = rateLimit({ name: 'register', windowMs: 60 * 60 * 1000, max: () => getServerSettings().rateLimit.registerMax, message: 'Too many accounts created from this address — please try again later.' });
 // Creating or regenerating a token checks the account password: guesses are counted per user, as for admin re-authentication.
 const tokenReauthLimiter = rateLimit({ name: 'token-reauth', windowMs: 15 * 60 * 1000, max: () => getServerSettings().rateLimit.loginMax, message: 'Too many attempts — please try again later.', keyBy: (req) => String((req as AuthRequest).user!._id) });
 const resetLimiter = rateLimit({ name: 'reset', windowMs: 60 * 60 * 1000, max: () => getServerSettings().rateLimit.registerMax, message: 'Too many reset requests — please try again later.' });
@@ -213,7 +214,8 @@ router.post('/password/reset', validate(schemas.resetPasswordSchema), resetLimit
   if (!user) return res.status(400).json({ message: 'This link is invalid or has expired' });
   const id = String(user._id);
   const passwordHash = await bcrypt.hash(req.body.password, BCRYPT_ROUNDS);
-  await UserRepository.update(id, { passwordHash, mustChangePassword: false, tempPasswordExpiresAt: null, tokenVersion: (user.tokenVersion ?? 0) + 1 } as any);
+  // The reset link came by mail, so the address is proven now (INVITE-SIGNUP).
+  await UserRepository.update(id, { passwordHash, mustChangePassword: false, tempPasswordExpiresAt: null, tokenVersion: (user.tokenVersion ?? 0) + 1, selfRegistered: false } as any);
   await AccessTokenRepository.revokeAllForUser(id, 'password_reset');
   // The mailbox is proven and the old password gone: a stranger's failed tries no longer keep the owner out.
   await counters.del(failKey(loginKey(user.email)));
@@ -347,6 +349,8 @@ router.get('/config', async (_req: Request, res: Response) => {
     adminLoginDisabled: adminLoginDisabled(config),
     // Guest mode: visitors work in this browser without an account. An admin setting (Admin > Settings).
     guestMode: config?.auth?.guestMode ?? GUEST_MODE_DEFAULT,
+    // Sign-up through an invite link (Admin > Settings), on unless turned off.
+    inviteSignUp: config?.auth?.inviteSignUp ?? true,
   };
   // Public: only what the browser needs to start the redirect — never the secret.
   for (const id of OAUTH_PROVIDERS) {
@@ -409,14 +413,17 @@ router.post('/change-password', validate(schemas.changePasswordSchema), authenti
 
   const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
   const newTokenVersion = (user.tokenVersion ?? 0) + 1;
-  await UserRepository.update(user._id as any, {
+  // Only if the account is still as this session saw it: a reset or an SSO claim (INVITE-SIGNUP) made while the new
+  // password was being hashed ended this session, and must not be undone.
+  const [changed] = await SqlUser.update({
     passwordHash,
     mustChangePassword: false,
     tempPasswordExpiresAt: null,
     // Bump tokenVersion to invalidate all sessions issued before this change
     // (A5.8 — password change revokes other active sessions).
     tokenVersion: newTokenVersion,
-  } as any);
+  }, { where: { id: String(user._id), tokenVersion: user.tokenVersion ?? 0 } });
+  if (!changed) return res.status(401).json({ message: 'Session invalidated' });
   // Access tokens are revoked explicitly: tokenVersion is bumped by logout too, which must not touch them.
   await AccessTokenRepository.revokeAllForUser(String(user._id), 'password_changed');
   // Keep the session that made the change alive with a token for the new version.
@@ -608,6 +615,17 @@ const oauthLogin = (provider: OAuthProviderId) => async (req: Request, res: Resp
 
     if (user.status !== 'active') {
       return res.status(403).json({ message: 'Account suspended' });
+    }
+
+    // INVITE-SIGNUP: the provider proves the address. An account someone made through an invite link with it loses the
+    // password, sessions and tokens before this sign-in gets its own session.
+    if (user.selfRegistered) {
+      if (await UserRepository.claimUnproven(String(user._id))) {
+        await counters.del(failKey(loginKey(user.email)));
+        disconnectUserSockets(String(user._id));
+        await logAudit(user._id as any, 'auth.sso_claimed', { ip: req.ip, details: { method: provider } });
+      }
+      user = (await UserRepository.findById(String(user._id)))!; // the new tokenVersion
     }
 
     const firstSignIn = !user.lastLoginAt;

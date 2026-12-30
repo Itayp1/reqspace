@@ -117,7 +117,14 @@ router.get('/:id', requireWorkspaceRole('limited'), async (req: AuthRequest, res
   }
   if (isOwner) {
     const sees = await memberSees(req.params.id, workspace.members);
-    members = members.map((m) => ({ ...m, ...sees.get(String(typeof m.userId === 'object' ? m.userId._id : m.userId)) }));
+    // INVITE-SIGNUP: who joined by a link passed on by hand, so nobody checked that the address is theirs.
+    const unproven = new Set((await SqlUser.findAll({
+      where: { id: workspace.members.map((m) => String(m.userId)), selfRegistered: true }, attributes: ['id'], raw: true,
+    }) as any[]).map((u) => String(u.id)));
+    members = members.map((m) => {
+      const id = String(typeof m.userId === 'object' ? m.userId._id : m.userId);
+      return { ...m, ...sees.get(id), ...(unproven.has(id) ? { emailNotVerified: true } : {}) };
+    });
   }
   return res.json({ ...workspace, members, invites });
 });
