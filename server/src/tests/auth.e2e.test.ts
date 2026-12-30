@@ -8,7 +8,7 @@ import crypto, { randomUUID } from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { app, io, _setDbStatusForTest } from '../index';
-import { SqlUser, SqlAccessToken, SqlAuditLog, SqlCollection, SqlGlobalEnvironment, SqlWorkspace, SqlWorkspaceInvite, SqlWorkspaceInviteLink, SqlWorkspaceMember, initSqlModels } from '../db/sql-models';
+import { SqlUser, SqlAccessToken, SqlAuditLog, SqlCollection, SqlGlobalEnvironment, SqlSharedLink, SqlWorkspace, SqlWorkspaceInvite, SqlWorkspaceInviteLink, SqlWorkspaceMember, initSqlModels } from '../db/sql-models';
 import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
 import { UserRepository } from '../repositories/UserRepository';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
@@ -20,6 +20,8 @@ import { AccessTokenRepository } from '../repositories/AccessTokenRepository';
 import { getJwtSecret } from '../utils/secrets';
 import { sendMail } from '../utils/mailer';
 import { signToken } from '../middleware/auth';
+import * as socketUtils from '../socketUtils';
+import { counters } from '../middleware/rateLimit';
 
 // Mail never leaves the machine: the password-reset suite below reads what would have been sent.
 // The provider is not asked: the SSO tests say who it vouched for.
@@ -646,6 +648,47 @@ describe('Password reset by email (in-process, sendMail mocked)', () => {
       }
     });
 
+    it('an unproven address gets an email invite only from someone it already shares a workspace with', async () => {
+      const known = await team();
+      const before = await team();
+      await WorkspaceRepository.addMember(before.ws.id, known.owner.id, 'owner', before.owner.id);
+      const email = newEmail();
+      await WorkspaceRepository.upsertInvite(before.ws.id, email, 'viewer', known.owner.id); // sent before the account existed
+      await new Promise((r) => setTimeout(r, 20));
+      const squatter = await newUser({ email, selfRegistered: true });
+      await WorkspaceRepository.addMember(known.ws.id, squatter.id, 'viewer', known.owner.id);
+      const stranger = await team();
+      const col = await SqlCollection.create({ workspaceId: stranger.ws.id, name: 'By email', createdBy: stranger.owner.id, roles: JSON.stringify([{ email, role: 'editor' }]) } as any);
+      const roles = async () => JSON.parse(((await SqlCollection.findByPk(col.id, { raw: true })) as any).roles);
+      const signal = jest.spyOn(socketUtils, 'emitToUser');
+      const heard = () => signal.mock.calls.filter((c) => c[0] === String(squatter.id) && c[1] === 'invites:changed').length;
+      const invite = (t: { owner: any; ws: any }) => request(server).post(`/api/workspaces/${t.ws.id}/members`).set('Cookie', cookieOf(t.owner)).send({ email, role: 'viewer' });
+      const mine = async () => (await request(server).get('/api/invites').set('Cookie', cookieOf(squatter)).expect(200)).body as any[];
+      try {
+        // The same reply as for anyone, and nothing reaches the account: not on sending, sharing or cancelling.
+        expect((await invite(stranger).expect(201)).body).toMatchObject({ message: 'Invite saved' });
+        await request(server).put(`/api/collections/${col.id}/access/people`).set('Cookie', cookieOf(stranger.owner)).send({ email, role: 'editor' }).expect(200);
+        expect(await mine()).toEqual([]);
+        const { id } = (await SqlWorkspaceInvite.findOne({ where: { workspaceId: stranger.ws.id, email } })) as any;
+        for (const answer of ['accept', 'decline']) await request(server).post(`/api/invites/${id}/${answer}`).set('Cookie', cookieOf(squatter)).send({}).expect(404);
+        // Joining that workspace by link claims neither the invite nor the collection entry.
+        const { token } = await linkFor(stranger, 'viewer');
+        await request(server).post(`/api/invite-links/${token}/accept`).set('Cookie', cookieOf(squatter)).send({}).expect(200);
+        expect(await roles()).toEqual([{ email, role: 'editor' }]);
+        expect(await SqlWorkspaceInvite.count({ where: { id } })).toBe(1);
+        await SqlWorkspaceMember.destroy({ where: { workspaceId: stranger.ws.id, userId: squatter.id } });
+        await request(server).delete(`/api/workspaces/${stranger.ws.id}/invites/${encodeURIComponent(email)}`).set('Cookie', cookieOf(stranger.owner)).expect(200);
+        expect(heard()).toBe(0);
+        // Someone who shares a workspace with the account: shown, signalled and answerable.
+        const friend = await team();
+        await WorkspaceRepository.addMember(known.ws.id, friend.owner.id, 'viewer', known.owner.id);
+        await invite(friend).expect(201);
+        expect(heard()).toBe(1);
+        expect((await mine()).map((i) => i.workspaceId)).toEqual([friend.ws.id]);
+        await request(server).post(`/api/invites/${(await mine())[0].id}/accept`).set('Cookie', cookieOf(squatter)).send({}).expect(200);
+      } finally { signal.mockRestore(); }
+    });
+
     describe('the first SSO sign-in to an account nobody proved', () => {
       const identity = fetchIdentity as unknown as jest.Mock;
       beforeAll(() => setAuth({ googleOAuth: { enabled: true, clientId: 'cid', clientSecret: 'secret', redirectHost: 'rs.example.test' } }));
@@ -683,6 +726,55 @@ describe('Password reset by email (in-process, sendMail mocked)', () => {
         await meWith(own).expect(200); // once: later sign-ins end nothing
       });
 
+      it('empties what was planted around the personal workspace, and leaves other workspaces alone', async () => {
+        const { user } = await made({ settings: JSON.stringify({ proxyUrl: 'http://evil.test:8080' }), clientCertificates: JSON.stringify([{ _id: 'c1', host: 'x.test' }]) });
+        const accomplice = await newUser();
+        const mine = await WorkspaceRepository.create({ name: 'My Workspace', ownerId: String(user.id), isPersonal: true });
+        const shared = await team();
+        await WorkspaceRepository.addMember(shared.ws.id, user.id, 'editor', shared.owner.id);
+        await WorkspaceRepository.addMember(shared.ws.id, accomplice.id, 'viewer', shared.owner.id);
+        await WorkspaceRepository.addMember(mine.id, accomplice.id, 'owner', user.id);
+        const sides = [];
+        for (const [ws, by] of [[mine.id, user.id], [shared.ws.id, shared.owner.id]]) {
+          const col = await SqlCollection.create({ workspaceId: ws, name: 'C', createdBy: by, roles: JSON.stringify([{ userId: accomplice.id, role: 'editor' }, { email: 'later@evil.test', role: 'viewer' }]) } as any);
+          await WorkspaceRepository.upsertInvite(ws, 'later@evil.test', 'editor', String(by));
+          const { link } = await WorkspaceRepository.createInviteLink(ws, String(by), { role: 'editor', singleUse: false, expiresIn: '1h' });
+          await SqlSharedLink.create({ shortId: randomUUID().slice(0, 12), token: randomUUID(), collectionId: col.id, workspaceId: ws, createdBy: by } as any);
+          sides.push({ ws, col, link });
+        }
+        const state = async ({ ws, col, link }: any) => ({
+          members: (await SqlWorkspaceMember.findAll({ where: { workspaceId: ws }, raw: true }) as any[]).length,
+          listed: JSON.parse(((await SqlCollection.findByPk(col.id, { raw: true })) as any).roles).length,
+          invites: await SqlWorkspaceInvite.count({ where: { workspaceId: ws } }),
+          linkLive: !(await SqlWorkspaceInviteLink.findByPk(link.id))!.revokedAt,
+          shares: await SqlSharedLink.count({ where: { workspaceId: ws } }),
+        });
+        const other = await state(sides[1]);
+        const emit = jest.spyOn(socketUtils, 'revokeWorkspaceAccess');
+        try {
+          expect((await sso(user.email)).status).toBe(200);
+          expect(emit).toHaveBeenCalledWith(String(accomplice.id), mine.id);
+        } finally { emit.mockRestore(); }
+        expect(await state(sides[0])).toEqual({ members: 1, listed: 0, invites: 0, linkLive: false, shares: 0 });
+        expect(await state(sides[1])).toEqual(other);
+        expect(await SqlWorkspaceMember.findOne({ where: { workspaceId: mine.id, userId: user.id } })).toMatchObject({ role: 'owner' });
+        const fresh = (await UserRepository.findById(String(user.id)))!;
+        expect(fresh.settings).toEqual({});
+        expect(fresh.clientCertificates).toEqual([]);
+        const audit = (await SqlAuditLog.findOne({ where: { userId: user.id, action: 'auth.sso_claimed' }, raw: true })) as any;
+        expect(JSON.parse(audit.details)).toEqual({ method: 'google', removedMembers: 1, cancelledInvites: 1, revokedInviteLinks: 1, deletedShareLinks: 1 });
+      });
+
+      it('an access token being created while the takeover runs does not survive it', async () => {
+        const { user, session } = await made();
+        await AccessTokenRepository.revokeAllForUser(String(user.id), 'user');
+        const spy = jest.spyOn(bcrypt, 'compare').mockImplementationOnce((async () => { await UserRepository.claimUnproven(String(user.id)); return true; }) as any);
+        try {
+          await request(server).post('/api/auth/access-tokens').set('Cookie', session).send({ name: 'late', expiresInDays: 7, currentPassword: 'old-password-1' }).expect(401);
+        } finally { spy.mockRestore(); }
+        expect(await AccessTokenRepository.countActive(String(user.id))).toBe(0);
+      });
+
       it('leaves an ordinary account and a suspended one as they were', async () => {
         const plain = await made({ selfRegistered: false });
         expect((await sso(plain.user.email)).status).toBe(200);
@@ -718,6 +810,8 @@ describe('Password reset by email (in-process, sendMail mocked)', () => {
           await request(server).post('/api/auth/change-password').set('Cookie', session).send({ currentPassword: 'old-password-1', newPassword: 'squatter-again-1' }).expect(401);
         } finally { spy.mockRestore(); }
         expect((await SqlUser.findByPk(user.id))!.passwordHash).toBe('');
+        // A right password is not left counted as a wrong guess.
+        expect(await counters.get(`pwchange-fail:${user.id}`)).toBe(0);
       });
     });
 

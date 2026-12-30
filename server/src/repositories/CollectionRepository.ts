@@ -141,8 +141,8 @@ export const CollectionRepository = {
    * Rewrites the people lists of a workspace's collections (collection access): `fn` gets each list and returns the new
    * one, or null for no change. Returns the ids of the collections changed.
    */
-  async rewriteLists(workspaceId: string, fn: (list: any[]) => any[] | null): Promise<string[]> {
-    const rows = await SqlCollection.findAll({ where: { workspaceId }, attributes: ['id', 'roles'], raw: true }) as any[];
+  async rewriteLists(workspaceId: string, fn: (list: any[]) => any[] | null, transaction?: Transaction): Promise<string[]> {
+    const rows = await SqlCollection.findAll({ where: { workspaceId }, attributes: ['id', 'roles'], raw: true, transaction }) as any[];
     const changed: string[] = [];
     for (const r of rows) {
       let list: any[] = [];
@@ -150,7 +150,7 @@ export const CollectionRepository = {
       if (!Array.isArray(list) || !list.length) continue;
       const next = fn(list);
       if (!next) continue;
-      await SqlCollection.update({ roles: JSON.stringify(next) }, { where: { id: r.id } });
+      await SqlCollection.update({ roles: JSON.stringify(next) }, { where: { id: r.id }, transaction });
       changed.push(String(r.id));
     }
     return changed;

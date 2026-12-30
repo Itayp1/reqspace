@@ -18,7 +18,8 @@ import { noteRouteError } from '../utils/errorReporter';
 import { getJwtSecret } from '../utils/secrets';
 import { smtpReady, sendMail, signupMail, resetMail, ssoSignInMail, passwordChangedMail } from '../utils/mailer';
 import jwt from 'jsonwebtoken';
-import { disconnectUserSockets } from '../socketUtils';
+import { disconnectUserSockets, invalidateCache, revokeWorkspaceAccess, dropNonMemberSockets, emitToWorkspace } from '../socketUtils';
+import { detachForksWithoutSourceAccess } from './forks';
 import { fetchIdentity, isOAuthProvider, configKey, OAuthProviderId, OAUTH_PROVIDERS, missingOAuthFields, allowedRedirectUris } from '../utils/oauthProviders';
 
 const router = Router();
@@ -494,12 +495,13 @@ router.post('/access-tokens', validate(schemas.createAccessTokenSchema), authent
   const userId = String(user._id);
   const prev = tokenCreateQueue.get(userId) ?? Promise.resolve();
   const step = prev.then(async () => (await AccessTokenRepository.countActive(userId) >= MAX_ACTIVE_TOKENS_PER_USER
-    ? null : AccessTokenRepository.create(userId, req.body.name, req.body.expiresInDays)));
+    ? 'full' as const : AccessTokenRepository.createForSession(userId, user.tokenVersion ?? 0, req.body.name, req.body.expiresInDays)));
   const settled = step.then(() => {}, () => {});
   tokenCreateQueue.set(userId, settled);
   settled.then(() => { if (tokenCreateQueue.get(userId) === settled) tokenCreateQueue.delete(userId); });
   const created = await step;
-  if (!created) return res.status(409).json({ message: `At most ${MAX_ACTIVE_TOKENS_PER_USER} active access tokens`, code: 'TOKEN_LIMIT' });
+  if (!created) return res.status(401).json({ message: 'Session invalidated' });
+  if (created === 'full') return res.status(409).json({ message: `At most ${MAX_ACTIVE_TOKENS_PER_USER} active access tokens`, code: 'TOKEN_LIMIT' });
   const { token, row } = created;
   await logAudit(user._id as any, 'auth.access_token.create', { ip: req.ip, details: { id: row.id, expiresInDays: req.body.expiresInDays } });
   // The only time the value is shown.
@@ -515,7 +517,7 @@ router.get('/access-tokens', authenticate, cookieSessionOnly, async (req: AuthRe
 router.post('/access-tokens/:id/rotate', validate(schemas.rotateAccessTokenSchema), authenticate, cookieSessionOnly, tokenReauthLimiter, async (req: AuthRequest, res: Response) => {
   const user = req.user!;
   if (!(await tokenReauth(req, res, 'Enter your current password'))) return;
-  const rotated = await AccessTokenRepository.rotate(String(user._id), req.params.id, req.body.expiresInDays);
+  const rotated = await AccessTokenRepository.rotate(String(user._id), req.params.id, req.body.expiresInDays, user.tokenVersion ?? 0);
   if (!rotated) return res.status(404).json({ message: 'Access token not found' });
   const { token, row } = rotated;
   await logAudit(user._id as any, 'auth.access_token.rotate', { ip: req.ip, details: { oldId: req.params.id, id: row.id, expiresInDays: req.body.expiresInDays } });
@@ -641,12 +643,21 @@ const oauthLogin = (provider: OAuthProviderId) => async (req: Request, res: Resp
     }
 
     // INVITE-SIGNUP: the provider proves the address. An account someone made through an invite link with it loses the
-    // password, sessions and tokens before this sign-in gets its own session.
+    // password, sessions and tokens before this sign-in gets its own session, and others lose their way into its
+    // personal workspace.
     if (user.selfRegistered) {
-      if (await UserRepository.claimUnproven(String(user._id))) {
+      const claimed = await UserRepository.claimUnproven(String(user._id));
+      if (claimed) {
         await counters.del(failKey(loginKey(user.email)));
         disconnectUserSockets(String(user._id));
-        await logAudit(user._id as any, 'auth.sso_claimed', { ip: req.ip, details: { method: provider } });
+        for (const { workspaceId, userIds } of claimed.removed) {
+          invalidateCache({ cache: 'role', op: 'suffix', key: `:${workspaceId}` });
+          for (const id of userIds) revokeWorkspaceAccess(id, workspaceId);
+          await dropNonMemberSockets(workspaceId, [String(user._id)]);
+          await detachForksWithoutSourceAccess(workspaceId);
+          emitToWorkspace(workspaceId, 'workspace:members_changed', { workspaceId });
+        }
+        await logAudit(user._id as any, 'auth.sso_claimed', { ip: req.ip, details: { method: provider, ...claimed.counts } });
       }
       user = (await UserRepository.findById(String(user._id)))!; // the new tokenVersion
     }

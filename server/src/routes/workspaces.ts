@@ -445,7 +445,7 @@ router.post(
       details: { email: normalized, role },
     });
     // Someone signed in now sees the invite at once.
-    if (existing) emitToUser(String(existing._id), 'invites:changed', { workspaceId: req.params.id });
+    if (existing && await WorkspaceRepository.maySignalInvite(existing, String(req.user!._id))) emitToUser(String(existing._id), 'invites:changed', { workspaceId: req.params.id });
     emitToWorkspace(req.params.id, 'workspace:members_changed', { workspaceId: req.params.id });
 
     // No invite mail exists (utils/mailer.ts is for sign-up and passwords only): the inviter has to tell the person.
@@ -462,7 +462,7 @@ router.delete('/:id/invites/:email', requireWorkspaceRole('owner'), async (req: 
   // The collections shared with that email stop listing it (collection access).
   await CollectionRepository.dropFromLists(req.params.id, { email });
   const invitee = await UserRepository.findByEmail(email);
-  if (invitee) emitToUser(String(invitee._id), 'invites:changed', { workspaceId: req.params.id });
+  if (invitee && await WorkspaceRepository.maySignalInvite(invitee, String(req.user!._id))) emitToUser(String(invitee._id), 'invites:changed', { workspaceId: req.params.id });
   emitToWorkspace(req.params.id, 'workspace:members_changed', { workspaceId: req.params.id });
   logAudit(String(req.user!._id), 'workspace.invite.cancel', {
     targetType: 'Workspace', targetId: req.params.id, ip: req.ip, details: { email },

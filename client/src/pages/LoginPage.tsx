@@ -1,6 +1,6 @@
 import { invitePending, pendingInvitePath, takeReturnTo } from '../utils/returnTo';
 import { useState, useEffect, useRef } from 'react';
-import { useNavigate, useSearchParams, Link } from 'react-router-dom';
+import { useNavigate, useSearchParams, Link, useLocation } from 'react-router-dom';
 import api from '../api/axios';
 import { useAuthConfig } from '../utils/useAuthConfig';
 import { ConfigWait } from '../components/common/ConfigWait';
@@ -40,7 +40,8 @@ export default function LoginPage() {
   };
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const emailParam = params.get('email') || '';
+  const stateEmail = (useLocation().state as { email?: string } | null)?.email;
+  const emailParam = params.get('email') || stateEmail || '';
   const [showEmail, setShowEmail] = useState(!!emailParam);
   const [forgotHint, setForgotHint] = useState(false);
   // Desktop app only: blocks 2 (offline, with a folder confirm) and 3 (self-hosted server).

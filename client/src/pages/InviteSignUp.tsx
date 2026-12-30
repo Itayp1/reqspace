@@ -92,7 +92,8 @@ export default function InviteSignUp({ token }: { token: string }) {
     }
   };
 
-  const signIn = (email = '') => navigate(email ? `/login?email=${encodeURIComponent(email)}` : '/login');
+  // The address goes in router state, never in the URL (history, server logs).
+  const signIn = (email = '') => navigate('/login', { state: { email } });
   const invalid = (k: Field) => bad === k ? { 'aria-invalid': true, 'aria-describedby': 'join-problem' } : {};
   const providers = enabledOAuthProviders(config);
   const state = error ? 'error' : !invite ? 'loading' : invite.signUp ? 'signup' : 'signin';
