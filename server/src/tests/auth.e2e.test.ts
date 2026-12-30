@@ -289,7 +289,8 @@ describe('Password reset by email (in-process, sendMail mocked)', () => {
     await SystemConfigRepository.updateConfig({ server: { rateLimit: { loginMax: 3 } } });
     try {
       const user = await newUser();
-      let cookie: string[] = [`token=${signToken(String(user.id), 1, 0)}`];
+      // Seven days: a session of one day is refreshed after a second, and the answer then sets the cookie twice.
+      let cookie: string[] = [`token=${signToken(String(user.id), 7, 0)}`];
       const change = (currentPassword: string, newPassword: string) => request(server).post('/api/auth/change-password').set('Cookie', cookie).send({ currentPassword, newPassword });
       let password = 'old-password-1';
       for (let i = 0; i < 2; i++) await change('wrong-password', 'another-password').expect(400);
