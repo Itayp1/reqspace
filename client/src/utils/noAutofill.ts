@@ -1,6 +1,6 @@
 // Browsers ignore autocomplete="off" on password fields and fill saved logins into request auth, proxy and
 // secret-variable fields. Every field gets a value the browser respects, except fields that name a real token
-// (username, current-password, ...): only the sign-in page names the password ones, so only it keeps the password manager.
+// (username, current-password, ...): only the sign-in pages and My account name the password ones, so only they keep the password manager.
 const KEEP = /^(?!off$|on$)\S/;
 // Fields that were a password field once. Chrome still treats one as a password after Show makes it text,
 // and offers to save what is typed into it then unless it keeps one-time-code.

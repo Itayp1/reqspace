@@ -51,6 +51,7 @@ export const ACTION_TEXT: Record<string, string> = {
   'auth.register': 'registered',
   'auth.setup': 'completed the first-run setup',
   'auth.change_password': 'changed their password',
+  'auth.change_name': 'changed their name',
   'auth.access_token.create': 'created an access token',
   'auth.access_token.revoke': 'revoked an access token',
   'auth.access_token.rotate': 'regenerated an access token',

@@ -348,6 +348,64 @@ test.describe('A — auth & accounts (UI / sockets)', () => {
     await page.getByTestId('logout-btn').click();
     await expect(page).toHaveURL(/\/login/);
   });
+
+  test('[MY-ACCOUNT] the name at the bottom of the sidebar opens My account; the new name shows at once', async ({ page }) => {
+    const email = await registerUser(page, 'acc_name');
+    const me = page.getByTestId('my-account-btn');
+    await me.focus();
+    await me.press('Enter');
+    const dialog = page.getByTestId('my-account');
+    await expect(dialog.getByTestId('account-email')).toHaveText(email);
+    await expect(dialog.getByTestId('account-name-save')).toBeDisabled();
+    await dialog.getByTestId('account-name').fill('<b>');
+    await dialog.getByTestId('account-name-save').click();
+    await expect(dialog.getByTestId('account-name-error')).toHaveText('Name cannot contain < or > characters.');
+    await dialog.getByTestId('account-name').fill('Dana Renamed');
+    await dialog.getByTestId('account-name-save').click();
+    await expect(page.getByTestId('me-name')).toHaveText('Dana Renamed');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(me).toBeFocused();
+    await page.reload();
+    await expect(page.getByTestId('me-name')).toHaveText('Dana Renamed');
+  });
+
+  test('[MY-ACCOUNT] a wrong then the right current password; this session stays, the old password is refused', async ({ page }) => {
+    const email = await registerUser(page, 'acc_pw');
+    await page.getByTestId('my-account-btn').click();
+    await page.getByTestId('account-change-password').click();
+    await page.getByTestId('account-current-password').fill('not-my-password');
+    await page.getByTestId('account-new-password').fill('a-new-password');
+    await page.getByTestId('account-confirm-password').fill('a-new-password');
+    await page.getByTestId('account-password-submit').click();
+    await expect(page.getByTestId('account-password-error')).toHaveText('Current password is incorrect.');
+    await expect(page.getByTestId('account-current-password')).toBeFocused();
+    await expect(page.getByTestId('account-current-password')).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.getByTestId('account-new-password')).toHaveValue('a-new-password');
+    await page.getByTestId('account-current-password').fill('password123');
+    await page.getByTestId('account-password-submit').click();
+    await expect(page.getByTestId('account-password-saved')).toBeVisible();
+    await page.reload();
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
+    const api = await anon();
+    expect((await api.post('/api/auth/login', { data: { email, password: 'password123' } })).status()).toBe(401);
+    expect((await api.post('/api/auth/login', { data: { email, password: 'a-new-password' } })).status()).toBe(200);
+    await api.dispose();
+  });
+
+  test('[MY-ACCOUNT] on a phone My account opens from the menu and fits the screen', async ({ page }) => {
+    await registerUser(page, 'acc_phone');
+    await page.setViewportSize({ width: 390, height: 800 });
+    const menu = page.getByRole('button', { name: 'Open navigation menu' });
+    await menu.click();
+    await page.getByTestId('my-account-btn').click();
+    const box = (await page.getByTestId('my-account').boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+    await page.getByTestId('account-close').click();
+    await expect(page.getByTestId('my-account')).toBeHidden();
+    await expect(menu).toBeFocused();
+  });
 });
 
 test.describe("auth-forms", () => {
