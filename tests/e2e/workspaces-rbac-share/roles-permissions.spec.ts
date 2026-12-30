@@ -435,7 +435,6 @@ test.describe('Viewer demotion and tree menu', () => {
       await openNodeMenu(page, 'NoFrCol');
       await expect(menuItem(page, /run collection/i)).toHaveCount(1);
       await expect(page.getByTestId('context-menu-find-replace')).toHaveCount(0);
-      await expect(page.getByTestId('context-menu-bulk-edit')).toHaveCount(0);
       await page.keyboard.press('Escape');
       await page.keyboard.press('Control+k');
       const search = page.getByRole('dialog', { name: 'Global search' });

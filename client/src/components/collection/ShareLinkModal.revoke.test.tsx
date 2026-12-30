@@ -67,7 +67,7 @@ import { Listbox } from '../ui/Listbox';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useCollectionStore } from '../../store/collectionStore';
-import { forRole } from './CollectionExplorer';
+import { forRole, findReplaceItems } from './CollectionExplorer';
 import { CommentsEditor } from '../request/CommentsEditor';
 import docsPageJs from '../../utils/docsHtml/page.js?raw';
 import { ResponseViewer } from '../response/ResponseViewer';
@@ -1911,4 +1911,19 @@ it('[UX-1230-4] an environment whose secret is hidden from this person is not of
   expect(document.body.querySelector('[data-testid="missing-var-secret-note"]')!.textContent).toContain('its value is hidden from you');
   act(() => root.unmount()); box.remove();
   useEnvironmentStore.setState({ environments: [] });
+});
+
+describe('[UX-1230-30] collection and folder menus', () => {
+  it('have one "Find and replace…" item; the dialog it opens has both modes', async () => {
+    const items = findReplaceItems('c1', null);
+    expect(items.map((i) => i.label)).toEqual(['Find and replace…']);
+    useCollectionStore.setState({ collections: [{ _id: 'c1', name: 'Orders' }] as any });
+    const div = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(div);
+    await act(async () => root.render(<MemoryRouter><FindReplaceHost /></MemoryRouter>));
+    await act(async () => items[0].onClick());
+    await act(async () => { (document.querySelector('[data-testid="fr-tab-bulk"]') as HTMLElement).click(); });
+    expect(document.querySelector('[data-testid="bulk-pick-headers"]')).not.toBeNull();
+    act(() => { useFindReplace.getState().close(); }); act(() => root.unmount()); div.remove();
+  });
 });

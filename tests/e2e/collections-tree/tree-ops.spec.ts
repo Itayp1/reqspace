@@ -807,17 +807,20 @@ test.describe('Find and replace', () => {
   }
   const menu = async (page: import('@playwright/test').Page, node: string, item: 'find-replace' | 'bulk-edit') => {
     await page.getByTestId(`node-${node}`).click({ button: 'right' });
-    await page.getByTestId(`context-menu-${item}`).click();
+    await page.getByTestId('context-menu-find-replace').click();
     await expect(page.getByTestId('find-replace-dialog')).toBeVisible();
+    // One menu item (UX-1230-30): set / add / remove is the dialog's second tab.
+    if (item === 'bulk-edit') await page.getByTestId('fr-tab-bulk').click();
   };
 
-  test('both menu items open the dialog; URL text: dismiss, replace one, then Replace All after a confirm', async ({ page }) => {
+  test('the menu item reaches both tabs of the dialog; URL text: dismiss, replace one, then Replace All after a confirm', async ({ page }) => {
     const { root, nested, stored } = await seed(page);
     const dialog = page.getByTestId('find-replace-dialog');
     for (const node of ['FRCol', 'FRFolder']) {
       // UX-F-t: the dialog is "Find and replace" everywhere.
       await page.getByTestId(`node-${node}`).click({ button: 'right' });
-      await expect(page.getByTestId('context-menu-bulk-edit')).toHaveText('Find and replace: set, add or remove…');
+      await expect(page.getByTestId('context-menu-find-replace')).toHaveText('Find and replace…');
+      await expect(page.getByTestId('context-menu-bulk-edit')).toHaveCount(0);
       await page.keyboard.press('Escape');
       await menu(page, node, 'bulk-edit');
       await expect(dialog.getByTestId('fr-tab-bulk')).toHaveText('Find and replace fields (set, add, remove)');
