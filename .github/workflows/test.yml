@@ -136,7 +136,23 @@ jobs:
           DB_CONNECTION_STRING: ${{ matrix.url }}
 
       - name: Core smoke (crosses the auth boundary, ${{ matrix.db }})
-        run: bash scripts/smoke-core.sh http://localhost:3005
+        run: SMOKE_REPLACE=1 bash scripts/smoke-core.sh http://localhost:3005
+
+      # A second start finds every table, index and migration already there.
+      - name: Start again on the same database, as in production (${{ matrix.db }})
+        if: matrix.db != 'sqlite'
+        env:
+          DB_CONNECTION_STRING: ${{ matrix.url }}
+          PORT: 3005
+          NODE_ENV: production
+          JWT_SECRET: playwright-test-jwt-secret-0123456789abcdef
+          CERT_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+        run: |
+          kill "$(cat /tmp/server.pid)"; sleep 2
+          node server/dist/index.js >> /tmp/server.log 2>&1 &
+          echo $! > /tmp/server.pid
+          for i in $(seq 1 30); do curl -sf http://localhost:3005/api/health && break; sleep 1; done
+          curl -sf -o /dev/null -X POST http://localhost:3005/api/auth/login -H 'Content-Type: application/json' -d '{"email":"admin","password":"admin123456"}'
 
       - name: Install root dependencies
         run: pnpm install --frozen-lockfile
