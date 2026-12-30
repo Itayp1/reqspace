@@ -41,6 +41,20 @@ test.describe('Import', () => {
   });
 });
 
+// UX-1230-10: the imported tab is stored nowhere, but closed without asking.
+test('[UX-1230-10] closing an imported cURL that was never saved asks first', async ({ page }) => {
+  await registerUser(page, 'curl_close');
+  await page.getByTestId('import-btn').click();
+  await page.getByTestId('import-tab-curl').click();
+  await page.getByTestId('import-curl-input').fill('curl "https://curl.example.test/keep"');
+  await page.getByTestId('import-submit').click();
+  await expect(page.getByTestId('request-url-input')).toHaveValue('https://curl.example.test/keep');
+  await page.locator('[data-testid^="tab-"]').filter({ has: page.getByTestId('close-tab-btn') }).last().getByTestId('close-tab-btn').click();
+  await expect(page.getByRole('heading', { name: 'Unsaved changes' })).toBeVisible();
+  await page.getByTestId('confirm-cancel-btn').click();
+  await expect(page.getByTestId('request-url-input')).toHaveValue('https://curl.example.test/keep');
+});
+
 /** QA-70: Import stayed enabled for a cURL command with an unclosed quote. */
 test('cURL import is disabled with a parse error until the command is valid', async ({ page }) => {
   await registerUser(page, 'curl_bad');
