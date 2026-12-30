@@ -1,11 +1,14 @@
 import React, { createContext, useContext, useMemo, useState } from 'react';
-import { Menu, type MenuItem } from './Menu';
+import { Menu, type MenuItem, type MenuProps } from './Menu';
 
 type ContextMenuConfig = {
   items: MenuItem[];
   /** Accessible name, "Actions for {name}". */
   label?: string;
-} & ({ x: number; y: number; at?: undefined } | { at: HTMLElement; x?: undefined; y?: undefined });
+  testId?: string;
+  onClose?: () => void;
+} & Pick<MenuProps, 'heading' | 'keepClear' | 'alignRight'>
+  & ({ x: number; y: number; top?: number; at?: undefined } | { at: HTMLElement; x?: undefined; y?: undefined; top?: undefined });
 
 interface ContextMenuContextType {
   showContextMenu: (config: ContextMenuConfig) => void;
@@ -31,12 +34,15 @@ export const ContextMenuProvider: React.FC<{ children: React.ReactNode }> = ({ c
       {config && (
         <Menu
           key={config.at ? config.label : `${config.x},${config.y}`}
-          at={config.at ?? { x: config.x, y: config.y }}
-          alignRight={!!config.at}
+          at={config.at ?? { x: config.x, y: config.y, top: config.top }}
+          alignRight={config.alignRight ?? !!config.at}
+          heading={config.heading}
+          keepClear={config.keepClear}
+          testId={config.testId}
           label={config.label ?? 'Actions'}
           separatorTestId="context-menu-separator"
           items={config.items.map((i) => ({ testId: 'context-menu-item', ...i }))}
-          onClose={() => setConfig(null)}
+          onClose={() => { config.onClose?.(); setConfig(null); }}
         />
       )}
     </ContextMenuContext.Provider>

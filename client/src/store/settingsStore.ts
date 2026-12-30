@@ -30,6 +30,7 @@ export interface GlobalSettings {
     validate: string;
     validateResponse?: string;
     saveSnapshot?: string;
+    addTest?: string;
     objectToJson?: string;
     moveTabLeft?: string;
     moveTabRight?: string;

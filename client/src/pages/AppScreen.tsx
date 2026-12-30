@@ -44,6 +44,12 @@ export default function AppScreen() {
     return () => mq.removeEventListener('change', f);
   }, []);
   useEffect(() => { setMobileView('request'); }, [activeTabId]);
+  // Phone: "Show in Tests" on a toast of the Response view goes to the request.
+  useEffect(() => {
+    const show = () => setMobileView('request');
+    window.addEventListener('reveal-test', show);
+    return () => window.removeEventListener('reveal-test', show);
+  }, []);
   // Phone: Send shows the Response view at once (its Cancel and waiting counter are there).
   const sendingNow = useRequestStore(st => !!st.sendingTabs[st.activeTabId ?? '']);
   useEffect(() => { if (sendingNow && lastTab.current === activeTabId) setMobileView('response'); }, [sendingNow]); // eslint-disable-line react-hooks/exhaustive-deps

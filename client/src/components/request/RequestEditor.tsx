@@ -355,7 +355,7 @@ export function RequestEditor() {
 
         {activeTab === 'Tests' && (
           <div className="h-full min-h-[270px] max-sm:min-h-[330px] flex flex-col gap-2">
-            <p className="text-sm text-text-muted">Write JavaScript code to test the response.</p>
+            <p className="text-sm text-text-muted">Write JavaScript code to test the response, or right-click a value in the response.</p>
             <ScriptEditor
               value={activeRequest.testScript || ''}
               onChange={(val) => updateActiveRequest({ testScript: val })}

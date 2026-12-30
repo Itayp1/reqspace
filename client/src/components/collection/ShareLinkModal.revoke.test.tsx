@@ -21,7 +21,7 @@ vi.mock('../../api/axios', () => ({
 }));
 
 vi.mock('../../store/toastStore', () => ({
-  useToastStore: { getState: () => ({ addToast: mocks.addToast }) },
+  useToastStore: { getState: () => ({ addToast: mocks.addToast, toasts: [], removeToast: () => {} }) },
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
@@ -73,6 +73,7 @@ import { forRole, findReplaceItems } from './CollectionExplorer';
 import { CommentsEditor } from '../request/CommentsEditor';
 import docsPageJs from '../../utils/docsHtml/page.js?raw';
 import { ResponseViewer } from '../response/ResponseViewer';
+import { ContextMenuProvider } from '../common/ContextMenuProvider';
 import { DocumentationModal } from './DocumentationModal';
 import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
 
@@ -85,7 +86,7 @@ it('[F-v] a viewer keeps the collection and folder settings in the menu, as View
 describe('[UX-I7] header search', () => {
   it('says so when no header matches', async () => {
     const root = createRoot(document.body.appendChild(document.createElement('div')));
-    await act(async () => { root.render(<ResponseViewer snapshot={{ id: 's1', response: { status: 200, statusText: 'OK', headers: { 'content-type': 'text/plain' }, body: 'x', responseTime: 1, size: 1 } }} />); });
+    await act(async () => { root.render(<ContextMenuProvider><ResponseViewer snapshot={{ id: 's1', response: { status: 200, statusText: 'OK', headers: { 'content-type': 'text/plain' }, body: 'x', responseTime: 1, size: 1 } }} /></ContextMenuProvider>); });
     const tab = document.body.querySelector('[data-testid="response-tab-headers"]') as HTMLElement;
     await act(async () => { tab.click(); });
     const input = document.body.querySelector('input[aria-label="Search headers"]') as HTMLInputElement;
@@ -2068,7 +2069,7 @@ describe('[UX-1230-SEND] the response of a Send', () => {
     box = document.createElement('div');
     document.body.appendChild(box);
     root = createRoot(box);
-    await act(async () => { root.render(node); });
+    await act(async () => { root.render(<ContextMenuProvider>{node}</ContextMenuProvider>); });
   };
   const response = (r: any) => ({ status: 200, statusText: 'OK', headers: {}, body: '', responseTime: 1, size: 0, ...r });
   const show = (r: any) => render(<ResponseViewer snapshot={{ id: 's', response: response(r) }} />);
@@ -2194,5 +2195,67 @@ describe('[UX-1230-30] collection and folder menus', () => {
     await act(async () => { (document.querySelector('[data-testid="fr-tab-bulk"]') as HTMLElement).click(); });
     expect(document.querySelector('[data-testid="bulk-pick-headers"]')).not.toBeNull();
     act(() => { useFindReplace.getState().close(); }); act(() => root.unmount()); div.remove();
+  });
+});
+
+describe('[TEST-FROM-RESPONSE] adding a test from the response', () => {
+  let box: HTMLDivElement;
+  let root: Root;
+  const $ = (id: string) => document.body.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
+  const click = async (id: string) => { await act(async () => { $(id)!.click(); }); };
+  const script = () => useRequestStore.getState().activeRequest!.testScript ?? '';
+  const show = async (body: string, testScript = '', more: any = {}) => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const tab: any = { tabId: 't', tabType: 'request', url: 'http://x.test', method: 'GET', testScript, ...more };
+    const response = { status: 200, statusText: 'OK', headers: {}, body, responseTime: 1, size: body.length };
+    useRequestStore.setState({ tabs: [tab], activeTabId: 't', activeRequest: tab, activeResponse: response as any, sendingTabs: {} });
+    mocks.addToast.mockClear();
+    box = document.body.appendChild(document.createElement('div'));
+    root = createRoot(box);
+    await act(async () => { root.render(<ContextMenuProvider><ResponseViewer /></ContextMenuProvider>); });
+  };
+  afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null, activeResponse: null }); });
+
+  it('empty Test results: one click adds the status and structure tests, after the script, and says so', async () => {
+    await show('{"id":1}', '// mine');
+    await click('response-tab-test_results');
+    expect($('tests-empty')!.textContent).toContain('No results yet');
+    expect($('tests-empty')!.textContent).toContain('Send the request to run your tests.');
+    await click('empty-add-schema');
+    expect(script()).toMatch(/^\/\/ mine\n\npm\.test\("Status code is 200"[\s\S]*\n\npm\.test\("Response structure"[\s\S]*\n$/);
+    expect(mocks.addToast.mock.calls[0].slice(0, 4)).toMatchObject(['success', 'Status code is 200 and Response structure. They run on the next Send. Save keeps them.', { label: 'Show in Tests' }, '2 tests added']);
+    // Already there: both greyed out.
+    expect([$('empty-add-schema')!.disabled, $('empty-add-status')!.disabled]).toEqual([true, true]);
+  });
+
+  it('not JSON: the status only, and a viewer is told the test is not saved', async () => {
+    useAuthStore.setState({ user: { _id: 'u' } as any, activeWorkspace: { _id: 'w', role: 'viewer', members: [] } as any });
+    await show('OK', '', { _id: 'r', collectionId: 'c' });
+    await click('response-tab-test_results');
+    expect($('tests-empty')!.textContent).toContain('No tests yet');
+    expect($('empty-add-schema')).toBeNull();
+    await click('empty-add-status');
+    expect(script()).toContain('pm.response.to.have.status(200);');
+    const call = mocks.addToast.mock.calls[0];
+    useAuthStore.setState({ user: null, activeWorkspace: null });
+    expect([call[0], call[3]]).toEqual(['info', 'Test added in this tab only']);
+  });
+
+  it('the status is a button with the status tests and the structure, which Replace and Undo take turns on', async () => {
+    const old = 'pm.test("Response structure", function () {\n    const schema = { "type": "array" };\n    pm.response.to.have.jsonSchema(schema);\n});\n';
+    await show('{"id":1}', old);
+    expect($('response-status')!.tagName).toBe('BUTTON');
+    await click('response-status');
+    const items = [...document.body.querySelectorAll('[data-testid^="add-test-"]')].map((e) => e.getAttribute('data-testid')).filter((id) => id !== 'add-test-btn');
+    expect(items).toEqual(['add-test-status', 'add-test-success', 'add-test-schema']);
+    expect($('add-test-schema')!.textContent).toContain('Replace the structure test');
+    expect($('add-test-schema')!.title).toBe('The test in Tests is replaced, with any change you made in it. Undo is offered.');
+    expect($('value-menu-head')!.textContent).toBe('Click a value in the body to test that value.');
+    await click('add-test-schema');
+    expect(script()).toContain('"required": ["id"]');
+    const [, , action, title] = mocks.addToast.mock.calls[0];
+    expect([title, action.label]).toEqual(['Structure test replaced', 'Undo']);
+    await act(async () => { action.run(); });
+    expect(script()).toBe(old);
   });
 });

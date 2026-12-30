@@ -38,6 +38,12 @@ describe('shortcuts', () => {
     expect(validateShortcut('alt+shift+s', 'saveSnapshot', {})).toBeNull();
     expect(validateShortcut('alt+shift+r', 'saveSnapshot', {})).toMatch(/already used/);
   });
+  it('TEST-FROM-RESPONSE: Alt+Shift+E is free, rebindable and matches the macOS dead key', () => {
+    expect(DEFAULT_SHORTCUTS.addTest).toBe('alt+shift+e');
+    expect(validateShortcut('alt+shift+e', 'addTest', {})).toBeNull();
+    expect(Object.values(DEFAULT_SHORTCUTS).filter((v) => v === 'alt+shift+e')).toHaveLength(1);
+    expect(matchesShortcut(ev({ altKey: true, shiftKey: true, key: '´', code: 'KeyE' }), 'alt+shift+e')).toBe(true);
+  });
   it('OBJ-TO-JSON: Alt+Shift+J is the free, rebindable default and matches the composed macOS key', () => {
     expect(DEFAULT_SHORTCUTS.objectToJson).toBe('alt+shift+j');
     expect(validateShortcut('alt+shift+j', 'objectToJson', {})).toBeNull();

@@ -32,10 +32,37 @@ export const snippetsFor = (phase: 'pre' | 'test') => SNIPPETS.filter((s) => !s.
 /** The snippet on its own lines: a line break before or after only where the cursor's line has other text. */
 export const snippetText = (before: string, code: string, after: string) => (before.trim() ? '\n' : '') + code + (after.trim() ? '\n' : '');
 
+/** A test just added from the response, to be selected when the Tests editor shows (or at once, when it does). */
+let toReveal: string | null = null;
+const reveal = (editor: any) => {
+  if (!toReveal) return;
+  const model = editor.getModel();
+  const found = model?.findMatches(toReveal, false, false, true, null, false).at(-1);
+  toReveal = null;
+  if (!found) return;
+  editor.setSelection(found.range);
+  editor.revealRangeInCenter(found.range);
+  editor.focus();
+};
+/** The request's Tests editor selects `code`; when it is no longer there, the editor just opens. */
+export function revealInTests(code: string) {
+  toReveal = code;
+  window.dispatchEvent(new CustomEvent('reveal-test'));
+  window.dispatchEvent(new CustomEvent('select-request-tab', { detail: 'Tests' }));
+}
+
 export function ScriptEditor({ value, onChange, phase }: ScriptEditorProps) {
   // Set once the user has put the cursor in the editor; until then a snippet goes to the end.
   const cursor = useRef<any>(null);
   const monacoTheme = useMonacoTheme();
+  const shownEditor = useRef<any>(null);
+  useEffect(() => {
+    if (phase !== 'test') return;
+    // After the tab switch and the editor's own value update have run.
+    const h = () => setTimeout(() => { if (shownEditor.current) reveal(shownEditor.current); }, 50);
+    window.addEventListener('reveal-test', h);
+    return () => window.removeEventListener('reveal-test', h);
+  }, [phase]);
   // Monaco keeps its own text; feeding it the store's (a render behind) value on fast typing made it
   // revert and re-emit, looping into "Maximum update depth exceeded". So Monaco gets a local value that
   // moves with every keystroke, and the prop only wins when it changed from outside (snippet, tab switch).
@@ -66,7 +93,12 @@ export function ScriptEditor({ value, onChange, phase }: ScriptEditorProps) {
           placeholder="Write JavaScript to run for this request"
           theme={monacoTheme}
           value={local}
-          onMount={(editor) => { editor.onDidFocusEditorText(() => { cursor.current = editor; }); editor.onDidDispose(() => { cursor.current = null; }); }}
+          onMount={(editor) => {
+            shownEditor.current = editor;
+            editor.onDidFocusEditorText(() => { cursor.current = editor; });
+            editor.onDidDispose(() => { cursor.current = null; shownEditor.current = null; });
+            if (phase === 'test') reveal(editor);
+          }}
           onChange={(val) => { if ((val || '') !== local) change(val || ''); }}
           options={{
             minimap: { enabled: false },

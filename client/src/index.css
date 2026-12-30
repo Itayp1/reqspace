@@ -361,3 +361,6 @@ input.ui-switch[type="checkbox"]:disabled { opacity: 0.5; cursor: not-allowed; }
     min-height: 2.75rem;
   }
 }
+
+/* The value the "Add a test" menu is about, marked in the response editor. */
+.add-test-target { background: color-mix(in srgb, var(--color-primary) 26%, transparent); border-radius: 2px; }

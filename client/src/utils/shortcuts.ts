@@ -1,4 +1,4 @@
-export type ShortcutName = 'search' | 'save' | 'send' | 'validate' | 'validateResponse' | 'saveSnapshot' | 'objectToJson' | 'moveTabLeft' | 'moveTabRight' | 'newTab' | 'closeTab' | 'nextTab' | 'prevTab';
+export type ShortcutName = 'search' | 'save' | 'send' | 'validate' | 'validateResponse' | 'saveSnapshot' | 'addTest' | 'objectToJson' | 'moveTabLeft' | 'moveTabRight' | 'newTab' | 'closeTab' | 'nextTab' | 'prevTab';
 
 export const DEFAULT_SHORTCUTS: Record<ShortcutName, string> = {
   search: 'ctrl+k',
@@ -8,6 +8,8 @@ export const DEFAULT_SHORTCUTS: Record<ShortcutName, string> = {
   // Free in the browser and in the desktop app's menus (Edit/View/Window roles use Ctrl/Cmd combos only).
   validateResponse: 'alt+shift+r',
   saveSnapshot: 'alt+shift+s',
+  // Add a test for the value the cursor is on in the response. No browser or desktop menu uses it.
+  addTest: 'alt+shift+e',
   // Body editor, raw JSON only (Convert object to JSON). macOS ⌥⇧J gives a composed key: matched by e.code.
   objectToJson: 'alt+shift+j',
   // Move the focused (else the active) request tab. Not Ctrl+Shift+PgUp/PgDn: the browser moves its own tab with those.
@@ -20,7 +22,7 @@ export const DEFAULT_SHORTCUTS: Record<ShortcutName, string> = {
   prevTab: 'alt+pageup',
 };
 
-export const SHORTCUT_LABELS: Record<ShortcutName, string> = { search: 'Global search', save: 'Save request', send: 'Send request', validate: 'Validate against WSDL', validateResponse: 'Validate the response', saveSnapshot: 'Save response', objectToJson: 'Convert object to JSON', moveTabLeft: 'Move tab left', moveTabRight: 'Move tab right', newTab: 'New tab', closeTab: 'Close tab', nextTab: 'Next tab', prevTab: 'Previous tab' };
+export const SHORTCUT_LABELS: Record<ShortcutName, string> = { search: 'Global search', save: 'Save request', send: 'Send request', validate: 'Validate against WSDL', validateResponse: 'Validate the response', saveSnapshot: 'Save response', addTest: 'Add test from the response', objectToJson: 'Convert object to JSON', moveTabLeft: 'Move tab left', moveTabRight: 'Move tab right', newTab: 'New tab', closeTab: 'Close tab', nextTab: 'Next tab', prevTab: 'Previous tab' };
 
 /** A removed shortcut. Stored as its own value: an empty string would bring the default back. */
 export const NOT_SET = 'none';
