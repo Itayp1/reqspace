@@ -1886,6 +1886,23 @@ describe('[UX-1230-SEND] the response of a Send', () => {
     expect($('response-status')!.className).not.toContain('danger');
   });
 
+  it('[31] a failed test is counted in words on the tab and in the panel', async () => {
+    await show({ body: 'x', size: 1, testResults: [{ name: 't', passed: false, error: 'no' }] });
+    expect($('response-tab-test_results')!.textContent).toBe('Test results (Failed 1 of 1)');
+    await click($('response-tab-test_results')!);
+    expect($('test-results-summary')!.textContent).toBe('Failed 1 of 1');
+  });
+
+  it('[31] a blocked script call does not also say there are no test results', async () => {
+    useRequestStore.setState({ activeTabId: 'b', activeRequest: { tabId: 'b', url: 'http://x.test', method: 'GET' } as any, activeResponse: response({ body: 'x' }) as any, sendingTabs: {} });
+    useScriptHostStore.setState({ blocked: { b: [{ host: 'h.test', phase: 'test' }] } as any });
+    await render(<ResponseViewer />);
+    await click($('response-tab-test_results')!);
+    expect(box.textContent).not.toContain('No test results available');
+    expect(box.textContent).toContain('A script call was blocked');
+    useRequestStore.setState({ activeTabId: null, activeRequest: null, activeResponse: null });
+  });
+
   describe('URL bar', () => {
     const open = async (url: string, extra: any = {}) => {
       const req = { tabId: 'u', name: 'R', method: 'GET', url, params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' }, tabType: 'request', isDirty: false, ...extra } as any;
