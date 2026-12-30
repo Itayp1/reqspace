@@ -186,6 +186,7 @@ export function LoadTestModal({ onClose }: Props) {
         
         <div className="p-4 space-y-4">
           <p data-testid="load-test-note" className="text-sm text-text-muted">Sends real requests to the server. Scripts do not run here.</p>
+          {activeRequest?.settings?.waitForMessage?.on && <p data-testid="load-test-kafka-note" className="text-sm text-text-muted">Kafka waits are ignored in a load test.</p>}
           <EnvRunNote env={environment} note="Asks once before the test starts" testId="load-test-env" />
           <div className="grid grid-cols-2 gap-4">
             <div>

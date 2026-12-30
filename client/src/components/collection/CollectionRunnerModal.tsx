@@ -8,6 +8,8 @@ import { ModalOverlay } from '../common/ModalOverlay';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { askScriptHost, takeBlockedHosts, useScriptHostStore } from '../../store/scriptHostStore';
 import { RunnerBlockedNote, openScriptHosts } from '../script/ScriptHostNotes';
+import { activeWait, planWait, startWait, uncheckedView, waitSupport, type WaitSession } from '../../utils/kafkaWaitRun';
+import { CONNECT_FAILED, waitLine, waitTest } from '../../utils/kafkaWait';
 import { scriptHostChangeBlocked } from '../../utils/scriptHost';
 import { useEscape } from '../../hooks/useEscape';
 import { X, Play, CheckCircle, XCircle, Loader2, RotateCcw, ChevronDown, ChevronRight, Square } from 'lucide-react';
@@ -90,8 +92,8 @@ function RunRowDetails({ result }: { result: RunResult }) {
           <h4 className={detailHeading}>Tests</h4>
           <ul className="space-y-0.5">
             {result.tests?.map((t, i) => (
-              <li key={i} className={t.passed ? 'text-success' : 'text-danger'}>
-                {t.passed ? 'Passed' : 'Failed'}: <bdi>{t.name}</bdi>{t.error && <span className="text-text-muted"> {t.error}</span>}
+              <li key={i} className={t.skipped ? 'text-text-muted' : t.passed ? 'text-success' : 'text-danger'}>
+                {t.skipped ? 'Not checked' : t.passed ? 'Passed' : 'Failed'}: <bdi>{t.name}</bdi>{t.error && <span className="text-text-muted"> {t.error}</span>}
               </li>
             ))}
             {result.error && <li className="text-danger">Error: <span className="text-text-muted">{result.error}</span></li>}
@@ -374,6 +376,10 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     setCurrentRow(rowIdx);
     takeBlockedHosts();
     let sent: RunDetails | undefined; // the resolved request, once prepared
+    // "Wait for a Kafka message": each wait ends before the next request; Stop and closing the runner release it.
+    let waiting: WaitSession | undefined;
+    const stopWaiting = () => waiting?.dispose();
+    abortController.signal.addEventListener('abort', stopWaiting);
     try {
       let nextReqName: string | null | undefined = undefined;
 
@@ -402,14 +408,30 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       // The transport gets the file variables filled in; history and the scripts keep `payload` ({{name}} as written).
       const wired = await wire();
       if (wsse.sent) sent = { ...sent, requestBody: capBody(wsse.sent.xml).text };
+      const wait = activeWait(req);
+      const waitScope = { collectionId, iterationData, localVariables };
+      if (wait && waitSupport() === 'ok') {
+        const planned = await planWait(wait, waitScope);
+        if (stopRequestedRef.current) return { halt: true };
+        const notSent = (why: string) => Object.assign(new Error(why), { code: 'KAFKA' });
+        if ('invalid' in planned) throw notSent(planned.invalid);
+        if ('error' in planned) throw notSent(`${CONNECT_FAILED}: ${planned.error}`);
+        waiting = startWait(planned.plan);
+        const why = await waiting.opened;
+        if (stopRequestedRef.current) return { halt: true };
+        if (why !== null) throw notSent(`${CONNECT_FAILED}: ${why}`);
+        waiting.sent();
+      }
       const res = await sendRequest({ ...wired, signal: abortController.signal });
       useCookieStore.getState().storeSetCookies(sentUrl, (res.headers as any)?.['set-cookie'] ?? (res.headers as any)?.['Set-Cookie']);
 
       const duration = Date.now() - startTime;
       const statusCode = res.status;
       const responseBody = res.body || '';
+      if (res.status) waiting?.response(res.isBase64 ? '' : responseBody);
+      else waiting?.noResponse();
       recordRunnerHistory(
-        { method: reqMethod, url: sentUrl, rawUrl: req.url, name: req.name, requestId: req._id, headers: sentHeaders, body: bodyWithoutFiles(requestBody), rawBody: mods.body === undefined ? typedBody(req.body) : undefined, ...typedCredentials(resolveInheritedAuth(req.auth, folderChainClosestFirst(req.folderId, folders), collection), (req.headers as any[] | undefined)?.filter((h) => !(h?.key in (mods.headers ?? {})))) },
+        { ...(wait ? { settings: { waitForMessage: wait } } : {}), method: reqMethod, url: sentUrl, rawUrl: req.url, name: req.name, requestId: req._id, headers: sentHeaders, body: bodyWithoutFiles(requestBody), rawBody: mods.body === undefined ? typedBody(req.body) : undefined, ...typedCredentials(resolveInheritedAuth(req.auth, folderChainClosestFirst(req.folderId, folders), collection), (req.headers as any[] | undefined)?.filter((h) => !(h?.key in (mods.headers ?? {})))) },
         { responseBody: (res.size || 0) > 512 * 1024 ? `[Response body not saved to history: ${((res.size || 0) / (1024 * 1024)).toFixed(1)} MB, over the 512 KB limit]` : responseBody, responseStatus: statusCode, responseStatusText: res.statusText || '', responseHeaders: res.headers || {}, responseTime: duration, responseSize: res.size || 0 },
       );
 
@@ -435,6 +457,9 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
 
         testResults = scriptReturn?.testResults || [];
       }
+      const waitView = waiting ? await waiting.done : wait ? uncheckedView(wait, waitScope) : undefined;
+      if (stopRequestedRef.current) return { halt: true };
+      if (waitView) testResults = [...testResults, waitTest(waitView)];
       const testPassed = requestPassed(statusCode, testResults, preTests);
       const resBody = res.isBase64 ? { text: `[binary, ${res.size || 0} bytes]`, truncated: false } : capBody(responseBody);
       const details: RunDetails = { ...sent, responseHeaders: res.headers || {}, responseBody: resBody.text, size: res.size || resBody.size, responseTruncated: resBody.truncated };
@@ -448,6 +473,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         note: wsse.note,
         noteQuiet: wsse.quiet,
         tests: [...preTests, ...testResults],
+        waitMs: waitView?.ms,
         blockedHosts: takeBlockedHosts(),
         details,
       }));
@@ -466,7 +492,8 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         setNoExtension(true);
         return { halt: true };
       }
-      recordRunnerHistory(
+      const notSentForKafka = err?.code === 'KAFKA';
+      if (!notSentForKafka) recordRunnerHistory(
         { method: req.method || 'GET', url: req.url || '', name: req.name, requestId: req._id, headers: {}, body: undefined },
         { responseBody: err.message || '', responseStatus: err.response?.status || 0, responseStatusText: 'Error', responseHeaders: {}, responseTime: Date.now() - startTime, responseSize: 0 },
       );
@@ -475,7 +502,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         // No answer at all (host down, refused, CORS): status 0, shown as "No response", never a made-up 500.
         status: err.response?.status || 0,
         blockedHosts: takeBlockedHosts(),
-        statusText: err.response ? 'Error' : err?.code === 'PRE_SCRIPT' ? 'Pre-request script error' : (err?.code === 'EMPTY_URL' || err?.code === 'INVALID_URL') ? 'Invalid request' : 'No response',
+        statusText: notSentForKafka ? 'Not sent' : err.response ? 'Error' : err?.code === 'PRE_SCRIPT' ? 'Pre-request script error' : (err?.code === 'EMPTY_URL' || err?.code === 'INVALID_URL') ? 'Invalid request' : 'No response',
         time: Date.now() - startTime,
         passed: false,
         error: connectionError(err, sent?.url || req.url),
@@ -486,6 +513,9 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         return { halt: true };
       }
       return { halt: false, next: undefined };
+    } finally {
+      abortController.signal.removeEventListener('abort', stopWaiting);
+      waiting?.dispose();
     }
   };
 
@@ -818,6 +848,11 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           </p>
         )}
 
+        {waitSupport() !== 'ok' && (() => {
+          const n = results.filter(r => r.tests?.some(t => t.wait && t.skipped)).length;
+          return n > 0 && <p role="status" data-testid="runner-kafka-note" className="px-3 py-1.5 text-xs text-text-muted border-b border-border">{n} Kafka {n === 1 ? 'message was' : 'messages were'} not checked. They are checked only in the desktop app.</p>;
+        })()}
+
         <RunnerBlockedNote results={results} isRunning={isRunning} onOpenList={() => { onClose(); openScriptHosts(); }} />
 
         {isRunning && results.length > 0 && (
@@ -892,7 +927,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                     {res?.status !== undefined ? (
                       <>
                         {res.status === 0 ? (
-                          <span data-testid="runner-no-response" title={res.error || 'The request got no answer'} className="font-semibold text-delete">{res.statusText === 'Invalid request' ? 'Invalid request' : 'No response'}</span>
+                          <span data-testid="runner-no-response" title={res.error || 'The request got no answer'} className="font-semibold text-delete">{res.statusText === 'Invalid request' || res.statusText === 'Not sent' ? res.statusText : 'No response'}</span>
                         ) : (
                           <span className={`font-mono font-semibold ${res.passed ? 'text-get' : 'text-delete'}`}>
                             {res.status}
@@ -919,9 +954,12 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                       A script call was blocked: {res.blockedHosts.join(', ')} is not an allowed script host. A workspace owner can add it in Workspace settings &gt; Script hosts.
                     </div>
                   )}
+                  {res?.tests?.filter(t => t.wait).map(t => (
+                    <div key={t.name} data-testid="runner-kafka-wait" className={`basis-full mt-1 pl-6 [overflow-wrap:anywhere] ${t.skipped || t.passed ? 'text-text-muted' : 'text-delete'}`}>{waitLine(t, res.waitMs)}</div>
+                  ))}
                   {/* EXPLORE-R2-RUN-WHY: a failed row says why (the first failed test, or the error), without opening the request. */}
                   {res?.status !== undefined && !res.passed && (() => {
-                    const t = res.tests?.find(x => !x.passed);
+                    const t = res.tests?.find(x => !x.passed && !x.wait); // the wait has its own line above
                     const why = t ? `${t.name}${t.error ? `: ${t.error}` : ''}` : res.error || (res.status >= 400 ? `Status ${res.status}` : '');
                     // R6-BLOCKED-ROW-CUT: the whole reason wraps; a blocked script call also names where to allow the host.
                     const blocked = !!res.blockedHosts?.length;
