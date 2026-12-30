@@ -501,6 +501,10 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
               <ShortcutField name="objectToJson" />
               <ShortcutField name="moveTabLeft" />
               <ShortcutField name="moveTabRight" />
+              <ShortcutField name="newTab" />
+              <ShortcutField name="closeTab" />
+              <ShortcutField name="nextTab" />
+              <ShortcutField name="prevTab" />
               <div className="flex items-center justify-between pt-1">
                 <p className="text-xs text-text-muted">Click a shortcut, then press the new keys. Esc cancels, Backspace removes the shortcut.</p>
                 <button

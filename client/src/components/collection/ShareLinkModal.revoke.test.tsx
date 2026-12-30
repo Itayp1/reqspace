@@ -56,6 +56,7 @@ import { MissingVariablesModal } from './MissingVariablesModal';
 import { buildResponse } from '../../sandbox/pmApi';
 import * as chai from 'chai';
 import { AuthEditor } from '../request/AuthEditor';
+import { RequestTabBar } from '../request/RequestTabBar';
 import { installNoAutofill } from '../../utils/noAutofill';
 import { GroupEditModal } from './GroupEditModal';
 import { ConfirmModal } from '../common/ConfirmModal';
@@ -1238,6 +1239,35 @@ describe('[UX-1230-14] auth fields with variables', () => {
       expect(box.textContent).toContain('{{token}}');
       expect(box.querySelector('[aria-label^="Show "]')).toBeNull();
     }
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+// UX-1230-27
+describe('[UX-1230-27] tab keys and Close all', () => {
+  it('opens, switches and closes tabs from the keyboard, and Close all tabs empties the bar', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null });
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    Element.prototype.scrollIntoView ??= () => {};
+    await act(async () => root.render(<RequestTabBar />));
+    const press = (key: string, mods: KeyboardEventInit) => act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key, ...mods, cancelable: true })); });
+    const st = () => useRequestStore.getState();
+    const at = () => st().tabs.findIndex((t) => t.tabId === st().activeTabId);
+    for (let i = 0; i < 3; i++) await press('n', { altKey: true, shiftKey: true });
+    expect([st().tabs.length, at()]).toEqual([3, 2]);
+    await press('PageDown', { altKey: true });
+    expect(at()).toBe(0);
+    await press('PageUp', { altKey: true });
+    expect(at()).toBe(2);
+    await press('w', { altKey: true, shiftKey: true });
+    expect(st().tabs.length).toBe(2);
+    await act(async () => { box.querySelector('[data-tab-id]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); });
+    await act(async () => { document.querySelector<HTMLElement>('[data-testid="tab-menu-close-all"]')!.click(); });
+    expect([st().tabs.length, st().activeTabId, st().activeRequest]).toEqual([0, null, null]);
     act(() => root.unmount());
     box.remove();
   });
