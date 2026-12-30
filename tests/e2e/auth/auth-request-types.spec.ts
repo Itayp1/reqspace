@@ -400,6 +400,33 @@ test.describe('Auth tokens (mock server)', () => {
       await expect(page.getByTestId('auth-type-select')).toHaveValue('ntlm');
     });
 
+    test('[WS-SECURITY] the header is added to the SOAP message on send, the body stays, and the sent message can be seen', async ({ page }) => {
+      const fault = '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault><faultcode>wsse:FailedAuthentication</faultcode></s:Fault></s:Body></s:Envelope>';
+      const seen = await mockServer(page, () => ({ status: 500, contentType: 'text/xml', body: fault }));
+      const raw = '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><a/></s:Body></s:Envelope>';
+      await scene(page, { request: { method: 'POST', auth: { type: 'none' }, body: { mode: 'raw', rawLanguage: 'xml', raw } } });
+      await page.getByTestId('req-tab-authorization').click();
+      await page.getByTestId('auth-type-select').selectOption('wsse');
+      await expect(page.getByTestId('wsse-cannot')).toContainText('no username is set');
+      await page.getByTestId('auth-wsse-username').fill('acme');
+      await page.getByTestId('auth-wsse-password').fill('topsecret');
+      await expect(page.getByTestId('wsse-preview')).toContainText('Example of what will be added');
+      await expect(page.getByTestId('wsse-preview-xml')).not.toContainText('topsecret');
+      await send(page);
+      await expect(status(page)).toContainText('500');
+      expect(seen.at(-1)!.body).toContain('<wsse:Username>acme</wsse:Username>');
+      expect(seen.at(-1)!.body).toContain('topsecret</wsse:Password>');
+      expect(seen.at(-1)!.body).toContain('<s:Body><a/></s:Body>');
+      await expect(page.getByTestId('wsse-fault-hint')).toContainText('did not accept the WS-Security sign-in');
+      await expect(page.getByTestId('wsse-preview')).toContainText('Sent at');
+      await page.getByTestId('response-sent-message').click();
+      await expect(page.getByTestId('wsse-full-message')).toContainText('wsse:UsernameToken');
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('wsse-message-dialog')).toHaveCount(0);
+      await page.getByTestId('req-tab-body').click();
+      await expect(page.getByTestId('body-wsse-note')).toContainText('A WS-Security header is added to this message when you send.');
+    });
+
     test('the browser never fills or offers to save logins in auth fields; the sign-in page still lets it', async ({ page }) => {
       await scene(page, { request: { auth: { type: 'basic', basic: { username: 'u', password: 'p' } } } });
       await page.getByTestId('req-tab-authorization').click();
