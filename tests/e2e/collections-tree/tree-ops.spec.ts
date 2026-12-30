@@ -1159,6 +1159,33 @@ test('[UX-E3] the buttons at the end of the tree create into the chosen place', 
   await expect(area.getByTestId('tree-new-caption')).toHaveText('My requests');
 });
 
+// UX-1230-11 / 28: a new or imported collection is open and takes new items; a new tab does not move the target.
+test('[UX-1230-11] a created or imported collection is where "New request" goes', async ({ page }) => {
+  await registerUser(page, 'treetarget');
+  await createCollectionUi(page, 'First');
+  await treeNode(page, 'First').click(); // the user last chose First
+  const caption = page.getByTestId('tree-new').getByTestId('tree-new-caption');
+  await createCollectionUi(page, 'Second');
+  await expect(treeNode(page, 'Second')).toHaveAttribute('data-open', 'true');
+  await expect(caption).toHaveText('Second');
+  await page.getByTestId('new-tab-btn').click();
+  await expect(caption).toHaveText('Second');
+
+  await page.getByTestId('import-btn').click();
+  await page.getByTestId('import-tab-wsdl').click();
+  await page.getByTestId('import-wsdl-text').fill(`<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:q="urn:t" targetNamespace="urn:t" name="LastSvc">
+    <wsdl:types><xs:schema targetNamespace="urn:t"><xs:element name="Ping" type="xs:string"/></xs:schema></wsdl:types>
+    <wsdl:message name="In"><wsdl:part name="p" element="q:Ping"/></wsdl:message>
+    <wsdl:portType name="PT"><wsdl:operation name="Ping"><wsdl:input message="q:In"/></wsdl:operation></wsdl:portType>
+    <wsdl:binding name="B" type="q:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/><wsdl:operation name="Ping"><soap:operation soapAction="urn:Ping"/><wsdl:input><soap:body use="literal"/></wsdl:input></wsdl:operation></wsdl:binding>
+    <wsdl:service name="S"><wsdl:port name="P" binding="q:B"><soap:address location="http://t.test/s"/></wsdl:port></wsdl:service></wsdl:definitions>`);
+  await page.getByTestId('import-submit').click();
+  await expect(treeNode(page, 'LastSvc')).toHaveAttribute('data-open', 'true');
+  await expect(caption).toHaveText('LastSvc');
+  // UX-1230-28: it lands at the end of the tree, not second.
+  await expect(page.getByRole('treeitem', { name: /, collection$/ })).toHaveText([/First/, /Second/, /LastSvc/]);
+});
+
 // UX-E4: the quick list row has the request's menu; every removal offers Undo; "Show in collection" reaches the request.
 test('[UX-E4] the favorite request row has the full menu, shows its request in the tree, and removal can be undone', async ({ page }) => {
   await registerUser(page, 'favmenu');

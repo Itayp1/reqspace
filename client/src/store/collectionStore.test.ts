@@ -28,6 +28,7 @@ vi.mock('../db', () => ({
         equals: (workspaceId: string) => ({ toArray: () => toArray(workspaceId), delete: async () => 0 }),
       }),
       bulkPut,
+      put: async () => {},
     },
     folders: table(() => []),
     requests: table(() => []),
@@ -516,5 +517,15 @@ describe('invite store', () => {
     expect(useAuthStore.getState().workspaces).toHaveLength(1);
     expect(useAuthStore.getState().activeWorkspace).toBe(before);
     expect(joinedHere.has('w9')).toBe(true);
+  });
+});
+
+describe('[UX-1230-11] a new collection', () => {
+  it('is open and is where "New request" puts things', async () => {
+    useCollectionStore.setState({ collections: [], openCollectionIds: new Set(), chosenPlaces: { 'ws-new': 'old' } });
+    apiPost.mockResolvedValueOnce({ data: { _id: 'fresh', name: 'Payments' } });
+    await useCollectionStore.getState().createCollection('ws-new', 'Payments');
+    expect(useCollectionStore.getState().openCollectionIds.has('fresh')).toBe(true);
+    expect(useCollectionStore.getState().chosenPlaces['ws-new']).toBe('fresh');
   });
 });

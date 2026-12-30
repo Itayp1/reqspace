@@ -25,7 +25,7 @@ vi.mock('../../store/toastStore', () => ({
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
-import { TreeNew } from './TreeNew';
+import { TreeNew, noteChosenPlace } from './TreeNew';
 import { FindReplaceHost, useFindReplace } from './FindReplaceDialog';
 import { ErrorBoundary } from '../common/ErrorBoundary';
 import { AuthShell } from '../common/AuthShell';
@@ -1478,6 +1478,20 @@ describe('tree: New request / New folder (UX-E3)', () => {
     expect((await show('editor', [])).text).toContain('a new collection “My requests”');
     expect((await show('viewer', [{ _id: 'c1', name: 'Orders', myRole: 'viewer' }])).text).toBe('');
   });
+  it('[UX-1230-11] opening an empty tab does not change the target', async () => {
+    useAuthStore.setState({ activeWorkspace: { _id: 'w-tab', name: 'W', myRole: 'owner' } as any, user: { id: 'u' } as any });
+    const collections = [{ _id: 'c1', name: 'My requests' }, { _id: 'c2', name: 'Orders' }] as any;
+    useCollectionStore.setState({ collections, foldersByCollection: {} });
+    useRequestStore.setState({ activeRequest: { tabId: 'a', collectionId: 'c2' } as any });
+    const div = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(div);
+    await act(async () => root.render(<TreeNew collections={collections} onCreated={() => {}} />));
+    const caption = () => div.querySelector('[data-testid="tree-new-caption"]')?.textContent;
+    expect(caption()).toBe('Orders');
+    await act(async () => useRequestStore.setState({ activeRequest: { tabId: 'b' } as any }));
+    expect(caption()).toBe('Orders');
+    act(() => root.unmount()); div.remove();
+  });
 });
 
 describe('Collection Runner', () => {
@@ -1562,6 +1576,43 @@ describe('Import', () => {
   };
   afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; mocks.post.mockReset(); });
   const file = (name: string, doc: unknown) => new File([JSON.stringify(doc)], name);
+
+  // [UX-1230-11] The target ("Goes into") the tree shows for new items.
+  const target = async (activeRequest: unknown = null) => {
+    useRequestStore.setState({ activeRequest: activeRequest as any });
+    const at = document.body.appendChild(document.createElement('div'));
+    const r = createRoot(at);
+    await act(async () => r.render(<TreeNew collections={useCollectionStore.getState().collections} onCreated={() => {}} />));
+    const text = at.querySelector('[data-testid="tree-new-caption"]')?.textContent;
+    act(() => r.unmount()); at.remove();
+    return text;
+  };
+  const twoCollections = () => {
+    useCollectionStore.setState({ collections: [{ _id: 'mine', name: 'My requests' }, { _id: 'new', name: 'Payments' }] as any, foldersByCollection: {}, openCollectionIds: new Set() });
+    const row = document.createElement('div');
+    row.setAttribute('data-node-id', 'mine');
+    noteChosenPlace(row); // the user last chose "My requests"
+  };
+
+  it.each([
+    ['a collection file', { initialFiles: [new File([JSON.stringify({ info: { name: 'Payments' }, item: [] })], 'c.json')] }],
+    ['an OpenAPI file', { initialFiles: [new File([JSON.stringify({ openapi: '3.0.0', info: { title: 'Payments' }, paths: {} })], 'o.json')] }],
+    ['a WSDL', { initialTab: 'wsdl' }],
+  ])('[UX-1230-11] [UX-1230-28] importing %s opens the new collection and makes it the target; a new tab keeps it', async (_kind, props) => {
+    mocks.post.mockResolvedValue({ data: { collectionId: 'new', name: 'Payments', requests: 0, folders: 0 } });
+    await open(props);
+    twoCollections();
+    if ('initialTab' in props) await act(async () => {
+      const box = q('import-wsdl-text') as HTMLTextAreaElement;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, '<definitions/>');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('import-submit');
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(useCollectionStore.getState().openCollectionIds.has('new')).toBe(true);
+    expect(await target()).toBe('Payments');
+    expect(await target({ tabId: 't', name: 'New request' })).toBe('Payments');
+  });
 
   it('[UX-J4] a failed file does not stop the others, and only the failed one is sent again', async () => {
     mocks.post.mockImplementation(async (_u: string, b: any) => {

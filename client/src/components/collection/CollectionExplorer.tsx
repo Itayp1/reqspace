@@ -1191,9 +1191,11 @@ const TreeFilterInput = ({ onChange }: { onChange: (debounced: string) => void }
 
 const FAV_OPEN_KEY = 'reqspace-favorites-open';
 
-/** Opens the collection in the tree and scrolls to it. */
+/** Opens the collection in the tree, scrolls to it and makes it where new items go (used after an import). */
 export const revealCollection = (id: string) => {
   revealState.open = new Set();
+  const ws = useAuthStore.getState().activeWorkspace?._id;
+  if (ws) useCollectionStore.getState().choosePlace(ws, id);
   useCollectionStore.getState().openCollection(id);
   window.dispatchEvent(new Event('reveal-in-tree'));
   let tries = 0;
@@ -1703,7 +1705,7 @@ export const CollectionExplorer: React.FC = () => {
             <InlineCreateRow
               icon={<FolderIcon size={13} aria-hidden="true" />}
               label="Collection name"
-              onCreate={(name) => createCollection(activeWorkspace._id, name)}
+              onCreate={(name) => createCollection(activeWorkspace._id, name).then((c) => showNewItem(c._id, { collectionId: c._id, folderId: null }))}
               onDone={() => setCreatingCollection(false)}
             />
           )}

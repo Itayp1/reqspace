@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { create } from 'zustand';
 import { FilePlus, Folder as FolderIcon, FolderPlus } from 'lucide-react';
 import { useCollectionStore, useLoadedTree, placePath } from '../../store/collectionStore';
 import type { Collection, Folder } from '../../store/collectionStore';
@@ -10,8 +9,8 @@ import { canEditCollection } from '../../utils/collectionAccess';
 import { InlineCreateRow } from '../common/InlineNameInput';
 import { Menu } from '../common/Menu';
 
-/** The place last chosen in the tree (a collection or folder id), per workspace, for this session. */
-const useChosen = create<{ ids: Record<string, string> }>(() => ({ ids: {} }));
+/** The place the open request last gave, per workspace: a tab with no place of its own (a new one) does not move the target. */
+const fromTab: Record<string, string> = {};
 
 /** A press on a tree row makes that place (a request: its folder or collection) the one new items go into. */
 export function noteChosenPlace(target: EventTarget) {
@@ -20,7 +19,7 @@ export function noteChosenPlace(target: EventTarget) {
   if (!id || !ws) return;
   const request = Object.values(useCollectionStore.getState().requestsByFolder)
     .flatMap((list) => (Array.isArray(list) ? list : [])).find((r: any) => r._id === id) as { folderId?: string | null; collectionId: string } | undefined;
-  useChosen.setState((s) => ({ ids: { ...s.ids, [ws]: request ? request.folderId || request.collectionId : id } }));
+  useCollectionStore.getState().choosePlace(ws, request ? request.folderId || request.collectionId : id);
 }
 
 type Place = { collectionId: string; folderId: string | null };
@@ -30,7 +29,7 @@ const BUTTON = 'flex-1 min-w-0 inline-flex items-center justify-center gap-1.5 h
  *  `collections` are all of them in the order shown; `onCreated` reveals the new row. */
 export function TreeNew({ collections, onCreated }: { collections: Collection[]; onCreated: (id: string, place: Place) => void }) {
   const ws = useAuthStore((s) => s.activeWorkspace);
-  const chosen = useChosen((s) => (ws ? s.ids[ws._id] : undefined));
+  const chosen = useCollectionStore((s) => (ws ? s.chosenPlaces[ws._id] : undefined));
   const active = useRequestStore((s) => s.activeRequest);
   const { folders } = useLoadedTree();
   const [creating, setCreating] = useState<{ kind: 'request' | 'folder'; place: Place | null } | null>(null);
@@ -46,7 +45,10 @@ export function TreeNew({ collections, onCreated }: { collections: Collection[];
     return f && editable.some((c) => c._id === f.collectionId) ? { collectionId: f.collectionId, folderId: f._id } : null;
   };
   const activeCollection = active?.collectionId;
-  const place = find(chosen) ?? find(active?.folderId) ?? find(activeCollection) ?? find(editable[0]?._id);
+  const tabPlace = find(active?.folderId) ?? find(activeCollection);
+  const tabId = tabPlace ? tabPlace.folderId ?? tabPlace.collectionId : null;
+  if (ws && tabId) fromTab[ws._id] = tabId;
+  const place = find(chosen) ?? tabPlace ?? find(ws && fromTab[ws._id]) ?? find(editable[0]?._id);
   // The folder of the open request may not be loaded yet.
   useEffect(() => { if (active?.folderId && activeCollection) void useCollectionStore.getState().loadCollectionChildren(activeCollection); }, [active?.folderId, activeCollection]);
 
@@ -71,7 +73,7 @@ export function TreeNew({ collections, onCreated }: { collections: Collection[];
       ? await store.createRequest(target.collectionId, name, target.folderId ?? undefined)
       : await store.createFolder(target.collectionId, name, target.folderId ?? undefined);
     // A new folder becomes the place, so "New request" next fills it.
-    useChosen.setState((s) => ({ ids: { ...s.ids, [ws._id]: creating!.kind === 'folder' ? made._id : target!.folderId ?? target!.collectionId } }));
+    store.choosePlace(ws._id, creating!.kind === 'folder' ? made._id : target!.folderId ?? target!.collectionId);
     onCreated(made._id, target);
   };
 
@@ -79,7 +81,7 @@ export function TreeNew({ collections, onCreated }: { collections: Collection[];
     editable.forEach((c) => void useCollectionStore.getState().loadCollectionChildren(c._id));
     setMenuAt(button);
   };
-  const choose = (id: string) => useChosen.setState((s) => ({ ids: { ...s.ids, [ws._id]: id } }));
+  const choose = (id: string) => useCollectionStore.getState().choosePlace(ws._id, id);
   const current = place ? place.folderId ?? place.collectionId : null;
   const option = (id: string, name: string, indent: number) => ({ label: name, indent, checked: id === current, testId: `where-opt-${id}`, onClick: () => choose(id) });
   const under = (collectionId: string, parent: string | null, depth: number): ReturnType<typeof option>[] =>

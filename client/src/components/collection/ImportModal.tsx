@@ -597,6 +597,8 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
         const { loadWorkspace } = useCollectionStore.getState();
         await loadWorkspace(activeWorkspace._id);
         const d = res.data ?? {};
+        // Like every other import: the new collection opens in the tree, is scrolled to and takes new items.
+        if (d.collectionId) revealCollection(d.collectionId);
         const unusable = await wsdlSchemaProblem(d.schemaId);
         const dup = sameNameNote(d.name, before);
         const warnings = [...(dup ? [{ code: 'same-name', message: dup }] : []), ...(d.warnings ?? []), ...(unusable ? [{ code: 'schema-unusable', message: unusable }] : [])];
