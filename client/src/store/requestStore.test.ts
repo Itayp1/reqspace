@@ -60,6 +60,20 @@ describe('requestStore', () => {
     expect(stored({ headers }).headers.map((h: any) => h.value)).toEqual(['Bearer {{token}}', '']);
   });
 
+  it('[UX-1230-26] a new tab puts the focus in the URL field; opening an existing request does not', async () => {
+    await new Promise((r) => setTimeout(r, 10)); // earlier new tabs have had their focus
+    const url = document.createElement('textarea');
+    url.dataset.testid = 'request-url-input';
+    document.body.appendChild(url);
+    useRequestStore.getState().setActiveRequest({ _id: 'r1', name: 'R', method: 'GET', url: '', params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' } });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(document.activeElement).not.toBe(url);
+    useRequestStore.getState().newTab();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(document.activeElement).toBe(url);
+    url.remove();
+  });
+
   it('writes the tabs once per pause, and pagehide writes the last edit', () => {
     useRequestStore.getState().newTab();
     flushDeferredWrites();

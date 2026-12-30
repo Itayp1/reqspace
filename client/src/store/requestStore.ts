@@ -749,7 +749,7 @@ export const useRequestStore = create<RequestStore>()(
           body: { mode: 'none' },
           isDirty: false,
         };
-        get().setActiveRequest(newReq);
+        get().setActiveRequest(newReq, { onOpen: focusUrlField });
       },
 
       duplicateTab: (tabId) => {
@@ -876,6 +876,9 @@ export const useRequestStore = create<RequestStore>()(
     }
   )
 );
+
+/** UX-1230-26: after "New request" the URL is what gets typed next. Waits for the editor to render. */
+export const focusUrlField = () => { setTimeout(() => document.querySelector<HTMLElement>('[data-testid="request-url-input"]')?.focus(), 0); };
 
 /** Sets the viewer mark when a tab goes from clean to dirty under a known viewer; clears it when the tab is clean
  *  again or the person may edit. An unknown role changes nothing, so the work is kept. */
