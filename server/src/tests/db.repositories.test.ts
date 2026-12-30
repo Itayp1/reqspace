@@ -1798,6 +1798,23 @@ describe('migration 035 client session', () => {
   });
 });
 
+describe('migration 046 temporary password expiry', () => {
+  it('adds users.tempPasswordExpiresAt to a database without it, keeps the users, and is idempotent', async () => {
+    const db = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
+    const qi = db.getQueryInterface();
+    const { DataTypes } = require('sequelize');
+    await qi.createTable('users', { id: { type: DataTypes.STRING(36), primaryKey: true }, email: DataTypes.STRING, mustChangePassword: DataTypes.BOOLEAN });
+    await qi.bulkInsert('users', [{ id: 'u1', email: 'old@x.test', mustChangePassword: 1 }]);
+    const mig = require('../db/migrations/046-user-temp-password-expiry');
+    await mig.up({ context: qi });
+    await mig.up({ context: qi });
+    expect(Object.keys(await qi.describeTable('users'))).toContain('tempPasswordExpiresAt');
+    const [rows] = await db.query("SELECT email, mustChangePassword, tempPasswordExpiresAt FROM users WHERE id = 'u1'");
+    expect((rows as any[])[0]).toEqual({ email: 'old@x.test', mustChangePassword: 1, tempPasswordExpiresAt: null }); // no expiry, as before
+    await db.close();
+  });
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // FileRepository: attached files (form-data rows and binary bodies)
 // ─────────────────────────────────────────────────────────────────────────────

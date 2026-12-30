@@ -152,6 +152,20 @@ describe('system transfer', () => {
     expect(res.overwritten.requests).toBe(1);
   });
 
+  it('[PASSWORD-RESET] the backup carries a temporary password expiry, and overwriting a password brings it along', async () => {
+    const expiry = new Date(Date.now() + 86_400_000);
+    await SqlUser.update({ passwordHash: 'hash-temp', mustChangePassword: true, tempPasswordExpiresAt: expiry }, { where: { id: ids.bob } });
+    const dump = await buildDump({ includeHistory: false });
+    await SqlUser.update({ passwordHash: 'hash-own', mustChangePassword: false, tempPasswordExpiresAt: null }, { where: { id: ids.bob } });
+    await applyImport(dump, { mode: 'merge', applyConfig: false, onConflict: 'overwrite' });
+    const bob = (await SqlUser.findByPk(ids.bob))!;
+    expect(bob.passwordHash).toBe('hash-temp');
+    expect(bob.mustChangePassword).toBe(true); // the temporary password must not come back as a permanent one
+    expect(new Date(bob.tempPasswordExpiresAt!).getTime()).toBe(expiry.getTime());
+    await applyImport(dump, { mode: 'replace', applyConfig: false });
+    expect(new Date((await SqlUser.findByPk(ids.bob))!.tempPasswordExpiresAt!).getTime()).toBe(expiry.getTime());
+  });
+
   it('merge keep leaves the members of an existing workspace alone; overwrite takes the backup members', async () => {
     const dump = await buildDump({ includeHistory: false });
     const w = dump.tables.workspaces.find((x: any) => x.id === ids.ws);

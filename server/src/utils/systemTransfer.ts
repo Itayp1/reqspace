@@ -442,6 +442,8 @@ export async function applyImport(source: TransferSource, opts: { mode: 'merge' 
             const row = await SqlUser.findByPk(remap.get(u.id)!, { transaction: t });
             if (!row) continue;
             const securityChanged = row.passwordHash !== u.passwordHash || row.authType !== u.authType || !!row.isSuperAdmin !== !!u.isSuperAdmin || row.status !== u.status;
+            // The forced change and its expiry belong to the password: a temporary one from the file must not become permanent.
+            if (row.passwordHash !== u.passwordHash) row.set({ mustChangePassword: !!u.mustChangePassword, tempPasswordExpiresAt: u.tempPasswordExpiresAt ?? null } as any);
             row.set({ passwordHash: u.passwordHash, authType: u.authType, isSuperAdmin: !!u.isSuperAdmin, status: u.status, name: u.name } as any);
             if (u.settings !== undefined) row.set('settings', u.settings); // the setter seals it again
             // Same as a password change: older sessions and tokens stop working.

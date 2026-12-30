@@ -7,7 +7,7 @@ import path from 'path';
 import crypto, { randomUUID } from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { app, _setDbStatusForTest } from '../index';
+import { app, io, _setDbStatusForTest } from '../index';
 import { SqlUser, SqlAccessToken, SqlAuditLog, initSqlModels } from '../db/sql-models';
 import { getSequelize, initSequelize } from '../db/sequelize';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
@@ -245,6 +245,172 @@ describe('Password reset by email (in-process, sendMail mocked)', () => {
     const other = await newUser();
     await request(server).post('/api/auth/access-tokens').set('Cookie', `token=${signToken(String(other.id), 1, 0)}`).send({ name: 't', expiresInDays: 7, currentPassword: 'old-password-1' }).expect(201);
     await SystemConfigRepository.updateConfig({ server: { rateLimit: { loginMax: 1000 } } });
+  });
+
+  describe('[PASSWORD-RESET] an admin resets a user\'s password', () => {
+    const as = (u: { id: string; tokenVersion?: number }) => `token=${signToken(String(u.id), 1, u.tokenVersion ?? 0)}`;
+    const reset = (cookie: string, id: string) => request(server).post(`/api/admin/users/${id}/reset-password`).set('Cookie', cookie).send({});
+    const login = (email: string, password: string) => request(server).post('/api/auth/login').send({ email, password });
+    const row = (id: string) => SqlUser.findByPk(id).then((u) => u!);
+    let admin: SqlUser;
+    beforeAll(async () => {
+      await SystemConfigRepository.updateConfig({ server: { rateLimit: { loginMax: 1000 } } });
+      admin = await newUser({ isSuperAdmin: true });
+    });
+
+    it('answers a generated password once, uncached, stores only its hash, and keeps it out of every log', async () => {
+      const u = await newUser();
+      const output: unknown[][] = [];
+      const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((m) => jest.spyOn(console, m).mockImplementation((...a) => { output.push(a); }));
+      const random = jest.spyOn(Math, 'random');
+      let res;
+      try { res = await reset(as(admin), u.id).expect(200); } finally { spies.forEach((s) => s.mockRestore()); }
+      expect(random).not.toHaveBeenCalled(); // crypto.randomInt, not Math.random
+      random.mockRestore();
+      expect(res.headers['cache-control']).toBe('no-store');
+      const { temporaryPassword, expiresAt } = res.body;
+      expect(temporaryPassword).toMatch(/^[A-HJ-NP-Za-km-z2-9]{4}(-[A-HJ-NP-Za-km-z2-9]{4}){3}$/);
+      const days = (new Date(expiresAt).getTime() - Date.now()) / 86_400_000;
+      expect(days).toBeGreaterThan(2.99);
+      expect(days).toBeLessThanOrEqual(3);
+      const stored = await row(u.id);
+      expect(await bcrypt.compare(temporaryPassword, stored.passwordHash!)).toBe(true);
+      expect(JSON.stringify(stored.toJSON())).not.toContain(temporaryPassword);
+      expect(stored.mustChangePassword).toBe(true);
+      const audit = await SqlAuditLog.findAll({ where: { targetId: u.id, action: 'admin.user.reset_password' }, raw: true }) as any[];
+      expect(audit).toHaveLength(1);
+      expect(audit[0].userId).toBe(admin.id);
+      expect(JSON.parse(audit[0].details)).toEqual({ email: u.email, accessTokensRevoked: 0, expiresAt });
+      const everything = JSON.stringify([await SqlAuditLog.findAll({ raw: true }), output.map((a) => a.map(String))]);
+      expect(everything).not.toContain(temporaryPassword);
+      expect(everything).not.toContain(stored.passwordHash);
+      const listed = await request(server).get('/api/admin/users').query({ search: u.email }).set('Cookie', as(admin)).expect(200);
+      expect(listed.text).not.toContain(temporaryPassword);
+      expect(listed.text).not.toContain(stored.passwordHash!);
+      expect(listed.body.users[0]).toMatchObject({ passwordReset: 'ok', mustChangePassword: true, tempPasswordExpiresAt: expiresAt });
+      expect((await reset(as(admin), u.id).expect(200)).body.temporaryPassword).not.toBe(temporaryPassword);
+    });
+
+    it('stops the old password, every session, the live sockets and the access tokens at once', async () => {
+      const u = await newUser();
+      const session = as(u);
+      const { token } = await AccessTokenRepository.create(u.id, 'agent', null);
+      const bearer = () => request(server).get('/api/workspaces').set('Authorization', `Bearer ${token}`);
+      await request(server).get('/api/workspaces').set('Cookie', session).expect(200);
+      await bearer().expect(200);
+      const disconnectSockets = jest.fn();
+      const inRoom = jest.spyOn(io, 'in').mockReturnValue({ disconnectSockets } as any);
+      try {
+        await reset(as(admin), u.id).expect(200);
+        expect(inRoom).toHaveBeenCalledWith(`user:${u.id}`);
+        expect(disconnectSockets).toHaveBeenCalledWith(true);
+      } finally { inRoom.mockRestore(); }
+      await request(server).get('/api/workspaces').set('Cookie', session).expect(401);
+      expect((await bearer().expect(401)).body.code).toBe('TOKEN_REVOKED');
+      expect((await AccessTokenRepository.findByToken(token))!.revokedReason).toBe('admin_reset');
+      expect((await login(u.email, 'old-password-1').expect(401)).body.message).toBe('Invalid credentials');
+      const audit = await SqlAuditLog.findOne({ where: { targetId: u.id, action: 'admin.user.reset_password' }, raw: true }) as any;
+      expect(JSON.parse(audit.details).accessTokensRevoked).toBe(1);
+    });
+
+    it('the temporary password signs in and opens nothing but the change; the change clears the expiry', async () => {
+      const u = await newUser();
+      const temp = (await reset(as(admin), u.id).expect(200)).body.temporaryPassword;
+      const signedIn = await login(u.email, temp).expect(200);
+      expect(signedIn.body.user.mustChangePassword).toBe(true);
+      const cookie = signedIn.headers['set-cookie'] as unknown as string[];
+      expect((await request(server).get('/api/workspaces').set('Cookie', cookie).expect(403)).body.code).toBe('PASSWORD_CHANGE_REQUIRED');
+      await request(server).post('/api/auth/change-password').set('Cookie', cookie).send({ newPassword: temp }).expect(400);
+      await request(server).post('/api/auth/change-password').set('Cookie', cookie).send({ newPassword: 'my-own-password-1' }).expect(200);
+      expect((await row(u.id)).tempPasswordExpiresAt).toBeNull();
+      await login(u.email, temp).expect(401);
+      await login(u.email, 'my-own-password-1').expect(200);
+    });
+
+    it('refuses an expired temporary password; a wrong password gets the same answer as ever', async () => {
+      const u = await newUser();
+      const temp = (await reset(as(admin), u.id).expect(200)).body.temporaryPassword;
+      await SqlUser.update({ tempPasswordExpiresAt: new Date(Date.now() - 1000) }, { where: { id: u.id } });
+      const expired = await login(u.email, temp).expect(403);
+      expect(expired.body).toEqual({ code: 'TEMP_PASSWORD_EXPIRED', message: 'This temporary password has expired. Ask your administrator for a new one.' });
+      expect(expired.headers['set-cookie']).toBeUndefined();
+      expect((await login(u.email, 'wrong-password').expect(401)).body).toEqual({ message: 'Invalid credentials' });
+      const audit = await SqlAuditLog.findAll({ where: { userId: u.id, action: 'auth.login_failed' }, raw: true }) as any[];
+      expect(audit.map((a) => JSON.parse(a.details).reason).sort()).toEqual(['bad_password', 'temp_password_expired']);
+    });
+
+    it('a password with a forced change but no expiry (Add user), or a stale expiry on an own password, signs in as before', async () => {
+      const added = await newUser({ mustChangePassword: true });
+      await login(added.email, 'old-password-1').expect(200);
+      const own = await newUser({ tempPasswordExpiresAt: new Date(Date.now() - 1000) });
+      await login(own.email, 'old-password-1').expect(200);
+    });
+
+    it('clears both failed sign-in counters of that person', async () => {
+      const u = await newUser();
+      const device = (await login(u.email, 'old-password-1').expect(200)).headers['set-cookie'] as unknown as string[];
+      const known = device.find((c) => c.startsWith('rs_device='))!;
+      for (let i = 0; i < 20; i++) {
+        await login(u.email, 'wrong-password').expect(401);
+        await login(u.email, 'wrong-password').set('Cookie', known).expect(401);
+      }
+      await login(u.email, 'old-password-1').expect(429);
+      await login(u.email, 'old-password-1').set('Cookie', known).expect(429);
+      const temp = (await reset(as(admin), u.id).expect(200)).body.temporaryPassword;
+      await login(u.email, temp).expect(200);
+      await login(u.email, temp).set('Cookie', known).expect(200);
+    });
+
+    it('is refused for anyone but a super admin, for yourself, for an account without a password and for an unknown id', async () => {
+      const u = await newUser();
+      const other = await newUser();
+      await reset(as(other), u.id).expect(403);
+      await request(server).post(`/api/admin/users/${u.id}/reset-password`).send({}).expect(401);
+      // A super admin's access token is no way in either.
+      const { token } = await AccessTokenRepository.create(admin.id, 'agent', null);
+      await request(server).post(`/api/admin/users/${u.id}/reset-password`).set('Authorization', `Bearer ${token}`).send({}).expect(403);
+      expect((await reset(as(admin), admin.id).expect(400)).body.message).toBe('You cannot reset your own password here');
+      const sso = await newUser({ passwordHash: null, authType: 'sso' });
+      expect((await reset(as(admin), sso.id).expect(400)).body.message).toBe('This user signs in with SSO and has no password');
+      expect((await row(sso.id)).passwordHash).toBeNull();
+      await reset(as(admin), randomUUID()).expect(404);
+      expect(await bcrypt.compare('old-password-1', (await row(u.id)).passwordHash!)).toBe(true);
+      expect(await bcrypt.compare('old-password-1', (await row(admin.id)).passwordHash!)).toBe(true);
+      const listed = await request(server).get('/api/admin/users').query({ search: sso.email }).set('Cookie', as(admin)).expect(200);
+      expect(listed.body.users[0].passwordReset).toBe('sso');
+    });
+
+    it('resets another super admin and a suspended user (who stays suspended), but no super admin while admin login is off', async () => {
+      const boss = await newUser({ isSuperAdmin: true });
+      await reset(as(admin), boss.id).expect(200);
+      const out = await newUser({ status: 'suspended' });
+      const temp = (await reset(as(admin), out.id).expect(200)).body.temporaryPassword;
+      expect((await row(out.id)).status).toBe('suspended');
+      expect((await login(out.email, temp).expect(403)).body.message).toBe('Account suspended');
+      const other = await newUser({ isSuperAdmin: true });
+      await SystemConfigRepository.updateConfig({ auth: { disableAdminLogin: true } });
+      try {
+        expect((await reset(as(admin), other.id).expect(400)).body.message).toBe('Password sign-in is off for super admins');
+        expect(await bcrypt.compare('old-password-1', (await row(other.id)).passwordHash!)).toBe(true);
+        const listed = await request(server).get('/api/admin/users').query({ search: other.email }).set('Cookie', as(admin)).expect(200);
+        expect(listed.body.users[0].passwordReset).toBe('admin_login_off');
+      } finally { await SystemConfigRepository.updateConfig({ auth: { disableAdminLogin: false } }); }
+    });
+
+    it('changes nothing when a step of it fails, and the error carries neither the password nor its hash', async () => {
+      const u = await newUser();
+      const session = as(u);
+      const output: string[] = [];
+      const fail = jest.spyOn(AccessTokenRepository, 'revokeAllForUser').mockRejectedValueOnce(Object.assign(new Error('boom'), { parameters: ['$2a$secret-hash'] }));
+      const log = jest.spyOn(console, 'error').mockImplementation((...a) => { output.push(require('util').inspect(a)); });
+      try {
+        const res = await reset(as(admin), u.id).expect(500);
+        expect(res.text).not.toContain('secret-hash');
+      } finally { fail.mockRestore(); log.mockRestore(); }
+      expect(output.join()).not.toContain('secret-hash');
+      await request(server).get('/api/workspaces').set('Cookie', session).expect(200);
+      await login(u.email, 'old-password-1').expect(200);
+    });
   });
 
   it('config reports passwordReset when SMTP and the Public URL are set', async () => {
