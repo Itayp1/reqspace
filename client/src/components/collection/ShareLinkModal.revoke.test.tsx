@@ -46,7 +46,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { InlineCreateRow } from '../common/InlineNameInput';
 import { ValidateResponsesSelect } from '../request/ValidationPanel';
 import { useRequestStore } from '../../store/requestStore';
-import { describeNetworkError } from '../request/UrlBar';
+import { describeNetworkError, UrlBar } from '../request/UrlBar';
 import { storedSidebarWidth } from '../../utils/sidebarWidth';
 import { useExtensionStore } from '../../store/extensionStore';
 import { snippetsFor, snippetText } from '../request/ScriptEditor';
@@ -1850,4 +1850,89 @@ it('[UX-1230-4] an environment whose secret is hidden from this person is not of
   expect(document.body.querySelector('[data-testid="missing-var-secret-note"]')!.textContent).toContain('its value is hidden from you');
   act(() => root.unmount()); box.remove();
   useEnvironmentStore.setState({ environments: [] });
+});
+
+describe('[UX-1230-SEND] the response of a Send', () => {
+  let box: HTMLDivElement;
+  let root: Root;
+  const $ = (id: string) => document.body.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+  const click = async (el: HTMLElement) => { await act(async () => { el.click(); }); };
+  const render = async (node: any) => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    box = document.createElement('div');
+    document.body.appendChild(box);
+    root = createRoot(box);
+    await act(async () => { root.render(node); });
+  };
+  const response = (r: any) => ({ status: 200, statusText: 'OK', headers: {}, body: '', responseTime: 1, size: 0, ...r });
+  const show = (r: any) => render(<ResponseViewer snapshot={{ id: 's', response: response(r) }} />);
+  afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; useScriptHostStore.setState({ blocked: {} }); });
+
+  it('[21] every CORS block has a button that opens the install dialog, also after it was dismissed', async () => {
+    sessionStorage.clear();
+    useExtensionStore.getState().offerDownload();
+    useExtensionStore.getState().setShowDownloadModal(false);
+    const body = describeNetworkError('http://api.test/x', true);
+    expect(body).toContain('The browser blocked the response, not the server.');
+    await show({ status: 0, statusText: 'Could not send', body });
+    await click($('network-error-get-extension')!);
+    expect(useExtensionStore.getState().showDownloadModal).toBe(true);
+    useExtensionStore.getState().setShowDownloadModal(false);
+  });
+
+  it('[22] a canceled request is neutral and has no "0"', async () => {
+    await show({ status: 0, statusText: 'Canceled', body: 'You canceled the request.' });
+    expect($('response-status')!.textContent).toBe('Canceled');
+    expect($('response-status')!.className).not.toContain('danger');
+  });
+
+  it('[31] a failed test is counted in words on the tab and in the panel', async () => {
+    await show({ body: 'x', size: 1, testResults: [{ name: 't', passed: false, error: 'no' }] });
+    expect($('response-tab-test_results')!.textContent).toBe('Test results (Failed 1 of 1)');
+    await click($('response-tab-test_results')!);
+    expect($('test-results-summary')!.textContent).toBe('Failed 1 of 1');
+  });
+
+  it('[31] a blocked script call does not also say there are no test results', async () => {
+    useRequestStore.setState({ activeTabId: 'b', activeRequest: { tabId: 'b', url: 'http://x.test', method: 'GET' } as any, activeResponse: response({ body: 'x' }) as any, sendingTabs: {} });
+    useScriptHostStore.setState({ blocked: { b: [{ host: 'h.test', phase: 'test' }] } as any });
+    await render(<ResponseViewer />);
+    await click($('response-tab-test_results')!);
+    expect(box.textContent).not.toContain('No test results available');
+    expect(box.textContent).toContain('A script call was blocked');
+    useRequestStore.setState({ activeTabId: null, activeRequest: null, activeResponse: null });
+  });
+
+  it('[41] an empty body says "No body"', async () => {
+    await show({ status: 204, statusText: 'No Content' });
+    expect($('response-no-body')!.textContent).toBe('No body');
+  });
+
+  describe('URL bar', () => {
+    const open = async (url: string, extra: any = {}) => {
+      const req = { tabId: 'u', name: 'R', method: 'GET', url, params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' }, tabType: 'request', isDirty: false, ...extra } as any;
+      useRequestStore.setState({ tabs: [req], activeTabId: 'u', activeRequest: req, activeResponse: null, responsesByTab: {}, sendingTabs: {} });
+      await render(<MemoryRouter><UrlBar /></MemoryRouter>);
+    };
+    afterEach(() => { useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null }); useCollectionStore.setState({ collections: [] }); mocks.put.mockReset(); mocks.addToast.mockReset(); });
+
+    it('[22] an empty URL says so by the field and shows no response', async () => {
+      await open('');
+      await click($('request-send-btn')!);
+      await vi.waitFor(() => expect($('url-warning')?.textContent).toContain('Enter a request URL.'), { timeout: 5000 });
+      expect(useRequestStore.getState().responsesByTab.u).toBeUndefined();
+    });
+
+    it('[23] a save that cannot reach the server says so and keeps the edits', async () => {
+      useAuthStore.setState({ activeWorkspace: { _id: 'w', name: 'w', myRole: 'owner' } as any, user: { id: 'me' } as any });
+      useCollectionStore.setState({ collections: [{ _id: 'c', name: 'C', myRole: 'owner' }] as any });
+      const { db } = await import('../../db');
+      vi.spyOn(db.requests, 'update').mockResolvedValue(1 as any); // no IndexedDB in jsdom
+      mocks.put.mockRejectedValue({ isAxiosError: true, message: 'Request failed with status code 502', response: { status: 502, data: '' } });
+      await open('http://x.test/edited', { _id: 'r1', collectionId: 'c', isDirty: true });
+      await click($('request-save-btn')!);
+      await vi.waitFor(() => expect(mocks.addToast).toHaveBeenCalledWith('error', "Not saved: can't reach the server. Your edits are kept."), { timeout: 5000 });
+      expect(useRequestStore.getState().activeRequest).toMatchObject({ isDirty: true, url: 'http://x.test/edited' });
+    });
+  });
 });

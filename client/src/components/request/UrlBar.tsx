@@ -27,6 +27,7 @@ import { openRequestDescription, DESCRIPTION_TOO_LONG } from '../common/Descript
 import { VariableInput } from '../common/VariableInput';
 import { AddressWarning, addressBorder, badInField, sentAddressProblem, type AddressProblem } from './AddressWarning';
 import api from '../../api/axios';
+import { saveErrorText } from '../../utils/apiError';
 import { IconButton } from '../ui/Button';
 import { useSaveAndClose, closeIfSaved } from '../../hooks/useSaveAndClose';
 import { SaveRequestModal } from './SaveRequestModal';
@@ -60,7 +61,7 @@ import { notifyHistoryUpdated } from '../../utils/historySync';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { findMissingVariables, type MissingVariable } from '../../utils/missingVariables';
 import { MissingVariablesModal } from '../collection/MissingVariablesModal';
-import { isExtensionInstalled, getExtensionTransportWarnings } from '../../transport/extension';
+import { isExtensionInstalled, isExtensionBlocked, getExtensionTransportWarnings } from '../../transport/extension';
 import { useExtensionStore } from '../../store/extensionStore';
 import { canEditCollection, useCanEditCollection, saveDeniedText, isUnsavedTab } from '../../utils/collectionAccess';
 
@@ -158,8 +159,10 @@ export function describeNetworkError(url: string, corsBlocked = false): string {
   if (corsBlocked) {
     const extension = (window as any).electron || isExtensionInstalled()
       ? 'The request was sent through the desktop app / extension, so check the extension is allowed for this site.'
-      : 'Extension not installed.\nInstall the reqSpace extension or the desktop app (Get app button) to send requests to servers that block CORS.';
-    return [`Blocked by CORS: ${url}`, '', `The server is reachable, but it does not allow requests from this web page (${window.location.origin}), so the browser blocked the response.`, '', extension, 'Alternatively, make the server send an Access-Control-Allow-Origin header for this origin.'].join('\n');
+      : isExtensionBlocked()
+        ? 'The reqSpace extension is installed, but this site is not in its allowed list.\nAllow this site in the extension, then send again.'
+        : 'Extension not installed.\nInstall the reqSpace extension or the desktop app (Get app button) to send requests to servers that block CORS.';
+    return [`Blocked by CORS: ${url}`, '', `The browser blocked the response, not the server. The server is reachable, but it does not allow requests from this web page (${window.location.origin}).`, '', extension, 'Alternatively, make the server send an Access-Control-Allow-Origin header for this origin.'].join('\n');
   }
   const target = hostPort(url);
   // The browser cannot tell a refused connection from a DNS or SSL failure, so the lead names the address only.
@@ -498,11 +501,16 @@ export function UrlBar() {
         });
         return;
       }
+      // Nothing to send: say so by the URL field, not as a response.
+      if (err?.code === 'EMPTY_URL') {
+        setSentProblems((p) => ({ ...p, [tabId]: { url: activeRequest.url, problem: { level: 'error', code: 'empty', message: 'Enter a request URL.', resolved: '' } } }));
+        return;
+      }
       const isNetworkError = !err.response && err instanceof TypeError
         && /failed to fetch|networkerror|load failed/i.test(err.message);
       // Input the user must fix (e.g. empty URL) is not a server failure.
       // An address the browser cannot parse (EXPLORE-R2-BADURL) is the user's input too.
-      const isClientError = err?.code === 'EMPTY_URL' || err?.code === 'PRE_SCRIPT' || err?.code === 'INVALID_URL' || (!err.response && /failed to parse url|invalid url/i.test(String(err?.message ?? '')));
+      const isClientError = err?.code === 'PRE_SCRIPT' || err?.code === 'INVALID_URL' || (!err.response && /failed to parse url|invalid url/i.test(String(err?.message ?? '')));
       const corsBlocked = isNetworkError && !/\{\{/.test(sentUrl) && await isCorsBlocked(sentUrl);
       // Without the extension a CORS block can only be fixed by installing it (or allowing this site): show how.
       if (corsBlocked && !(window as any).electron && !isExtensionInstalled()) {
@@ -583,7 +591,7 @@ export function UrlBar() {
         onCancel: () => setConfirmConfig((c: any) => ({ ...c, isOpen: false })),
       });
     } else {
-      useToastStore.getState().addToast('error', err?.response?.data?.message || err?.message ? `Not saved: ${err?.response?.data?.message || err.message}` : 'Not saved. Try again.');
+      useToastStore.getState().addToast('error', saveErrorText(err));
     }
   };
 

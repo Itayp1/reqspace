@@ -2,6 +2,7 @@ import { useEscape } from '../../hooks/useEscape';
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Folder as FolderIcon, FolderPlus, Plus } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
+import { saveErrorText } from '../../utils/apiError';
 import { useToastStore } from '../../store/toastStore';
 import { useCollectionStore } from '../../store/collectionStore';
 import { useRequestStore } from '../../store/requestStore';
@@ -206,7 +207,7 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
       applySaved(savedRequest, collectionId);
     } catch (err) {
       console.error('Failed to save request', err);
-      useToastStore.getState().addToast('error', (err as any)?.response?.data?.message || 'Failed to save request');
+      useToastStore.getState().addToast('error', saveErrorText(err));
     } finally {
       savingRef.current = false;
       setLoading(false);

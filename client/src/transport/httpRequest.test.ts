@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
 import http from 'node:http';
 import { BrowserTransport, getBrowserTransportWarnings } from './browser';
+import { normalizeRequestUrl } from './url';
 // @ts-expect-error CommonJS module shared with the Electron main process
 import httpRequest from '../../../electron/httpRequest.js';
 // @ts-expect-error plain CommonJS module of the desktop app
@@ -758,5 +759,13 @@ describe('desktop Kafka connection (electron/connections.js)', () => {
     k.log[0] = ['0', '1']; k.state.latest = '2';
     await open({ groupId: 'billing' });
     await vi.waitFor(() => expect(k.fetched.find((f) => f.partition === 0)?.fetchOffset).toBe('2'));
+  });
+});
+
+describe('[UX-1230-22] a mistyped scheme is an invalid address, not a host', () => {
+  it('rejects htp:/foo and keeps host:port and user:pass@host', () => {
+    expect(() => normalizeRequestUrl('htp:/foo bar')).toThrow('“htp:/foo bar” is not a valid address');
+    expect(normalizeRequestUrl('localhost:3000/a')).toBe('http://localhost:3000/a');
+    expect(normalizeRequestUrl('user:pw@host.test')).toBe('http://user:pw@host.test');
   });
 });

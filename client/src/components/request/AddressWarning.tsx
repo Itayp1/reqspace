@@ -117,10 +117,10 @@ export function AddressWarning({ problem, id, raw }: { problem: AddressProblem |
                 ? <>{problem.names.map((n, i) => <span key={n}>{i ? (i === problem.names!.length - 1 ? ' and ' : ', ') : ''}<code className="font-mono">{`{{${n}}}`}</code></span>)} {problem.message}</>
                 : problem.message}
             </span>
-            <span role="tooltip" aria-hidden="true" id={tipId} data-testid="url-resolved"
+            {problem.resolved && <span role="tooltip" aria-hidden="true" id={tipId} data-testid="url-resolved"
               className="hidden group-hover:block group-focus-within:block absolute left-0 top-full mt-1 z-30 w-max max-w-[min(560px,calc(100vw-40px))] bg-surface text-text border border-border shadow-xl rounded-md px-2.5 py-1.5 font-mono text-xs whitespace-normal break-all">
               <span className="font-sans text-text-muted">Resolved: </span>{badInField(raw, problem) ? problem.resolved : underline(problem.resolved, problem.bad)}
-            </span>
+            </span>}
           </span>
         </div>
       )}

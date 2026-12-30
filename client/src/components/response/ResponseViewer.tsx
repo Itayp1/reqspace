@@ -18,6 +18,8 @@ import type { CookieItem } from '../../store/cookieStore';
 import Editor from '../common/LazyEditor';
 import { Download, Loader2, Search, Cookie, Copy, Check, WrapText, ChevronDown, Info, FileCheck2, Bookmark, X, FlaskConical, TriangleAlert } from 'lucide-react';
 import { CookieManagerModal } from '../common/CookieManagerModal';
+import { useExtensionStore } from '../../store/extensionStore';
+import { isExtensionInstalled } from '../../transport/extension';
 import { formatXml, soapFaultSummary } from '../../validation/soap';
 import { useValidationStore, responseChipOf } from '../../validation/store';
 import { responseEditor } from '../../validation/editorBridge';
@@ -74,6 +76,11 @@ function NetworkErrorPanel({ body, canRetry }: { body: string; canRetry: boolean
           <h3 className="text-lg font-semibold">Blocked by CORS</h3>
           <div dir="ltr" className="font-mono text-xs bg-surface border border-border rounded px-2 py-1.5 [overflow-wrap:anywhere]">{url}</div>
           {paragraphs.map((p, i) => <p key={i} className={`whitespace-pre-line [overflow-wrap:anywhere] ${i === 0 ? 'font-semibold' : 'text-text-muted'}`}>{p}</p>)}
+          {/* Every blocked Send, also after the dialog and the banner were dismissed. */}
+          {!(window as any).electron && !isExtensionInstalled() && (
+            <button type="button" data-testid="network-error-get-extension" onClick={() => useExtensionStore.getState().setShowDownloadModal(true)}
+              className="self-start px-4 py-1.5 rounded-md border border-border hover:bg-hover font-medium pointer-coarse:min-h-11">Get the extension</button>
+          )}
           {buttons}
         </div>
       </div>
@@ -186,6 +193,9 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
   // A blocked Send left this response on screen: it is not the answer to that Send.
   const staleOf = useNotSent((s) => s.stale[activeRequest?.tabId ?? '']);
   const stale = !snapshot && !sample && !!activeResponse && staleOf === activeResponse;
+  const failedTests = testResults?.filter((t) => !t.passed).length ?? 0;
+  // The calls of the last Send that were blocked; a saved response or a sample ran no script now.
+  const scriptBlocked = useScriptHostStore((s) => !snapshot && !sample && !!s.blocked[tabId]?.length);
   // oversized.state is mutated by the transport, so re-render when it changes.
   const [, refresh] = useReducer((n: number) => n + 1, 0);
 
@@ -238,6 +248,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
   }, [currentDomainCookies, headers, requestDomain]);
 
   const getStatusColor = (status: number) => {
+    if (statusText === 'Canceled') return 'bg-hover text-text-muted'; // the user's own choice, not an error
     if (status >= 200 && status < 300) return 'bg-success-subtle text-success';
     if (status >= 300 && status < 400) return 'bg-warning-subtle text-warning';
     if (status >= 500 || status === 0) return 'bg-danger-subtle text-danger';
@@ -264,6 +275,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
   const isPdf = contentType.includes('application/pdf');
   const previewable = !!(isHtml || isImage || isPdf);
   const bodyMode: BodyMode = chosenMode === 'preview' && !previewable ? 'pretty' : chosenMode;
+  // A 204 and any other empty body (a big one has no text but a blob).
+  const noBody = !body && !activeResponse?.blob && !oversized;
 
   const handleDownload = () => {
     if (!activeResponse) return;
@@ -378,7 +391,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
   useEffect(() => { if (activeTab === 'saved' && !savedFor) setActiveTab('body'); }, [activeTab, savedFor]);
   // A new response (Send, another request tab) is shown on Body.
   const liveResponse = snapshot ? null : store.activeResponse;
-  useEffect(() => { if (liveResponse) setActiveTab((t) => (t === 'saved' ? 'body' : t)); }, [liveResponse]);
+  // A request that got no answer is explained on Body, so it is shown from any tab.
+  useEffect(() => { if (liveResponse) setActiveTab((t) => (t === 'saved' || liveResponse.statusText === 'Could not send' ? 'body' : t)); }, [liveResponse]);
   const savedTab = {
     id: 'saved', testId: 'response-tab-saved',
     label: (
@@ -497,7 +511,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
             id: tab,
             testId: `response-tab-${tab}`,
             hidden: tab === 'visualizer' && !activeResponse.visualizerData,
-            label: <span>{(tab[0].toUpperCase() + tab.slice(1)).replace('_', ' ')}{tab === 'headers' && headers && Object.keys(headers).length > 0 && ` (${Object.values(headers).reduce((n: number, v: any) => n + (Array.isArray(v) ? v.length : 1), 0)})`}{tab === 'test_results' && !!testResults?.length && ` (${testResults.length})`}</span>,
+            label: <span>{(tab[0].toUpperCase() + tab.slice(1)).replace('_', ' ')}{tab === 'headers' && headers && Object.keys(headers).length > 0 && ` (${Object.values(headers).reduce((n: number, v: any) => n + (Array.isArray(v) ? v.length : 1), 0)})`}{tab === 'test_results' && !!testResults?.length && (failedTests ? <span className="font-semibold text-danger"> (Failed {failedTests} of {testResults.length})</span> : ` (${testResults.length})`)}</span>,
           }))} />
 
         {/* The live response's status and actions belong to the other tabs, not to the saved ones. */}
@@ -509,7 +523,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
             </span>
           ) : (
             <span data-testid="response-status" className={`inline-flex items-center rounded-md px-2 h-6 font-semibold tabular-nums ${stale ? 'text-text-muted bg-surface' : getStatusColor(status || 0)}`}>
-              {networkError || (status === 0 && statusText === 'Not sent') ? statusText : <>{status} {statusText}</>}
+              {status ? <>{status} {statusText}</> : statusText}
             </span>
           )}
           {chip && (
@@ -541,7 +555,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
               Proxy
             </span>
           )}
-          {!networkError && <span data-testid="response-meta" className="text-text-muted tabular-nums">
+          {!networkError && !(status === 0 && !responseTime) && <span data-testid="response-meta" className="text-text-muted tabular-nums">
             {sample ? '—' : <>{responseTime}&nbsp;ms</>} · {oversized && !oversized.sizeKnown ? `over ${formatSize(MAX_RESPONSE_BYTES)}` : formatSize(size || 0)}
           </span>}
           {!oversized && !networkError && <button
@@ -581,7 +595,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
         </div>
       )}
 
-      {activeTab === 'body' && !isLargeResponse && !networkError && (
+      {activeTab === 'body' && !isLargeResponse && !networkError && !noBody && (
         <div className="@container flex flex-wrap items-center justify-between gap-1.5 border-b border-border p-1.5 text-xs">
           <div className="flex space-x-1">
             {(['pretty', 'raw', 'preview'] as BodyMode[]).map((mode) => (
@@ -748,6 +762,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
             ) : null}
             {oversized || isLargeResponse ? null : networkError ? (
               <NetworkErrorPanel body={body || ''} canRetry={!snapshot} />
+            ) : noBody ? (
+              <p data-testid="response-no-body" className="h-full flex items-center justify-center p-4 text-sm text-text-muted">No body</p>
             ) : isImage ? (
               <div className="w-full h-full flex items-center justify-center bg-surface p-4">
                 <img src={`data:${contentType};base64,${activeResponse?.body}`} alt="Response" className="max-w-full max-h-full object-contain shadow-lg" />
@@ -903,8 +919,12 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
           <div className="flex flex-col h-full p-3">
             {!testResults || testResults.length === 0 ? (
               <div className="flex flex-col items-center justify-center text-text-muted h-full py-6">
-                <p className="text-sm">No test results available</p>
-                <p className="text-xs text-text-muted mt-1">Add tests in the “Tests” tab using pm.test()</p>
+                {scriptBlocked ? (
+                  <p className="text-sm text-center">No tests ran. A script call was blocked: see the message above the response.</p>
+                ) : (<>
+                  <p className="text-sm">No test results available</p>
+                  <p className="text-xs text-text-muted mt-1">Add tests in the “Tests” tab using pm.test()</p>
+                </>)}
               </div>
             ) : (
               <div className="flex flex-col h-full">
@@ -912,8 +932,10 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                   <span className="font-medium text-text text-sm">
                     Test results
                   </span>
-                  <span className="text-sm font-medium text-text-muted">
-                    <span className="tabular-nums">Passed ({testResults.filter(t => t.passed).length}/{testResults.length})</span>
+                  <span data-testid="test-results-summary" className={`inline-flex items-center gap-1 text-sm font-medium tabular-nums ${failedTests ? 'text-danger' : 'text-text-muted'}`}>
+                    {failedTests
+                      ? <><TriangleAlert size={14} aria-hidden="true" />Failed {failedTests} of {testResults.length}</>
+                      : `Passed (${testResults.length}/${testResults.length})`}
                   </span>
                 </div>
                 <div className="flex-1 overflow-auto">

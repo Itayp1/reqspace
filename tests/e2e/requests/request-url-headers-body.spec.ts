@@ -214,9 +214,8 @@ test.describe('URL, headers and body of a sent request', () => {
     await newRequestPage(page);
     await setUrl(page, '');
     await page.getByTestId('request-send-btn').click();
-    await expect(page.getByTestId('response-status')).toBeVisible();
-    await expect(page.getByTestId('response-body-viewer')).toContainText('Enter a request URL');
-    await expect(page.getByTestId('response-status')).not.toContainText('500');
+    await expect(page.getByTestId('url-warning')).toContainText('Enter a request URL');
+    await expect(page.getByTestId('response-status')).toHaveCount(0);
   });
 
   test('[D1.10] user:pass@host in the URL is sent as a Basic authorization header', async ({ page }) => {

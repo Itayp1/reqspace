@@ -196,8 +196,8 @@ test.describe('Runner, empty URL, code snippets', () => {
   test('sending with an empty URL is refused, and a scheme-less URL gets http://', async ({ page }) => {
     await page.getByTestId('new-tab-btn').click();
     await page.getByTestId('request-send-btn').click();
-    await expect(page.getByTestId('response-status')).not.toContainText('200');
-    await expect(page.getByTestId('response-body-viewer')).toContainText('Enter a request URL');
+    await expect(page.getByTestId('url-warning')).toContainText('Enter a request URL');
+    await expect(page.getByTestId('response-status')).toHaveCount(0);
 
     await page.route('http://rcu.example.test/**', (route) => route.fulfill({ status: 200, body: 'plain' }));
     await page.getByTestId('request-url-input').fill('rcu.example.test/noscheme');
