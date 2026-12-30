@@ -4,6 +4,7 @@ import { Play, Square, Trash2, Save, X } from 'lucide-react';
 import { SaveRequestModal } from './SaveRequestModal';
 import { useSaveAndClose, closeIfSaved } from '../../hooks/useSaveAndClose';
 import { toRequestPayload } from '../../utils/requestPayload';
+import { saveErrorText } from '../../utils/apiError';
 import { useToastStore } from '../../store/toastStore';
 import api from '../../api/axios';
 import { io, Socket } from 'socket.io-client';
@@ -485,7 +486,7 @@ export const ConnectionEditor: React.FC = () => {
       useToastStore.getState().addToast('success', 'Connection saved');
       return true;
     } catch (err: any) {
-      useToastStore.getState().addToast('error', err?.response?.data?.message || err?.message ? `Not saved: ${err?.response?.data?.message || err.message}` : 'Not saved. Try again.');
+      useToastStore.getState().addToast('error', saveErrorText(err));
       return false;
     }
   };

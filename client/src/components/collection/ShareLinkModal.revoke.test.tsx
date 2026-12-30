@@ -1900,5 +1900,17 @@ describe('[UX-1230-SEND] the response of a Send', () => {
       await vi.waitFor(() => expect($('url-warning')?.textContent).toContain('Enter a request URL.'), { timeout: 5000 });
       expect(useRequestStore.getState().responsesByTab.u).toBeUndefined();
     });
+
+    it('[23] a save that cannot reach the server says so and keeps the edits', async () => {
+      useAuthStore.setState({ activeWorkspace: { _id: 'w', name: 'w', myRole: 'owner' } as any, user: { id: 'me' } as any });
+      useCollectionStore.setState({ collections: [{ _id: 'c', name: 'C', myRole: 'owner' }] as any });
+      const { db } = await import('../../db');
+      vi.spyOn(db.requests, 'update').mockResolvedValue(1 as any); // no IndexedDB in jsdom
+      mocks.put.mockRejectedValue({ isAxiosError: true, message: 'Request failed with status code 502', response: { status: 502, data: '' } });
+      await open('http://x.test/edited', { _id: 'r1', collectionId: 'c', isDirty: true });
+      await click($('request-save-btn')!);
+      await vi.waitFor(() => expect(mocks.addToast).toHaveBeenCalledWith('error', "Not saved: can't reach the server. Your edits are kept."), { timeout: 5000 });
+      expect(useRequestStore.getState().activeRequest).toMatchObject({ isDirty: true, url: 'http://x.test/edited' });
+    });
   });
 });

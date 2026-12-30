@@ -18,3 +18,11 @@ export function toastError(title: string, err: any, fallback = 'Try again.') {
   console.error(title, err);
   useToastStore.getState().addToast('error', apiErrorMessage(err, fallback), undefined, title);
 }
+
+/** The toast for a save that failed. No answer, or a gateway in front of a stopped server, is not the server refusing. */
+export function saveErrorText(err: any): string {
+  const status = err?.response?.status;
+  if ([502, 503, 504].includes(status) || (err?.isAxiosError && !err.response)) return 'Not saved: can\'t reach the server. Your edits are kept.';
+  const why = err?.response?.data?.message || err?.message;
+  return why ? `Not saved: ${why}` : 'Not saved. Try again.';
+}

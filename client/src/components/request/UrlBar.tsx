@@ -27,6 +27,7 @@ import { openRequestDescription, DESCRIPTION_TOO_LONG } from '../common/Descript
 import { VariableInput } from '../common/VariableInput';
 import { AddressWarning, addressBorder, badInField, sentAddressProblem, type AddressProblem } from './AddressWarning';
 import api from '../../api/axios';
+import { saveErrorText } from '../../utils/apiError';
 import { IconButton } from '../ui/Button';
 import { useSaveAndClose, closeIfSaved } from '../../hooks/useSaveAndClose';
 import { SaveRequestModal } from './SaveRequestModal';
@@ -590,7 +591,7 @@ export function UrlBar() {
         onCancel: () => setConfirmConfig((c: any) => ({ ...c, isOpen: false })),
       });
     } else {
-      useToastStore.getState().addToast('error', err?.response?.data?.message || err?.message ? `Not saved: ${err?.response?.data?.message || err.message}` : 'Not saved. Try again.');
+      useToastStore.getState().addToast('error', saveErrorText(err));
     }
   };
 
