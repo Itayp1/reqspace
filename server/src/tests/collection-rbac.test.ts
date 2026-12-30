@@ -690,6 +690,20 @@ describe('POST /api/workspaces/:id/import-local (a guest\'s browser data moves i
     expect(await SqlCollection.count({ where: { workspaceId: workspace.id } })).toBe(0);
   });
 
+  it('[ENV-COLOR] a guest\'s environment color and "ask before sending" move along', async () => {
+    const name = `moved-${uuid()}`;
+    const p = payload({ environments: [{ id: uuid(), name, variables: [], color: 'purple', askBeforeSend: 'all' }] });
+    expect((await post(editorToken, p)).status).toBe(201);
+    const { EnvironmentRepository } = await import('../repositories/EnvironmentRepository');
+    expect((await EnvironmentRepository.findByWorkspace(workspace.id)).find((e) => e.name === name)).toMatchObject({ color: 'purple', askBeforeSend: 'all' });
+    expect((await post(editorToken, payload({ environments: [{ id: uuid(), name: 'x', variables: [], color: 'mauve' }] }))).status).toBe(400);
+    // Leave the workspace as the next tests expect it.
+    const { SqlEnvironment, SqlCollection: C } = await import('../db/sql-models');
+    await SqlEnvironment.destroy({ where: { workspaceId: workspace.id } });
+    await C.destroy({ where: { workspaceId: workspace.id } });
+    await SqlUser.update({ settings: JSON.stringify({ timeout: 30 }) }, { where: { id: editor.id } });
+  });
+
   it('keeps the guest\'s ids, the tree, the favorites; the account\'s settings and existing global variables win', async () => {
     const p: any = payload();
     await request(server).put(`/api/workspaces/${workspace.id}/global-environment`).set('Cookie', `token=${editorToken}`).send({ variables: [{ key: 'g', value: 'workspace' }] });
@@ -1083,6 +1097,14 @@ describe('COLLECTION-ACCESS per-collection access', () => {
         expect((await as(who).get(`/api/workspaces/${ws.id}/activity`).expect(200)).body.some((a: any) => a.details?.collectionId === shut.id)).toBe(true);
         expect((await as(who).get(`/api/workspaces/${ws.id}/trash`).expect(200)).body.some((e: any) => e.itemId === binned.id)).toBe(true);
       }
+    });
+    it('[ENV-COLOR] a viewer and a limited member see the color and the question setting but cannot change them', async () => {
+      const { SqlEnvironment } = await import('../db/sql-models');
+      const env = await SqlEnvironment.create({ workspaceId: ws.id, name: 'env-color', createdBy: U.owner.id, variables: '[]', color: 'red', askBeforeSend: 'changes' } as any);
+      const seen = (await as('viewer').get(`/api/workspaces/${ws.id}/environments`).expect(200)).body.find((e: any) => e._id === env.id);
+      expect(seen).toMatchObject({ color: 'red', askBeforeSend: 'changes' });
+      for (const who of ['viewer', 'limited']) expect((await as(who).put(`/api/environments/${env.id}`, { color: null, askBeforeSend: null })).status).toBe(403);
+      await env.destroy();
     });
     it('a limited member reads environments and Globals like a viewer: secret values blank, no changes', async () => {
       const { SqlEnvironment } = await import('../db/sql-models');

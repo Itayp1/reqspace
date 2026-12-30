@@ -5,6 +5,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { getSequelize } from '../db/sequelize';
 import { FileRepository, fileLimit, ownerHashes, withoutVariableHashes } from './FileRepository';
 import { fileVariableSchema } from '../schemas/environments.schemas';
+import type { EnvSettings } from '../utils/envSettings';
 
 export interface IEnvVariable { key: string; value: string; type?: string; enabled: boolean; }
 
@@ -13,6 +14,8 @@ export interface IEnvironmentRecord {
   workspaceId: string;
   name: string;
   variables: IEnvVariable[];
+  color?: EnvSettings['color'];
+  askBeforeSend?: EnvSettings['askBeforeSend'];
   createdBy: string;
   createdAt: Date;
   updatedAt: Date;
@@ -92,7 +95,7 @@ async function casUpdate(model: typeof SqlEnvironment | typeof SqlGlobalEnvironm
 }
 
 function envSql(e: SqlEnvironment): IEnvironmentRecord {
-  return { _id: e.id, id: e.id, workspaceId: e.workspaceId, name: e.name, variables: typeof e.variables === 'string' ? JSON.parse(e.variables) : e.variables, createdBy: e.createdBy, createdAt: e.createdAt, updatedAt: e.updatedAt, ...origin(e) };
+  return { _id: e.id, id: e.id, workspaceId: e.workspaceId, name: e.name, variables: typeof e.variables === 'string' ? JSON.parse(e.variables) : e.variables, createdBy: e.createdBy, createdAt: e.createdAt, updatedAt: e.updatedAt, color: (e.color ?? null) as EnvSettings['color'], askBeforeSend: (e.askBeforeSend ?? null) as EnvSettings['askBeforeSend'], ...origin(e) };
 }
 function globalSql(g: SqlGlobalEnvironment): IGlobalEnvRecord {
   return { _id: g.id, id: g.id, workspaceId: g.workspaceId, variables: typeof g.variables === 'string' ? JSON.parse(g.variables) : g.variables, updatedAt: g.updatedAt, ...origin(g) };
@@ -109,7 +112,7 @@ export const EnvironmentRepository = {
 
   // Every write of an environment or Globals row goes through this repository: check -> write -> file references,
   // in one transaction.
-  async create(data: { id?: string; workspaceId: string; name: string; variables?: IEnvVariable[]; createdBy: string }, on: EnvWriteOn = {}): Promise<IEnvironmentRecord> {
+  async create(data: { id?: string; workspaceId: string; name: string; variables?: IEnvVariable[]; createdBy: string } & EnvSettings, on: EnvWriteOn = {}): Promise<IEnvironmentRecord> {
     return inTransaction(async (t) => {
       const carried = on.from ? await carryVariables(on.from, data.workspaceId, data.variables || [], t) : data.variables || [];
       const variables = await checkVariables(data.workspaceId, carried, t);
@@ -122,6 +125,14 @@ export const EnvironmentRepository = {
   async update(id: string, data: Partial<IEnvironmentRecord>, opts: EnvSaveOpts): Promise<IEnvironmentRecord | null> {
     return inTransaction(async (t) => {
       const patch: any = {};
+      if (data.color !== undefined) patch.color = data.color;
+      if (data.askBeforeSend !== undefined) patch.askBeforeSend = data.askBeforeSend;
+      // The settings alone are not an edit of the name or the variables: the version and its writer stay, so nobody's
+      // unsaved variables are marked behind, and a save made on an older version still cannot pass for one of its own.
+      if (data.name === undefined && !data.variables) {
+        if (Object.keys(patch).length) await SqlEnvironment.update(patch, { where: { id }, transaction: t });
+        return this.findById(id, t);
+      }
       if (data.name !== undefined) patch.name = data.name;
       let variables: any;
       if (data.variables) {

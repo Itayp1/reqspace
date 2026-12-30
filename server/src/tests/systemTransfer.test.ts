@@ -384,6 +384,21 @@ describe('[BACKUP-LIMIT] workspace import takes what the export writes', () => {
     expect(((await EnvironmentRepository.findGlobal(target))!.variables as any[]).map((v) => v.key)).toEqual(['shared', 'logo']);
   });
 
+  it('[ENV-COLOR] a workspace export and import keep the environment color and "ask before sending"; unknown values are dropped', async () => {
+    const source = await newWorkspace();
+    await EnvironmentRepository.create({ workspaceId: source, name: 'production', createdBy: ids.admin, color: 'red', askBeforeSend: 'changes' });
+    const dump = (await request(app).get(`/api/admin/export/${source}`).buffer(true).parse((res, done) => { let s = ''; res.on('data', (c) => { s += c; }); res.on('end', () => done(null, s)); })).body as string;
+    const target = await newWorkspace();
+    expect((await send(target, dump)).body).toEqual({ message: 'Import successful' });
+    expect((await EnvironmentRepository.findByWorkspace(target))[0]).toMatchObject({ color: 'red', askBeforeSend: 'changes' });
+
+    const parsed = JSON.parse(dump);
+    Object.assign(parsed.environments[0], { color: 'url(evil)', askBeforeSend: 'sometimes' });
+    const other = await newWorkspace();
+    expect((await send(other, JSON.stringify(parsed))).body).toEqual({ message: 'Import successful' });
+    expect((await EnvironmentRepository.findByWorkspace(other))[0]).toMatchObject({ color: null, askBeforeSend: null });
+  });
+
   it('[FILE-VARS] the size limit of an imported file is by its use: 3 MB in a file variable is stored, 3 MB on a request is not', async () => {
     const ofVariable = Buffer.alloc(3 * 1024 * 1024, 7), ofRequest = Buffer.alloc(3 * 1024 * 1024, 8);
     const col = uuidv4(), lost = 'c'.repeat(64);

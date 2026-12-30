@@ -8,6 +8,7 @@ import { EnvironmentRepository, EnvStaleVersionError } from '../repositories/Env
 import { FileRepository } from '../repositories/FileRepository';
 import { UserRepository } from '../repositories/UserRepository';
 import { isValidId } from '../utils/ids';
+import { pickEnvSettings } from '../utils/envSettings';
 import { NextFunction } from "express";
 import { emitToWorkspace } from '../socketUtils';
 import { readableEnvironmentIds, emitEnvironment, environmentRoom, trackLimitedEnvironments, emitCollection } from '../utils/collectionAccess';
@@ -173,7 +174,9 @@ router.put('/environments/:id', validate(schemas.updateEnvironmentSchema),
     }
     if (!env) return res.status(404).json({ message: 'Not found' });
     logAudit(String(req.user!._id), 'environment.update', { targetType: 'Workspace', targetId: req.params.workspaceId, details: { environmentId: req.params.id, name: env.name } });
-    await emitEnvironment(req.params.workspaceId, String(env._id), 'environment:updated', { ...blankSecrets(env), updatedByName: req.user!.name });
+    // `settingsOnly`: color / ask before sending only, so open editors of the variables have nothing to resolve.
+    const settingsOnly = data.name === undefined && !data.variables;
+    await emitEnvironment(req.params.workspaceId, String(env._id), 'environment:updated', { ...blankSecrets(env), updatedByName: req.user!.name, ...(settingsOnly ? { settingsOnly } : {}) });
     return res.json(env);
   }
 );
@@ -198,6 +201,7 @@ router.post('/environments/:id/duplicate', validate(schemas.duplicateEnvironment
       workspaceId: targetWorkspaceId,
       name: await uniqueCopyName(targetWorkspaceId, source.name),
       variables: maskSecretsForViewer(source, req).variables || [],
+      ...pickEnvSettings(source),
       createdBy: String(req.user!._id),
     }, { from: source.workspaceId });
     await emitEnvironment(targetWorkspaceId, env._id, 'environment:created', blankSecrets(env));

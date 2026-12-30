@@ -126,6 +126,8 @@ export class SqlEnvironment extends Model {
   declare workspaceId: string;
   declare name: string;
   declare variables: string; // JSON
+  declare color: string | null;
+  declare askBeforeSend: string | null;
   declare createdBy: string;
   declare updatedBy: string | null;
   declare updatedBySession: string | null;
@@ -571,6 +573,8 @@ export function initSqlModels() {
     workspaceId: { type: DataTypes.STRING(36), allowNull: false },
     name: { type: DataTypes.STRING(255), allowNull: false },
     variables: { type: DataTypes.TEXT('long'), defaultValue: () => '[]', ...secretJsonAttribute('variables', 'variables') },
+    color: { type: DataTypes.STRING(16), allowNull: true },
+    askBeforeSend: { type: DataTypes.STRING(16), allowNull: true },
     createdBy: { type: DataTypes.STRING(36), allowNull: false },
     updatedBy: { type: DataTypes.STRING(36), allowNull: true },
     updatedBySession: { type: DataTypes.STRING(64), allowNull: true },

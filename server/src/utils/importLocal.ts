@@ -13,6 +13,7 @@ import { bodyHashes } from '../repositories/FileRepository';
 import { createCollectionSchema, createFolderSchema, createRequestSchema, createSnapshotSchema, requestAuthSchema } from '../schemas/collections.schemas';
 import { updateSettingsSchema } from '../schemas/auth.schemas';
 import { isValidId } from './ids';
+import { ENV_COLORS, ASK_MODES, pickEnvSettings } from './envSettings';
 import { sanitizeRequestSnapshot } from './historySnapshot';
 import { maskHistorySnapshot } from './secretMasks';
 
@@ -40,7 +41,7 @@ export const importLocalSchema = z.object({
     id, requestId: id, createdAt: when,
     response: createSnapshotSchema.shape.response.extend({ bodyTruncated: z.boolean().optional() }),
   })).max(20000).default([]),
-  environments: z.array(z.object({ id, name: z.string().trim().min(1).max(255), variables })).max(1000).default([]),
+  environments: z.array(z.object({ id, name: z.string().trim().min(1).max(255), variables, color: z.enum(ENV_COLORS).optional(), askBeforeSend: z.enum(ASK_MODES).optional() })).max(1000).default([]),
   globalVariables: variables.default([]),
   profileVariables: variables.default([]),
   history: z.array(z.object({
@@ -154,7 +155,7 @@ export async function importLocal(userId: string, workspaceId: string, body: Imp
       input: input as SnapshotInput,
     })), transaction);
 
-    for (const e of body.environments) await EnvironmentRepository.create({ id: envIds.get(e.id), workspaceId, name: e.name, variables: e.variables as any, createdBy: userId } as any, { transaction });
+    for (const e of body.environments) await EnvironmentRepository.create({ id: envIds.get(e.id), workspaceId, name: e.name, variables: e.variables as any, ...pickEnvSettings(e), createdBy: userId } as any, { transaction });
 
     // Variables are added by name; a name the workspace (account) already has keeps its value.
     const merge = (have: any[], incoming: any[]) => {
