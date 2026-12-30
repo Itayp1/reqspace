@@ -715,6 +715,11 @@ describe('SQL Server', () => {
     expect(textLength(ms, '[url]')).toBe('DATALENGTH([url]) / 2');
   });
 
+  it('takes a connection string that starts with sqlserver://', () => {
+    const alias = initSequelize({ type: 'mssql', connectionString: 'sqlserver://sa:x@db.test:1444/reqspace' });
+    expect([alias.getDialect(), alias.config.host, String(alias.config.port), alias.config.database]).toEqual(['mssql', 'db.test', '1444', 'reqspace']);
+  });
+
   it('a migration that adds a column which is already there is a no-op', async () => {
     const qi = ms.getQueryInterface();
     const describeTable = jest.spyOn(qi, 'describeTable').mockResolvedValue({ roles: {} });

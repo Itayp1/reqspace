@@ -65,7 +65,8 @@ export function initSequelize(config: DbConfig): Sequelize {
   if (!dialect) throw new Error(`Unsupported DB type: ${config.type}`);
 
   if (config.connectionString) {
-    _sequelize = new Sequelize(config.connectionString, {
+    // Sequelize knows SQL Server only as mssql://.
+    _sequelize = new Sequelize(config.connectionString.replace(/^sqlserver:/i, 'mssql:'), {
       dialect,
       logging: false,
       pool: poolOptions(),
