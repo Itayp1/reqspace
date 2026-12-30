@@ -13,6 +13,7 @@ import { useSettingsStore } from '../../store/settingsStore';
 import { useToastStore } from '../../store/toastStore';
 import { subscribeHistoryUpdated } from '../../utils/historySync';
 import { parseUrlParams } from '../../utils/urlParams';
+import { scopeLists } from '../../utils/variables';
 import { useIsGuest } from '../../utils/guestMode';
 import { HISTORY_LIMIT } from '../../localBackend/handlers';
 import { pendingDeletes, sentDeletes } from '../../utils/pendingHistoryDeletes';
@@ -42,16 +43,37 @@ const bodyFromSnapshot = (body: any) => {
   return { mode: 'raw' as const, raw: typeof body === 'string' ? body : JSON.stringify(body, null, 2) };
 };
 
+/** Older entries hold only what was sent: the value of a secret variable goes back to its {{name}}. */
+const hideSecretValues = (text: string): string => {
+  const secrets = Object.values(scopeLists()).flatMap((l) => l ?? [])
+    .filter((v: any) => v?.key && (v.isSecret || v.type === 'secret') && v.enabled !== false)
+    .flatMap((v: any) => [v.currentValue, v.initialValue, v.value].map((x) => [String(x ?? ''), v.key] as const))
+    .filter(([x]) => x.length >= 6) // a short value would match ordinary text
+    .sort((a, b) => b[0].length - a[0].length);
+  return secrets.reduce((t, [value, key]) => t.split(value).join(`{{${key}}}`), text);
+};
+
+/** The headers and the auth with their {{variables}}: History keeps what was sent, with the secrets filled in. */
+const credentialsFromSnapshot = (snap: any) => {
+  const typed = new Map<string, string>((snap.rawHeaders ?? []).map((h: any) => [String(h.key).toLowerCase(), h.value]));
+  const auth = snap.rawAuth ?? { type: 'none' as const };
+  // The header the auth tab writes itself.
+  const own = auth.type === 'apikey' ? (auth.apikey?.in === 'query' ? '' : String(auth.apikey?.key ?? '').toLowerCase()) : auth.type === 'none' || auth.type === 'ntlm' ? '' : 'authorization';
+  return {
+    auth,
+    headers: Object.entries(snap.headers || {}).filter(([k]) => !own || k.toLowerCase() !== own).map(([k, v]) => ({
+      key: k, value: typed.get(k.toLowerCase()) ?? hideSecretValues(String(v ?? '')), enabled: true, description: '',
+    })),
+  };
+};
+
 export const requestFromHistory = (item: any) => ({
   name: item.requestSnapshot.name || `${item.requestSnapshot.method} ${item.requestSnapshot.rawUrl ?? item.requestSnapshot.url}`,
   method: item.requestSnapshot.method,
   url: item.requestSnapshot.rawUrl ?? item.requestSnapshot.url,
-  headers: Object.entries(item.requestSnapshot.headers || {}).map(([k, v]) => ({
-    key: k, value: String(v ?? ''), enabled: true, description: '',
-  })),
   params: item.requestSnapshot.params?.length ? item.requestSnapshot.params : parseUrlParams(item.requestSnapshot.rawUrl ?? item.requestSnapshot.url ?? ''),
-  auth: { type: 'none' as const },
-  body: bodyFromSnapshot(item.requestSnapshot.body),
+  ...credentialsFromSnapshot(item.requestSnapshot),
+  body: bodyFromSnapshot(typeof item.requestSnapshot.body === 'string' ? hideSecretValues(item.requestSnapshot.body) : item.requestSnapshot.body),
 });
 
 

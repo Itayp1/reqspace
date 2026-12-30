@@ -100,6 +100,9 @@ export function maskHistorySnapshot<T extends Record<string, any>>(snapshot: T):
       (info.split(':').every((p) => !p || isVar(p)) ? m : `${scheme}${SNAPSHOT_MASK}@`)), SNAPSHOT_MASK);
   }
   if (out.params) out.params = maskNamed(out.params, SECRET_FIELD, SNAPSHOT_MASK);
+  // The auth and headers as typed: {{variables}} only, a credential written out never belongs here.
+  if (out.rawAuth) { out.rawAuth = JSON.parse(JSON.stringify(out.rawAuth)); maskAuth(out.rawAuth, SNAPSHOT_MASK); }
+  if (out.rawHeaders) out.rawHeaders = maskNamed(out.rawHeaders, SECRET_HEADER, SNAPSHOT_MASK);
   if (out.body !== undefined) {
     const masked = maskSentBody(out.body);
     out.body = rawBody !== undefined && JSON.stringify(masked) !== JSON.stringify(out.body) ? maskSentBody(rawBody) : masked;

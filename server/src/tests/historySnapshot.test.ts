@@ -84,6 +84,13 @@ describe('maskHistorySnapshot: credentials in the URL and body of a History entr
     expect((maskHistorySnapshot({ body: 'plain text' }) as any).body).toBe('plain text');
   });
 
+  it('[UX-1230-6] the auth and headers as typed keep {{variables}}; a credential written out is masked', () => {
+    const typed = { rawAuth: { type: 'bearer', bearer: { token: '{{t}}' } }, rawHeaders: [{ key: 'X-Api-Key', value: '{{k}}' }] };
+    expect(maskHistorySnapshot(typed)).toEqual(typed);
+    const out = JSON.stringify(maskHistorySnapshot({ rawAuth: { type: 'bearer', bearer: { token: 'LITSECRET' } }, rawHeaders: [{ key: 'X-Api-Key', value: 'LITSECRET' }] }));
+    expect(out).not.toContain('LITSECRET');
+  });
+
   it('keeps the typed body when the sent one held a credential, so {{variables}} still work on re-send', () => {
     const out: any = maskHistorySnapshot({ rawUrl: 'https://{{u}}:{{p}}@x.test/?token={{t}}', body: '{"password":"resolved","id":"7"}', rawBody: '{"password":"{{pw}}","id":"{{id}}"}' });
     expect(out).toEqual({ rawUrl: 'https://{{u}}:{{p}}@x.test/?token={{t}}', body: '{"password":"{{pw}}","id":"{{id}}"}' });

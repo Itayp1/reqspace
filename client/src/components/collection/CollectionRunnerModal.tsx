@@ -1,7 +1,8 @@
 import { prepareRequest, scriptChain, scriptRequest } from '../../utils/prepareRequest';
 import { appRequestContext } from '../../utils/appRequestContext';
 import { useCookieStore } from '../../store/cookieStore';
-import { bodyWithoutFiles, typedBody } from '../../utils/historySnapshot';
+import { bodyWithoutFiles, typedBody, typedCredentials } from '../../utils/historySnapshot';
+import { folderChainClosestFirst, resolveInheritedAuth } from '../../utils/requestAuth';
 import React, { useState, useEffect, useRef } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { ConfirmModal } from '../common/ConfirmModal';
@@ -396,7 +397,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       const statusCode = res.status;
       const responseBody = res.body || '';
       recordRunnerHistory(
-        { method: reqMethod, url: sentUrl, rawUrl: req.url, name: req.name, requestId: req._id, headers: sentHeaders, body: bodyWithoutFiles(requestBody), rawBody: mods.body === undefined ? typedBody(req.body) : undefined },
+        { method: reqMethod, url: sentUrl, rawUrl: req.url, name: req.name, requestId: req._id, headers: sentHeaders, body: bodyWithoutFiles(requestBody), rawBody: mods.body === undefined ? typedBody(req.body) : undefined, ...typedCredentials(resolveInheritedAuth(req.auth, folderChainClosestFirst(req.folderId, folders), collection), (req.headers as any[] | undefined)?.filter((h) => !(h?.key in (mods.headers ?? {})))) },
         { responseBody: (res.size || 0) > 512 * 1024 ? `[Response body not saved to history: ${((res.size || 0) / (1024 * 1024)).toFixed(1)} MB, over the 512 KB limit]` : responseBody, responseStatus: statusCode, responseStatusText: res.statusText || '', responseHeaders: res.headers || {}, responseTime: duration, responseSize: res.size || 0 },
       );
 
