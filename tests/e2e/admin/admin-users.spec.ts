@@ -657,14 +657,15 @@ test.describe('[PASSWORD-RESET] an admin resets a password', () => {
     await ctx.close();
   });
 
-  test('no button on the own row, a reason for an SSO account, and it fits a phone', async ({ page }) => {
+  test('no button on the own row, a reason for an SSO account, it fits a phone and a 1280px window', async ({ page }) => {
     const sso = `Sso Person ${Date.now()}`;
     await loginAdminUi(page);
     const signedIn = await (await page.request.get('/api/auth/me')).json();
     const me = { _id: signedIn.id ?? signedIn._id, name: signedIn.name, email: signedIn.email, isSuperAdmin: true, status: 'active', passwordReset: 'ok' };
     const other = { _id: 'sso-row', name: sso, email: 'sso@example.com', isSuperAdmin: false, status: 'active', passwordReset: 'sso' };
     const plain = { ...other, _id: 'plain-row', name: `${sso} 2`, passwordReset: 'ok' };
-    await page.route('**/api/admin/users?**', (route) => route.fulfill({ json: { users: [me, other, plain], nextCursor: null } }));
+    const off = { ...other, _id: 'off-row', name: `${sso} 3`, isSuperAdmin: true, passwordReset: 'admin_login_off', mustChangePassword: true, tempPasswordExpiresAt: new Date(Date.now() + 86_400_000).toISOString() };
+    await page.route('**/api/admin/users?**', (route) => route.fulfill({ json: { users: [me, other, plain, off], nextCursor: null } }));
     await page.setViewportSize({ width: 375, height: 700 });
     await page.goto('/admin');
     await expect(page.getByTestId(`user-no-reset-${sso}`)).toHaveText('Signs in with SSO, no password');
@@ -675,5 +676,15 @@ test.describe('[PASSWORD-RESET] an admin resets a password', () => {
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(375);
     await page.getByTestId('reset-password-cancel').click();
+
+    // With the sidebar open, every row's last action is on screen without scrolling the table sideways.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const table = page.getByTestId('admin-users-list').locator('table');
+    await expect(table).toBeVisible();
+    const area = (await table.locator('..').boundingBox())!;
+    for (const name of [sso, `${sso} 2`, `${sso} 3`]) {
+      const last = (await page.getByTestId(`user-delete-${name}`).boundingBox())!;
+      expect(last.x + last.width, name).toBeLessThanOrEqual(area.x + area.width);
+    }
   });
 });

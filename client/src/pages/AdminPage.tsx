@@ -66,7 +66,7 @@ function TempPasswordNote({ u }: { u: { name: string; mustChangePassword?: boole
   const at = u.tempPasswordExpiresAt ? new Date(u.tempPasswordExpiresAt) : null;
   const expired = !!at && at.getTime() <= Date.now();
   return (
-    <span data-testid={`user-temp-${u.name}`} className={`block text-xs whitespace-nowrap ${expired ? 'text-warning' : 'text-text-muted'}`}>
+    <span data-testid={`user-temp-${u.name}`} className={`block text-xs ${expired ? 'text-warning' : 'text-text-muted'}`}>
       {!at ? 'Temporary password' : expired ? 'Temporary password expired' : `Temporary password until ${at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`}
     </span>
   );
@@ -461,30 +461,30 @@ export default function AdminPage() {
               <table className="w-full text-left text-sm">
                 <thead className="bg-surface border-b border-border">
                 <tr>
-                  <th className="p-3">Name</th>
-                  <th className="p-3">Email</th>
-                  <th className="p-3">Status</th>
-                  <th className="p-3">Super admin</th>
-                  <th className="p-3">Created</th>
-                  <th className="p-3">Actions</th>
+                  <th className="px-2 py-3 xl:px-3">Name</th>
+                  <th className="px-2 py-3 xl:px-3">Email</th>
+                  <th className="px-2 py-3 xl:px-3">Status</th>
+                  <th className="px-2 py-3 xl:px-3">Super admin</th>
+                  <th className="px-2 py-3 xl:px-3">Created</th>
+                  <th className="px-2 py-3 xl:px-3">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {users.map(u => (
                   <tr key={u._id} data-testid={`user-row-${u.name}`} className="border-b border-border last:border-0 hover:bg-surface">
-                    <td className="p-3"><bdi>{u.name}</bdi></td>
-                    <td className="p-3 min-w-[14rem] max-w-xs truncate" title={u.email}>{u.email}</td>
-                    <td className="p-3" data-testid={`user-status-${u.name}`}>
+                    <td className="px-2 py-3 xl:px-3"><bdi>{u.name}</bdi></td>
+                    <td className="px-2 py-3 xl:px-3 min-w-[6rem] break-all">{u.email}</td>
+                    <td className="px-2 py-3 xl:px-3" data-testid={`user-status-${u.name}`}>
                       {u.status === 'suspended' ? <span className="text-danger font-bold">Suspended</span> : <span className="text-success">Active</span>}
                       <TempPasswordNote u={u} />
                     </td>
-                    <td className="p-3" data-testid={`user-superadmin-${u.name}`} data-superadmin={u.isSuperAdmin ? 'true' : 'false'}>
+                    <td className="px-2 py-3 xl:px-3" data-testid={`user-superadmin-${u.name}`} data-superadmin={u.isSuperAdmin ? 'true' : 'false'}>
                       {u.isSuperAdmin ? <Shield className="w-5 h-5 text-success" aria-hidden="true" /> : <ShieldOff className="w-5 h-5 text-text-muted" aria-hidden="true" />}
                       <span className="sr-only">{u.isSuperAdmin ? 'Super admin' : 'No'}</span>
                     </td>
-                    <td className="p-3 whitespace-nowrap text-text-muted">{u.createdAt ? new Date(u.createdAt).toLocaleDateString() : ''}</td>
+                    <td className="px-2 py-3 xl:px-3 whitespace-nowrap text-text-muted">{u.createdAt ? new Date(u.createdAt).toLocaleDateString() : ''}</td>
                     {/* The flex box sits inside the cell: a flex <td> stops being a table cell and its buttons got clipped (UX-065). */}
-                    <td className="p-3"><div className="flex gap-x-3 gap-y-1 whitespace-nowrap">
+                    <td className="px-2 py-3 xl:px-3"><div className="flex flex-wrap gap-x-3 gap-y-1">
                       {u.isSuperAdmin ? (u._id === user?.id ? null : /* the server refuses revoking yourself */
                         <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Remove super admin" aria-label={`Remove super admin from ${u.name}`}><ShieldOff className="w-4 h-4" /><span className="text-xs">Remove super admin</span></button>
                       ) : (
