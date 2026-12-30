@@ -128,6 +128,7 @@ function printResult(r: RunResult) {
   console.log(`  ${r.passed ? 'PASS' : 'FAIL'}  ${clean(r.method).padEnd(6)} ${clean(r.name)}  ${r.error !== undefined ? 'error' : r.status}  ${r.time} ms`);
   for (const t of r.tests || []) console.log(`        ${t.passed ? 'ok  ' : 'FAIL'}  ${clean(t.name)}${t.error ? `: ${clean(t.error)}` : ''}`);
   if (r.error !== undefined) console.log(`        FAIL  ${clean(r.error)}`);
+  if (r.note) console.log(`        note  ${clean(r.note)}`);
 }
 
 async function main(argv: string[]): Promise<number> {

@@ -38,12 +38,14 @@ export interface RequestBody {
 }
 
 export interface RequestAuth {
-  type: 'none' | 'bearer' | 'basic' | 'apikey' | 'oauth2' | 'ntlm' | 'inherit';
+  type: 'none' | 'bearer' | 'basic' | 'apikey' | 'oauth2' | 'ntlm' | 'wsse' | 'inherit';
   bearer?: { token: string; prefix?: string };
   basic?: { username: string; password: string };
   apikey?: { key: string; value: string; in: 'header' | 'query' };
   oauth2?: { token: string; clientId?: string; clientSecret?: string; authUrl?: string; accessTokenUrl?: string; scope?: string };
   ntlm?: { username?: string; password?: string; domain?: string; workstation?: string };
+  /** WS-Security UsernameToken (utils/wsse.ts). `ttl` is what was typed: seconds the timestamp lasts. */
+  wsse?: { username: string; password: string; passwordType?: 'text' | 'digest'; nonce?: boolean; timestamp?: boolean; ttl?: string };
 }
 
 export interface ActiveRequest {
@@ -155,6 +157,12 @@ export interface ResponseData {
   blob?: Blob;
   /** Sent, but something about the request is worth saying (a SOAP body that is not well-formed XML). */
   sendWarning?: string;
+  /** `sendWarning` is only information (a request with no body went without its WS-Security header). */
+  sendWarningQuiet?: boolean;
+  /** The message sent with a WS-Security header; `key` tells whether Authorization and Body still match it. */
+  wsse?: { xml: string; start: number; end: number; at: string; key: string };
+  /** What a sign-in fault in the answer means. */
+  wsseHint?: string;
 }
 
 /** TABS-LIMIT: what a full tab bar holds back until the limit dialog closes tabs (or is cancelled). */
@@ -340,6 +348,11 @@ const SECRET_FIELDS = new Set(['token', 'password', 'value', 'clientSecret']);
 
 function stripAuth(auth: RequestAuth): RequestAuth {
   const part: Record<string, unknown> | undefined = auth.type === 'none' || auth.type === 'inherit' ? undefined : auth[auth.type];
+  // WS-Security's choices are not credentials: without them a reopened Digest tab would send plain text.
+  if (auth.type === 'wsse' && part && !Object.values(part).some(hasVar)) {
+    const { username: _u, password: _p, ...choices } = part;
+    return { type: auth.type, wsse: { username: '', password: '', ...choices } };
+  }
   if (!part || !Object.values(part).some(hasVar)) return { type: auth.type };
   const kept = Object.fromEntries(Object.entries(part).map(([k, v]) => [k, SECRET_FIELDS.has(k) && !hasVar(v) ? '' : v]));
   return { type: auth.type, [auth.type]: kept } as RequestAuth;

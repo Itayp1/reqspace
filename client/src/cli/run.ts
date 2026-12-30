@@ -134,7 +134,7 @@ export async function runCollection(input: RunInput, io: RunIo): Promise<RunResu
           if (!path) throw new Error(`The file of {{${name}}} is not available: run with --server, or export the environment with Include files.`);
           return { value, path };
         };
-        const { payload, wire } = await prepareRequest(req, {
+        const { payload, wire, wsse } = await prepareRequest(req, {
           collection, folders,
           mods: diffRequestMods(original, pre?.requestMods),
           scriptHeaders: pre,
@@ -177,7 +177,7 @@ export async function runCollection(input: RunInput, io: RunIo): Promise<RunResu
           if (post.nextRequest !== undefined) next = post.nextRequest;
           tests = post.testResults;
         }
-        Object.assign(row, { status: res.status, statusText: res.statusText || 'OK', time, passed: requestPassed(res.status, tests, preTests), tests: [...preTests, ...tests] });
+        Object.assign(row, { status: res.status, statusText: res.statusText || 'OK', time, passed: requestPassed(res.status, tests, preTests), tests: [...preTests, ...tests], note: wsse.note, noteQuiet: wsse.quiet });
       } catch (err: any) {
         Object.assign(row, { status: 500, statusText: 'Error', time: 0, passed: false, error: err.message || String(err), tests: preTests });
       }

@@ -10,7 +10,7 @@ import { savedHash } from '../store/fileStore';
 
 const RAW_LANGUAGES = new Set(['json', 'text', 'xml', 'html', 'javascript']);
 const BODY_MODES = new Set(['none', 'raw', 'urlencoded', 'form-data', 'binary', 'graphql']);
-const AUTH_TYPES = new Set(['none', 'basic', 'bearer', 'oauth2', 'apikey', 'ntlm', 'inherit']);
+const AUTH_TYPES = new Set(['none', 'basic', 'bearer', 'oauth2', 'apikey', 'ntlm', 'wsse', 'inherit']);
 
 export interface CleanItem { key: string; value: string; enabled?: boolean; type?: string; description?: string; sha256?: string; size?: number; contentType?: string; var?: string }
 
@@ -96,6 +96,16 @@ export function cleanAuth(auth: Partial<RequestAuth> | undefined | null): Record
       if (v !== undefined) n[k] = v;
     }
     out.ntlm = n;
+  }
+  if (auth.wsse) {
+    const w = auth.wsse;
+    out.wsse = {
+      username: String(w.username ?? ''), password: String(w.password ?? ''),
+      ...(w.passwordType ? { passwordType: w.passwordType === 'digest' ? 'digest' : 'text' } : {}),
+      ...(w.nonce !== undefined ? { nonce: !!w.nonce } : {}),
+      ...(w.timestamp !== undefined ? { timestamp: !!w.timestamp } : {}),
+      ...(w.ttl !== undefined ? { ttl: String(w.ttl).slice(0, 20) } : {}),
+    };
   }
   return out;
 }
