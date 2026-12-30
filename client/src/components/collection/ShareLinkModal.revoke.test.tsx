@@ -51,7 +51,7 @@ import { storedSidebarWidth } from '../../utils/sidebarWidth';
 import { useExtensionStore } from '../../store/extensionStore';
 import { snippetsFor, snippetText } from '../request/ScriptEditor';
 import { typedCredentials } from '../../utils/historySnapshot';
-import { requestFromHistory } from '../history/HistorySidebar';
+import HistorySidebar, { requestFromHistory } from '../history/HistorySidebar';
 import { MissingVariablesModal } from './MissingVariablesModal';
 import { buildResponse } from '../../sandbox/pmApi';
 import * as chai from 'chai';
@@ -1850,4 +1850,43 @@ it('[UX-1230-4] an environment whose secret is hidden from this person is not of
   expect(document.body.querySelector('[data-testid="missing-var-secret-note"]')!.textContent).toContain('its value is hidden from you');
   act(() => root.unmount()); box.remove();
   useEnvironmentStore.setState({ environments: [] });
+});
+
+describe('[UX-1230-35] the History list', () => {
+  const entry = (_id: string, url: string) => ({ _id, createdAt: new Date().toISOString(), requestSnapshot: { method: 'GET', url }, responseSnapshot: { status: 200 } });
+  const rows = [entry('h3', 'http://a.test/x'), entry('h2', 'http://a.test/x'), entry('h1', 'http://b.test/y')];
+
+  it('groups repeated sends under a count, and a click on an open entry goes to its tab', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    mocks.get.mockImplementation(async (url: string) => ({ data: url.startsWith('/history/') ? rows.find((r) => url.endsWith(r._id)) : { items: rows, total: rows.length } }));
+    useAuthStore.setState({ activeWorkspace: { _id: 'w1', name: 'W' } as any });
+    useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null });
+    const box = document.createElement('div'); document.body.appendChild(box);
+    const root = createRoot(box);
+    await act(async () => root.render(<HistorySidebar />));
+    const items = () => box.querySelectorAll<HTMLElement>('[data-testid="history-item"]');
+    expect(items()).toHaveLength(2);
+    expect(items()[0].querySelector('[title="http://a.test/x"]')).not.toBeNull();
+    const toggle = box.querySelector<HTMLElement>('[data-testid="history-group-toggle"]')!;
+    expect(toggle.textContent).toBe('×2');
+    await act(async () => toggle.click());
+    expect(items()).toHaveLength(3);
+    expect(useRequestStore.getState().tabs).toHaveLength(0); // expanding opens nothing
+
+    await act(async () => items()[0].click());
+    const first = useRequestStore.getState().activeTabId;
+    await act(async () => items()[2].click());
+    await act(async () => items()[0].click());
+    expect(useRequestStore.getState().tabs).toHaveLength(2);
+    expect(useRequestStore.getState().activeTabId).toBe(first);
+    // Edited, it is no longer that entry: the click opens the entry again and keeps the edit.
+    await act(async () => useRequestStore.getState().updateActiveRequest({ url: 'http://a.test/edited' }));
+    await act(async () => items()[0].click());
+    expect(useRequestStore.getState().tabs.map((t) => t.url)).toEqual(['http://a.test/edited', 'http://b.test/y', 'http://a.test/x']);
+
+    act(() => root.unmount()); box.remove();
+    mocks.get.mockReset();
+    useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null });
+    useAuthStore.setState({ activeWorkspace: null });
+  });
 });
