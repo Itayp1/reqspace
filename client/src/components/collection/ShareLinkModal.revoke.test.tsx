@@ -1413,6 +1413,26 @@ describe('cookie manager', () => {
     act(() => root.unmount());
     box.remove();
   });
+  it('[UX-1230-36] the header names the same domain as the list, and the browser warning looks like one', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    useCookieStore.setState({ cookies: [], selectedDomain: 'localhost' });
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    act(() => root.render(<CookieManagerModal isOpen onClose={() => {}} />));
+    const modal = () => document.querySelector('[data-testid="cookie-manager-modal"]')!;
+    expect(modal().textContent).toContain('Domain:localhost');
+    expect(modal().textContent).toContain('No cookies for localhost.');
+    const warning = document.querySelector('[data-testid="cookie-browser-warning"]')!;
+    const icon = warning.parentElement!.querySelector('svg')!;
+    expect(icon.getAttribute('class')).toContain('text-warning');
+    expect(icon.getAttribute('class')).toContain('triangle-alert');
+    act(() => useCookieStore.setState({ selectedDomain: null }));
+    expect(modal().textContent).toContain('Domain:None');
+    expect(modal().textContent).toContain('No cookies yet.');
+    act(() => root.unmount());
+    box.remove();
+  });
 });
 
 // UX-G5: a viewer changes what they like; nothing is saved. Only changes MADE as a known viewer may be dropped.
