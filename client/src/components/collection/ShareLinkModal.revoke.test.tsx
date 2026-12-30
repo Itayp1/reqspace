@@ -50,6 +50,9 @@ import { describeNetworkError } from '../request/UrlBar';
 import { storedSidebarWidth } from '../../utils/sidebarWidth';
 import { useExtensionStore } from '../../store/extensionStore';
 import { snippetsFor, snippetText } from '../request/ScriptEditor';
+import { typedCredentials } from '../../utils/historySnapshot';
+import { requestFromHistory } from '../history/HistorySidebar';
+import { MissingVariablesModal } from './MissingVariablesModal';
 import { buildResponse } from '../../sandbox/pmApi';
 import * as chai from 'chai';
 import { AuthEditor } from '../request/AuthEditor';
@@ -1343,7 +1346,10 @@ describe('variable suggestions', () => {
       input.selectionStart = input.selectionEnd = 2;
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    const list = box.querySelector('[role="listbox"]')!;
+    // UX-1230-2: outside the field's own box, whose overflow (the URL bar, a table cell) cut it off.
+    expect(box.querySelector('[role="listbox"]')).toBeNull();
+    const list = document.body.querySelector('[role="listbox"]')! as HTMLElement;
+    expect(list.style.position).toBe('fixed');
     expect(list.getAttribute('aria-label')).toBe('Variable suggestions');
     expect(list.textContent).toContain('Variables');
     expect(list.textContent).not.toContain('Environment Variables');
@@ -1353,6 +1359,8 @@ describe('variable suggestions', () => {
     expect(input.getAttribute('aria-expanded')).toBe('true');
     expect(input.getAttribute('aria-activedescendant')).toBe(options[0].id);
     expect(options[0].getAttribute('aria-selected')).toBe('true');
+    act(() => { input.focus(); input.blur(); });
+    expect(document.body.querySelector('[role="listbox"]')).toBeNull();
     act(() => root.unmount());
     box.remove();
   });
@@ -1806,4 +1814,40 @@ describe('[UX-F-hh] the URL box after a press that was released outside the wind
     }
     act(() => root.unmount()); wide.mockRestore(); document.body.innerHTML = '';
   });
+});
+
+// UX-1230-6: History filled the variables in, so reopening an entry showed the secret, one Save away from a shared collection.
+describe('a request reopened from History', () => {
+  const token = { type: 'bearer', bearer: { token: '{{token}}' } };
+  it('gets its {{variables}} back in the auth and the headers', () => {
+    const typed = typedCredentials(token, [{ key: 'X-Trace', value: '{{trace}}', enabled: true }, { key: 'X-Mixed', value: 'literal-{{trace}}', enabled: true }]);
+    const req = requestFromHistory({ requestSnapshot: { method: 'GET', url: 'http://x.test', headers: { Authorization: 'Bearer S3CRET', 'X-Trace': 'T1', 'X-Plain': 'p' }, ...typed } });
+    expect(req.auth).toEqual(token);
+    expect(req.headers.map((h: any) => [h.key, h.value])).toEqual([['X-Trace', '{{trace}}'], ['X-Plain', 'p']]);
+    expect(JSON.stringify(req)).not.toContain('S3CRET');
+  });
+  it('never stores a credential typed as text a second time', () => {
+    expect(typedCredentials({ type: 'bearer', bearer: { token: 'literal' } }, [{ key: 'Cookie', value: 'sid=abc; t={{t}}', enabled: true }])).toEqual({});
+    expect(typedCredentials({ type: 'basic', basic: { username: 'dana', password: '{{pw}}' } }, []).rawAuth).toEqual({ type: 'basic', basic: { username: 'dana', password: '{{pw}}' } });
+  });
+  it('puts {{name}} back in an older entry that holds the value of a secret variable', () => {
+    useEnvironmentStore.setState({ activeEnvironmentId: 'e1', environments: [{ _id: 'e1', name: 'E', variables: [{ key: 'token', initialValue: 'S3CRET-LONG', currentValue: '', isSecret: true, enabled: true }] }] as any });
+    const req = requestFromHistory({ requestSnapshot: { method: 'GET', url: 'http://x.test', headers: { Authorization: 'Bearer S3CRET-LONG' } } });
+    expect(req.headers[0].value).toBe('Bearer {{token}}');
+    useEnvironmentStore.setState({ activeEnvironmentId: null, environments: [] });
+  });
+});
+
+// UX-1230-4: for a viewer the server blanks a secret; an environment with the blank one was offered as the fix, and Send then got a 401.
+it('[UX-1230-4] an environment whose secret is hidden from this person is not offered as the value', () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const hidden = { key: 'token', type: 'secret', isSecret: true, initialValue: '', currentValue: '', enabled: true };
+  useEnvironmentStore.setState({ activeEnvironmentId: null, environments: [{ _id: 'e1', name: 'Local', variables: [hidden] }] as any });
+  const box = document.createElement('div'); document.body.appendChild(box);
+  const root = createRoot(box);
+  act(() => root.render(<MissingVariablesModal missing={[{ name: 'token', usedIn: ['Request'] }] as any} collectionId="c1" onCreated={() => {}} onRunAnyway={() => {}} onCancel={() => {}} />));
+  expect(document.body.querySelector('[data-testid="missing-var-best"]')).toBeNull();
+  expect(document.body.querySelector('[data-testid="missing-var-secret-note"]')!.textContent).toContain('its value is hidden from you');
+  act(() => root.unmount()); box.remove();
+  useEnvironmentStore.setState({ environments: [] });
 });

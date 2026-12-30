@@ -332,7 +332,8 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
             const activeVars = activeEnv?.variables.filter(v => v.enabled) || [];
             const globalVars = globalEnvironment?.variables.filter(v => v.enabled) || [];
             const shown = (v: { isSecret?: boolean; currentValue?: string; initialValue?: string }) =>
-              v.isSecret && !revealSecrets ? '••••••••' : (v.currentValue || v.initialValue);
+              v.isSecret && !canWriteEnvs && !v.currentValue && !v.initialValue ? 'Hidden from viewers'
+                : v.isSecret && !revealSecrets ? '••••••••' : (v.currentValue || v.initialValue);
             const anySecret = [...activeVars, ...globalVars].some(v => v.isSecret);
 
             return (
