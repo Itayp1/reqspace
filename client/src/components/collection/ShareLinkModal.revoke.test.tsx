@@ -57,6 +57,7 @@ import { buildResponse } from '../../sandbox/pmApi';
 import * as chai from 'chai';
 import { AuthEditor } from '../request/AuthEditor';
 import { RequestTabBar } from '../request/RequestTabBar';
+import { RequestEditor } from '../request/RequestEditor';
 import { installNoAutofill } from '../../utils/noAutofill';
 import { GroupEditModal } from './GroupEditModal';
 import { ConfirmModal } from '../common/ConfirmModal';
@@ -1244,7 +1245,7 @@ describe('[UX-1230-14] auth fields with variables', () => {
   });
 });
 
-// UX-1230-27
+// UX-1230-27 / 34
 describe('[UX-1230-27] tab keys and Close all', () => {
   it('opens, switches and closes tabs from the keyboard, and Close all tabs empties the bar', async () => {
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -1268,6 +1269,32 @@ describe('[UX-1230-27] tab keys and Close all', () => {
     await act(async () => { box.querySelector('[data-tab-id]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); });
     await act(async () => { document.querySelector<HTMLElement>('[data-testid="tab-menu-close-all"]')!.click(); });
     expect([st().tabs.length, st().activeTabId, st().activeRequest]).toEqual([0, null, null]);
+    act(() => root.unmount());
+    box.remove();
+  });
+});
+
+describe('[UX-1230-34] the Authorization dot', () => {
+  it('marks only auth that is really sent', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null });
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    await act(async () => useRequestStore.getState().newTab());
+    await act(async () => root.render(<MemoryRouter><RequestEditor /></MemoryRouter>));
+    const dot = () => box.querySelector('[data-testid="req-tab-authorization"] [role="img"]')?.getAttribute('aria-label') ?? null;
+    expect(dot()).toBeNull();
+    const set = (auth: any, collection: any) => act(async () => {
+      useCollectionStore.setState({ collections: [{ _id: 'c34', name: 'C', auth: collection }] as any });
+      useRequestStore.getState().updateActiveRequest({ collectionId: 'c34', auth });
+    });
+    await set({ type: 'inherit' }, { type: 'none' });
+    expect(dot()).toBeNull();
+    await set({ type: 'inherit' }, { type: 'bearer', bearer: { token: 't' } });
+    expect(dot()).toBe('Inherited from parent');
+    await set({ type: 'bearer', bearer: { token: 't' } }, undefined);
+    expect(dot()).toBe('Has content');
     act(() => root.unmount());
     box.remove();
   });
