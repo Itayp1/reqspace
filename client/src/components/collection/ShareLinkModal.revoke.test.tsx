@@ -1836,6 +1836,28 @@ describe('a request reopened from History', () => {
     expect(req.headers[0].value).toBe('Bearer {{token}}');
     useEnvironmentStore.setState({ activeEnvironmentId: null, environments: [] });
   });
+  it('[UX-1230-32] typing in the empty last row adds a variable in place', () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const tab = { tabId: 'pv2', tabType: 'environment', environmentId: 'profile-variables', name: 'Personal', isDirty: false, params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' } } as any;
+    useRequestStore.setState({ activeRequest: tab, activeTabId: 'pv2', tabs: [tab] });
+    useEnvironmentStore.setState({ userProfileVariables: [] });
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    act(() => root.render(<ProfileVariablesEditor />));
+    expect(useRequestStore.getState().activeRequest!.isDirty).toBe(false);
+    const value = box.querySelector<HTMLInputElement>('[data-testid="env-var-new-value"]')!;
+    act(() => {
+      value.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(value, 'x');
+      value.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(box.querySelector('input[aria-label="Value"]')).toBe(value);
+    expect(document.activeElement).toBe(value);
+    expect(box.querySelector<HTMLInputElement>('[data-testid="env-var-new-value"]')!.value).toBe('');
+    act(() => root.unmount());
+    box.remove();
+  });
 });
 
 // UX-1230-4: for a viewer the server blanks a secret; an environment with the blank one was offered as the fix, and Send then got a 401.
