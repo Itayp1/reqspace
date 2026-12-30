@@ -14,7 +14,7 @@ import { beautifyJsonWithVariables } from '../../utils/jsonComments';
 import { useToastStore } from '../../store/toastStore';
 import { setupVariableCompletion } from '../../utils/monacoVariables';
 import { useSettingsStore } from '../../store/settingsStore';
-import { formatShortcut, matchesShortcut, DEFAULT_SHORTCUTS, NOT_SET } from '../../utils/shortcuts';
+import { formatShortcut, matchesShortcut, isMacPlatform, DEFAULT_SHORTCUTS, NOT_SET } from '../../utils/shortcuts';
 import { ValidationPanel, ValidateResponsesSelect } from './ValidationPanel';
 import { useValidationStore, chipOf } from '../../validation/store';
 import { runValidation } from '../../validation/run';
@@ -344,7 +344,8 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
       )}
       {!controlled && allowFiles && body.mode === 'raw' && <BodyFileTools body={body} canEdit={canEdit} />}
 
-      <div className="flex-1 min-h-[200px] border border-border rounded-md overflow-hidden bg-background">
+      <div className="relative flex-1 min-h-[200px] flex flex-col">
+      <div className="peer flex-1 min-h-0 border border-border rounded-md overflow-hidden bg-background">
         {body.mode === 'none' && (
           <div className="flex items-center justify-center h-full text-text-muted text-sm text-center px-4">
             This request does not have a body. Pick a type above (raw, form-data, …) to send data.
@@ -439,6 +440,13 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
             </div>
           </div>
         )}
+      </div>
+      {/* The code editor takes Tab, and nothing else says how a keyboard gets out. In the padding below: no jump. */}
+      {(body.mode === 'raw' || body.mode === 'graphql') && (
+        <p data-testid="body-tab-hint" className="absolute top-full left-0 right-0 hidden peer-focus-within:block truncate text-2xs leading-4 text-text-muted">
+          Tab indents here. {isMacPlatform() ? '⌃⇧M' : 'Ctrl+M'} switches it to move to the next field.
+        </p>
+      )}
       </div>
       {!controlled && linked && body.mode === 'raw' && body.rawLanguage === 'xml' && <ValidationPanel tabId={tabId} currentBody={rawNow} />}
     </div>
