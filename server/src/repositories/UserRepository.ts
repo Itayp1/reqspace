@@ -20,6 +20,7 @@ export interface IUserRecord {
   clientCertificates: any[];
   historyUsedBytes: number;
   mustChangePassword?: boolean;
+  tempPasswordExpiresAt?: Date | null;
   lastLoginAt?: Date | null;
   tokenVersion: number;
   selfRegistered?: boolean;
@@ -42,6 +43,7 @@ function sqlToRecord(u: SqlUser): IUserRecord {
       clientCertificates: typeof u.clientCertificates === 'string' ? JSON.parse(u.clientCertificates) : (u.clientCertificates || []),
     historyUsedBytes: Number(u.historyUsedBytes),
     mustChangePassword: u.mustChangePassword,
+    tempPasswordExpiresAt: u.tempPasswordExpiresAt,
     lastLoginAt: u.lastLoginAt,
     tokenVersion: u.tokenVersion ?? 0,
     selfRegistered: !!u.selfRegistered,

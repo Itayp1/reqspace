@@ -19,6 +19,7 @@ export class SqlUser extends Model {
   declare clientCertificates: string; // JSON
   declare historyUsedBytes: number;
   declare mustChangePassword: boolean;
+  declare tempPasswordExpiresAt: Date | null;
   declare lastLoginAt: Date | null;
   declare tokenVersion: number;
   declare selfRegistered: boolean;
@@ -430,6 +431,8 @@ export function initSqlModels() {
     clientCertificates: { type: DataTypes.TEXT('long'), defaultValue: () => '[]' },
     historyUsedBytes: { type: DataTypes.INTEGER, defaultValue: 0 },
     mustChangePassword: { type: DataTypes.BOOLEAN, defaultValue: false },
+    // Set by an admin's password reset; counts only while mustChangePassword is true. Null = no expiry.
+    tempPasswordExpiresAt: { type: DataTypes.DATE, allowNull: true },
     lastLoginAt: { type: DataTypes.DATE, allowNull: true },
     tokenVersion: { type: DataTypes.INTEGER, defaultValue: 0, allowNull: false },
     selfRegistered: { type: DataTypes.BOOLEAN, defaultValue: false, allowNull: false },

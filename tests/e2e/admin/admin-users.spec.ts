@@ -1,6 +1,6 @@
 import { test, expect, request as pwRequest, API_URL, registerApi } from '../fixtures';
 import { type APIRequestContext } from '@playwright/test';
-import { loginAdminUi, apiAs, apiAsAdmin, expectToast, openEmailForm } from '../helpers';
+import { loginAdminUi, apiAs, apiAsAdmin, expectToast, openEmailForm, registerUser } from '../helpers';
 
 /**
  * The Super Admin Users tab and Add User modal (workspaces/logs, errors and settings live in sibling specs):
@@ -599,4 +599,81 @@ test('[UX-O6] searching keeps the search box; only the list waits', async ({ pag
   await expect(search).toBeFocused();
   release();
   await expect(page.getByTestId('admin-users-list')).toHaveAttribute('aria-busy', 'false');
+});
+
+test.describe('[PASSWORD-RESET] an admin resets a password', () => {
+  // The person's open tab is signed out (401) by the reset, and the old password is tried once.
+  test.use({ allowFpErrors: [/server-auth|status code 40[13]|responded 40[13]/] });
+
+  test('the whole flow: ask, show once, sign in with the temporary password, choose an own one; unsaved tabs stay', async ({ page, browser }) => {
+    const name = `Reset Me ${Date.now()}`;
+    const ctx = await browser.newContext();
+    const person = await ctx.newPage();
+    const email = await registerUser(person, 'pwreset', name);
+    await person.getByTestId('new-tab-btn').click();
+    await person.getByTestId('request-url-input').fill('http://unsaved.example/keep-me');
+
+    await openAdmin(page, 'users');
+    await page.getByTestId('admin-user-search').fill(email);
+    await page.getByTestId('admin-user-search-btn').click();
+    const dialog = page.getByTestId('reset-password-dialog');
+    await page.getByTestId(`user-reset-password-${name}`).click();
+    await expect(dialog).toContainText(`Reset the password of ${name} (${email})?`);
+    await expect(page.getByTestId('reset-password-cancel')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+
+    await page.getByTestId(`user-reset-password-${name}`).click();
+    await page.getByTestId('reset-password-confirm').click();
+    const field = page.getByTestId('temp-password');
+    await expect(field).toHaveValue(/^\w{4}-\w{4}-\w{4}-\w{4}$/);
+    const temp = await field.inputValue();
+    // Closing before copying only warns; copying the selected text by hand counts.
+    await page.getByTestId('temp-password-done').click();
+    await expect(page.getByTestId('temp-password-warning')).toBeVisible();
+    await expect(page.getByTestId('temp-password-done')).toHaveText('Close without copying');
+    await field.focus();
+    await page.keyboard.press('ControlOrMeta+c');
+    await expect(page.getByTestId('temp-password-done')).toHaveText('Done');
+    await page.getByTestId('temp-password-done').click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId(`user-temp-${name}`)).toContainText('Temporary password until');
+
+    await person.reload();
+    await expect(person).toHaveURL(/\/login/);
+    await openEmailForm(person);
+    await person.getByTestId('login-email').fill(email);
+    await person.getByTestId('login-password').fill('password123');
+    await person.getByTestId('login-submit').click();
+    await expect(person.getByTestId('login-error')).toHaveText('The email or password is wrong.');
+    await person.getByTestId('login-password').fill(temp);
+    await person.getByTestId('login-submit').click();
+    await expect(person.getByRole('heading', { name: 'Choose your own password' })).toBeVisible();
+    await person.getByTestId('new-password-input').fill('my-own-password-1');
+    await person.getByTestId('confirm-password-input').fill('my-own-password-1');
+    await person.getByTestId('change-password-submit').click();
+    await expect(person.getByTestId('new-password-input')).toHaveCount(0);
+    await expect(person.getByTestId('request-url-input')).toHaveValue('http://unsaved.example/keep-me');
+    await ctx.close();
+  });
+
+  test('no button on the own row, a reason for an SSO account, and it fits a phone', async ({ page }) => {
+    const sso = `Sso Person ${Date.now()}`;
+    await loginAdminUi(page);
+    const signedIn = await (await page.request.get('/api/auth/me')).json();
+    const me = { _id: signedIn.id ?? signedIn._id, name: signedIn.name, email: signedIn.email, isSuperAdmin: true, status: 'active', passwordReset: 'ok' };
+    const other = { _id: 'sso-row', name: sso, email: 'sso@example.com', isSuperAdmin: false, status: 'active', passwordReset: 'sso' };
+    const plain = { ...other, _id: 'plain-row', name: `${sso} 2`, passwordReset: 'ok' };
+    await page.route('**/api/admin/users?**', (route) => route.fulfill({ json: { users: [me, other, plain], nextCursor: null } }));
+    await page.setViewportSize({ width: 375, height: 700 });
+    await page.goto('/admin');
+    await expect(page.getByTestId(`user-no-reset-${sso}`)).toHaveText('Signs in with SSO, no password');
+    await expect(page.getByTestId(`user-reset-password-${sso}`)).toHaveCount(0);
+    await expect(page.getByTestId(`user-row-${me.name}`).locator('[data-testid^="user-reset-password-"]')).toHaveCount(0);
+    await page.getByTestId(`user-reset-password-${sso} 2`).click();
+    const box = (await page.getByTestId('reset-password-dialog').boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(375);
+    await page.getByTestId('reset-password-cancel').click();
+  });
 });
