@@ -243,7 +243,7 @@ export default function LoginPage() {
                   required
                 />
                 {setupMode && <p id="setup-password-hint" data-testid="setup-password-hint" className="text-xs text-text-muted mt-1">At least 8 characters.</p>}
-                {forgotHint && !config?.passwordReset && <p role="status" data-testid="login-forgot-hint" className="text-sm text-text-muted mt-2">This server can't send email. Ask your workspace admin to reset your password.</p>}
+                {forgotHint && !config?.passwordReset && <p role="status" data-testid="login-forgot-hint" className="text-sm text-text-muted mt-2">This server can't send email. Ask your server administrator to reset your password.</p>}
               </div>
 
               <button data-testid="login-submit" type="submit" disabled={submitting} className="w-full bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover transition disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2">

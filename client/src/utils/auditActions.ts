@@ -76,6 +76,7 @@ export const ACTION_TEXT: Record<string, string> = {
   'admin.user.revoke': 'revoked admin rights from a user',
   'admin.user.suspend': 'suspended a user',
   'admin.user.unsuspend': 'unsuspended a user',
+  'admin.user.reset_password': 'reset a user’s password',
   'admin.config.update': 'changed the server settings',
   'admin.export': 'exported data',
   'admin.export.secrets': 'exported data with secrets',

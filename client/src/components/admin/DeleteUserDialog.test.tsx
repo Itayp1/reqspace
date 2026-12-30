@@ -4,8 +4,9 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import api from '../../api/axios';
 import { DeleteUserDialog } from './DeleteUserDialog';
+import { ResetPasswordDialog } from './ResetPasswordDialog';
 
-vi.mock('../../api/axios', () => ({ default: { get: vi.fn(), delete: vi.fn() } }));
+vi.mock('../../api/axios', () => ({ default: { get: vi.fn(), delete: vi.fn(), post: vi.fn() } }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -93,5 +94,97 @@ describe('DeleteUserDialog', () => {
     expect($('confirm-btn')).toBeNull();
     await click('delete-user-retry');
     expect($('confirm-btn')).not.toBeNull();
+  });
+});
+
+describe('[PASSWORD-RESET] ResetPasswordDialog', () => {
+  let root: Root;
+  let container: HTMLDivElement;
+  const onClose = vi.fn();
+  const onReset = vi.fn();
+  const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.querySelector<T>(`[data-testid="${id}"]`)!;
+  const click = (id: string) => act(async () => { $(id).click(); });
+  const escape = () => act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+  const outside = () => act(async () => { document.querySelector<HTMLElement>('[data-modal-overlay]')!.click(); });
+  const answer = { data: { temporaryPassword: 'mK7p-Rt4x-Wq9n-Hb3c', expiresAt: '2030-01-05T12:00:00.000Z' } };
+  const open = (status = 'active') => act(async () => {
+    root.render(createElement(ResetPasswordDialog, { user: { _id: 'u1', name: 'Dana', email: 'dana@x.test', status }, onClose, onReset }));
+  });
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    vi.mocked(api.post).mockResolvedValue(answer);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it('asks first with Cancel focused; Escape and a click outside close without a call', async () => {
+    await open();
+    expect(document.activeElement).toBe($('reset-password-cancel'));
+    expect($('reset-password-effects').textContent).toContain('It works for 3 days.');
+    expect($('reset-password-suspended')).toBeNull();
+    await escape();
+    await outside();
+    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('says that a suspended account stays closed', async () => {
+    await open('suspended');
+    expect($('reset-password-suspended').textContent).toBe('This account is suspended. They cannot sign in until you reactivate it.');
+  });
+
+  it('shows the password; closing before copying warns once, a click outside does nothing', async () => {
+    await open();
+    await click('reset-password-confirm');
+    expect(api.post).toHaveBeenCalledWith('/admin/users/u1/reset-password');
+    expect(onReset).toHaveBeenCalledWith(answer.data.expiresAt);
+    expect($<HTMLInputElement>('temp-password').value).toBe(answer.data.temporaryPassword);
+    expect(document.activeElement).toBe($('temp-password-copy'));
+    await outside();
+    await click('temp-password-done');
+    expect($('temp-password-warning')).not.toBeNull();
+    expect($('temp-password-done').textContent).toBe('Close without copying');
+    expect(onClose).not.toHaveBeenCalled();
+    await escape();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify([localStorage, sessionStorage])).not.toContain(answer.data.temporaryPassword);
+  });
+
+  it('after Copy, or copying the selected text by hand, Done closes at once', async () => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn().mockResolvedValue(undefined) } });
+    await open();
+    await click('reset-password-confirm');
+    await click('temp-password-copy');
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(answer.data.temporaryPassword);
+    expect($('temp-password-copy').textContent).toBe('Copied');
+    await click('temp-password-done');
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    act(() => root.unmount());
+    root = createRoot(container);
+    await open();
+    await click('reset-password-confirm');
+    await act(async () => { $('temp-password').dispatchEvent(new Event('copy', { bubbles: true })); });
+    await click('temp-password-done');
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [{ response: { status: 400, data: { message: 'Password sign-in is off for super admins' } } }, 'Password sign-in is off for super admins'],
+    [{ response: { status: 500, data: {} } }, 'Could not reset the password. Try again.'],
+    [{ message: 'Network Error' }, 'No answer from the server. The password may already have changed. Try again to get a new temporary password.'],
+  ])('says why it failed and stays open', async (error, text) => {
+    vi.mocked(api.post).mockRejectedValue(error);
+    await open();
+    await click('reset-password-confirm');
+    expect($('reset-password-error').textContent).toBe(text);
+    expect(document.activeElement).toBe($('reset-password-confirm'));
+    expect(onReset).not.toHaveBeenCalled();
   });
 });
