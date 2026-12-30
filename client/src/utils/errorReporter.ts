@@ -31,7 +31,8 @@ let sentCount = 0;
 
 export function pathOnly(raw: string): string {
   try {
-    return new URL(raw, window.location.origin).pathname;
+    // An invite link's token is a credential: it is not written into error reports.
+    return new URL(raw, window.location.origin).pathname.replace(/(\/invite(?:-links)?\/)[^/]+/, '$1:token');
   } catch {
     return '';
   }

@@ -444,6 +444,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                     <div className="min-w-0">
                       <div dir="auto" className="text-sm truncate text-left" data-testid="member-name">{m.userId?.name || "Deleted user"}</div>
                       <div className="text-xs text-text-muted truncate" data-testid="member-email">{m.userId?.email || "N/A"}</div>
+                      {m.emailNotVerified && <div className="text-xs text-text-muted" data-testid="member-unverified" title="They joined with a link passed on by hand, so nobody checked that this address is theirs.">Email not verified</div>}
                       {memberSeesLine(m) && <div className="text-xs text-text-muted truncate" data-testid={`member-sees-${m.userId?._id}`} title={memberSeesLine(m)}>{memberSeesLine(m)}</div>}
                     </div>
                     <div className="flex items-center gap-1 shrink-0">

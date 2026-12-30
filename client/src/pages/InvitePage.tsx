@@ -5,35 +5,26 @@ import { AuthShell, authCard } from '../components/common/AuthShell';
 import { useAuthStore } from '../store/authStore';
 import { useToastStore } from '../store/toastStore';
 import { joinedHere, useInviteStore } from '../store/inviteStore';
+import { inviteExpiry, inviteTitle, toError, type InviteError } from '../utils/inviteText';
+import InviteSignUp from './InviteSignUp';
 
 interface Invite { workspaceId: string; workspaceName: string; role: string; invitedByName: string; expiresAt: string; alreadyMember: boolean }
-type Err = { title: string; body: string; retry?: boolean };
-
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const ASK = 'Ask the workspace owner for a new invite link.';
-
-function toError(e: any): Err {
-  const status = e?.response?.status;
-  const msg: string = e?.response?.data?.message || '';
-  if (status === 410) {
-    if (/revoked/i.test(msg)) return { title: 'This invite was revoked', body: ASK };
-    if (/used/i.test(msg)) return { title: 'This invite was already used', body: 'One-time links work once. Ask the workspace owner for a new link.' };
-    if (/expired/i.test(msg)) return { title: 'This invite has expired', body: ASK };
-    return { title: 'This invite is no longer valid', body: ASK };
-  }
-  if (status === 404) return { title: 'Invite not found', body: 'Check that you copied the whole link, or ask the owner to send it again.' };
-  if (status === 429) return { title: 'Too many attempts', body: 'Wait a minute and try again.' };
-  return { title: 'Could not load the invite', body: 'Check your connection and try again.', retry: true };
-}
 
 const btnPrimary = 'w-full bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2';
 const btnSecondary = 'w-full border border-border px-4 py-2 rounded hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus';
 
 export default function InvitePage() {
   const { token = '' } = useParams();
+  // A guest has no account: the same page as a signed-out visitor.
+  const signedOut = useAuthStore(s => !s.user || !!s.user.isGuest);
+  return <AuthShell>{signedOut ? <InviteSignUp token={token} /> : <JoinInvite token={token} />}</AuthShell>;
+}
+
+function JoinInvite({ token }: { token: string }) {
   const navigate = useNavigate();
   const [invite, setInvite] = useState<Invite | null>(null);
-  const [error, setError] = useState<Err | null>(null);
+  const [error, setError] = useState<InviteError | null>(null);
   const [joining, setJoining] = useState(false);
   const [attempt, setAttempt] = useState(0);
   // Until a forced password change is done the server refuses every data call, this one included.
@@ -76,7 +67,6 @@ export default function InvitePage() {
   const state = error ? 'error' : !invite ? 'loading' : invite.alreadyMember ? 'member' : 'ready';
 
   return (
-    <AuthShell>
       <div data-testid="invite-page" data-state={state} className={authCard}>
         {state === 'loading' && (
           <div role="status" className="flex flex-col items-center gap-3 text-text-muted">
@@ -102,16 +92,15 @@ export default function InvitePage() {
         {state === 'ready' && invite && (
           <form onSubmit={e => { e.preventDefault(); join(); }} className="flex flex-col gap-3">
             <h1 data-testid="invite-title" className="text-xl font-bold text-center text-balance break-words">
-              <bdi>{invite.invitedByName}</bdi> invited you to join <bdi>{invite.workspaceName}</bdi> as {cap(invite.role)}
+              {inviteTitle(invite)}
             </h1>
             <p className="text-sm text-text-muted text-center">
-              This invite expires {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(invite.expiresAt))}.
+              This invite expires {inviteExpiry(invite.expiresAt)}.
             </p>
             <button data-testid="invite-join-btn" type="submit" autoFocus disabled={joining} className={btnPrimary}>{joining ? 'Joining…' : 'Join workspace'}</button>
             <button data-testid="invite-decline-btn" type="button" onClick={() => navigate('/')} className={btnSecondary}>Not now</button>
           </form>
         )}
       </div>
-    </AuthShell>
   );
 }

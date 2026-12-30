@@ -23,6 +23,7 @@ describe('guest network allow-list', () => {
     ['post', '/auth/login'], ['post', '/auth/setup'], ['post', '/auth/register/request'], ['get', '/auth/register/verify?token=x'],
     ['post', '/auth/register/complete'], ['post', '/auth/google'], ['post', '/auth/custom'],
     ['get', '/share/abc123'], ['post', '/share/abc123/unlock'], ['get', '/share/abc123/snapshots/k1'], ['get', '/invite-links/tok'],
+    ['get', '/invite-links/tok/signup'], ['post', '/invite-links/tok/signup'],
   ])('%s %s goes to the network', (m, url) => expect(goesToNetwork(url, m)).toBe(true));
 
   it.each([

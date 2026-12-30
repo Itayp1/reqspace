@@ -7,8 +7,7 @@ import { Button } from '../ui/Button';
 import api from '../../api/axios';
 import { useToastStore } from '../../store/toastStore';
 import { useAuthStore } from '../../store/authStore';
-import { useIsGuest, useRegistrationOpen } from '../../utils/guestMode';
-import { NEED_INVITE } from './GuestLock';
+import { useIsGuest, useNeedInvite, useRegistrationOpen } from '../../utils/guestMode';
 import { saveFile } from './AccessTokensTab';
 
 /**
@@ -42,6 +41,7 @@ const stepNum = 'flex-shrink-0 w-5 h-5 bg-primary-strong text-white text-2xs fon
 function AgentSkillSection({ onClose }: { onClose: () => void }) {
   const isGuest = useIsGuest();
   const canRegister = useRegistrationOpen();
+  const needInvite = useNeedInvite();
   const isSuperAdmin = useAuthStore((s) => !!s.user?.isSuperAdmin);
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'failed'>('idle');
 
@@ -71,7 +71,7 @@ function AgentSkillSection({ onClose }: { onClose: () => void }) {
             <Lock size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-text-muted" />
             <span>Sign in to use the agent skill. The agent works through your account, so it needs one.</span>
           </p>
-          {!canRegister && <p className="text-sm text-text-muted">{NEED_INVITE}</p>}
+          {!canRegister && <p className="text-sm text-text-muted">{needInvite}</p>}
           <div className="flex gap-2">
             <Button size="sm" variant={canRegister ? 'secondary' : undefined} data-testid="gx-skill-signin" onClick={() => window.location.assign('/login')}>Sign in</Button>
             {canRegister && <Button size="sm" data-testid="gx-skill-register" onClick={() => window.location.assign('/register')}>Create account</Button>}

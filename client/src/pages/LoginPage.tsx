@@ -1,4 +1,4 @@
-import { invitePending, takeReturnTo } from '../utils/returnTo';
+import { invitePending, pendingInvitePath, takeReturnTo } from '../utils/returnTo';
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import api from '../api/axios';
@@ -13,7 +13,7 @@ import SecretsSetup from '../components/common/SecretsSetup';
 import { markSignedIn } from '../utils/localMove';
 import { markFirstSignIn } from '../store/inviteStore';
 import { LocalWorkNote, useReturningGuest } from '../components/common/LocalMove';
-import { enterGuestMode, guestModeAllowed } from '../utils/guestMode';
+import { enterGuestMode, guestModeAllowed, NEED_INVITE } from '../utils/guestMode';
 import { sessionCookieStored, SESSION_COOKIE_BLOCKED_MESSAGE } from '../utils/sessionCookie';
 
 export default function LoginPage() {
@@ -255,14 +255,19 @@ export default function LoginPage() {
             </form>
           )}
 
-          {!setupMode && config?.emailRegistration && (
+          {!setupMode && !invite && config?.emailRegistration && (
             <div className="mt-4 text-center text-sm text-text-muted">
               Don't have an account? <Link to="/register" data-testid="login-register" className={link}>Create account</Link>
             </div>
           )}
+          {!setupMode && invite && config.inviteSignUp !== false && (
+            <div className="mt-4 text-center text-sm text-text-muted">
+              Don't have an account? <Link to={pendingInvitePath()!} data-testid="login-create-join" className={link}>Create account and join</Link>
+            </div>
+          )}
           {!setupMode && !invite && !config.emailRegistration && (
             <div data-testid="login-no-signup-hint" className="mt-4 text-center text-sm text-text-muted">
-              Need an account? Ask your workspace admin for an invite link.
+              {config.inviteSignUp === false ? 'Need an account? Ask your server administrator.' : NEED_INVITE}
             </div>
           )}
         </section>

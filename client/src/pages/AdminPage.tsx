@@ -779,10 +779,10 @@ export default function AdminPage() {
                 <div className="p-4 border border-border rounded-lg bg-surface">
                   <div className="text-sm font-bold">Sign-up</div>
                   <div className="mt-2 text-xs text-text-muted">
-                    Anyone who signs in with an enabled provider, or opens the sign-up link emailed to them (needs SMTP), gets an account. There is no password sign-up without one of these. Admins can also create users.
+                    Anyone who signs in with an enabled provider, opens the sign-up link emailed to them (needs SMTP), or opens a workspace invite link (the switch below), gets an account. There is no password sign-up without one of these. Admins can also create users.
                   </div>
                   <div className="mt-3">
-                    <label htmlFor="admin-allowed-domains" className="block text-xs font-semibold mb-1">Allowed email domains (sign-up by email link and SSO)</label>
+                    <label htmlFor="admin-allowed-domains" className="block text-xs font-semibold mb-1">Allowed email domains (sign-up by email link, invite link and SSO)</label>
                     <input autoComplete="off" id="admin-allowed-domains" data-testid="admin-allowed-domains" type="text"
                       key={(config.auth?.allowedEmailDomains || []).join(',')}
                       defaultValue={(config.auth?.allowedEmailDomains || []).map((d: string) => d.replace(/^@/, '')).join(', ')}
@@ -804,6 +804,22 @@ export default function AdminPage() {
                   </div>
                   <div className="mt-2 ml-6 text-xs text-text-muted">
                     Visitors of the web app start working at once; their requests are kept in their own browser until they sign up or sign in. Turn it off to require sign-in. Does not apply to the desktop app.
+                  </div>
+                </div>
+
+                <div className="p-4 border border-border rounded-lg bg-surface">
+                  <div className="flex items-center gap-2">
+                    <input autoComplete="off"
+                      type="checkbox"
+                      id="admin-invite-signup"
+                      data-testid="admin-invite-signup"
+                      checked={config.auth?.inviteSignUp ?? true}
+                      onChange={e => setConfig({...config, auth: {...config.auth, inviteSignUp: e.target.checked}})}
+                    />
+                    <label htmlFor="admin-invite-signup" className="text-sm font-bold">Allow sign-up through invite links</label>
+                  </div>
+                  <div className="mt-2 ml-6 text-xs text-text-muted">
+                    Anyone who has a workspace invite link can create an account and join, so every workspace owner can bring new people to this server. Turn it off to let only existing accounts use invite links.
                   </div>
                 </div>
 

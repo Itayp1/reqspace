@@ -8,8 +8,7 @@ import { countLocal, describeCounts } from '../../localBackend/backup';
 import { askPersist, refreshStorageInfo, useLocalStorageInfo, usedRatio } from '../../localBackend/storage';
 import { exportEverything, importBackupFile, deleteEverything } from '../../utils/localBackup';
 import { useToastStore } from '../../store/toastStore';
-import { useIsGuest, useRegistrationOpen } from '../../utils/guestMode';
-import { NEED_INVITE } from './GuestLock';
+import { useIsGuest, useNeedInvite, useRegistrationOpen } from '../../utils/guestMode';
 import { openMove } from '../../utils/localMove';
 
 const MB = 1024 * 1024;
@@ -21,6 +20,7 @@ export function LocalDataPanel() {
   const info = useLocalStorageInfo();
   const isGuest = useIsGuest();
   const canRegister = useRegistrationOpen();
+  const needInvite = useNeedInvite();
   const [saved, setSaved] = useState<string | null | undefined>(undefined);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const file = useRef<HTMLInputElement>(null);
@@ -100,7 +100,7 @@ export function LocalDataPanel() {
           <div className={row}>
             <div>
               <b className="text-sm">{isGuest ? 'Save to an account' : 'Move to a workspace'}</b>
-              <span className={desc}>{isGuest ? (canRegister ? "Create an account and your work moves there. Then it's on every device where you sign in." : NEED_INVITE) : "Add it to one of your workspaces. Then it's on every device where you sign in."}</span>
+              <span className={desc}>{isGuest ? (canRegister ? "Create an account and your work moves there. Then it's on every device where you sign in." : needInvite) : "Add it to one of your workspaces. Then it's on every device where you sign in."}</span>
             </div>
             <Button size="sm" data-testid="local-move" onClick={() => (isGuest ? window.location.assign(canRegister ? '/register' : '/login') : openMove('later'))}>{isGuest ? (canRegister ? 'Save to account' : 'Sign in') : 'Move…'}</Button>
           </div>
