@@ -1161,9 +1161,9 @@ test.describe('Tabs, history and theme', () => {
     await page.getByTestId('tab-history').click();
     const items = page.getByTestId('history-item');
     await expect(items).toHaveCount(2);
-    // [UI-F08] path first, status chip, relative time, day group header
+    // [UI-F08] path, status chip, relative time, day group header; [UX-1230-35] the full URL is in the title
     const row = items.filter({ hasText: '/first' });
-    expect((await row.innerText()).indexOf('/first')).toBeLessThan((await row.innerText()).indexOf('hist.example.test'));
+    await expect(row.getByTitle('https://hist.example.test/first')).toBeVisible();
     await expect(row.getByTestId('history-status')).toHaveText('200');
     await expect(row).toContainText('just now');
     await expect(page.getByTestId('history-day')).toHaveText('Today');
@@ -1230,6 +1230,8 @@ test.describe('Tabs, history and theme', () => {
     const startsDark = await html.evaluate(el => el.classList.contains('dark'));
     await page.getByRole('button', { name: 'Switch between light and dark mode' }).click();
     await expect.poll(() => html.evaluate(el => el.classList.contains('dark'))).toBe(!startsDark);
+    // UX-1230-39: the button names the mode it switches to.
+    await expect(page.getByTestId('theme-toggle')).toHaveText(startsDark ? 'Dark mode' : 'Light mode');
     await page.reload();
     await expect(page.getByTestId('workspace-select')).toBeVisible();
     await expect.poll(() => html.evaluate(el => el.classList.contains('dark'))).toBe(!startsDark);

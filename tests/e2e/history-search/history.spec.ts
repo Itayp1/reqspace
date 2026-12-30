@@ -401,14 +401,14 @@ test.describe('History recording and storage', () => {
   });
 
   // UI-HISTORY-NAME: rows showed only the path, so requests to the same path could not be told apart.
-  test('[UI-HISTORY-NAME] a named request shows its name above the path and is found by name', async ({ page }) => {
+  test('[UI-HISTORY-NAME] a named request shows its name instead of the path and is found by name', async ({ page }) => {
     const u = await newUser('uihn');
     for (const [name, path] of [['בדיקת לקוח', 'named'], ['New request', 'unnamed']]) {
       await u.ctx.post(`/api/workspaces/${u.wsId}/history`, { data: hist(200, { requestSnapshot: { method: 'GET', url: `http://h.test/${path}`, name, headers: [], body: { mode: 'none' } } }) });
     }
     await loginUi(page, u.email);
     await page.getByTestId('tab-history').click();
-    const named = page.getByTestId('history-item').filter({ hasText: '/named' });
+    const named = page.getByTestId('history-item').filter({ has: page.getByTitle('http://h.test/named') });
     await expect(named.getByTestId('history-name')).toHaveText('בדיקת לקוח');
     await expect(named.getByTestId('history-name')).toHaveAttribute('dir', 'auto');
     await expect(page.getByTestId('history-item').filter({ hasText: '/unnamed' }).getByTestId('history-name')).toHaveCount(0);

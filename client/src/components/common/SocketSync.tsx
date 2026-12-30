@@ -27,12 +27,23 @@ function isNewer(r: { version?: number; updatedAt?: any }, tab: { version?: numb
 const roleNotice = (ws: string, role: string) => `Your role in ${ws} is now ${roleLabel(role)}: ${role === 'viewer' ? 'you can send requests but not save changes.'
   : role === 'limited' ? 'you only see the collections shared with you.' : role === 'owner' ? 'you can save changes, manage members and delete the workspace.' : 'you can save changes.'}`;
 
+// UX-1230-24: "You were removed ... You are now in X" stays until closed, so it is closed once it is no longer true:
+// the person left X, or has access to the workspace again. Its group is `left:<gone>:<now>`.
+const closeStaleLeftNotices = (s: { activeWorkspace?: { _id: string } | null; workspaces: { _id: string }[] }) => {
+  const toasts = useToastStore.getState();
+  for (const t of toasts.toasts) {
+    const [kind, gone, now] = t.group?.split(':') ?? [];
+    if (kind === 'left' && ((s.activeWorkspace?._id ?? '') !== now || s.workspaces.some((w) => w._id === gone))) toasts.removeToast(t.id);
+  }
+};
+
 export function SocketSync() {
   // Effects key on the id: a rename or role change builds a new workspace object and must not reconnect.
   const workspaceId = useAuthStore(state => state.activeWorkspace?._id);
   // A guest has no server to sync with.
   const isAuthenticated = useAuthStore(state => state.isAuthenticated && !state.user?.isGuest);
   const socketRef = useRef<Socket | null>(null);
+  useEffect(() => useAuthStore.subscribe(closeStaleLeftNotices), []);
 
   useEffect(() => {
     // activeWorkspace is persisted across sessions, so on its own it says
@@ -170,7 +181,7 @@ export function SocketSync() {
       auth.setWorkspaces(list);
       const next = list.find((w) => w.isPersonal) || list[0] || null;
       auth.setActiveWorkspace(next);
-      useToastStore.getState().addToast('info', message(name, next?.name ?? 'no workspace'), undefined, undefined, undefined, sticky);
+      useToastStore.getState().addToast('info', message(name, next?.name ?? 'no workspace'), undefined, undefined, sticky ? `left:${workspaceId}:${next?._id ?? ''}` : undefined, sticky);
     };
     socket.on('workspace:deleted', (p: { workspaceId: string; name?: string }) =>
       leaveWorkspace(p.workspaceId, () => `Workspace “${p.name ?? ''}” was deleted by its owner`));

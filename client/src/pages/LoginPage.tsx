@@ -156,6 +156,7 @@ export default function LoginPage() {
   return (
     <AuthShell testid="login-page" top={<SecretsSetup />} titleTestId="login-title" title={setupMode ? 'Create the admin account' : selfHost ? `Sign in to ${selfHost}` : 'Welcome to reqSpace'}>
         <section aria-labelledby="blk-signin" data-testid="block-signin" className={authCard}>
+          {setupMode && <p data-testid="setup-intro" className={blockLine}>This is the first account on this server. It manages the server and its users.</p>}
           {!setupMode && <h2 id="blk-signin" className={blockTitle}>Sign in to your account</h2>}
           {!setupMode && (invite
             ? <p role="status" data-testid="login-invite-note" className="text-sm mt-1 mb-3">Sign in to accept your invite. You'll go back to it right after.</p>
@@ -234,13 +235,14 @@ export default function LoginPage() {
                   data-testid="login-password"
                   ref={passwordRef}
                   aria-invalid={invalid.includes('password') || undefined}
-                  aria-describedby={error ? 'login-error' : undefined}
+                  aria-describedby={[setupMode && 'setup-password-hint', error && 'login-error'].filter(Boolean).join(' ') || undefined}
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className={input}
                   required
                 />
+                {setupMode && <p id="setup-password-hint" data-testid="setup-password-hint" className="text-xs text-text-muted mt-1">At least 8 characters.</p>}
                 {forgotHint && !config?.passwordReset && <p role="status" data-testid="login-forgot-hint" className="text-sm text-text-muted mt-2">This server can't send email. Ask your workspace admin to reset your password.</p>}
               </div>
 

@@ -451,3 +451,11 @@ describe('R6-ACTIVITY-WORDING', () => {
     expect(activityText({ action: 'share.create', details: { collectionName: 'Pets' } }).extra).toBe(' for “Pets”');
   });
 });
+
+describe('[UX-1230-37] a deleted collection in Activity', () => {
+  it('is named; an older entry without a name keeps its text', async () => {
+    const { activityText } = await import('./auditActions');
+    expect(activityText({ action: 'collection.delete', details: { name: 'Pets' } })).toEqual({ verb: 'deleted collection', name: 'Pets', extra: '' });
+    expect(activityText({ action: 'collection.delete', details: {} })).toEqual({ verb: 'deleted a collection', name: '', extra: '' });
+  });
+});

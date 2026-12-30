@@ -29,6 +29,9 @@ test.describe('first-run setup screen', () => {
 
   test('does not offer the Create account link', async ({ page }) => {
     await firstRunScreen(page);
+    // UX-1230-42: what the account is, and the password rule, before the user can fail.
+    await expect(page.getByTestId('setup-intro')).toHaveText('This is the first account on this server. It manages the server and its users.');
+    await expect(page.getByTestId('setup-password-hint')).toHaveText('At least 8 characters.');
     await expect(page.getByTestId('login-register')).toHaveCount(0);
   });
 

@@ -260,7 +260,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
           aria-label="Switch between light and dark mode"
         >
           {theme === 'dark' ? <Sun className="w-4 h-4 text-warning" aria-hidden="true" /> : <Moon className="w-4 h-4 text-slate-600" aria-hidden="true" />}
-          <span>Dark mode</span>
+          <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
         </button>
 
         {!onAdmin && (<>

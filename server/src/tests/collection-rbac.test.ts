@@ -625,6 +625,8 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
       expect((await auditFor('folder.rename', fid))[0].details).toMatchObject({ folderId: fid, from: 'F1', to: 'F1b' });
       expect((await auditFor('request.delete', rid))[0].details).toMatchObject({ requestId: rid });
       expect((await auditFor('folder.delete', fid))[0].details).toMatchObject({ folderId: fid });
+      await api('delete', `/api/collections/${col.id}`).expect(200);
+      expect((await auditFor('collection.delete', col.id))[0].details).toMatchObject({ collectionId: col.id, name: 'Audited reqs' }); // UX-1230-37
     });
   });
 });
