@@ -537,3 +537,39 @@ describe('environment color and "ask before sending" in guest mode (ENV-COLOR)',
     expect((await buildImportPayload(store, 'm')).environments.find((e: any) => e.id === env._id)).not.toHaveProperty('color');
   });
 });
+
+describe('a wait for a Kafka message in guest mode (KAFKA-WAIT)', () => {
+  const wait = (connectionId: string) => ({ on: true, connectionId, topic: 'orders', any: true, conditions: [], seconds: '10' });
+  const source = async () => {
+    const { store, call } = setup();
+    const col = (await call('POST', `${WS}/collections`, { name: 'Orders' })).data;
+    const post = (await call('POST', `/collections/${col._id}/requests`, { name: 'Create', method: 'POST', url: 'http://x' })).data;
+    const conn = (await call('POST', `/collections/${col._id}/requests`, { name: 'Orders Kafka', method: 'KAFKA', url: 'broker:9092' })).data;
+    await call('PUT', `/requests/${post._id}`, { settings: { waitForMessage: wait(conn._id) } });
+    return { store, call, col, conn };
+  };
+  const waitsOf = async (store: LocalStore) => {
+    const rows = await store.all('requests');
+    return rows.filter((r) => r.settings?.waitForMessage).map((r) => ({ to: rows.find((x) => x._id === r.settings.waitForMessage.connectionId), own: r.collectionId }));
+  };
+
+  it('an exported file links the imported request to the imported connection', async () => {
+    const { store, call, col, conn } = await source();
+    const file = (await call('GET', `/collections/${col._id}/export`)).data;
+    expect(JSON.stringify(file)).not.toContain(conn._id);
+    await call('POST', '/collections/import', { workspaceId: 'local', collection: file });
+    const waits = await waitsOf(store);
+    expect(waits).toHaveLength(2);
+    for (const w of waits) expect(w.to).toMatchObject({ name: 'Orders Kafka', collectionId: w.own });
+  });
+
+  it('a restored backup links it to the restored connection', async () => {
+    const { store } = await source();
+    const backup = await createBackup(store);
+    await restoreBackup(store, backup, () => `r${Math.random()}`);
+    const waits = await waitsOf(store);
+    expect(waits).toHaveLength(2);
+    expect(new Set(waits.map((w) => w.to!._id)).size).toBe(2);
+    for (const w of waits) expect(w.to!.collectionId).toBe(w.own);
+  });
+});

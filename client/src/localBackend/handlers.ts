@@ -10,6 +10,7 @@ import { sanitizeRequestSnapshot } from '../../../server/src/utils/historySnapsh
 import { MAX_SNAPSHOTS_PER_REQUEST, maskSnapshot, sanitizeSnapshot, type SnapshotInput } from '../../../server/src/utils/snapshotSanitize';
 import { copyFields, planCopyUpdate, type ShareOrigin } from '../utils/shareDrafts';
 import { pickEnvSettings } from '../../../server/src/utils/envSettings';
+import { placeOf, samePlace, type ConnectionPlace } from '../../../server/src/utils/waitConnection';
 
 export type LocalTable = 'collections' | 'folders' | 'requests' | 'environments' | 'kv' | 'history' | 'snapshots';
 
@@ -585,6 +586,8 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
       for (let n = 2; taken.has(name); n++) name = `${parsed.name} (${n})`;
       const col = await createCollection({ name, description: parsed.description, variables: parsed.variables, auth: parsed.auth, preRequestScript: parsed.preRequestScript, testScript: parsed.testScript });
       let folders = 0, requests = 0, unlinked = 0;
+      // Waits for a Kafka message, linked to their connection once every request has its id.
+      const waits: Array<{ row: any; connection: ConnectionPlace }> = [];
       const addLevel = async (items: typeof parsed.items, parentFolderId: string | null) => {
         let folderOrder = 0, requestOrder = 0;
         for (const node of items) {
@@ -598,12 +601,24 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
             // A WSDL link needs the document, which only an account keeps.
             if (node.schemaLink) unlinked++;
             const r = await newRequest(col._id, { ...node, folderId: parentFolderId, order: requestOrder++ });
+            if (node.waitConnection) waits.push({ row: r, connection: node.waitConnection });
             requests++;
             for (const ex of node.examples) await store.put('snapshots', snapshotRow({ requestId: r._id, collectionId: col._id }, ex as SnapshotInput));
           }
         }
       };
       await addLevel(parsed.items, null);
+      if (waits.length) {
+        const [allFolders, allRequests, collections] = await Promise.all([store.all('folders'), store.all('requests'), store.all('collections')]);
+        // The connection from the file first, else one of the same name and place already here.
+        const places = allRequests.filter((r) => r.method === 'KAFKA').map((r) => ({
+          r, place: placeOf(r.name, r.folderId, allFolders, r.collectionId === col._id ? parsed.name : collections.find((x) => x._id === r.collectionId)?.name ?? ''),
+        })).sort((a, b) => Number(b.r.collectionId === col._id) - Number(a.r.collectionId === col._id));
+        for (const { row, connection } of waits) {
+          const found = places.find((p) => samePlace(p.place, connection));
+          if (found) await store.put('requests', { ...row, settings: { ...row.settings, waitForMessage: { ...row.settings.waitForMessage, connectionId: found.r._id } } });
+        }
+      }
       const warnings = unlinked ? [`${unlinked} request(s) were imported without their WSDL link: WSDL needs an account`] : [];
       return ok({ collectionId: col._id, collection: col, folders, requests, warnings });
     });
@@ -617,7 +632,10 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
       const m = maskSnapshot(sn.request, sn.response.headers, sn.response.body);
       return { ...sn, request: m.request, response: { ...sn.response, headers: m.headers, body: m.body } };
     });
-    return ok(toPostmanCollection(collection, await children('folders', 'collectionId', id), await children('requests', 'collectionId', id), { includeSecrets, snapshots, schemas: [] }));
+    const allFolders = await store.all('folders'), collections = await store.all('collections');
+    const connections = new Map((await store.all('requests')).filter((r) => r.method === 'KAFKA')
+      .map((r) => [String(r._id), placeOf(r.name, r.folderId, allFolders, collections.find((x) => x._id === r.collectionId)?.name ?? '')]));
+    return ok(toPostmanCollection(collection, await children('folders', 'collectionId', id), await children('requests', 'collectionId', id), { includeSecrets, snapshots, schemas: [], connections }));
   });
   on('POST', '/requests/import/curl', async (c) => (typeof c.body?.curl === 'string' && c.body.curl ? ok({ name: 'Imported cURL', ...parseCurl(c.body.curl) }) : fail(400, 'curl string required')));
   on('POST', '/requests/import/raw-http', async (c) => {

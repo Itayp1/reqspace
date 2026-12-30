@@ -1679,3 +1679,68 @@ it('[UX-I7] a downloaded response gets the extension of its Content-Type', () =>
   expect(['application/json; charset=utf-8', 'application/soap+xml', 'text/html', 'application/pdf', 'image/svg+xml', 'application/x-unknown', ''].map(responseExtension))
     .toEqual(['.json', '.xml', '.html', '.pdf', '.svg', '', '']);
 });
+
+describe('cleanSettings keeps the Kafka wait (KAFKA-WAIT)', () => {
+  it('keeps the setting in its saved shape, with only a reference to the connection', () => {
+    const wait = { on: true, connectionId: 'k1', topic: 'orders', any: false, conditions: [{ in: 'json', name: '$.a', from: 'response', value: '$.b', extra: 1 }], seconds: '7', password: 'x' };
+    expect((cleanSettings({ settings: { waitForMessage: wait } } as any) as any).waitForMessage)
+      .toEqual({ on: true, connectionId: 'k1', topic: 'orders', any: false, conditions: [{ in: 'json', name: '$.a', from: 'response', value: '$.b' }], seconds: '7' });
+    expect('waitForMessage' in cleanSettings({ settings: {} } as any)).toBe(false);
+  });
+});
+
+// The wait's screens over a fake desktop app (KAFKA-WAIT).
+describe('KAFKA-WAIT on screen', () => {
+  const wait = { on: true, connectionId: 'k1', topic: 'orders', any: false, conditions: [{ in: 'json', name: '$.orderId', from: 'response', value: '$.id' }], seconds: '10' };
+  
+  it('card, strip, Kafka tab, "not sent" and the browser note, from connect to a closed tab', async () => {
+    const [{ useCollectionStore }, { beginSendWait, useKafkaWaitStore }, { ResponseViewer }, { KafkaWaitCard }, { ContextMenuProvider }] = await Promise.all([
+      import('../store/collectionStore'), import('../store/kafkaWaitStore'), import('../components/response/ResponseViewer'), import('../components/request/KafkaWaitCard'), import('../components/common/ContextMenuProvider'),
+    ]);
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    let emit: any; let fail = false;
+    (window as any).electron = { kafkaWait: true, connOpen: async (id: string) => { sid = id; return fail ? { ok: false, error: 'connection refused' } : { ok: true }; }, connClose: async () => {}, onConnEvent: (l: any) => { emit = l; return () => {}; }, kafkaList: async () => ({ ok: true, data: { topics: ['orders'] } }) };
+    let sid = '';
+    vi.spyOn(api, 'get').mockImplementation(async (url: string) => url.includes('/tree')
+      ? { data: { collections: [{ _id: 'c1', name: 'Shop' }], folders: [], requests: [{ _id: 'k1', collectionId: 'c1', method: 'KAFKA', name: 'Orders Kafka' }] } } as any
+      : url.startsWith('/requests/') ? { data: { _id: 'k1', collectionId: 'c1', method: 'KAFKA', url: 'b:9092', settings: { connection: {} } } } as any : { data: {} } as any);
+    useCollectionStore.setState({ collections: [{ _id: 'c1', name: 'Shop' }] as any });
+    useAuthStore.setState({ activeWorkspace: { _id: 'w1', name: 'W' } as any });
+    useRequestStore.getState().newTab();
+    useRequestStore.getState().updateActiveRequest({ settings: { waitForMessage: wait } } as any);
+    const tabId = useRequestStore.getState().activeTabId!;
+    const el = document.createElement('div'); document.body.append(el);
+    const root = createRoot(el);
+    await act(async () => { root.render(createElement(ContextMenuProvider, null, createElement(KafkaWaitCard), createElement(ResponseViewer))); });
+    const q = (id: string) => el.querySelector(`[data-testid="${id}"]`);
+    expect(q('kafka-wait-connection')?.textContent).toContain('Orders Kafka · Shop');
+    const respond = (r: any) => useRequestStore.getState().setResponseForTab(tabId, r);
+  
+    let h: any;
+    await act(async () => { h = await beginSendWait(tabId, useRequestStore.getState().activeRequest!, {}, new AbortController().signal); });
+    await act(async () => { h.sent(); h.answered('{"id":"A1"}', 201); respond({ status: 201, statusText: 'Created', headers: {}, body: '{"id":"A1"}', responseTime: 3, size: 9, testResults: [] }); h.attach(); });
+    expect(q('kafka-wait-status')?.getAttribute('data-phase')).toBe('waiting');
+    await act(async () => { emit(sid, { type: 'message', partition: 0, offset: '5', key: 'k', value: '{"orderId":"A1"}', headers: {} }); });
+    expect(q('kafka-wait-status')?.textContent).toContain('Message received on orders after');
+    await act(async () => { (q('kafka-wait-view') as HTMLElement).click(); });
+    expect(q('kafka-wait-message')?.textContent).toContain('"orderId": "A1"');
+    expect(q('kafka-wait-matched')?.textContent).toContain('$.orderId = A1');
+    expect(el.textContent).toContain('Test results (1)');
+  
+    fail = true;
+    await act(async () => { h = await beginSendWait(tabId, useRequestStore.getState().activeRequest!, {}, new AbortController().signal); });
+    expect(h.notSent.kind).toBe('connfail');
+    await act(async () => { respond({ status: 0, statusText: 'Not sent', headers: {}, body: h.notSent.why, responseTime: 0, size: 0 }); h.attach(); });
+    expect(q('kafka-wait-connfail')?.textContent).toContain('connection refused');
+  
+    delete (window as any).electron;
+    await act(async () => { h = await beginSendWait(tabId, useRequestStore.getState().activeRequest!, {}, new AbortController().signal); });
+    await act(async () => { h.answered('{}', 200); respond({ status: 200, statusText: 'OK', headers: {}, body: '{}', responseTime: 1, size: 2, testResults: [] }); h.attach(); });
+    expect(q('kafka-wait-status')?.textContent).toContain('This works only in the desktop app.');
+    await act(async () => { useRequestStore.getState().updateActiveRequest({ settings: { waitForMessage: { ...wait, seconds: '11' } } } as any); });
+    expect(q('kafka-wait-browser-note')?.textContent).toContain('In the browser the request is sent');
+    await act(async () => { useRequestStore.getState().closeTab(tabId); });
+    expect(useKafkaWaitStore.getState().byTab[tabId]).toBeUndefined();
+    root.unmount(); el.remove(); vi.restoreAllMocks();
+  });
+});

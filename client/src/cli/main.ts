@@ -126,7 +126,7 @@ const KINDS: Record<string, ReportKind> = { junit: 'junit', xml: 'junit', html: 
 
 function printResult(r: RunResult) {
   console.log(`  ${r.passed ? 'PASS' : 'FAIL'}  ${clean(r.method).padEnd(6)} ${clean(r.name)}  ${r.error !== undefined ? 'error' : r.status}  ${r.time} ms`);
-  for (const t of r.tests || []) console.log(`        ${t.passed ? 'ok  ' : 'FAIL'}  ${clean(t.name)}${t.error ? `: ${clean(t.error)}` : ''}`);
+  for (const t of r.tests || []) console.log(`        ${t.skipped ? 'skip' : t.passed ? 'ok  ' : 'FAIL'}  ${clean(t.name)}${t.error ? `: ${clean(t.error)}` : ''}`);
   if (r.error !== undefined) console.log(`        FAIL  ${clean(r.error)}`);
   if (r.note) console.log(`        note  ${clean(r.note)}`);
 }
@@ -235,6 +235,8 @@ async function main(argv: string[]): Promise<number> {
   const failed = results.filter((r) => r.passed === false).length;
   const time = results.reduce((sum, r) => sum + (r.time || 0), 0);
   console.log(`\n${results.length} requests: ${passed} passed, ${failed} failed, ${results.length - passed - failed} not run (${time} ms)`);
+  const unchecked = results.filter((r) => r.tests?.some((t) => t.wait && t.skipped)).length;
+  if (unchecked) console.log(`${unchecked} Kafka ${unchecked === 1 ? 'message was' : 'messages were'} not checked. They are checked only in the desktop app.`);
 
   const report = { collection: parsed.name, exportedAt: new Date().toISOString(), iterations, results };
   for (const { kind, out } of reports) {

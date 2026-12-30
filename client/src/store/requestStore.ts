@@ -7,6 +7,7 @@ import { useAuthStore } from './authStore';
 import type { OversizedResponse } from '../transport/types';
 import { getMaxOpenTabs } from './settingsStore';
 import { useToastStore } from './toastStore';
+import type { WaitForMessage } from '../utils/kafkaWait';
 import { isViewerEdit, loadedRole } from '../utils/collectionAccess';
 import { useCollectionStore } from './collectionStore';
 export interface KeyValueItem {
@@ -102,6 +103,8 @@ export interface RequestSettings {
   validateResponse?: boolean;
   /** Values for the `:name` segments of the URL path; an empty one falls back to the variable of that name. */
   pathVariables?: { key: string; value: string }[];
+  /** After Send, check that a message arrives on a Kafka topic (utils/kafkaWait.ts). */
+  waitForMessage?: WaitForMessage;
 }
 
 export interface ConnectionSettings {

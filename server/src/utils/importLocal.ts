@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { remapWait } from './waitConnection';
 import { Transaction } from 'sequelize';
 import { v4 as uuidv4 } from 'uuid';
 import { getSequelize } from '../db/sequelize';
@@ -142,7 +143,7 @@ export async function importLocal(userId: string, workspaceId: string, body: Imp
       const { schema: _schema, ...settings } = r.settings ?? {};
       return {
         id: requestIds.get(r.id), collectionId: collIds.get(r.collectionId)!, folderId: r.folderId ? folderIds.get(r.folderId)! : null,
-        name: r.name, method: r.method, url: r.url, params: r.params, headers: r.headers, auth: r.auth, body: r.body, settings,
+        name: r.name, method: r.method, url: r.url, params: r.params, headers: r.headers, auth: r.auth, body: r.body, settings: remapWait(settings, requestIds),
         preRequestScript: r.preRequestScript, testScript: r.testScript, description: r.description, order: r.order, createdBy: userId,
       };
     }), transaction);

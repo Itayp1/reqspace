@@ -74,6 +74,7 @@ export const requestFromHistory = (item: any) => ({
   params: item.requestSnapshot.params?.length ? item.requestSnapshot.params : parseUrlParams(item.requestSnapshot.rawUrl ?? item.requestSnapshot.url ?? ''),
   ...credentialsFromSnapshot(item.requestSnapshot),
   body: bodyFromSnapshot(typeof item.requestSnapshot.body === 'string' ? hideSecretValues(item.requestSnapshot.body) : item.requestSnapshot.body),
+  ...(item.requestSnapshot.settings?.waitForMessage ? { settings: { waitForMessage: item.requestSnapshot.settings.waitForMessage } } : {}),
 });
 
 

@@ -1,5 +1,6 @@
 import type { KeyValueItem, RequestAuth, RequestBody } from '../store/requestStore';
 import { savedHash } from '../store/fileStore';
+import { cleanWait } from './kafkaWait';
 
 /**
  * Builds the body the request create/update endpoints accept. Tabs carry
@@ -134,6 +135,7 @@ export function cleanSettings(req: RequestLike): Record<string, unknown> {
   if (s.schema && typeof s.schema.id === 'string' && typeof s.schema.operation === 'string') out.schema = { id: s.schema.id, operation: s.schema.operation };
   if (typeof s.validateResponse === 'boolean') out.validateResponse = s.validateResponse;
   if (Array.isArray(s.pathVariables) && s.pathVariables.length) out.pathVariables = s.pathVariables.map((v: any) => ({ key: String(v.key), value: String(v.value ?? '') }));
+  if (s.waitForMessage) out.waitForMessage = cleanWait(s.waitForMessage);
   if (req.tabType === 'connection' || s.connection) {
     // Passwords / tokens are saved with the request, like request auth; only localStorage drops them.
     const conn = req.connection ?? s.connection ?? {};

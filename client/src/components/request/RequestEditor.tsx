@@ -19,6 +19,7 @@ import { EnvMismatchHint } from '../environment/CollectionEnvironmentHint';
 import { KeyValueEditor } from './KeyValueEditor';
 import { BodyEditor } from './BodyEditor';
 import { ScriptEditor } from './ScriptEditor';
+import { KafkaWaitCard } from './KafkaWaitCard';
 import { ScriptHostsHint } from '../script/ScriptHostNotes';
 import { AuthEditor } from './AuthEditor';
 import { folderChainClosestFirst, resolveInheritedAuth } from '../../utils/requestAuth';
@@ -238,7 +239,7 @@ export function RequestEditor() {
     if (tab === 'Authorization' && hasAuth) return contentDot(activeRequest.auth?.type === 'inherit' ? 'Inherited from parent' : 'Has content');
     if (tab === 'Body' && hasBody) return contentDot();
     if (tab === 'Pre-request Script' && hasPreScript) return contentDot();
-    if (tab === 'Tests' && hasTests) return contentDot();
+    if (tab === 'Tests' && (hasTests || activeRequest.settings?.waitForMessage?.on)) return contentDot();
     if (tab === 'Description' && hasDescription) return contentDot();
     return null;
   };
@@ -355,6 +356,7 @@ export function RequestEditor() {
 
         {activeTab === 'Tests' && (
           <div className="h-full min-h-[270px] max-sm:min-h-[330px] flex flex-col gap-2">
+            <KafkaWaitCard />
             <p className="text-sm text-text-muted">Write JavaScript code to test the response, or right-click a value in the response.</p>
             <ScriptEditor
               value={activeRequest.testScript || ''}

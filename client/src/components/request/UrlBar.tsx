@@ -51,6 +51,9 @@ import { buildUrlWithParams, parseUrlParams, paramsForUrl } from '../../utils/ur
 import { prepareRequest, scriptChain, scriptRequest } from '../../utils/prepareRequest';
 import { wsseFaultHint } from '../../utils/wsse';
 import { wsseKey } from './Wsse';
+import { beginSendWait, endWait, stopForSettings, useKafkaWaitStore, type SendWait } from '../../store/kafkaWaitStore';
+import { NOT_FILLED, hasProblems, waitProblems } from '../../utils/kafkaWait';
+import { activeWait, waitSupport } from '../../utils/kafkaWaitRun';
 import { appRequestContext } from '../../utils/appRequestContext';
 import { variableLookup, resolveAllVariables } from '../../utils/variables';
 import { folderChainClosestFirst, resolveInheritedAuth } from '../../utils/requestAuth';
@@ -277,10 +280,20 @@ export function UrlBar() {
   const [sentProblems, setSentProblems] = useState<Record<string, { url: string; problem: AddressProblem | null }>>({});
   const sentCheck = sentProblems[activeRequest?.tabId ?? ''];
   const address = { problem: sentCheck && sentCheck.url === activeRequest?.url ? sentCheck.problem : null };
-  const handleSend = () => {
+  // "Send without waiting", after Kafka could not be reached: this one Send skips the wait.
+  const noWait = useRef(false);
+  const handleSend = (skipWait?: unknown) => {
     // One Send per tab at a time (the shortcut reaches here while Cancel is showing).
     // Nor while the question before sending is open: a second Enter or Ctrl+Enter never confirms it.
     if (!activeRequest || useRequestStore.getState().sendingTabs[activeRequest.tabId!] || useAskStore.getState().question) return;
+    noWait.current = skipWait === true;
+    useKafkaWaitStore.setState((s) => ({ showErrors: { ...s.showErrors, [activeRequest.tabId!]: false } }));
+    const wait = noWait.current ? null : activeWait(activeRequest);
+    if (wait && waitSupport() === 'ok' && hasProblems(waitProblems(wait))) {
+      stopForSettings(activeRequest.tabId!);
+      notSent(activeRequest.tabId, NOT_FILLED, useRequestStore.getState().responsesByTab[activeRequest.tabId!]);
+      return;
+    }
     // A file row with nothing to send stops the Send; sending without the file would look like success.
     const fileWhy = fileProblem(activeRequest.body);
     const last = useRequestStore.getState().responsesByTab[activeRequest.tabId!];
@@ -331,6 +344,8 @@ export function UrlBar() {
     // Set once the request is fully built, so a failed send can still be logged.
     let sentSnapshot: Record<string, unknown> | null = null;
     let historyRecorded = false;
+    let waiting: SendWait | null = null;
+    endWait(tabId);
     const abortController = new AbortController();
     // The URL after variable resolution, for error messages.
     let sentUrl = activeRequest.url;
@@ -389,7 +404,7 @@ export function UrlBar() {
 
       // name/rawUrl: restoring or saving from History must give back the {{variable}} form, not the resolved URL.
       const sentAuth = resolveInheritedAuth(activeRequest.auth, folderChainClosestFirst(activeRequest.folderId, allFolders), collection);
-      sentSnapshot = { method: reqMethod, url: finalUrl, rawUrl: activeRequest.url, name: activeRequest.name, requestId: activeRequest._id, headers: reqHeaders, body: requestBody, rawBody: mods?.body === undefined ? typedBody(activeRequest.body) : undefined,
+      sentSnapshot = { ...(activeRequest.settings?.waitForMessage ? { settings: { waitForMessage: activeRequest.settings.waitForMessage } } : {}), method: reqMethod, url: finalUrl, rawUrl: activeRequest.url, name: activeRequest.name, requestId: activeRequest._id, headers: reqHeaders, body: requestBody, rawBody: mods?.body === undefined ? typedBody(activeRequest.body) : undefined,
         ...typedCredentials(sentAuth, activeRequest.headers?.filter((h) => !(h?.key in (mods?.headers ?? {})))) };
       const { sendRequest, getTransport, BrowserTransport, ExtensionTransport, getBrowserTransportWarnings } = await import('../../transport');
       const reqPayload = { ...payload, signal: abortController.signal };
@@ -418,7 +433,20 @@ export function UrlBar() {
       const sendWarning = xmlProblem ? `The body is not well-formed XML: ${xmlProblem}. Sent anyway.` : undefined;
 
       // File variables are filled in only here, for the transport: history, the Console and the scripts keep `payload`.
-      const res = await sendRequest({ ...(await wire()), signal: abortController.signal });
+      const wired = await wire();
+      // "Wait for a Kafka message": listening before the request goes out.
+      waiting = noWait.current ? null : await beginSendWait(tabId, activeRequest, { collectionId: colId, localVariables }, abortController.signal);
+      if (abortController.signal.aborted) throw Object.assign(new Error('canceled'), { name: 'CanceledError' });
+      if (waiting?.notSent) {
+        const last = useRequestStore.getState().responsesByTab[tabId];
+        if (waiting.notSent.kind === 'invalid') { stopForSettings(tabId); notSent(tabId, waiting.notSent.why, last); return; }
+        setResponseForTab(tabId, { status: 0, statusText: 'Not sent', headers: {}, body: waiting.notSent.why, responseTime: 0, size: 0 });
+        waiting.attach();
+        useConsoleStore.getState().addLog({ type: 'warn', message: waiting.notSent.why });
+        return;
+      }
+      waiting?.sent();
+      const res = await sendRequest({ ...wired, signal: abortController.signal });
       // The Console and the response show the message that left, with its WS-Security header.
       const sentBody = wsse.sent?.xml ?? requestBody;
       // Capture Set-Cookie into the jar when the transport exposes it
@@ -430,6 +458,7 @@ export function UrlBar() {
         ? res.body
         : JSON.stringify(res.body || res, null, 2);
       const isBase64 = !!res.isBase64;
+      waiting?.answered(isBase64 ? '' : responseBody, res.status);
 
       // Manually save history if enabled
       recordHistory({
@@ -479,6 +508,7 @@ export function UrlBar() {
         testResults,
         visualizerData,
       } as any);
+      waiting?.attach();
       // The transport could not send it at all (the extension's disk is full): the response area says why, and a toast.
       if (res.status === 0 && res.statusText === 'Not sent') useToastStore.getState().addToast('error', String(responseBody).split('\n')[0], undefined, 'Not sent');
       // A real response replaces a sample shown in this tab; its old check no longer applies.
@@ -521,6 +551,7 @@ export function UrlBar() {
           responseTime: Date.now() - startTime,
           size: 0,
         });
+        waiting?.failed();
         return;
       }
       // Nothing to send: say so by the URL field, not as a response.
@@ -552,6 +583,8 @@ export function UrlBar() {
         responseTime: 0,
         size: 0,
       });
+      waiting?.failed();
+      waiting?.attach();
 
       // A request that never got a response is still part of the history,
       // recorded with status 0 so it reads as a network failure.
@@ -767,6 +800,12 @@ export function UrlBar() {
     if (!activeRequest?._id || !activeRequest.collectionId) closeAfterDialog.current = activeRequest?.tabId ?? null;
     return handleSaveClick();
   });
+
+  useEffect(() => {
+    const plain = () => handleSend(true);
+    window.addEventListener('reqspace:send-without-wait', plain);
+    return () => window.removeEventListener('reqspace:send-without-wait', plain);
+  }, [activeRequest, handleSend]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {

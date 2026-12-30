@@ -8,6 +8,7 @@
  * scripts and the whole folder tree.
  */
 import { isVar, maskRowSecrets, unmask, STRIPPED } from './secretMasks';
+import { placeOf, waitFromFile, type ConnectionPlace } from './waitConnection';
 
 export type AuthShape = { type: string; [k: string]: any };
 export interface KV { key: string; value: string; enabled: boolean; description?: string; type?: string }
@@ -29,6 +30,8 @@ export interface ParsedRequest {
   examples: ParsedExample[];
   /** A link to a WSDL document of the same file (`_reqspace.schemas[].key`); never a database id. */
   schemaLink?: SchemaLink;
+  /** The saved Kafka connection a wait uses, by name and path: the importer turns it into an id. */
+  waitConnection?: ConnectionPlace;
 }
 
 export interface SchemaLink { ref: string; operation: string; generated?: { hash: string; at: string } }
@@ -297,6 +300,8 @@ function parseSettings(node: any, url: any): Record<string, any> {
   const own = node._reqspace?.settings;
   if (typeof own?.validateResponse === 'boolean') out.validateResponse = own.validateResponse;
   if (own?.connection && typeof own.connection === 'object' && !Array.isArray(own.connection)) out.connection = own.connection;
+  const waiting = waitFromFile(own?.waitForMessage);
+  if (waiting) out.waitForMessage = waiting.wait;
   const vars = (Array.isArray(url?.variable) ? url.variable : [])
     .map((v: any) => ({ key: str(v?.key ?? v?.id), value: str(v?.value) }))
     .filter((v: { key: string }) => v.key)
@@ -312,9 +317,15 @@ function parseSchemaLink(raw: any): SchemaLink | undefined {
   return { ref: raw.ref, operation: raw.operation, ...generated };
 }
 
-function settingsOut(node: any, settings: any, includeSecrets: boolean, refs: Map<string, string>) {
+function settingsOut(node: any, settings: any, includeSecrets: boolean, refs: Map<string, string>, connections: Map<string, ConnectionPlace>) {
   const s = settings ?? {};
   const own: Record<string, unknown> = {};
+  if (s.waitForMessage) {
+    // The connection travels by name and path only, never its id or sign-in.
+    const { connectionId, ...wait } = s.waitForMessage;
+    const connection = connections.get(String(connectionId));
+    own.waitForMessage = { ...wait, ...(connection ? { connection } : {}) };
+  }
   if (typeof s.validateResponse === 'boolean') own.validateResponse = s.validateResponse;
   if (s.connection) {
     const { secrets, sioAuth, ...connection } = s.connection;
@@ -365,6 +376,7 @@ function parseItems(items: unknown, counter: { n: number }): Array<ParsedFolder 
       testScript: scriptOf(node.event, 'test'),
       description: description(r.description ?? node.description),
       settings: parseSettings(node, r.url),
+      waitConnection: waitFromFile(node._reqspace?.settings?.waitForMessage)?.connection,
       examples: parseExamples(node.response),
       schemaLink: parseSchemaLink(node._reqspace?.settings?.schema),
     });
@@ -507,8 +519,11 @@ export function toPostmanCollection(
   collection: any,
   folders: any[],
   requests: any[],
-  opts: { includeSecrets: boolean; snapshots?: any[]; schemas?: ExportSchema[]; environments?: string[] },
+  opts: { includeSecrets: boolean; snapshots?: any[]; schemas?: ExportSchema[]; environments?: string[]; connections?: Map<string, ConnectionPlace> },
 ) {
+  // The Kafka connections the waits may use: this collection's own, plus the ones the caller looked up elsewhere.
+  const connections = new Map(opts.connections ?? []);
+  for (const r of requests) if (r.method === 'KAFKA') connections.set(String(r._id), placeOf(r.name, r.folderId, folders, collection.name));
   const refs = new Map((opts.schemas ?? []).map((s, i) => [s.id, `s${i + 1}`]));
   const byParent = (parentFolderId: string | null) => {
     const items: any[] = [];
@@ -536,7 +551,7 @@ export function toPostmanCollection(
       if (body) request.body = body;
       if (r.description) request.description = r.description;
       const node: any = { name: r.name, request };
-      settingsOut(node, r.settings, opts.includeSecrets, refs);
+      settingsOut(node, r.settings, opts.includeSecrets, refs, connections);
       withOwnAuth(node, r.auth, opts.includeSecrets);
       const ev = eventsOut(r.preRequestScript, r.testScript);
       if (ev) node.event = ev;
