@@ -1,10 +1,15 @@
 name: Test
 
 on:
-  # Owner decision 2026-12-10: tests run locally, never automatically in GitHub Actions.
-  # Run this workflow by hand from the Actions tab only if needed.
+  # By hand from the Actions tab: every database, SQLite with the browser e2e too.
   workflow_dispatch:
+  # Called by docker-publish.yml on every push to dev, without SQLite: e2e.yml already runs on it.
   workflow_call:
+    inputs:
+      databases:
+        description: JSON list of the databases to test (default all)
+        type: string
+        default: ''
 
 # The job token only reads the code: nothing here writes to the repository.
 permissions:
@@ -18,8 +23,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        db: ${{ fromJSON(inputs.databases || '["sqlite","postgres","mysql","mssql"]') }}
         include:
-          - { db: sqlite, url: '' }
           - { db: postgres, url: 'postgres://root@127.0.0.1:5432/reqspace_test' }
           - { db: mysql, url: 'mysql://root@127.0.0.1:3306/reqspace_test' }
           # A throwaway container on the runner; the password protects nothing.
@@ -80,34 +85,40 @@ jobs:
           done
           docker logs --tail 50 mssql; exit 1
 
-      # The migrations must also work on tables an older version made, not only on a new database: the released
-      # version makes a database with one account, then this version starts on it (as in production) and signs in.
+      # The migrations must also work on tables an older version made, not only on a new database: the released version
+      # makes a database and fills it with its own smoke script (workspaces, collections, files, history, users), then
+      # this version starts on it (as in production), still has that data, and passes the smoke script of today.
       - name: Upgrade a database of the released version (${{ matrix.db }})
-        # No released version ever started on SQL Server, so there is no older database to upgrade.
-        if: matrix.db == 'postgres' || matrix.db == 'mysql'
+        if: matrix.db != 'sqlite'
         env:
           DB_CONNECTION_STRING: ${{ matrix.url }}_upgrade
           PORT: 3006
           NODE_ENV: production
           JWT_SECRET: playwright-test-jwt-secret-0123456789abcdef
           CERT_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          MUTATION_RATE_LIMIT_MAX: 300
+          READ_RATE_LIMIT_MAX: 2000
         run: |
-          if [ "${{ matrix.db }}" = postgres ]; then docker exec ${{ job.services.postgres.id }} createdb -U root reqspace_test_upgrade
-          else docker exec ${{ job.services.mysql.id }} mysql -e 'CREATE DATABASE reqspace_test_upgrade'; fi
-          B=http://localhost:3006/api
-          up() { for i in $(seq 1 60); do curl -sf $B/health | grep '"dbType":"${{ matrix.db }}"' && return 0; sleep 1; done; return 1; }
-          post() { curl -sf -o /dev/null -X POST "$B/auth/$1" -H 'Content-Type: application/json' -d "$2"; }
+          case ${{ matrix.db }} in
+            postgres) docker exec ${{ job.services.postgres.id }} createdb -U root reqspace_test_upgrade ;;
+            mysql) docker exec ${{ job.services.mysql.id }} mysql -e 'CREATE DATABASE reqspace_test_upgrade' ;;
+            mssql) docker exec mssql /opt/mssql-tools18/bin/sqlcmd -C -b -S localhost -U sa -P Reqspace-test-1 -Q 'CREATE DATABASE reqspace_test_upgrade' ;;
+          esac
+          B=http://localhost:3006
+          up() { for i in $(seq 1 90); do curl -sf $B/api/health | grep '"dbType":"${{ matrix.db }}"' && return 0; sleep 1; done; return 1; }
           git fetch --depth 1 origin master
           V=$(git show FETCH_HEAD:package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).version')
-          docker run -d --name released --network host -e PORT -e DB_CONNECTION_STRING -e JWT_SECRET -e CERT_ENCRYPTION_KEY "itayp/reqspace:$V"
-          SEEDED=
-          if up; then post setup '{"name":"Admin","email":"admin","password":"admin123456"}'; SEEDED=1
-          else docker logs --tail 5 released; echo "::warning::$V does not start on a new ${{ matrix.db }} database; upgrading what it left"; fi
+          git show FETCH_HEAD:scripts/smoke-core.sh > /tmp/released-smoke.sh
+          docker run -d --name released --network host -e PORT -e DB_CONNECTION_STRING -e JWT_SECRET -e CERT_ENCRYPTION_KEY -e MUTATION_RATE_LIMIT_MAX -e READ_RATE_LIMIT_MAX "itayp/reqspace:$V"
+          up || (docker logs --tail 100 released; exit 1)
+          curl -sf -o /dev/null -X POST $B/api/auth/setup -H 'Content-Type: application/json' -d '{"name":"Admin","email":"admin","password":"admin123456"}'
+          bash /tmp/released-smoke.sh $B
           docker rm -f released
           node server/dist/index.js > /tmp/upgrade.log 2>&1 &
           SRV=$!
           up || (tail -n 100 /tmp/upgrade.log; exit 1)
-          if [ -n "$SEEDED" ]; then post login '{"email":"admin","password":"admin123456"}'; fi
+          bash scripts/smoke-upgraded.sh $B
+          bash scripts/smoke-core.sh $B
           kill $SRV
 
       # The server picks its database from DB_CONNECTION_STRING only (none = SQLite).
