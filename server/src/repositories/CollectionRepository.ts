@@ -141,8 +141,8 @@ export const CollectionRepository = {
    * Rewrites the people lists of a workspace's collections (collection access): `fn` gets each list and returns the new
    * one, or null for no change. Returns the ids of the collections changed.
    */
-  async rewriteLists(workspaceId: string, fn: (list: any[]) => any[] | null): Promise<string[]> {
-    const rows = await SqlCollection.findAll({ where: { workspaceId }, attributes: ['id', 'roles'], raw: true }) as any[];
+  async rewriteLists(workspaceId: string, fn: (list: any[]) => any[] | null, transaction?: Transaction): Promise<string[]> {
+    const rows = await SqlCollection.findAll({ where: { workspaceId }, attributes: ['id', 'roles'], raw: true, transaction }) as any[];
     const changed: string[] = [];
     for (const r of rows) {
       let list: any[] = [];
@@ -150,20 +150,32 @@ export const CollectionRepository = {
       if (!Array.isArray(list) || !list.length) continue;
       const next = fn(list);
       if (!next) continue;
-      await SqlCollection.update({ roles: JSON.stringify(next) }, { where: { id: r.id } });
+      await SqlCollection.update({ roles: JSON.stringify(next) }, { where: { id: r.id }, transaction });
       changed.push(String(r.id));
     }
     return changed;
   },
 
   /** An invited email signed in as `userId`: the collections that listed the email now list the user. */
-  async claimEmailEntries(workspaceId: string, email: string, userId: string): Promise<string[]> {
+  async claimEmailEntries(workspaceId: string, email: string, userId: string, transaction?: Transaction): Promise<string[]> {
     const e = email.toLowerCase();
     return this.rewriteLists(workspaceId, (list) => {
       if (!list.some((x) => typeof x?.email === 'string' && x.email.toLowerCase() === e)) return null;
       const out = list.filter((x) => String(x?.userId ?? '') !== userId);
       return out.map((x) => (typeof x?.email === 'string' && x.email.toLowerCase() === e ? { userId, role: x.role } : x));
-    });
+    }, transaction);
+  },
+
+  /** Lists the person in one collection with at least `role` (an invite link that carries a collection). */
+  async grant(workspaceId: string, collectionId: string, userId: string, role: string, transaction?: Transaction): Promise<void> {
+    const row = await SqlCollection.findOne({ where: { id: collectionId, workspaceId }, attributes: ['roles'], raw: true, transaction }) as any;
+    if (!row) return;
+    let list: any[] = [];
+    try { list = JSON.parse(row.roles || '[]'); } catch { /* unreadable: treated as empty */ }
+    if (!Array.isArray(list)) list = [];
+    const has = list.find((x) => String(x?.userId ?? '') === userId);
+    if (has?.role === 'editor') return;
+    await SqlCollection.update({ roles: JSON.stringify([...list.filter((x) => x !== has), { userId, role }]) }, { where: { id: collectionId }, transaction });
   },
 
   /** A person leaves every list of a workspace (removed from it, or their invite was cancelled). */

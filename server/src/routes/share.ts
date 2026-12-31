@@ -502,7 +502,8 @@ const viewVersion = (view: unknown) => crypto.createHash('sha256').update(JSON.s
  * same view, so the memo skips building and hashing it. Keyed by link: the request keys differ per link.
  */
 async function viewStamp(link: SqlSharedLink, collection: any): Promise<{ stamp: string; latest: number }> {
-  const agg = (M: any) => M.findOne({ where: { collectionId: collection.id }, attributes: [[fn('COUNT', col('id')), 'n'], [fn('MAX', col('updatedAt')), 'u']], raw: true });
+  // Not findOne: its LIMIT makes Sequelize order by id on SQL Server, which an aggregate cannot.
+  const agg = async (M: any) => (await M.findAll({ where: { collectionId: collection.id }, attributes: [[fn('COUNT', col('id')), 'n'], [fn('MAX', col('updatedAt')), 'u']], raw: true }))[0];
   const [r, f, s] = await Promise.all([agg(SqlRequest), agg(SqlFolder), agg(SqlRequestSnapshot)]);
   const latest = Math.max(0, ...[collection.updatedAt, r?.u, f?.u, s?.u].map((d: any) => (d ? new Date(d).getTime() || 0 : 0)));
   return { stamp: JSON.stringify([collection.updatedAt, link.showName, r, f, s]), latest };

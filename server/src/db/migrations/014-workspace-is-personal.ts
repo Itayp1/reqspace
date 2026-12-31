@@ -35,9 +35,9 @@ export async function up({ context: qi }: { context: QueryInterface }) {
   try { hasJson = 'members' in (await qi.describeTable('workspaces')); } catch {}
   const candidates: { id: string; members: string; n: number }[] = await sequelize.query(
     hasJson
-      ? `SELECT id, members FROM workspaces WHERE description = 'Personal workspace' AND ${isPersonalCol} = false`
-      : `SELECT id, (SELECT COUNT(*) FROM workspace_members m WHERE m.${qi.quoteIdentifier('workspaceId')} = workspaces.id) AS n FROM workspaces WHERE description = 'Personal workspace' AND ${isPersonalCol} = false`,
-    { type: QueryTypes.SELECT },
+      ? `SELECT id, members FROM workspaces WHERE description = 'Personal workspace' AND ${isPersonalCol} = :no`
+      : `SELECT id, (SELECT COUNT(*) FROM workspace_members m WHERE m.${qi.quoteIdentifier('workspaceId')} = workspaces.id) AS n FROM workspaces WHERE description = 'Personal workspace' AND ${isPersonalCol} = :no`,
+    { type: QueryTypes.SELECT, replacements: { no: false } }, // SQL Server has no `false`
   );
   let backfilled = 0;
   for (const row of candidates) {

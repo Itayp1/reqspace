@@ -65,7 +65,8 @@ export function initSequelize(config: DbConfig): Sequelize {
   if (!dialect) throw new Error(`Unsupported DB type: ${config.type}`);
 
   if (config.connectionString) {
-    _sequelize = new Sequelize(config.connectionString, {
+    // Sequelize knows SQL Server only as mssql://.
+    _sequelize = new Sequelize(config.connectionString.replace(/^sqlserver:/i, 'mssql:'), {
       dialect,
       logging: false,
       pool: poolOptions(),
@@ -89,6 +90,15 @@ export function initSequelize(config: DbConfig): Sequelize {
           : {},
       }
     );
+  }
+
+  if (config.type === 'mssql') {
+    // The migrations add a column and accept "already exists"; SQL Server words that error differently, so skip it here.
+    const qi = _sequelize.getQueryInterface();
+    const addColumn = qi.addColumn.bind(qi) as (...a: any[]) => Promise<void>;
+    (qi as any).addColumn = async (table: any, column: string, ...rest: any[]) => {
+      if (!(column in (await qi.describeTable(table)))) await addColumn(table, column, ...rest);
+    };
   }
 
   return _sequelize;

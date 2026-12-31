@@ -1,9 +1,11 @@
 import { decodeCursor, encodeCursor, getCursorWhere } from '../utils/pagination';
 import { SqlUser, SqlWorkspaceMember } from '../db/sql-models';
 import { getSequelize } from '../db/sequelize';
-import { QueryTypes, Op } from 'sequelize';
+import { isMssql, selectFirst } from '../db/dialect';
+import { QueryTypes, Op, Transaction } from 'sequelize';
 import bcrypt from 'bcryptjs';
 import { v4 as uuidv4 } from 'uuid';
+import { AccessTokenRepository } from './AccessTokenRepository';
 import { escapeLike, MAX_SEARCH_LENGTH } from '../utils/escapeLike';
 
 export interface IUserRecord {
@@ -53,8 +55,8 @@ function sqlToRecord(u: SqlUser): IUserRecord {
 }
 
 export const UserRepository = {
-  async findById(id: string): Promise<IUserRecord | null> {
-    const u = await SqlUser.findByPk(id);
+  async findById(id: string, transaction?: Transaction): Promise<IUserRecord | null> {
+    const u = await SqlUser.findByPk(id, { transaction });
     return u ? sqlToRecord(u) : null;
   },
 
@@ -72,14 +74,15 @@ export const UserRepository = {
     status?: string;
     mustChangePassword?: boolean;
     selfRegistered?: boolean;
-  }): Promise<IUserRecord> {
+    lastLoginAt?: Date;
+  }, transaction?: Transaction): Promise<IUserRecord> {
     const u = await SqlUser.create({
       id: uuidv4(),
       ...data,
       email: data.email.toLowerCase(),
       settings: JSON.stringify({ followRedirects: true, verifySsl: false, encodeUrl: true, timeout: 0, proxyEnabled: false, proxyUrl: 'http://127.0.0.1:8080', proxyAuthEnabled: false, proxyUsername: '', proxyPassword: '', saveHistory: true, shortcuts: { search: 'ctrl+k', save: 'ctrl+s', send: 'ctrl+enter' } }),
         clientCertificates: '[]',
-    });
+    }, { transaction });
     return sqlToRecord(u);
   },
 
@@ -90,6 +93,31 @@ export const UserRepository = {
         clientCertificates: data.clientCertificates ? JSON.stringify(data.clientCertificates) : undefined,
     }, { where: { id } });
     return this.findById(id);
+  },
+
+  /**
+   * INVITE-SIGNUP: the first SSO sign-in to an account whose email was never proven. Whoever made it may not own the
+   * address, so its password, sessions, access tokens, settings (a proxy sees the traffic), client certificates and
+   * the other ways into its personal workspace go before the flag does, all or nothing. Null when another sign-in got
+   * there first, or the email was already proven. `passwordHash`: the claim is a password reset by mail
+   * (INVITE-MAIL), so the mail owner's new password takes the place of the old one.
+   */
+  async claimUnproven(id: string, passwordHash?: string) {
+    const { WorkspaceRepository } = await import('./WorkspaceRepository');
+    const sq = SqlUser.sequelize!;
+    return sq.transaction(async (transaction) => {
+      const [n] = await SqlUser.update(
+        {
+          passwordHash: passwordHash ?? '', authType: passwordHash ? 'password' : 'sso', mustChangePassword: false, tempPasswordExpiresAt: null, selfRegistered: false,
+          settings: '{}', clientCertificates: '[]',
+          tokenVersion: sq.literal(`${sq.getQueryInterface().quoteIdentifier('tokenVersion')} + 1`),
+        } as any,
+        { where: { id, selfRegistered: true }, transaction },
+      );
+      if (!n) return null;
+      await AccessTokenRepository.revokeAllForUser(id, passwordHash ? 'password_reset' : 'sso_claim', transaction);
+      return WorkspaceRepository.closePersonalWorkspaces(id, transaction);
+    });
   },
 
   async delete(id: string): Promise<void> {
@@ -160,9 +188,11 @@ export const UserRepository = {
     // A raw, parameterized query lets us say ESCAPE explicitly for all three.
     // LOWER() on both sides: Postgres LIKE is case-sensitive, and emails are stored lowercased at registration.
     // MySQL reads a backslash inside a string literal as an escape, so its ESCAPE literal needs two.
-    const escChar = getSequelize().getDialect() === 'mysql' ? '\\\\' : '\\';
-    const users = await getSequelize().query(
-      `SELECT id, name, email, avatar FROM users WHERE (LOWER(name) LIKE LOWER(:pattern) ESCAPE '${escChar}' OR LOWER(email) LIKE LOWER(:pattern) ESCAPE '${escChar}')${withinIds ? ' AND id IN (:withinIds)' : ''} LIMIT 10`,
+    // SQL Server needs none: there escapeLike puts the wildcards in brackets.
+    const sq = getSequelize();
+    const escape = isMssql(sq) ? '' : ` ESCAPE '${sq.getDialect() === 'mysql' ? '\\\\' : '\\'}'`;
+    const users = await sq.query(
+      selectFirst(sq, 10, `id, name, email, avatar FROM users WHERE (LOWER(name) LIKE LOWER(:pattern)${escape} OR LOWER(email) LIKE LOWER(:pattern)${escape})${withinIds ? ' AND id IN (:withinIds)' : ''}`),
       { replacements: withinIds ? { pattern, withinIds } : { pattern }, type: QueryTypes.SELECT }
     ) as Array<{ id: string; name: string; email: string; avatar: string | null }>;
     return users.map(u => ({

@@ -12,11 +12,18 @@ permissions:
 
 jobs:
   test:
+    name: test (${{ matrix.db }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
+      fail-fast: false
       matrix:
-        db: [sqlite, postgres, mysql]
+        include:
+          - { db: sqlite, url: '' }
+          - { db: postgres, url: 'postgres://root@127.0.0.1:5432/reqspace_test' }
+          - { db: mysql, url: 'mysql://root@127.0.0.1:3306/reqspace_test' }
+          # A throwaway container on the runner; the password protects nothing.
+          - { db: mssql, url: 'mssql://sa:Reqspace-test-1@127.0.0.1:1433/reqspace_test' }
     services:
       postgres:
         image: postgres:15
@@ -62,11 +69,52 @@ jobs:
           pnpm --dir client install --frozen-lockfile
           npm run build --prefix client
 
+      # Started here and not under `services`, so only this job runs it.
+      - name: Start SQL Server
+        if: matrix.db == 'mssql'
+        run: |
+          docker run -d --name mssql -p 1433:1433 -e ACCEPT_EULA=Y -e MSSQL_PID=Developer -e MSSQL_SA_PASSWORD=Reqspace-test-1 mcr.microsoft.com/mssql/server:2022-latest
+          for i in $(seq 1 60); do
+            docker exec mssql /opt/mssql-tools18/bin/sqlcmd -C -b -S localhost -U sa -P Reqspace-test-1 -Q 'CREATE DATABASE reqspace_test' && exit 0
+            sleep 2
+          done
+          docker logs --tail 50 mssql; exit 1
+
+      # The migrations must also work on tables an older version made, not only on a new database: the released
+      # version makes a database with one account, then this version starts on it (as in production) and signs in.
+      - name: Upgrade a database of the released version (${{ matrix.db }})
+        # No released version ever started on SQL Server, so there is no older database to upgrade.
+        if: matrix.db == 'postgres' || matrix.db == 'mysql'
+        env:
+          DB_CONNECTION_STRING: ${{ matrix.url }}_upgrade
+          PORT: 3006
+          NODE_ENV: production
+          JWT_SECRET: playwright-test-jwt-secret-0123456789abcdef
+          CERT_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+        run: |
+          if [ "${{ matrix.db }}" = postgres ]; then docker exec ${{ job.services.postgres.id }} createdb -U root reqspace_test_upgrade
+          else docker exec ${{ job.services.mysql.id }} mysql -e 'CREATE DATABASE reqspace_test_upgrade'; fi
+          B=http://localhost:3006/api
+          up() { for i in $(seq 1 60); do curl -sf $B/health | grep '"dbType":"${{ matrix.db }}"' && return 0; sleep 1; done; return 1; }
+          post() { curl -sf -o /dev/null -X POST "$B/auth/$1" -H 'Content-Type: application/json' -d "$2"; }
+          git fetch --depth 1 origin master
+          V=$(git show FETCH_HEAD:package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).version')
+          docker run -d --name released --network host -e PORT -e DB_CONNECTION_STRING -e JWT_SECRET -e CERT_ENCRYPTION_KEY "itayp/reqspace:$V"
+          SEEDED=
+          if up; then post setup '{"name":"Admin","email":"admin","password":"admin123456"}'; SEEDED=1
+          else docker logs --tail 5 released; echo "::warning::$V does not start on a new ${{ matrix.db }} database; upgrading what it left"; fi
+          docker rm -f released
+          node server/dist/index.js > /tmp/upgrade.log 2>&1 &
+          SRV=$!
+          up || (tail -n 100 /tmp/upgrade.log; exit 1)
+          if [ -n "$SEEDED" ]; then post login '{"email":"admin","password":"admin123456"}'; fi
+          kill $SRV
+
+      # The server picks its database from DB_CONNECTION_STRING only (none = SQLite).
       - name: Start server (${{ matrix.db }} backend)
         run: |
-          DB_TYPE=${{ matrix.db }} DB_STORAGE_PATH=/tmp/ci.sqlite NODE_ENV=test PORT=3005 PUBLIC_URL=http://localhost:3005 JWT_SECRET=playwright-test-jwt-secret-0123456789abcdef \
+          DB_CONNECTION_STRING='${{ matrix.url }}' DB_STORAGE_PATH=/tmp/ci.sqlite NODE_ENV=test PORT=3005 PUBLIC_URL=http://localhost:3005 JWT_SECRET=playwright-test-jwt-secret-0123456789abcdef \
             MUTATION_RATE_LIMIT_MAX=300 READ_RATE_LIMIT_MAX=2000 \
-            DB_HOST=127.0.0.1 DB_USER=root DB_PASSWORD="" DB_NAME=reqspace_test \
             CERT_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
             node server/dist/index.js > /tmp/server.log 2>&1 &
           echo $! > /tmp/server.pid
@@ -75,6 +123,7 @@ jobs:
             sleep 1
           done
           curl -sf http://localhost:3005/api/health || (echo "server failed to start"; cat /tmp/server.log; exit 1)
+          curl -sf http://localhost:3005/api/health | grep -q '"dbType":"${{ matrix.db }}"' || (echo "wrong database"; exit 1)
 
       - name: Apply test server settings (admin, trust proxy, rate-limit ceilings)
         run: node scripts/apply-test-settings.js http://localhost:3005
@@ -84,14 +133,26 @@ jobs:
         env:
           PORT: 3005
           TEST_PORT: 3005
-          DB_TYPE: ${{ matrix.db }}
-          DB_HOST: 127.0.0.1
-          DB_USER: root
-          DB_PASSWORD: ""
-          DB_NAME: reqspace_test
+          DB_CONNECTION_STRING: ${{ matrix.url }}
 
       - name: Core smoke (crosses the auth boundary, ${{ matrix.db }})
-        run: bash scripts/smoke-core.sh http://localhost:3005
+        run: SMOKE_REPLACE=1 bash scripts/smoke-core.sh http://localhost:3005
+
+      # A second start finds every table, index and migration already there.
+      - name: Start again on the same database, as in production (${{ matrix.db }})
+        if: matrix.db != 'sqlite'
+        env:
+          DB_CONNECTION_STRING: ${{ matrix.url }}
+          PORT: 3005
+          NODE_ENV: production
+          JWT_SECRET: playwright-test-jwt-secret-0123456789abcdef
+          CERT_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+        run: |
+          kill "$(cat /tmp/server.pid)"; sleep 2
+          node server/dist/index.js >> /tmp/server.log 2>&1 &
+          echo $! > /tmp/server.pid
+          for i in $(seq 1 30); do curl -sf http://localhost:3005/api/health && break; sleep 1; done
+          curl -sf -o /dev/null -X POST http://localhost:3005/api/auth/login -H 'Content-Type: application/json' -d '{"email":"admin","password":"admin123456"}'
 
       - name: Install root dependencies
         run: pnpm install --frozen-lockfile
@@ -101,17 +162,17 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
 
       - name: Run Playwright E2E tests
-        # Browser e2e runs on sqlite only: no bug has ever depended on the DB engine. postgres/mysql still run jest + core smoke.
+        # Browser e2e runs on sqlite only: no bug has ever depended on the DB engine. postgres/mysql/mssql still run jest + core smoke.
         if: matrix.db == 'sqlite'
         # The real-extension spec runs inside the sqlite project (headless Chromium), so no separate extension run.
         run: pnpm exec playwright test --project=${{ matrix.db }}
         env:
           DB_TYPE: ${{ matrix.db }}
           REQSPACE_E2E_DB_PATH: /tmp/ci.sqlite  # the server started above uses this file
-          DB_HOST: 127.0.0.1
-          DB_USER: root
-          DB_PASSWORD: ""
-          DB_NAME: reqspace_test
+
+      - name: Server log
+        if: failure()
+        run: tail -n 200 /tmp/server.log
 
       - name: Stop server
         if: always()

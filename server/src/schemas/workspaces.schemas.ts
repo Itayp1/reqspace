@@ -29,7 +29,10 @@ export const createInviteLinkSchema = z.object({
   role: z.enum(['limited', 'viewer', 'editor', 'owner']),
   singleUse: z.boolean(),
   expiresIn: z.enum(['1h', '1d']),
-}).strict();
+  /** A collection invite's link: joins as Limited with this collection only. */
+  collectionId: z.string().uuid().optional(),
+  access: z.enum(['viewer', 'editor']).optional(),
+}).strict().refine((v) => !v.collectionId === !v.access && (!v.collectionId || v.role === 'limited'), 'A collection link is for a limited member, with the access to the collection');
 
 export const updateWorkspaceMemberSchema = z.object({
   role: z.enum(['limited', 'viewer', 'editor', 'owner'])

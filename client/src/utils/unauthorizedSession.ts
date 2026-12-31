@@ -21,7 +21,9 @@ export function isAuthPath(pathname: string): boolean {
     || pathname.startsWith('/register')
     || pathname.startsWith('/auth/')
     // Share links are public: their anonymous /auth/me 401 must not bounce recipients to login.
-    || pathname.startsWith('/share/');
+    || pathname.startsWith('/share/')
+    // So are invite links: a session that ran out shows the signed-out invite page.
+    || pathname.startsWith('/invite/');
 }
 
 /**

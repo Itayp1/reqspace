@@ -6,9 +6,10 @@ import { v4 as uuidv4 } from 'uuid';
 // people lists stay as stored: a grant at or below the person's workspace role simply has no effect. One workspace
 // activity entry per opened collection tells the owners what opened up.
 export async function up({ context: qi }: { context: QueryInterface }) {
+  const q = (name: string) => qi.quoteIdentifier(name); // MySQL reads "x" as text
   const rows: any[] = await qi.sequelize.query(
-    `SELECT c."id" AS "id", c."name" AS "name", c."workspaceId" AS "workspaceId", c."createdBy" AS "createdBy", w."ownerId" AS "ownerId"
-       FROM collections c LEFT JOIN workspaces w ON w."id" = c."workspaceId" WHERE c."access" = 'listed'`,
+    `SELECT c.${q('id')} AS ${q('id')}, c.${q('name')} AS ${q('name')}, c.${q('workspaceId')} AS ${q('workspaceId')}, c.${q('createdBy')} AS ${q('createdBy')}, w.${q('ownerId')} AS ${q('ownerId')}
+       FROM collections c LEFT JOIN workspaces w ON w.${q('id')} = c.${q('workspaceId')} WHERE c.${q('access')} = 'listed'`,
     { type: QueryTypes.SELECT });
   if (!rows.length) return;
   const now = new Date();

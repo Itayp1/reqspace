@@ -580,6 +580,16 @@ describe('startup indexes (SCALE-6)', () => {
     expect(await SqlWorkspaceInvite.count()).toBe(0);
   }, 30_000);
 
+  it('migration 048 adds the collection columns to invite links that lack them, and is idempotent', async () => {
+    const qi = sq.getQueryInterface();
+    const mig = require('../db/migrations/048-invite-link-collection');
+    for (const c of ['collectionId', 'access']) if ((await qi.describeTable('workspace_invite_links'))[c]) await qi.removeColumn('workspace_invite_links', c);
+    await mig.up({ context: qi });
+    await mig.up({ context: qi });
+    expect(Object.keys(await qi.describeTable('workspace_invite_links'))).toEqual(expect.arrayContaining(['collectionId', 'access', 'tokenHash']));
+    expect(Object.keys(await qi.describeTable('workspace_invite_mails'))).toEqual(expect.arrayContaining(['inviteId', 'email', 'tokenHash', 'expiresAt', 'usedAt']));
+  });
+
   it('migration 031 adds the share-link variable columns to a table that lacks them, and is idempotent', async () => {
     const qi = sq.getQueryInterface();
     const mig = require('../db/migrations/031-share-link-variables');
@@ -670,6 +680,57 @@ describe('columns holding user content are LONGTEXT on MySQL', () => {
     expect(await run('mysql', 'LONGTEXT')).toEqual([]);
     for (const dialect of ['sqlite', 'postgres', 'mssql']) expect(await run(dialect, 'TEXT')).toEqual([]);
   });
+
+  it.each(['044-collections-no-listed', '045-recycle-bin-collections-only'])('migration %s quotes columns the way MySQL needs', async (name) => {
+    const queries: string[] = [];
+    const query = async (q: string) => { queries.push(q); return q.startsWith('SELECT') ? [{ id: 'x', ownerId: 'o' }] : []; };
+    await require(`../db/migrations/${name}`).up({ context: { quoteIdentifier: (n: string) => `\`${n}\``, bulkInsert: async () => {}, sequelize: { query } } });
+    expect(queries.length).toBeGreaterThan(1);
+    expect(queries.join('\n')).not.toContain('"');
+  });
+
+  // A new MySQL database: sync() made the table and its index, CREATE TABLE IF NOT EXISTS passes and only the index fails.
+  it.each(['023-workspace-invite-links', '025-access-tokens'])('migration %s passes on a new MySQL database', async (name) => {
+    const addIndex = jest.fn(async () => { throw new Error("Duplicate key name 'x'"); });
+    await require(`../db/migrations/${name}`).up({ context: { createTable: async () => {}, addIndex } });
+    expect(addIndex).toHaveBeenCalled();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DB-MSSQL: what SQL Server words differently (the whole server runs on a real one in the Test workflow)
+// ─────────────────────────────────────────────────────────────────────────────
+describe('SQL Server', () => {
+  const { createLockTable, selectFirst, textLength } = require('../db/dialect');
+  const { initSequelize } = jest.requireActual('../db/sequelize');
+  let ms: any;
+  beforeAll(() => { ms = initSequelize({ type: 'mssql', connectionString: 'mssql://sa:x@127.0.0.1:1/none' }); });
+
+  it('creates the lock table, limits and measures text without LIMIT, IF NOT EXISTS or LENGTH', async () => {
+    const queries: string[] = [];
+    await createLockTable({ getDialect: () => 'mssql', query: async (q: string) => { queries.push(q); } }, 'locks');
+    expect(queries[0]).toMatch(/^IF OBJECT_ID\(N'locks', N'U'\) IS NULL CREATE TABLE locks /);
+    expect(selectFirst(ms, 10, 'id FROM users')).toBe('SELECT TOP (10) id FROM users');
+    expect(selectFirst(sq, 10, 'id FROM users')).toBe('SELECT id FROM users LIMIT 10');
+    expect(textLength(ms, '[url]')).toBe('DATALENGTH([url]) / 2');
+  });
+
+  it('takes a connection string that starts with sqlserver://', () => {
+    const alias = initSequelize({ type: 'mssql', connectionString: 'sqlserver://sa:x@db.test:1444/reqspace' });
+    expect([alias.getDialect(), alias.config.host, String(alias.config.port), alias.config.database]).toEqual(['mssql', 'db.test', '1444', 'reqspace']);
+  });
+
+  it('a migration that adds a column which is already there is a no-op', async () => {
+    const qi = ms.getQueryInterface();
+    const describeTable = jest.spyOn(qi, 'describeTable').mockResolvedValue({ roles: {} });
+    const query = jest.spyOn(ms, 'query').mockResolvedValue([]);
+    try {
+      await qi.addColumn('collections', 'roles', { type: 'TEXT' });
+      expect(query).not.toHaveBeenCalled();
+      await qi.addColumn('collections', 'other', { type: 'TEXT' });
+      expect(query).toHaveBeenCalledTimes(1);
+    } finally { describeTable.mockRestore(); query.mockRestore(); }
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -720,5 +781,26 @@ describe('migration 045 recycle bin collections only', () => {
     expect(await SqlTrashItem.count({ where: { entryId: 'm045-folder' } })).toBe(0);
     expect(await SqlFileRef.count({ where: { ownerType: 'trash', ownerId: 'm045-request' } })).toBe(0);
     expect(await SqlFileRef.count({ where: { ownerType: 'trash', ownerId: 'm045-inbin' } })).toBe(0);
+  });
+
+  it('migration 047: an account of the old open sign-up that has signed in with SSO is proven, the others are not', async () => {
+    const { SqlUser, SqlAuditLog } = require('../db/sql-models');
+    const make = async (selfRegistered: boolean, log?: { action: string; details: string | null }) => {
+      const u = await SqlUser.create({ name: 'm047', email: `m047-${uuidv4()}@example.com`, passwordHash: 'h', selfRegistered });
+      if (log) await SqlAuditLog.create({ id: uuidv4(), userId: u.id, ...log });
+      return u.id;
+    };
+    const sso = await make(true, { action: 'auth.login', details: JSON.stringify({ method: 'custom' }) });
+    const byPassword = await make(true, { action: 'auth.login', details: null });
+    const byMail = await make(true, { action: 'user.register', details: JSON.stringify({ method: 'google' }) });
+    const never = await make(true);
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await require('../db/migrations/047-sso-proven-self-registered').up({ context: sq.getQueryInterface() });
+    } finally { (console.log as any).mockRestore?.(); }
+    const flags = [];
+    for (const id of [sso, byPassword, byMail, never]) flags.push(!!(await SqlUser.findByPk(id)).selfRegistered);
+    expect(flags).toEqual([false, true, true, true]);
+    expect((await SqlUser.findByPk(sso)).passwordHash).toBe('h');
   });
 });

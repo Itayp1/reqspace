@@ -5,8 +5,10 @@ import api from '../../api/axios';
 import { apiErrorMessage } from '../../utils/apiError';
 import { roleLabel } from '../../utils/collectionAccess';
 import { useToastStore } from '../../store/toastStore';
+import { useAuthConfig } from '../../utils/useAuthConfig';
+import { TriangleAlert } from 'lucide-react';
 
-interface Link { id: string; role: string; singleUse: boolean; expiresAt: string; useCount: number }
+interface Link { id: string; role: string; singleUse: boolean; expiresAt: string; useCount: number; collectionName?: string }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const USE_OPTIONS = [{ value: 'single', label: 'One-time' }, { value: 'multi', label: 'Multi-use' }];
@@ -24,6 +26,7 @@ export function InviteLinksTab({ workspaceId, confirm }: {
   confirm: (c: { title: string; message: string; confirmLabel: string; onConfirm: () => void }) => void;
 }) {
   const [role, setRole] = useState('viewer');
+  const { config } = useAuthConfig();
   const [use, setUse] = useState('single');
   const [expiry, setExpiry] = useState('1h');
   const [links, setLinks] = useState<Link[]>([]);
@@ -111,6 +114,17 @@ export function InviteLinksTab({ workspaceId, confirm }: {
           {creating ? 'Creating…' : 'Create link'}
         </Button>
       </form>
+      {config && (
+        <div data-testid="invite-link-who-note" className="flex gap-2 text-sm bg-warning/10 border border-warning/40 rounded-md p-2 mt-3">
+          <TriangleAlert size={16} aria-hidden="true" className="shrink-0 mt-0.5 text-warning" />
+          <p>
+            <span className="font-semibold">{config.inviteSignUp === false
+              ? `Anyone who has this link and has an account can join as ${cap(role)}.`
+              : `Anyone who has this link can create an account and join as ${cap(role)}.`}</span>{' '}
+            You are not asked to approve them. {use === 'single' ? 'It works for the first person who uses it.' : 'It works for everyone who gets it, until it expires.'} Send it only to people you trust.
+          </p>
+        </div>
+      )}
       <p data-testid="invite-link-viewer-note" className="text-xs text-text-muted mt-2">{VIEWER_SECRETS_NOTE}</p>
 
       {url && (
@@ -135,7 +149,7 @@ export function InviteLinksTab({ workspaceId, confirm }: {
           {links.map(l => (
             <li key={l.id} data-testid="invite-link-row" className="flex items-center justify-between gap-2 p-2">
               <div className="min-w-0 text-sm">
-                <div>{cap(l.role)} · {l.singleUse ? 'One-time' : 'Multi-use'}</div>
+                <div className="break-words">{cap(l.role)} · {l.singleUse ? 'One-time' : 'Multi-use'}{l.collectionName && <> · only <bdi>{l.collectionName}</bdi></>}</div>
                 <div className="text-xs text-text-muted" title={new Date(l.expiresAt).toLocaleString()}>Expires {expiresIn(l.expiresAt)} · {l.singleUse ? `${l.useCount}/1` : l.useCount} used</div>
               </div>
               <button data-testid="invite-link-revoke-btn" aria-label={`Revoke ${l.role} link expiring ${expiresIn(l.expiresAt)}`} onClick={() => revoke(l)}

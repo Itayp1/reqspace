@@ -31,6 +31,7 @@ export const ACTION_TEXT: Record<string, string> = {
   'workspace.delete': 'deleted the workspace',
   'workspace.member.invite': 'invited',
   'workspace.invite.cancel': 'revoked the invite for',
+  'workspace.invite.email': 'emailed an invite to',
   'workspace.invite.accept': 'accepted an invite',
   'workspace.invite.decline': 'declined an invite',
   'workspace.invite_link.create': 'created an invite link',
@@ -51,10 +52,12 @@ export const ACTION_TEXT: Record<string, string> = {
   'auth.register': 'registered',
   'auth.setup': 'completed the first-run setup',
   'auth.change_password': 'changed their password',
+  'auth.change_name': 'changed their name',
   'auth.access_token.create': 'created an access token',
   'auth.access_token.revoke': 'revoked an access token',
   'auth.access_token.rotate': 'regenerated an access token',
   'auth.password_reset': 'reset their password',
+  'auth.sso_claimed': 'signed in with SSO: the unproven password, sessions and tokens of this account were removed',
   'auth.password_reset_requested': 'asked for a password reset',
   'user.register': 'signed up',
   'collection.access_change': 'changed who has access to',
@@ -102,7 +105,8 @@ export function changedFieldsText(fields: string[]): string {
 export function activityText(log: { action: string; details?: any }) {
   const d = log.details || {};
   // UX-1230-37: entries from before the name was recorded keep "deleted a collection".
-  const verb = log.action === 'collection.delete' && d.name ? 'deleted collection' : ACTION_TEXT[log.action] ?? log.action.replace(/[._]/g, ' ');
+  const verb = log.action === 'collection.delete' && d.name ? 'deleted collection' : log.action === 'workspace.invite.email' && d.sent === false ? 'could not email an invite to'
+    : ACTION_TEXT[log.action] ?? log.action.replace(/[._]/g, ' ');
   const name = d.requestName || d.name || d.email || d.memberName;
   const fields = Array.isArray(d.fields) && /\.update$/.test(log.action) ? changedFieldsText(d.fields) : '';
   const list = (v: unknown) => (Array.isArray(v) ? v.join(', ') : typeof v === 'number' ? `${v} environment${v === 1 ? '' : 's'}` : '');

@@ -16,7 +16,7 @@ import jwt from 'jsonwebtoken';
 
 import authRouter from './routes/auth';
 import workspacesRouter from './routes/workspaces';
-import inviteLinksRouter from './routes/inviteLinks';
+import inviteLinksRouter, { inviteSignupRouter } from './routes/inviteLinks';
 import invitesRouter from './routes/invites';
 import collectionsRouter from './routes/collections';
 import environmentsRouter from './routes/environments';
@@ -457,6 +457,7 @@ app.use('/api/docs', express.static(require('swagger-ui-dist/absolute-path')(), 
 app.use('/api/auth', authRouter);
 app.use('/api/bootstrap', bootstrapRouter);
 app.use('/api/workspaces', workspacesRouter);
+app.use('/api/invite-links', inviteSignupRouter); // the two signed-out paths, before the router that authenticates
 app.use('/api/invite-links', inviteLinksRouter);
 app.use('/api/invites', invitesRouter);
 // Mounted before the generic-'/api' routers below: their own `router.use(authenticate)`

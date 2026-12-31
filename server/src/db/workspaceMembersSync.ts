@@ -1,5 +1,6 @@
 import { QueryTypes, Transaction } from 'sequelize';
 import { SqlWorkspace, SqlWorkspaceMember } from './sql-models';
+import { selectFirst } from './dialect';
 
 export interface MemberRow { workspaceId: string; userId: string; role: string; joinedAt: Date; invitedBy: string | null }
 
@@ -80,7 +81,7 @@ export async function rebuildWorkspaceMembers(opts: { workspaceIds?: string[]; t
   let last = '';
   for (;;) {
     const rows = await sq.query(
-      `SELECT ${q('id')} AS id, ${q('members')} AS members FROM ${q('workspaces')} WHERE ${q('id')} > :last ORDER BY ${q('id')} ASC LIMIT ${page}`,
+      selectFirst(sq, page, `${q('id')} AS id, ${q('members')} AS members FROM ${q('workspaces')} WHERE ${q('id')} > :last ORDER BY ${q('id')} ASC`),
       { replacements: { last }, type: QueryTypes.SELECT, transaction },
     ) as Array<{ id: string; members: string }>;
     if (!rows.length) break;

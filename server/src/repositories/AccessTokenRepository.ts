@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { Op, Transaction } from 'sequelize';
-import { SqlAccessToken } from '../db/sql-models';
+import { SqlAccessToken, SqlUser } from '../db/sql-models';
+import { forUpdate } from '../db/dialect';
 
 export const ACCESS_TOKEN_PREFIX = 'rqs_';
 /** "Never" is stored as this far-future date (expiresAt stays NOT NULL on every database). */
@@ -12,12 +13,24 @@ const LAST_USED_INTERVAL_MS = 60_000;
 
 export const hashAccessToken = (t: string) => crypto.createHash('sha256').update(t).digest('hex');
 
+const sessionLive = async (userId: string, tokenVersion: number, transaction: Transaction) =>
+  !!(await SqlUser.findOne({ where: { id: userId, tokenVersion }, attributes: ['id'], ...forUpdate(transaction) }));
+
 export const AccessTokenRepository = {
   /** The token value is returned once; only its sha256 is stored. `days` null = never expires. */
   async create(userId: string, name: string, days: number | null, transaction?: Transaction) {
     const token = ACCESS_TOKEN_PREFIX + crypto.randomBytes(32).toString('base64url');
     const row = await SqlAccessToken.create({ userId, name, tokenHash: hashAccessToken(token), expiresAt: expiryFor(days) }, { transaction });
     return { token, row };
+  },
+
+  /**
+   * For a signed-in request: nothing (null) when the session it was authenticated with has ended meanwhile. The user
+   * row is locked, so a takeover (INVITE-SIGNUP) either sees this token and revokes it, or refuses it here.
+   */
+  async createForSession(userId: string, tokenVersion: number, name: string, days: number | null) {
+    return SqlAccessToken.sequelize!.transaction(async (transaction) =>
+      (await sessionLive(userId, tokenVersion, transaction)) ? AccessTokenRepository.create(userId, name, days, transaction) : null);
   },
 
   findByToken(token: string) {
@@ -58,8 +71,9 @@ export const AccessTokenRepository = {
    * Replaces the owner's active token `id` with a new one of the same name, in one transaction: the old one is
    * revoked ('rotated') first, so two parallel rotations cannot both succeed. `days` undefined keeps the old duration.
    */
-  async rotate(userId: string, id: string, days?: number | null) {
+  async rotate(userId: string, id: string, days?: number | null, tokenVersion?: number) {
     return SqlAccessToken.sequelize!.transaction(async (transaction) => {
+      if (tokenVersion !== undefined && !(await sessionLive(userId, tokenVersion, transaction))) return null;
       const old = await SqlAccessToken.findOne({ where: { id, userId, revokedAt: null, expiresAt: { [Op.gt]: new Date() } }, transaction });
       if (!old) return null;
       const [n] = await SqlAccessToken.update({ revokedAt: new Date(), revokedReason: 'rotated' }, { where: { id, revokedAt: null }, transaction });

@@ -6,6 +6,7 @@ import bcrypt from 'bcryptjs';
 import { BCRYPT_ROUNDS } from '../utils/bcryptRounds';
 import crypto from 'crypto';
 import { UserRepository } from '../repositories/UserRepository';
+import { SqlUser } from '../db/sql-models';
 import { SystemConfigRepository, getServerSettings, GUEST_MODE_DEFAULT, publicUrlOf } from '../repositories/SystemConfigRepository';
 import { authenticate, AuthRequest, signToken, setCookieToken, clearAuthCookie, createPersonalWorkspace, isOfflineMode, cookieSecure, reauthenticate } from '../middleware/auth';
 import { AccessTokenRepository, MAX_ACTIVE_TOKENS_PER_USER, neverExpires } from '../repositories/AccessTokenRepository';
@@ -17,7 +18,8 @@ import { noteRouteError } from '../utils/errorReporter';
 import { getJwtSecret } from '../utils/secrets';
 import { smtpReady, sendMail, signupMail, resetMail, ssoSignInMail, passwordChangedMail } from '../utils/mailer';
 import jwt from 'jsonwebtoken';
-import { disconnectUserSockets } from '../socketUtils';
+import { disconnectUserSockets, invalidateCache, revokeWorkspaceAccess, dropNonMemberSockets, emitToWorkspace } from '../socketUtils';
+import { detachForksWithoutSourceAccess } from './forks';
 import { fetchIdentity, isOAuthProvider, configKey, OAuthProviderId, OAUTH_PROVIDERS, missingOAuthFields, allowedRedirectUris } from '../utils/oauthProviders';
 
 const router = Router();
@@ -37,7 +39,7 @@ function adminLoginDisabled(config: { auth?: { disableAdminLogin?: boolean } } |
 // Login/password-guessing and account-creation throttles — this whole file
 // was previously reachable with unlimited attempts per IP.
 const loginLimiter = rateLimit({ name: 'login', windowMs: 15 * 60 * 1000, max: () => getServerSettings().rateLimit.loginMax, message: 'Too many login attempts — please try again later.' });
-const registerLimiter = rateLimit({ name: 'register', windowMs: 60 * 60 * 1000, max: () => getServerSettings().rateLimit.registerMax, message: 'Too many accounts created from this address — please try again later.' });
+export const registerLimiter = rateLimit({ name: 'register', windowMs: 60 * 60 * 1000, max: () => getServerSettings().rateLimit.registerMax, message: 'Too many accounts created from this address — please try again later.' });
 // Creating or regenerating a token checks the account password: guesses are counted per user, as for admin re-authentication.
 const tokenReauthLimiter = rateLimit({ name: 'token-reauth', windowMs: 15 * 60 * 1000, max: () => getServerSettings().rateLimit.loginMax, message: 'Too many attempts — please try again later.', keyBy: (req) => String((req as AuthRequest).user!._id) });
 const resetLimiter = rateLimit({ name: 'reset', windowMs: 60 * 60 * 1000, max: () => getServerSettings().rateLimit.registerMax, message: 'Too many reset requests — please try again later.' });
@@ -146,6 +148,24 @@ router.post('/register/complete', validate(schemas.completeRegistrationSchema), 
   });
 });
 
+/** What follows UserRepository.claimUnproven: live connections and caches of the account and of the people put out. */
+async function afterClaim(
+  user: { _id: string; email: string }, claimed: NonNullable<Awaited<ReturnType<typeof UserRepository.claimUnproven>>>,
+  action: string, method: string, ip?: string,
+) {
+  const id = String(user._id);
+  await counters.del(failKey(loginKey(user.email)));
+  disconnectUserSockets(id);
+  for (const { workspaceId, userIds } of claimed.removed) {
+    invalidateCache({ cache: 'role', op: 'suffix', key: `:${workspaceId}` });
+    for (const other of userIds) revokeWorkspaceAccess(other, workspaceId);
+    await dropNonMemberSockets(workspaceId, [id]);
+    await detachForksWithoutSourceAccess(workspaceId);
+    emitToWorkspace(workspaceId, 'workspace:members_changed', { workspaceId });
+  }
+  await logAudit(id as any, action, { ip, details: { method, ...claimed.counts } });
+}
+
 // ── Password reset by email ─────────────────────────────────────────────────
 // 1. POST /password/forgot   an email is entered; a mail goes out after the answer (always 202).
 // 2. GET  /password/verify   the page checks the link and shows the address.
@@ -213,8 +233,15 @@ router.post('/password/reset', validate(schemas.resetPasswordSchema), resetLimit
   if (!user) return res.status(400).json({ message: 'This link is invalid or has expired' });
   const id = String(user._id);
   const passwordHash = await bcrypt.hash(req.body.password, BCRYPT_ROUNDS);
-  await UserRepository.update(id, { passwordHash, mustChangePassword: false, tempPasswordExpiresAt: null, tokenVersion: (user.tokenVersion ?? 0) + 1 } as any);
-  await AccessTokenRepository.revokeAllForUser(id, 'password_reset');
+  // The reset link came by mail, so the address is proven now (INVITE-SIGNUP).
+  // INVITE-MAIL: whoever made an unproven account may not own the address. The mail owner takes it over with the
+  // same clean-up as the first SSO sign-in (their password is the only one that stays).
+  const claimed = user.selfRegistered ? await UserRepository.claimUnproven(id, passwordHash) : null;
+  if (claimed) await afterClaim(user, claimed, 'auth.account_claimed', 'password-reset', req.ip);
+  else {
+    await UserRepository.update(id, { passwordHash, mustChangePassword: false, tempPasswordExpiresAt: null, tokenVersion: (user.tokenVersion ?? 0) + 1, selfRegistered: false } as any);
+    await AccessTokenRepository.revokeAllForUser(id, 'password_reset');
+  }
   // The mailbox is proven and the old password gone: a stranger's failed tries no longer keep the owner out.
   await counters.del(failKey(loginKey(user.email)));
   disconnectUserSockets(id);
@@ -347,6 +374,8 @@ router.get('/config', async (_req: Request, res: Response) => {
     adminLoginDisabled: adminLoginDisabled(config),
     // Guest mode: visitors work in this browser without an account. An admin setting (Admin > Settings).
     guestMode: config?.auth?.guestMode ?? GUEST_MODE_DEFAULT,
+    // Sign-up through an invite link (Admin > Settings), on unless turned off.
+    inviteSignUp: config?.auth?.inviteSignUp ?? true,
   };
   // Public: only what the browser needs to start the redirect — never the secret.
   for (const id of OAUTH_PROVIDERS) {
@@ -384,7 +413,21 @@ router.post('/setup', validate(schemas.setupSchema), registerLimiter, async (req
   return res.json({ user: { id: user._id, name: user.name, email: user.email, isSuperAdmin: true, mustChangePassword: false, avatar: user.avatar } });
 });
 
+// ── PUT /api/auth/profile ───────────────────────────────────────────────────
+// The signed-in user's own name ("My account"). Nothing else can be changed here.
+router.put('/profile', validate(schemas.updateProfileSchema), authenticate, async (req: AuthRequest, res: Response) => {
+  if (req.authVia === 'token') return res.status(403).json({ message: 'Not available with an access token', code: 'TOKEN_NOT_ALLOWED' });
+  const user = req.user!;
+  const { name } = req.body;
+  if (name !== user.name) {
+    await UserRepository.update(String(user._id), { name });
+    await logAudit(user._id as any, 'auth.change_name', { ip: req.ip, details: { from: user.name, to: name } });
+  }
+  return res.json({ name });
+});
+
 // ── POST /api/auth/change-password ──────────────────────────────────────────
+const PW_CHANGE_WINDOW_MS = 15 * 60 * 1000;
 router.post('/change-password', validate(schemas.changePasswordSchema), authenticate, async (req: AuthRequest, res: Response) => {
   if (req.authVia === 'token') return res.status(403).json({ message: 'Not available with an access token', code: 'TOKEN_NOT_ALLOWED' });
   const { newPassword, currentPassword } = req.body;
@@ -397,9 +440,18 @@ router.post('/change-password', validate(schemas.changePasswordSchema), authenti
   // (CR#15b). The forced first-login change (mustChangePassword) is exempt —
   // the user just authenticated with the current password to get here.
   if (!user.mustChangePassword) {
+    // Wrong guesses are limited per user (same settings and store as the access-token limiter). Counted before the
+    // check, so parallel guesses cannot all pass, and taken back when the password is right.
+    const limit = getServerSettings().rateLimit;
+    const key = `pwchange-fail:${user._id}`;
+    if (limit.enabled && (await counters.incr(key, PW_CHANGE_WINDOW_MS)) > limit.loginMax) {
+      const minutes = Math.max(1, Math.ceil((await counters.ttl(key)) / 60_000));
+      return res.status(429).json({ message: `Too many wrong passwords. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.` });
+    }
     if (!currentPassword || !user.passwordHash || !(await bcrypt.compare(currentPassword, user.passwordHash))) {
       return res.status(400).json({ message: 'Current password is incorrect' });
     }
+    if (limit.enabled) await counters.decr(key);
   }
 
   // The new password must differ from the current one (A5.2).
@@ -409,14 +461,17 @@ router.post('/change-password', validate(schemas.changePasswordSchema), authenti
 
   const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
   const newTokenVersion = (user.tokenVersion ?? 0) + 1;
-  await UserRepository.update(user._id as any, {
+  // Only if the account is still as this session saw it: a reset or an SSO claim (INVITE-SIGNUP) made while the new
+  // password was being hashed ended this session, and must not be undone.
+  const [changed] = await SqlUser.update({
     passwordHash,
     mustChangePassword: false,
     tempPasswordExpiresAt: null,
     // Bump tokenVersion to invalidate all sessions issued before this change
     // (A5.8 — password change revokes other active sessions).
     tokenVersion: newTokenVersion,
-  } as any);
+  }, { where: { id: String(user._id), tokenVersion: user.tokenVersion ?? 0 } });
+  if (!changed) return res.status(401).json({ message: 'Session invalidated' });
   // Access tokens are revoked explicitly: tokenVersion is bumped by logout too, which must not touch them.
   await AccessTokenRepository.revokeAllForUser(String(user._id), 'password_changed');
   // Keep the session that made the change alive with a token for the new version.
@@ -464,12 +519,13 @@ router.post('/access-tokens', validate(schemas.createAccessTokenSchema), authent
   const userId = String(user._id);
   const prev = tokenCreateQueue.get(userId) ?? Promise.resolve();
   const step = prev.then(async () => (await AccessTokenRepository.countActive(userId) >= MAX_ACTIVE_TOKENS_PER_USER
-    ? null : AccessTokenRepository.create(userId, req.body.name, req.body.expiresInDays)));
+    ? 'full' as const : AccessTokenRepository.createForSession(userId, user.tokenVersion ?? 0, req.body.name, req.body.expiresInDays)));
   const settled = step.then(() => {}, () => {});
   tokenCreateQueue.set(userId, settled);
   settled.then(() => { if (tokenCreateQueue.get(userId) === settled) tokenCreateQueue.delete(userId); });
   const created = await step;
-  if (!created) return res.status(409).json({ message: `At most ${MAX_ACTIVE_TOKENS_PER_USER} active access tokens`, code: 'TOKEN_LIMIT' });
+  if (!created) return res.status(401).json({ message: 'Session invalidated' });
+  if (created === 'full') return res.status(409).json({ message: `At most ${MAX_ACTIVE_TOKENS_PER_USER} active access tokens`, code: 'TOKEN_LIMIT' });
   const { token, row } = created;
   await logAudit(user._id as any, 'auth.access_token.create', { ip: req.ip, details: { id: row.id, expiresInDays: req.body.expiresInDays } });
   // The only time the value is shown.
@@ -485,7 +541,7 @@ router.get('/access-tokens', authenticate, cookieSessionOnly, async (req: AuthRe
 router.post('/access-tokens/:id/rotate', validate(schemas.rotateAccessTokenSchema), authenticate, cookieSessionOnly, tokenReauthLimiter, async (req: AuthRequest, res: Response) => {
   const user = req.user!;
   if (!(await tokenReauth(req, res, 'Enter your current password'))) return;
-  const rotated = await AccessTokenRepository.rotate(String(user._id), req.params.id, req.body.expiresInDays);
+  const rotated = await AccessTokenRepository.rotate(String(user._id), req.params.id, req.body.expiresInDays, user.tokenVersion ?? 0);
   if (!rotated) return res.status(404).json({ message: 'Access token not found' });
   const { token, row } = rotated;
   await logAudit(user._id as any, 'auth.access_token.rotate', { ip: req.ip, details: { oldId: req.params.id, id: row.id, expiresInDays: req.body.expiresInDays } });
@@ -608,6 +664,15 @@ const oauthLogin = (provider: OAuthProviderId) => async (req: Request, res: Resp
 
     if (user.status !== 'active') {
       return res.status(403).json({ message: 'Account suspended' });
+    }
+
+    // INVITE-SIGNUP: the provider proves the address. An account someone made through an invite link with it loses the
+    // password, sessions and tokens before this sign-in gets its own session, and others lose their way into its
+    // personal workspace.
+    if (user.selfRegistered) {
+      const claimed = await UserRepository.claimUnproven(String(user._id));
+      if (claimed) await afterClaim(user, claimed, 'auth.sso_claimed', provider, req.ip);
+      user = (await UserRepository.findById(String(user._id)))!; // the new tokenVersion
     }
 
     const firstSignIn = !user.lastLoginAt;

@@ -1,4 +1,5 @@
 import type { Transaction } from 'sequelize';
+import { forUpdate } from '../db/dialect';
 import { SqlApiSchema } from '../db/sql-models';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -54,7 +55,7 @@ export const ApiSchemaRepository = {
 
   /** `lock`: SELECT ... FOR UPDATE inside the transaction (ignored by SQLite, which serialises writers). */
   async findById(id: string, transaction?: Transaction, lock = false): Promise<IApiSchemaRecord | null> {
-    const row = await SqlApiSchema.findByPk(id, { transaction, ...(lock && transaction ? { lock: transaction.LOCK.UPDATE } : {}) });
+    const row = await SqlApiSchema.findByPk(id, lock && transaction ? forUpdate(transaction) : { transaction });
     return row ? { ...summary(row), files: row.files, validation: row.validation } : null;
   },
 

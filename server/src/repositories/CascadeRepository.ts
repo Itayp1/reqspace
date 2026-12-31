@@ -10,6 +10,7 @@ import {
   SqlLocalVariable,
   SqlSharedLink,
   SqlWorkspaceInvite,
+  SqlInviteMail,
   SqlWorkspaceInviteLink,
   SqlWorkspaceScriptHost,
   SqlCollectionFork,
@@ -147,6 +148,7 @@ export const CascadeRepository = {
     await FileRepository.deleteByWorkspace(workspaceId, transaction);
     await SqlSharedLink.destroy({ where: { workspaceId }, transaction });
     await SqlWorkspaceInvite.destroy({ where: { workspaceId }, transaction });
+    await SqlInviteMail.destroy({ where: { workspaceId }, transaction });
     await SqlWorkspaceInviteLink.destroy({ where: { workspaceId }, transaction });
     await SqlWorkspaceScriptHost.destroy({ where: { workspaceId }, transaction });
     await SqlCollection.destroy({ where: { workspaceId }, transaction });

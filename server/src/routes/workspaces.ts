@@ -1,4 +1,6 @@
 import express from 'express';
+import { z } from 'zod';
+import { sendInviteMail, mailReply } from '../utils/inviteSender';
 import { remapWait } from '../utils/waitConnection';
 import { validate, hasNul } from '../middleware/validate';
 import { importLocal, importLocalSchema, findLocalImport, ImportLocalError, MAX_LOCAL_IMPORT_BYTES } from '../utils/importLocal';
@@ -117,7 +119,14 @@ router.get('/:id', requireWorkspaceRole('limited'), async (req: AuthRequest, res
   }
   if (isOwner) {
     const sees = await memberSees(req.params.id, workspace.members);
-    members = members.map((m) => ({ ...m, ...sees.get(String(typeof m.userId === 'object' ? m.userId._id : m.userId)) }));
+    // INVITE-SIGNUP: who joined by a link passed on by hand, so nobody checked that the address is theirs.
+    const unproven = new Set((await SqlUser.findAll({
+      where: { id: workspace.members.map((m) => String(m.userId)), selfRegistered: true }, attributes: ['id'], raw: true,
+    }) as any[]).map((u) => String(u.id)));
+    members = members.map((m) => {
+      const id = String(typeof m.userId === 'object' ? m.userId._id : m.userId);
+      return { ...m, ...sees.get(id), ...(unproven.has(id) ? { emailNotVerified: true } : {}) };
+    });
   }
   return res.json({ ...workspace, members, invites });
 });
@@ -438,10 +447,11 @@ router.post(
       details: { email: normalized, role },
     });
     // Someone signed in now sees the invite at once.
-    if (existing) emitToUser(String(existing._id), 'invites:changed', { workspaceId: req.params.id });
+    if (existing && await WorkspaceRepository.maySignalInvite(existing, String(req.user!._id))) emitToUser(String(existing._id), 'invites:changed', { workspaceId: req.params.id });
     emitToWorkspace(req.params.id, 'workspace:members_changed', { workspaceId: req.params.id });
 
-    return res.status(201).json({ message: 'Invitation sent', invite: { email: normalized, role } });
+    const mailed = await sendInviteMail({ workspaceId: req.params.id, email: normalized, by: String(req.user!._id), ip: req.ip });
+    return res.status(201).json({ message: 'Invite saved', invite: { email: normalized, role }, ...mailReply(mailed) });
   }
 );
 
@@ -454,7 +464,7 @@ router.delete('/:id/invites/:email', requireWorkspaceRole('owner'), async (req: 
   // The collections shared with that email stop listing it (collection access).
   await CollectionRepository.dropFromLists(req.params.id, { email });
   const invitee = await UserRepository.findByEmail(email);
-  if (invitee) emitToUser(String(invitee._id), 'invites:changed', { workspaceId: req.params.id });
+  if (invitee && await WorkspaceRepository.maySignalInvite(invitee, String(req.user!._id))) emitToUser(String(invitee._id), 'invites:changed', { workspaceId: req.params.id });
   emitToWorkspace(req.params.id, 'workspace:members_changed', { workspaceId: req.params.id });
   logAudit(String(req.user!._id), 'workspace.invite.cancel', {
     targetType: 'Workspace', targetId: req.params.id, ip: req.ip, details: { email },
@@ -462,10 +472,29 @@ router.delete('/:id/invites/:email', requireWorkspaceRole('owner'), async (req: 
   return res.json({ message: 'Invite cancelled' });
 });
 
+// ── Send again: a new invite email for a waiting invite (the old link stops working) ──
+router.post('/:id/invites/:email/resend', validate(z.any()), requireWorkspaceRole('owner'), async (req: AuthRequest, res: Response) => {
+  const workspaceId = req.params.id;
+  const email = String(req.params.email).toLowerCase();
+  const by = String(req.user!._id);
+  const invite = (await WorkspaceRepository.listInvites(workspaceId)).find((i) => i.email === email);
+  if (!invite) return res.status(404).json({ message: 'Invite not found' });
+  // A re-sent invite counts as new, and as sent by whoever re-sends it (SEC15).
+  await WorkspaceRepository.upsertInvite(workspaceId, email, invite.role, by);
+  const invitee = await UserRepository.findByEmail(email);
+  if (invitee && await WorkspaceRepository.maySignalInvite(invitee, by)) emitToUser(String(invitee._id), 'invites:changed', { workspaceId });
+  emitToWorkspace(workspaceId, 'workspace:members_changed', { workspaceId });
+  return res.json(mailReply(await sendInviteMail({ workspaceId, email, by, ip: req.ip })));
+});
+
 // ── Invite links (owner only) ───────────────────────────────────────────────
 router.post('/:id/invite-links', validate(schemas.createInviteLinkSchema), requireWorkspaceRole('owner'), async (req: AuthRequest, res: Response) => {
   const workspace = await WorkspaceRepository.findById(req.params.id);
   if (!workspace) return res.status(404).json({ message: 'Workspace not found' });
+  const { collectionId } = req.body;
+  if (collectionId && !(await SqlCollection.findOne({ where: { id: collectionId, workspaceId: req.params.id }, attributes: ['id'] }))) {
+    return res.status(404).json({ message: 'Collection not found' });
+  }
   const { token, link } = await WorkspaceRepository.createInviteLink(req.params.id, String(req.user!._id), req.body);
   logAudit(String(req.user!._id), 'workspace.invite_link.create', {
     targetType: 'Workspace', targetId: req.params.id, ip: req.ip,
@@ -476,7 +505,12 @@ router.post('/:id/invite-links', validate(schemas.createInviteLinkSchema), requi
 
 router.get('/:id/invite-links', requireWorkspaceRole('owner'), async (req: AuthRequest, res: Response) => {
   const links = await WorkspaceRepository.listActiveInviteLinks(req.params.id);
-  return res.json(links.map(l => ({ id: l.id, role: l.role, singleUse: l.singleUse, expiresAt: l.expiresAt, useCount: l.useCount })));
+  const ids = links.map((l) => l.collectionId).filter(Boolean) as string[];
+  const names = new Map((ids.length ? await SqlCollection.findAll({ where: { id: ids }, attributes: ['id', 'name'], raw: true }) as any[] : []).map((c) => [String(c.id), c.name]));
+  return res.json(links.map(l => ({
+    id: l.id, role: l.role, singleUse: l.singleUse, expiresAt: l.expiresAt, useCount: l.useCount,
+    ...(l.collectionId ? { collectionName: names.get(l.collectionId) ?? 'a deleted collection' } : {}),
+  })));
 });
 
 router.delete('/:id/invite-links/:linkId', requireWorkspaceRole('owner'), async (req: AuthRequest, res: Response) => {

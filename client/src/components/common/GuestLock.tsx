@@ -2,7 +2,7 @@ import { Lock } from 'lucide-react';
 import { create } from 'zustand';
 import { ModalOverlay } from './ModalOverlay';
 import { Button } from '../ui/Button';
-import { isGuestUser, useRegistrationOpen } from '../../utils/guestMode';
+import { isGuestUser, useNeedInvite, useRegistrationOpen } from '../../utils/guestMode';
 
 /** Features a guest cannot use: [name, why]. Copy from docs/plans/guest-mode-prototype.html. */
 export const LOCK = {
@@ -23,7 +23,6 @@ export const LOCK = {
 } as const satisfies Record<string, readonly [string, string]>;
 export type LockFeature = keyof typeof LOCK;
 
-export const NEED_INVITE = 'Need an account? Ask your workspace admin for an invite link.';
 export const LOCK_COMES_WITH = 'Your work in this browser comes with you when you create an account.';
 
 const useLock = create<{ feature: LockFeature | null }>(() => ({ feature: null }));
@@ -40,6 +39,7 @@ const go = (path: string) => window.location.assign(path);
 export function LockDialogHost() {
   const feature = useLock((s) => s.feature);
   const canRegister = useRegistrationOpen();
+  const needInvite = useNeedInvite();
   if (!feature) return null;
   const [name, why] = LOCK[feature];
   const close = () => useLock.setState({ feature: null });
@@ -50,7 +50,7 @@ export function LockDialogHost() {
         <p className="mt-3 text-sm font-semibold text-text" data-testid="lock-dialog-feature">{name}</p>
         <p className="mt-1 text-sm text-text-muted">{why}</p>
         <p className="mt-2 text-sm text-text-muted">{LOCK_COMES_WITH}</p>
-        {!canRegister && <p className="mt-2 text-sm text-text-muted" data-testid="lock-invite-hint">{NEED_INVITE}</p>}
+        {!canRegister && <p className="mt-2 text-sm text-text-muted" data-testid="lock-invite-hint">{needInvite}</p>}
         <div className="mt-5 flex justify-end gap-2">
           <Button variant="ghost" autoFocus data-testid="lock-not-now" onClick={close}>Not now</Button>
           <Button variant={canRegister ? 'secondary' : undefined} data-testid="lock-signin" onClick={() => go('/login')}>Sign in</Button>
@@ -64,13 +64,14 @@ export function LockDialogHost() {
 /** The same message inside a panel (settings tabs, request tabs) instead of a dialog. */
 export function LockPanel({ feature }: { feature: LockFeature }) {
   const canRegister = useRegistrationOpen();
+  const needInvite = useNeedInvite();
   const [name, why] = LOCK[feature];
   return (
     <div data-testid={`lock-${feature}`} className="border border-border rounded-lg p-4 bg-background text-sm">
       <p className="flex items-center gap-2 font-semibold text-text"><Lock size={14} aria-hidden="true" /> Sign in to use this</p>
       <p className="mt-2 text-text"><span className="font-semibold">{name}.</span> {why}</p>
       <p className="mt-1 text-text-muted">{LOCK_COMES_WITH}</p>
-      {!canRegister && <p className="mt-1 text-text-muted">{NEED_INVITE}</p>}
+      {!canRegister && <p className="mt-1 text-text-muted">{needInvite}</p>}
       <div className="mt-3 flex gap-2">
         {canRegister && <Button size="sm" data-testid={`lock-${feature}-register`} onClick={() => go('/register')}>Create account</Button>}
         <Button size="sm" variant={canRegister ? 'secondary' : undefined} data-testid={`lock-${feature}-signin`} onClick={() => go('/login')}>Sign in</Button>

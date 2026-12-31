@@ -1,11 +1,31 @@
 import { test, expect, API_URL, request as playwrightRequest, registerApi, request as pwRequest } from '../fixtures';
 import { pickOption, registerUser, createCollectionUi, openNodeMenu, apiAs, apiAsAdmin, activeWorkspaceId, selectWorkspace, expectWorkspaceListed, openNewWorkspace, loginUi, openEmailForm, acceptInvites } from '../helpers';
-import { makeUser, makeWorkspace, members, openSettingsTab, PASSWORD, newCtx, createLink } from './invite-helpers';
+import { makeUser, makeWorkspace, members, openSettingsTab, PASSWORD, newCtx, createLink, mailSink } from './invite-helpers';
 import fs from 'fs';
 import path from 'path';
 test.describe('email validation, owner role, revoke', () => {
   // 4xx answers (409 last owner, 400) are the point of several tests; the browser reports 401/403 as failed API calls.
   test.use({ allowFpErrors: [/server-auth|status code 40[13]/] });
+
+  test('[INVITE-NOMAIL] an invite says no email was sent and offers a one-time link with its role', async ({ page }) => {
+    await registerUser(page, 'nomail_owner');
+    await openSettingsTab(page, 'workspace-members-tab');
+    const wsId = await activeWorkspaceId(page);
+    const email = `nomail_${Date.now()}@example.com`;
+    await page.getByTestId('user-autocomplete-input').fill(email);
+    await pickOption(page, 'workspace-invite-role', { value: 'editor' });
+    await page.getByTestId('workspace-invite-btn').click();
+    const toast = page.getByTestId('toast-success').filter({ hasText: `Invite saved for ${email}` });
+    await expect(toast).toContainText('No email was sent. Send them an invite link yourself.');
+    const links = async () => (await (await page.request.get(`/api/workspaces/${wsId}/invite-links`)).json()) as any[];
+    expect(await links()).toHaveLength(0);
+    const created = page.waitForResponse((r) => r.url().endsWith('/invite-links') && r.request().method() === 'POST');
+    await page.getByTestId('invite-copy-link').click();
+    expect((await created).status()).toBe(201);
+    // Copied, or (a blocked clipboard) the link shown to copy by hand.
+    await expect(page.getByText(/Invite link copied|Copy it yourself: .*\/invite\//).first()).toBeVisible();
+    expect(await links()).toEqual([expect.objectContaining({ role: 'editor', singleUse: true })]);
+  });
 
   test('invalid email shows an inline error and sends nothing; a valid one becomes a pending invite', async ({ page }) => {
     await registerUser(page, 'inv_owner');
@@ -472,7 +492,7 @@ test('SEC15 search hides strangers, and an invite does not reveal whether the ac
   expect(inviteExisting.status()).toBe(inviteGhost.status());
   // Same reply apart from echoing back what was sent.
   const [a, b] = [await inviteExisting.json(), await inviteGhost.json()];
-  expect(a).toEqual({ message: b.message, invite: { email: strangerEmail, role: 'editor' } });
+  expect(a).toEqual({ ...b, invite: { email: strangerEmail, role: 'editor' } });
   expect(b.invite).toEqual({ email: ghostEmail, role: 'viewer' });
 
   // Both stay pending invites until the invitee accepts.
@@ -819,12 +839,14 @@ test.describe('invite links UI', () => {
     await expect(row).toContainText('One-time');
     await expect(row).toContainText('0 / 1');
 
-    // Second user, signed out: the invite URL goes to login and comes back.
+    // Second user, signed out: the invite page, then "I already have an account" goes to sign in and comes back.
     const joiner = await makeUser('ui_lnk_joiner');
     const ctx2 = await browser.newContext();
     const page2 = await ctx2.newPage();
     await page2.goto(url);
+    await page2.getByTestId('join-have-account').click();
     await expect(page2).toHaveURL(/\/login$/);
+    await expect(page2.getByTestId('login-create-join')).toHaveAttribute('href', new URL(url).pathname);
     // UX-B3: the sign-in page says why it is there, and doesn't tell an invited person to ask for a link.
     await expect(page2.getByTestId('login-invite-note')).toHaveText("Sign in to accept your invite. You'll go back to it right after.");
     await expect(page2.getByTestId('login-no-signup-hint')).toHaveCount(0);
@@ -870,11 +892,12 @@ test.describe('invite links UI', () => {
   test('[UI-S4] role, uses and valid-for controls share one look; at 390px active links are cards with no clipping', async ({ page }) => {
     await registerUser(page, 'ui_lnk_s4');
     await openSettingsTab(page, 'workspace-links-tab');
-    const boxes = [];
-    for (const id of ['invite-link-role', 'invite-link-use', 'invite-link-expiry']) {
-      const el = page.getByTestId(id);
-      boxes.push(await el.evaluate((e) => { const r = e.getBoundingClientRect(); const c = getComputedStyle(e); return { top: Math.round(r.top), h: Math.round(r.height), bg: c.backgroundColor, bc: c.borderTopColor }; }));
-    }
+    await expect(page.getByTestId('invite-link-expiry')).toBeVisible();
+    // Measured in one step: the dialog may still be moving into place.
+    const boxes = await page.evaluate(() => ['invite-link-role', 'invite-link-use', 'invite-link-expiry'].map((id) => {
+      const e = document.querySelector(`[data-testid="${id}"]`)!; const r = e.getBoundingClientRect(); const c = getComputedStyle(e);
+      return { top: Math.round(r.top), h: Math.round(r.height), bg: c.backgroundColor, bc: c.borderTopColor };
+    }));
     expect(new Set(boxes.map(b => b.top)).size).toBe(1);
     expect(new Set(boxes.map(b => b.h)).size).toBe(1);
     expect(new Set(boxes.map(b => b.bg)).size).toBe(1);
@@ -919,6 +942,82 @@ test.describe('invite links UI', () => {
     await expect(page.getByTestId('invite-error')).toContainText('This invite was revoked');
     await page.getByTestId('invite-home-btn').click();
     await expect(page).toHaveURL(/\/$/);
+  });
+
+  test('[INVITE-SIGNUP] a new person opens a one-time link, creates an account and lands in the workspace; the owner sees the email is not verified', async ({ page, browser }) => {
+    const owner = await makeUser('signup_owner');
+    const wsName = `Signup ${Date.now()}`;
+    const ws = await makeWorkspace(owner.ctx, wsName);
+    const { token } = await createLink(owner.ctx, ws, { role: 'editor', singleUse: true });
+    const email = `noa_${Date.now()}@example.com`;
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, storageState: { cookies: [], origins: [] } });
+    const joiner = await context.newPage();
+    await joiner.goto('/invite/' + token);
+    await expect(joiner.getByTestId('invite-title')).toContainText(`invited you to join ${wsName} as Editor`);
+    // Phone width: nothing is cut off sideways.
+    expect(await joiner.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+    await joiner.getByTestId('join-name').fill('Noa Cohen');
+    await joiner.setViewportSize({ width: 1280, height: 800 });
+    await joiner.getByTestId('join-email').fill(owner.email);
+    await joiner.getByTestId('join-password').fill('short');
+    await joiner.getByTestId('join-create-btn').click();
+    await expect(joiner.getByTestId('join-error')).toHaveText('Password must be at least 8 characters long.');
+    await joiner.getByTestId('join-password').fill(PASSWORD);
+    await joiner.getByTestId('join-create-btn').click();
+    await expect(joiner.getByTestId('join-email-taken')).toContainText('You may already have an account');
+    await expect(joiner.getByTestId('join-signin-instead')).toBeVisible();
+
+    await joiner.getByTestId('join-email').fill(email);
+    await joiner.getByTestId('join-create-btn').click();
+    await expect(joiner.getByTestId('toast-success').filter({ hasText: `You joined ${wsName}` })).toContainText('Your account is ready. You are an Editor.');
+    await expect(joiner).toHaveURL(/\/$/);
+    expect(await activeWorkspaceId(joiner)).toBe(ws);
+
+    // The used link says so, and offers sign in to whoever is signed out.
+    const other = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+    const late = await other.newPage();
+    await late.goto('/invite/' + token);
+    await expect(late.getByTestId('invite-error')).toContainText('If you used it to create your account, sign in.');
+    await late.getByTestId('invite-signin-btn').click();
+    await expect(late).toHaveURL(/\/login$/);
+
+    await loginUi(page, owner.email);
+    await selectWorkspace(page, ws);
+    await openSettingsTab(page, 'workspace-members-tab');
+    await expect(page.getByTestId('member-row').filter({ hasText: email }).getByTestId('member-unverified')).toHaveText('Email not verified');
+    await expect(page.getByTestId('member-unverified')).toHaveCount(1);
+    await page.getByTestId('workspace-links-tab').click();
+    await expect(page.getByTestId('invite-link-who-note')).toContainText('Anyone who has this link can create an account and join as Viewer.');
+    await context.close();
+    await other.close();
+  });
+
+  test.describe('temporary password', () => {
+    // The server refuses data calls with 403 until the password is changed; those refusals are expected here.
+    test.use({ allowFpErrors: [/server-auth|status code 403/] });
+
+    test('[INVITE-RELOAD] the invite loads by itself once the forced password change is done', async ({ page }) => {
+      const owner = await makeUser('forced_owner');
+      const wsName = `Forced ${Date.now()}`;
+      const ws = await makeWorkspace(owner.ctx, wsName);
+      const { token } = await createLink(owner.ctx, ws);
+      const email = `forced_${Date.now()}@example.com`;
+      const admin = await apiAsAdmin();
+      expect((await admin.post('/api/admin/users', { data: { name: 'Forced Invitee', email, password: PASSWORD } })).ok()).toBeTruthy();
+
+      await page.goto('/invite/' + token);
+      await page.getByTestId('join-have-account').click();
+      await openEmailForm(page);
+      await page.getByTestId('login-email').fill(email);
+      await page.getByTestId('login-password').fill(PASSWORD);
+      await page.getByTestId('login-submit').click();
+      await page.getByTestId('new-password-input').fill('my-own-password-1');
+      await page.getByTestId('confirm-password-input').fill('my-own-password-1');
+      await page.getByTestId('change-password-submit').click();
+      await expect(page.getByTestId('invite-title')).toContainText(wsName);
+      await expect(page.getByTestId('invite-error')).toHaveCount(0);
+    });
   });
 });
 });
@@ -1361,5 +1460,81 @@ test.describe('workspace invites wait for an answer: the invited person', () => 
     await page.reload();
     await expect(page.getByTestId('invite-bar')).toBeVisible();
     await expect(page.getByTestId('invite-page')).toHaveCount(0);
+  });
+});
+
+// INVITE-MAIL: the invite email, read from a throwaway mail server on this machine. SMTP is a server-wide setting;
+// the run has one worker, and the setting is put back after.
+test.describe('the invite email', () => {
+  let sink: Awaited<ReturnType<typeof mailSink>>;
+  const smtp = async (patch: Record<string, unknown>) => {
+    const res = await (await apiAsAdmin()).put('/api/admin/config', { data: { auth: { smtp: patch } } });
+    expect(res.ok(), 'smtp setting').toBeTruthy();
+  };
+  const on = () => smtp({ enabled: true, host: '127.0.0.1', port: sink.port, user: '', pass: '', fromAddress: 'noreply@reqspace.test' });
+  test.beforeAll(async () => { sink = await mailSink(); await on(); });
+  test.afterAll(async () => { await smtp({ enabled: false }); sink.close(); });
+
+  const inviteByUi = async (page: import('@playwright/test').Page, email: string) => {
+    await page.getByTestId('user-autocomplete-input').fill(email);
+    await page.getByTestId('workspace-invite-btn').click();
+  };
+
+  test('a new person joins from the mailed link with the address fixed; Send again replaces the link', async ({ page, browser }) => {
+    await registerUser(page, 'mail_owner');
+    const wsId = await activeWorkspaceId(page);
+    await openSettingsTab(page, 'workspace-members-tab');
+    const email = `mailed_${Date.now()}@example.com`;
+    await inviteByUi(page, email);
+    await expect(page.getByTestId('toast-success').filter({ hasText: `Invitation sent to ${email}` })).toContainText('They join when they accept.');
+    const token = await sink.token(email);
+    await expect(page.getByTestId('invite-resend-btn')).toBeVisible();
+    // Once in 10 minutes per address: the answer offers a link to pass on by hand instead.
+    await page.getByTestId('invite-resend-btn').click();
+    await expect(page.getByTestId('toast-warning').filter({ hasText: `Invite saved for ${email}` })).toContainText('The email could not be sent. Send them an invite link yourself.');
+
+    // Signed in as someone else (the owner): nothing is joined.
+    await page.goto(`/invite/${token}`);
+    await expect(page.getByTestId('invite-other-account')).toContainText(email);
+    await expect(page.getByTestId('invite-switch-account')).toBeVisible();
+
+    const ctx = await browser.newContext();
+    const guest = await ctx.newPage();
+    await guest.goto(`/invite/${token}`);
+    await expect(guest.getByTestId('join-email')).toHaveValue(email);
+    await expect(guest.getByTestId('join-email')).toHaveAttribute('readonly', '');
+    await expect(guest.getByTestId('join-have-account')).toHaveCount(0);
+    await guest.getByTestId('join-name').fill('Mailed Noa');
+    await guest.getByTestId('join-password').fill(PASSWORD);
+    await guest.getByTestId('join-create-btn').click();
+    await expect(guest.getByTestId('workspace-select')).toBeVisible();
+    expect(await activeWorkspaceId(guest)).toBe(wsId);
+    await ctx.close();
+  });
+
+  test('a collection invite by mail: an invited person who has an account signs in and opens the collection', async ({ page, browser }) => {
+    await registerUser(page, 'mail_col_owner');
+    await createCollectionUi(page, 'Mailed Col');
+    const invited = await makeUser('mail_col_joiner');
+    await openNodeMenu(page, 'Mailed Col');
+    await page.getByTestId('action-menu-share').click();
+    await page.getByTestId('share-add-input').fill(invited.email);
+    await page.getByTestId('share-add-btn').click();
+    await expect(page.getByTestId('toast-success').filter({ hasText: `Invitation sent to ${invited.email}` })).toContainText('They will see only “Mailed Col”.');
+    const token = await sink.token(invited.email);
+
+    const ctx = await browser.newContext();
+    const other = await ctx.newPage();
+    await other.goto(`/invite/${token}`);
+    await expect(other).toHaveURL(/\/login$/);
+    await expect(other.getByTestId('login-email')).toHaveValue(invited.email);
+    await expect(other.getByTestId('login-invite-forgot')).toBeVisible();
+    await expect(other.getByTestId('login-create-join')).toHaveCount(0);
+    await other.getByTestId('login-password').fill(PASSWORD);
+    await other.getByTestId('login-submit').click();
+    await expect(other.getByTestId('invite-title')).toContainText('shared the collection Mailed Col with you');
+    await other.getByTestId('invite-join-btn').click();
+    await expect(other.getByText('You see only this collection.')).toBeVisible();
+    await ctx.close();
   });
 });

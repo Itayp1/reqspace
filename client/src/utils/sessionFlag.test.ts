@@ -98,6 +98,15 @@ describe('unauthorized session', () => {
     expect(assign).toHaveBeenCalledWith('/login');
   });
 
+  it('stays on an invite link: it has a signed-out page of its own (INVITE-SIGNUP)', () => {
+    const assign = vi.fn();
+    const spy = vi.spyOn(sessionLocation, 'get').mockReturnValue({ pathname: '/invite/tok', assign });
+    try {
+      handleUnauthorizedSession();
+      expect(assign).not.toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+  });
+
   it('does not navigate again when unauthorized on /login', () => {
     window.history.pushState({}, '', '/login');
 

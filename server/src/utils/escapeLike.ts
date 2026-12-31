@@ -26,8 +26,9 @@ export function escapeLike(value: string): string {
     dialect = 'sqlite';
   }
 
+  // A lone `]` is an ordinary character there, and `[]]` would match nothing.
   if (dialect === 'mssql') {
-    return value.replace(/[[\]%_]/g, (c) => `[${c}]`);
+    return value.replace(/[[%_]/g, (c) => `[${c}]`);
   }
   return value.replace(/[\\%_]/g, (c) => `\\${c}`);
 }

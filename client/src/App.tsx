@@ -8,7 +8,6 @@ import { useSettingsStore } from './store/settingsStore';
 import MainLayout from './components/layout/MainLayout';
 import { SocketSync } from './components/common/SocketSync';
 import LoginPage from './pages/LoginPage';
-import RegisterPage from './pages/RegisterPage';
 import CompleteRegistrationPage from './pages/CompleteRegistrationPage';
 import ForgotPasswordPage from './pages/ForgotPasswordPage';
 import ResetPasswordPage from './pages/ResetPasswordPage';
@@ -16,9 +15,9 @@ import OAuthCallbackPage from './pages/OAuthCallbackPage';
 import AppScreen from './pages/AppScreen';
 import { ContextMenuProvider } from './components/common/ContextMenuProvider';
 import ForcePasswordChangeModal from './components/auth/ForcePasswordChangeModal';
-import InvitePage from './pages/InvitePage';
 import { InvitesGate } from './components/workspace/Invites';
-import { rememberReturnTo } from './utils/returnTo';
+import { rememberReturnTo, takeJoined } from './utils/returnTo';
+import { useToastStore } from './store/toastStore';
 import { ToastContainer } from './components/common/ToastContainer';
 import { FileDialogHost } from './components/request/FileDialog';
 import { SaveTempsHost } from './components/request/SaveTempsDialog';
@@ -35,8 +34,10 @@ import { LockDialogHost } from './components/common/GuestLock';
 import { OutdatedDialogHost } from './components/common/GuestNotice';
 import { LocalMoveHost } from './components/common/LocalMove';
 
-// Their own chunks: most sessions never open either.
+// Their own chunks: most sessions never open them.
 const AdminPage = lazy(() => import('./pages/AdminPage'));
+const RegisterPage = lazy(() => import('./pages/RegisterPage'));
+const InvitePage = lazy(() => import('./pages/InvitePage'));
 const SharedCollectionPage = lazy(() => import('./pages/SharedCollectionPage'));
 const pageLoading = <div role="status" className="p-8 text-text-muted">Loading…</div>;
 
@@ -45,12 +46,12 @@ const pageLoading = <div role="status" className="p-8 text-text-muted">Loading�
 installUnauthorizedSessionListener();
 
 // ── Auth Guard ────────────────────────────────────────────────────────────────
-// `account`: the page needs a real account (an invite link, the admin page), so a guest is treated as signed out.
-function AuthGuard({ children, requireSuperAdmin = false, account = false }: { children: React.ReactNode, requireSuperAdmin?: boolean, account?: boolean }) {
+// The admin page needs a real account, so there a guest is treated as signed out.
+function AuthGuard({ children, requireSuperAdmin = false }: { children: React.ReactNode, requireSuperAdmin?: boolean }) {
   const { user, isAuthenticated } = useAuthStore();
   const { pathname } = useLocation();
 
-  if (!isAuthenticated || ((account || requireSuperAdmin) && user?.isGuest)) { rememberReturnTo(pathname); return <Navigate to="/login" replace />; }
+  if (!isAuthenticated || (requireSuperAdmin && user?.isGuest)) { rememberReturnTo(pathname); return <Navigate to="/login" replace />; }
   if (requireSuperAdmin && !user?.isSuperAdmin) return <Navigate to="/" replace />;
 
   return children;
@@ -137,6 +138,12 @@ function App() {
                 fresh = { _id: w._id, name: w.name, myRole: 'owner', isPublic: w.isPublic, isPersonal: w.isPersonal };
               } catch { /* gone: fall back below */ }
             }
+            // Just signed up through an invite link: open that workspace and say so.
+            const joined = takeJoined();
+            if (joined) {
+              fresh = workspaces.find((w: any) => w._id === joined.workspaceId) ?? fresh;
+              useToastStore.getState().addToast('success', joined.text, undefined, joined.title);
+            }
             setActiveWorkspace(fresh || workspaces.find((w: any) => w.isPersonal) || workspaces[0]);
           } else {
             setActiveWorkspace(null);
@@ -206,14 +213,15 @@ function App() {
           <FindReplaceHost />
           <Routes>
             <Route path="/login" element={<GuestGuard><LoginPage /></GuestGuard>} />
-            <Route path="/register" element={<GuestGuard><RegisterPage /></GuestGuard>} />
+            <Route path="/register" element={<GuestGuard><Suspense fallback={pageLoading}><RegisterPage /></Suspense></GuestGuard>} />
             <Route path="/register/complete" element={<GuestGuard><CompleteRegistrationPage /></GuestGuard>} />
             <Route path="/forgot-password" element={<GuestGuard><ForgotPasswordPage /></GuestGuard>} />
             <Route path="/reset-password" element={<GuestGuard><ResetPasswordPage /></GuestGuard>} />
             <Route path="/auth/:provider/callback" element={<OAuthCallbackPage />} />
             <Route path="/share/:shortId" element={<Suspense fallback={pageLoading}><SharedCollectionPage /></Suspense>} />
             
-            <Route path="/invite/:token" element={<AuthGuard account><InvitePage /></AuthGuard>} />
+            {/* Public: a signed-out visitor can create an account there (INVITE-SIGNUP). */}
+            <Route path="/invite/:token" element={<Suspense fallback={pageLoading}><InvitePage /></Suspense>} />
 
             <Route path="/" element={<AuthGuard><InvitesGate><MainLayout /></InvitesGate></AuthGuard>}>
               <Route index element={<AppScreen />} />

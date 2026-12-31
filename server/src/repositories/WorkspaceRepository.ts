@@ -1,9 +1,10 @@
 import { decodeCursor, encodeCursor, getCursorWhere } from '../utils/pagination';
-import { Op, fn, col, where as sqlWhere } from 'sequelize';
+import { Op, fn, col, where as sqlWhere, Transaction } from 'sequelize';
 import crypto from 'crypto';
-import { SqlUser, SqlWorkspace, SqlWorkspaceInvite, SqlWorkspaceInviteLink, SqlWorkspaceMember } from '../db/sql-models';
+import { SqlUser, SqlWorkspace, SqlWorkspaceInvite, SqlWorkspaceInviteLink, SqlWorkspaceMember, SqlCollection, SqlSharedLink, SqlWorkspaceScriptHost } from '../db/sql-models';
 import { writeWorkspaceMembers, syncWorkspaceMembers, readWorkspaceMembers } from '../db/workspaceMembersSync';
 import { UserRepository } from './UserRepository';
+import { InviteMailRepository } from './InviteMailRepository';
 import { v4 as uuidv4 } from 'uuid';
 
 export interface IWorkspaceMemberRecord {
@@ -87,10 +88,11 @@ export const WorkspaceRepository = {
     return toRecords(await SqlWorkspace.findAll({ where: { isPublic: true } }));
   },
 
-  async create(data: { name: string; description?: string; ownerId: string; isPublic?: boolean; isPersonal?: boolean }): Promise<IWorkspaceRecord> {
+  /** `outer`: the caller's transaction (sign-up through an invite link). */
+  async create(data: { name: string; description?: string; ownerId: string; isPublic?: boolean; isPersonal?: boolean }, outer?: Transaction): Promise<IWorkspaceRecord> {
     const id = uuidv4();
     const members: IWorkspaceMemberRecord[] = [{ userId: data.ownerId, role: 'owner', joinedAt: new Date() }];
-    const w = await SqlWorkspace.sequelize!.transaction(async (transaction) => {
+    const insert = async (transaction: Transaction) => {
       const row = await SqlWorkspace.create({
         id,
         name: data.name,
@@ -101,7 +103,10 @@ export const WorkspaceRepository = {
       }, { transaction });
       await writeWorkspaceMembers(id, members, transaction);
       return row;
-    });
+    };
+    // Inside a caller's transaction the member rows are not committed yet, so they are not read back.
+    if (outer) return sqlToRecord(await insert(outer), members);
+    const w = await SqlWorkspace.sequelize!.transaction(insert);
     return (await toRecords([w]))[0];
   },
 
@@ -127,7 +132,9 @@ export const WorkspaceRepository = {
   async upsertInvite(workspaceId: string, email: string, role: string, invitedBy: string): Promise<void> {
     // Replace, not update: a re-sent invite must count as new (SEC15).
     // The id stays, so a change of role doesn't turn the invite the person is looking at into a cancelled one.
-    const old = await SqlWorkspaceInvite.findOne({ where: { workspaceId, email }, attributes: ['id'], raw: true });
+    const old = await SqlWorkspaceInvite.findOne({ where: { workspaceId, email }, attributes: ['id', 'role'], raw: true });
+    // A mailed link must not come back to life if the role later changes back.
+    if (old && old.role !== role) await InviteMailRepository.drop(old.id);
     await SqlWorkspaceInvite.destroy({ where: { workspaceId, email } });
     await SqlWorkspaceInvite.create({ ...(old ? { id: old.id } : {}), workspaceId, email, role, invitedBy });
   },
@@ -142,10 +149,30 @@ export const WorkspaceRepository = {
   },
 
   /** An invite only grants access while its creator is still an owner of the workspace (or a superadmin). */
-  async inviterCanGrant(ws: IWorkspaceRecord, inviterId: string): Promise<boolean> {
-    if (ws.members.some(m => String(m.userId) === String(inviterId) && m.role === 'owner')) return true;
-    const inviter = await UserRepository.findById(String(inviterId));
+  async inviterCanGrant(ws: IWorkspaceRecord, inviterId: string, transaction?: Transaction): Promise<boolean> {
+    // With a transaction the role is read again inside it, not taken from `ws`.
+    const owner = transaction
+      ? !!(await SqlWorkspaceMember.findOne({ where: { workspaceId: ws.id, userId: String(inviterId), role: 'owner' }, attributes: ['userId'], transaction }))
+      : ws.members.some(m => String(m.userId) === String(inviterId) && m.role === 'owner');
+    if (owner) return true;
+    const inviter = await UserRepository.findById(String(inviterId), transaction);
     return !!inviter?.isSuperAdmin;
+  },
+
+  /** Which of `others` share a workspace with the user (`except`: not counting that one). Two queries. */
+  async sharingWorkspaceWith(userId: string, others: string[], except?: string): Promise<Set<string>> {
+    const mine = (await SqlWorkspaceMember.findAll({ where: { userId }, attributes: ['workspaceId'], raw: true })).map(m => m.workspaceId).filter(id => id !== except);
+    if (!mine.length || !others.length) return new Set();
+    const rows = await SqlWorkspaceMember.findAll({ where: { workspaceId: mine, userId: others }, attributes: ['userId'], raw: true });
+    return new Set(rows.map(m => String(m.userId)));
+  },
+
+  /**
+   * Whether a change to an email invite may be signalled to the account of that address. An unproven account
+   * (INVITE-SIGNUP) hears only about people it already shares a workspace with.
+   */
+  async maySignalInvite(invitee: { _id: string; selfRegistered?: boolean }, byUserId: string): Promise<boolean> {
+    return !invitee.selfRegistered || (await this.sharingWorkspaceWith(String(invitee._id), [byUserId])).has(byUserId);
   },
 
   /** The invites waiting for this person's answer (their email, an inviter who may still grant, a workspace they are not in). */
@@ -154,9 +181,11 @@ export const WorkspaceRepository = {
     if (!user?.email) return [];
     const invites = await SqlWorkspaceInvite.findAll({ where: { email: user.email.toLowerCase() }, order: [['createdAt', 'ASC']] });
     const out: WaitingInvite[] = [];
+    // SEC15, INVITE-SIGNUP: a self-registered account has not proven the email. It gets only invites sent after it
+    // existed, by someone it already shares a workspace with.
+    const known = user.selfRegistered ? await this.sharingWorkspaceWith(userId, invites.map(i => i.invitedBy)) : null;
     for (const inv of invites) {
-      // SEC15: a self-registered account has not proven the email, so it does not see invites sent before it existed.
-      if (user.selfRegistered && inv.createdAt <= user.createdAt) continue;
+      if (known && (inv.createdAt <= user.createdAt || !known.has(String(inv.invitedBy)))) continue;
       const ws = await this.findById(inv.workspaceId);
       if (!ws || ws.members.some(m => String(m.userId) === userId) || !(await this.inviterCanGrant(ws, inv.invitedBy))) continue;
       out.push({ id: inv.id, workspaceId: ws.id, workspaceName: ws.name, role: inv.role, invitedBy: inv.invitedBy, invitedAt: inv.createdAt });
@@ -172,25 +201,27 @@ export const WorkspaceRepository = {
   /**
    * A person who joined another way (invite link, added by a super admin) takes the collection entries shared with their
    * email (Share > People > Invite), and their pending invite there is used up. SEC15: a self-registered account has not
-   * proven its email, so it claims only when an invite for it was sent after the account existed. `trusted`: an admin
-   * chose this account by its email.
+   * proven its email, so it claims only when an invite for it was sent after the account existed, by someone it already
+   * shared a workspace with before this one. `trusted`: an admin chose this account by its email.
    */
   async claimForNewMember(workspaceId: string, userId: string, trusted = false): Promise<void> {
     const user = await UserRepository.findById(userId);
     if (!user?.email) return;
     const email = user.email.toLowerCase();
     const invite = await SqlWorkspaceInvite.findOne({ where: { workspaceId, email } });
-    if (!trusted && user.selfRegistered && !(invite && invite.createdAt > user.createdAt)) return;
+    if (!trusted && user.selfRegistered
+      && !(invite && invite.createdAt > user.createdAt && (await this.sharingWorkspaceWith(userId, [invite.invitedBy], workspaceId)).has(String(invite.invitedBy)))) return;
     if (invite) await SqlWorkspaceInvite.destroy({ where: { id: invite.id } });
     const { CollectionRepository } = await import('./CollectionRepository');
     await CollectionRepository.claimEmailEntries(workspaceId, email, userId);
   },
 
   // Invite links: the token is never stored, only its sha256.
-  async createInviteLink(workspaceId: string, createdBy: string, o: { role: string; singleUse: boolean; expiresIn: '1h' | '1d' }) {
+  async createInviteLink(workspaceId: string, createdBy: string, o: { role: string; singleUse: boolean; expiresIn: '1h' | '1d'; collectionId?: string; access?: string }) {
     const token = crypto.randomBytes(32).toString('base64url');
     const link = await SqlWorkspaceInviteLink.create({
       workspaceId, createdBy, role: o.role, singleUse: o.singleUse, useCount: 0, tokenHash: hashToken(token),
+      collectionId: o.collectionId ?? null, access: o.access ?? null,
       expiresAt: new Date(Date.now() + (o.expiresIn === '1h' ? 3600_000 : 86_400_000)),
     });
     return { token, link };
@@ -210,9 +241,37 @@ export const WorkspaceRepository = {
   },
 
   /** Turns off every link of the workspace that can still be used; returns how many. */
-  async revokeAllInviteLinks(workspaceId: string): Promise<number> {
-    const [n] = await SqlWorkspaceInviteLink.update({ revokedAt: new Date() }, { where: { workspaceId, revokedAt: null, expiresAt: { [Op.gt]: new Date() } } });
+  async revokeAllInviteLinks(workspaceId: string, transaction?: Transaction): Promise<number> {
+    const [n] = await SqlWorkspaceInviteLink.update({ revokedAt: new Date() }, { where: { workspaceId, revokedAt: null, expiresAt: { [Op.gt]: new Date() } }, transaction });
     return n;
+  },
+
+  /**
+   * INVITE-SIGNUP: closes every other way into the user's personal workspace: other members and their collection
+   * access, pending invites, invite links and public share links.
+   */
+  async closePersonalWorkspaces(ownerId: string, transaction: Transaction) {
+    const counts = { removedMembers: 0, cancelledInvites: 0, revokedInviteLinks: 0, deletedShareLinks: 0 };
+    const removed: Array<{ workspaceId: string; userIds: string[] }> = [];
+    const { CollectionRepository } = await import('./CollectionRepository');
+    const mine = await SqlWorkspace.findAll({ where: { ownerId, isPersonal: true }, attributes: ['id'], raw: true, transaction });
+    for (const { id: workspaceId } of mine) {
+      const others = { workspaceId, userId: { [Op.ne]: ownerId } };
+      const userIds = (await SqlWorkspaceMember.findAll({ where: others, attributes: ['userId'], raw: true, transaction })).map(m => String(m.userId));
+      counts.removedMembers += await SqlWorkspaceMember.destroy({ where: others, transaction });
+      // The owner is an owner again, whatever a co-owner did to them.
+      const [own] = await SqlWorkspaceMember.update({ role: 'owner' }, { where: { workspaceId, userId: ownerId }, transaction });
+      if (!own) await this.addMember(workspaceId, ownerId, 'owner', '', transaction);
+      await SqlWorkspace.update({ isPublic: false }, { where: { id: workspaceId }, transaction });
+      await CollectionRepository.rewriteLists(workspaceId, (list) => (list.every((x) => String(x?.userId ?? '') === ownerId) ? null : list.filter((x) => String(x?.userId ?? '') === ownerId)), transaction);
+      counts.cancelledInvites += await SqlWorkspaceInvite.destroy({ where: { workspaceId }, transaction });
+      counts.revokedInviteLinks += await this.revokeAllInviteLinks(workspaceId, transaction);
+      await SqlWorkspaceScriptHost.destroy({ where: { workspaceId }, transaction });
+      const collectionIds = (await SqlCollection.findAll({ where: { workspaceId }, attributes: ['id'], raw: true, transaction })).map(c => c.id);
+      counts.deletedShareLinks += await SqlSharedLink.destroy({ where: { [Op.or]: [{ workspaceId }, { collectionId: collectionIds }] }, transaction });
+      removed.push({ workspaceId, userIds });
+    }
+    return { counts, removed };
   },
 
   findInviteLinkByToken(token: string) {
@@ -228,20 +287,20 @@ export const WorkspaceRepository = {
   },
 
   /** Takes one use. A single conditional UPDATE, so two parallel accepts of a single-use link cannot both win. */
-  async consumeInviteLink(id: string): Promise<boolean> {
+  async consumeInviteLink(id: string, transaction?: Transaction): Promise<boolean> {
     const sq = SqlWorkspaceInviteLink.sequelize!;
     const col = sq.getQueryInterface().quoteIdentifier('useCount');
     const [n] = await SqlWorkspaceInviteLink.update(
       { useCount: sq.literal(`${col} + 1`) as any },
-      { where: { id, revokedAt: null, expiresAt: { [Op.gt]: new Date() }, [Op.or]: [{ singleUse: false }, { useCount: 0 }] } },
+      { where: { id, revokedAt: null, expiresAt: { [Op.gt]: new Date() }, [Op.or]: [{ singleUse: false }, { useCount: 0 }] }, transaction },
     );
     return n > 0;
   },
 
-  async addMember(workspaceId: string, userId: string, role: string, invitedBy: string): Promise<void> {
-    if (!(await SqlWorkspace.findByPk(workspaceId, { attributes: ['id'], raw: true }))) return;
+  async addMember(workspaceId: string, userId: string, role: string, invitedBy: string, transaction?: Transaction): Promise<void> {
+    if (!(await SqlWorkspace.findByPk(workspaceId, { attributes: ['id'], raw: true, transaction }))) return;
     // One row; an existing member keeps their role (the primary key makes the second of two parallel adds a no-op).
-    await SqlWorkspaceMember.bulkCreate([{ workspaceId, userId, role, joinedAt: new Date(), invitedBy: invitedBy || null }] as any[], { ignoreDuplicates: true });
+    await SqlWorkspaceMember.bulkCreate([{ workspaceId, userId, role, joinedAt: new Date(), invitedBy: invitedBy || null }] as any[], { ignoreDuplicates: true, transaction });
   },
 
   /** Changes one member's role (one row). */

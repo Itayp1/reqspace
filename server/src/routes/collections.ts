@@ -10,9 +10,11 @@ import { planFor, upgradedSchema, findOperation } from '../utils/wsdlSchemas';
 import { buildWsdlImport, sanitizeSourceUrl, WsdlImportError } from '../utils/wsdlImport';
 import { generatedMark, plannedAsRequest, plannedByKey, diffSchemas, reviewRequests, linkedAdded, keepValuesDetail, keepHeaders, cachePreview, takePreview, dropPreview, type RequestReview } from '../utils/wsdlRefresh';
 import { getSequelize } from '../db/sequelize';
+import { forUpdate } from '../db/dialect';
 import { SqlRequest, SqlRequestSnapshot, SqlCollectionFork, SqlUserProfileVariable } from '../db/sql-models';
 import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
 import { rateLimit } from '../middleware/rateLimit';
+import { sendInviteMail, mailReply } from '../utils/inviteSender';
 import { planRequest, runGuarded, compileFind, operationFits, insertedVariables, noDestructive, cacheFindReplace, takeFindReplace, FindReplaceError, MAX_MATCHES, MAX_SCOPE_REQUESTS, type Plan, type PlanContext } from '../utils/findReplace';
 import type { PlannedRequest, QName, ValidationSet } from '../utils/wsdlImport';
 import { CollectionRepository, SettingsStaleError } from '../repositories/CollectionRepository';
@@ -1213,7 +1215,7 @@ router.post('/requests/:id/snapshots', validate(schemas.createSnapshotSchema), c
     // Count and insert in one transaction with the request row locked (Postgres / MySQL; SQLite serialises writers),
     // so parallel saves cannot pass the cap.
     s = await getSequelize().transaction(async (t) => {
-      await SqlRequest.findByPk(request._id, { transaction: t, lock: t.LOCK.UPDATE });
+      await SqlRequest.findByPk(request._id, forUpdate(t));
       if (await SqlRequestSnapshot.count({ where: { requestId: request._id }, transaction: t }) >= MAX_SNAPSHOTS_PER_REQUEST) throw new SnapshotLimit();
       return SnapshotRepository.create({ requestId: request._id, collectionId: request.collectionId, workspaceId: wsId, createdBy: String(req.user!._id) }, req.body, { transaction: t });
     });
@@ -1476,7 +1478,7 @@ router.put('/collections/:id/access/people', validate(schemas.updateCollectionPe
     if (pending?.role === 'limited' && !stillListed) {
       await WorkspaceRepository.deleteInvite(ws.id, e);
       const invitee = await UserRepository.findByEmail(e);
-      if (invitee) emitToUser(String(invitee._id), 'invites:changed', { workspaceId: ws.id });
+      if (invitee && await WorkspaceRepository.maySignalInvite(invitee, String(req.user!._id))) emitToUser(String(invitee._id), 'invites:changed', { workspaceId: ws.id });
       emitToWorkspace(ws.id, 'workspace:members_changed', { workspaceId: ws.id });
     }
     return res.json(await accessView(req, req.params.id));
@@ -1490,9 +1492,11 @@ router.put('/collections/:id/access/people', validate(schemas.updateCollectionPe
   await saveAccess(req, before, { roles: list }, { email: e, to: role });
   // Signed in now: they see the invite at once (as for workspace invites).
   const existing = await UserRepository.findByEmail(e);
-  if (existing) emitToUser(String(existing._id), 'invites:changed', { workspaceId: ws.id });
+  if (existing && await WorkspaceRepository.maySignalInvite(existing, String(req.user!._id))) emitToUser(String(existing._id), 'invites:changed', { workspaceId: ws.id });
   emitToWorkspace(ws.id, 'workspace:members_changed', { workspaceId: ws.id });
-  return res.json(await accessView(req, req.params.id));
+  // A mail only for a new share: changing the access of someone already listed sends none.
+  const mailed = at < 0 ? await sendInviteMail({ workspaceId: ws.id, email: e, by: String(req.user!._id), ip: req.ip, collectionId: req.params.id }) : null;
+  return res.json({ ...(await accessView(req, req.params.id)), ...(mailed ? mailReply(mailed) : { emailSent: false }) });
 });
 
 export default router;

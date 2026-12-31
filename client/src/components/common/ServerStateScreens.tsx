@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import api from '../../api/axios';
 import { AuthShell, authCard } from './AuthShell';
 
@@ -25,24 +25,48 @@ export function ServerStartingScreen() {
   );
 }
 
+const RECHECK_MS = 3000;
+// When this window last left the database screen by itself, and how many times in a row.
+const AUTO_RELOAD_KEY = 'reqspace.dbAutoReload';
+
 /** The server can't reach its database. Plain words first; what the server said is under Details. */
 export function DbErrorScreen({ dbType, dbError }: { dbType: string; dbError: string }) {
   const [busy, setBusy] = useState(false);
   const [still, setStill] = useState(false);
   const [details, setDetails] = useState(false);
 
+  // One check at a time: Try again joins the background one instead of starting a second.
+  const inFlight = useRef<Promise<boolean> | null>(null);
+  /** True when there is a page to go back to: the server answers, or is up and still starting. */
+  const check = () => inFlight.current ??= api.get('/health', { timeout: 10_000 })
+    .then(() => true, (e) => e.response?.data?.status === 'starting')
+    .finally(() => { inFlight.current = null; });
+
   const retry = async () => {
     setBusy(true);
     setStill(false);
-    try {
-      await api.get('/health');
-      window.location.reload();
-    } catch (e: any) {
-      if (e.response?.data?.status === 'starting') { window.location.reload(); return; }
-      setStill(true);
-      setBusy(false);
-    }
+    if (await check()) { window.location.reload(); return; }
+    setStill(true);
+    setBusy(false);
   };
+
+  // The same check, quietly, until it passes. A server can say it is fine while the page's own data still
+  // fails, which brings the screen straight back: each such round waits twice as long (up to a minute).
+  useEffect(() => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const [count = 0, at = 0] = (sessionStorage.getItem(AUTO_RELOAD_KEY) ?? '').split(':').map(Number);
+    const inARow = Date.now() - at < 120_000 ? count : 0;
+    const poll = async () => {
+      const back = await check();
+      if (stopped) return;
+      if (!back) { timer = setTimeout(poll, RECHECK_MS); return; }
+      sessionStorage.setItem(AUTO_RELOAD_KEY, `${inARow + 1}:${Date.now()}`);
+      window.location.reload();
+    };
+    timer = setTimeout(poll, Math.min(RECHECK_MS * 2 ** inARow, 60_000));
+    return () => { stopped = true; clearTimeout(timer); };
+  }, []);
 
   return (
     <AuthShell testid="db-error" title="reqSpace can't reach its database">

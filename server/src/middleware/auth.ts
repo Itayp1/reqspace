@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import { Request, Response, NextFunction } from 'express';
+import type { Transaction } from 'sequelize';
 import { timingSafeEqual } from 'crypto';
 import jwt from 'jsonwebtoken';
 import { UserRepository, IUserRecord } from '../repositories/UserRepository';
@@ -141,15 +142,15 @@ async function getOrCreateOfflineUser() {
 }
 
 /** Creates personal workspace for a new user */
-export async function createPersonalWorkspace(user: any) {
+export async function createPersonalWorkspace(user: any, transaction?: Transaction) {
   const workspace = await WorkspaceRepository.create({
     name: `${user.name}'s Workspace`,
     description: 'Personal workspace',
     ownerId: user.id || user._id,
     isPersonal: true,
-  });
+  }, transaction);
   const { EnvironmentRepository } = await import('../repositories/EnvironmentRepository');
-  await EnvironmentRepository.upsertGlobal(workspace.id || (workspace as any)._id, []);
+  await EnvironmentRepository.upsertGlobal(workspace.id || (workspace as any)._id, [], undefined, { transaction });
 }
 
 // While a forced password change is pending, only the endpoints the change

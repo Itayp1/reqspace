@@ -24,6 +24,7 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { BCRYPT_ROUNDS } from '../utils/bcryptRounds';
 import { getSequelize } from '../db/sequelize';
+import { textLength } from '../db/dialect';
 import { AccessTokenRepository } from '../repositories/AccessTokenRepository';
 import { clearLoginFailures } from './auth';
 import { recordHandledError } from '../utils/errorReporter';
@@ -316,7 +317,7 @@ router.get('/workspaces', async (req: AuthRequest, res: Response) => {
   const wsOfCollection = new Map(collections.map((c: any) => [String(c.id), String(c.workspaceId)]));
   // Counts and sizes come from SQL (one row per collection), not from loading every request row.
   const sized = ['name', 'url', 'params', 'headers', 'auth', 'body', 'settings', 'preRequestScript', 'testScript', 'description', 'comments']
-    .map(c => `COALESCE(LENGTH(${SqlRequest.sequelize!.getQueryInterface().quoteIdentifier(c)}), 0)`).join(' + ');
+    .map(c => `COALESCE(${textLength(SqlRequest.sequelize!, SqlRequest.sequelize!.getQueryInterface().quoteIdentifier(c))}, 0)`).join(' + ');
   const perCollection = collections.length
     ? await SqlRequest.findAll({
         where: { collectionId: collections.map((c: any) => c.id) },

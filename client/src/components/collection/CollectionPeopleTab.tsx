@@ -6,6 +6,7 @@ import { ConfirmModal } from '../common/ConfirmModal';
 import { VIEWER_SECRETS_NOTE } from '../ui/Listbox';
 import { useCollectionStore } from '../../store/collectionStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
+import { mailToast } from '../workspace/WaitingInvite';
 import { attachedEnvironments, openCollectionEnvironments, usedNamesOfCollection } from '../../utils/collectionEnvironments';
 
 // Share > People (docs/plans/collection-access-spec.md): who in the workspace can open this collection.
@@ -17,7 +18,7 @@ type Access = 'viewer' | 'editor';
 interface Person { userId?: string; name?: string; email: string; workspaceRole?: string; role: Access; invited?: boolean }
 interface Member { userId: string; name: string; email: string; workspaceRole: string }
 interface View {
-  name: string; workspaceName: string; access: 'everyone'; canManage: boolean; activeLinks: number;
+  name: string; workspaceId: string; workspaceName: string; access: 'everyone'; canManage: boolean; activeLinks: number;
   owners: Array<{ userId: string; name: string; email: string }>; people: Person[]; members?: Member[];
 }
 
@@ -76,8 +77,8 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
 
   const put = async (body: { userId?: string; email?: string; role: Access | null }) => {
     setBusy(true);
-    try { setView((await api.put(`/collections/${collectionId}/access/people`, body)).data); return true; }
-    catch { failed(); return false; }
+    try { const { data } = await api.put(`/collections/${collectionId}/access/people`, body); setView(data); return data; }
+    catch { failed(); return null; }
     finally { setBusy(false); }
   };
 
@@ -109,8 +110,10 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
       }
       return;
     }
-    if (await put({ email: t.toLowerCase(), role: addRole })) {
-      toast('success', `${t.toLowerCase()} will see only “${col}” after they accept.`, undefined, 'Invitation sent');
+    const saved = await put({ email: t.toLowerCase(), role: addRole });
+    if (saved) {
+      // For someone new the link offered opens only this collection: a workspace link would open all of it.
+      mailToast(t.toLowerCase(), saved, { workspaceId: view.workspaceId, role: 'limited', collection: { id: collectionId, name: col, access: addRole } });
       setText('');
       setAddError('');
     }
