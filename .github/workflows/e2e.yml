@@ -1,6 +1,6 @@
 name: E2E (all tests)
 
-# The whole e2e suite split over 18 parallel jobs (GitHub allows 20 at once; the 2 installer builds in docker-publish.yml take the other 2):
+# The whole e2e suite split over 18 parallel jobs (GitHub allows 20 at once; docker-publish.yml adds 2 installer builds and 3 database jobs, so up to 3 jobs wait for the short ones to end):
 #   7 browser shards + 9 Electron shards + 1 perf job + 1 @ratelimit job, so every shard takes about the same time.
 # Failing fast: one Playwright retry in CI, and the extra pass over failed tests runs with no retry (a real failure costs 3 tries, not 6).
 # Files are split by measured time (scripts/e2e-shard.js, tests/e2e/shard-durations.json), not by test count.

@@ -24,6 +24,13 @@ jobs:
     if: github.ref == 'refs/heads/dev'
     uses: ./.github/workflows/e2e.yml
 
+  # dev: the server tests, a new database and an upgrade of the released version's database, on every server database.
+  databases:
+    if: github.ref == 'refs/heads/dev'
+    uses: ./.github/workflows/test.yml
+    with:
+      databases: '["postgres","mysql","mssql"]'
+
   # dev: the desktop installers are built (never published) on both systems, so a packaging break shows up on the push that caused it.
   # The files stay as workflow artifacts for 3 days, to try a build by hand. Releases are published by electron-release.yml on master.
   electron-build:
@@ -38,15 +45,9 @@ jobs:
             files: |
               dist-electron/*.exe
               dist-electron/reqSpace-Windows.zip
-          - os: macos-latest
-            target: mac
-            args: '--mac'
-            files: |
-              dist-electron/*.dmg
-              dist-electron/*.zip
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
-    steps:
+    steps: &installer-steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
@@ -79,10 +80,27 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-  # dev: the image is built only when every test and both installer builds passed.
+  # A job of its own, because the image does not wait for it: GitHub's Mac runners can take 10 minutes to become free.
+  # It still turns the run red when it fails; check it before a promotion to master.
+  electron-build-mac:
+    if: github.ref == 'refs/heads/dev'
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            target: mac
+            args: '--mac'
+            files: |
+              dist-electron/*.dmg
+              dist-electron/*.zip
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps: *installer-steps
+
+  # dev: the image is built only when every test, every database and the Windows installer passed.
   build-and-push:
     if: github.ref == 'refs/heads/dev'
-    needs: [tests, electron-build]
+    needs: [tests, databases, electron-build]
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
